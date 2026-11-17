@@ -1,0 +1,176 @@
+import time
+from pathlib import Path
+
+from gxw_ladder import load_any
+from gxw_ladder.ilcsv import parse_il_text, to_gxw2_csv
+from gxw_ladder.ladder import build_ladder, layout_rung, render_ascii
+from gxw_ladder.modbus import ModbusDataStore, ModbusServer
+from gxw_ladder.plc import PLC
+from gxw_ladder.runtime import Runtime, auto_mapping
+
+SAMPLE = Path(__file__).resolve().parent.parent / "examples" / "mqttrobotplc.gxw"
+
+
+def test_decode_sample():
+    L = load_any(SAMPLE)
+    assert L.cpu == "Q03UDV"
+    assert L.programs == ["MAIN"]
+    assert not L.unknown
+    il = [str(i) for i in L.instructions]
+    assert il[:2] == ["LD X0", "OUT M10"]
+    assert il[12:15] == ["LD M10", "AND= D100 K0", "MOV K1 D100"]
+    assert il[-1] == "END"
+    assert len(L.instructions) == 28
+
+
+def test_ladder_sample():
+    ins = load_any(SAMPLE).instructions
+    rungs = build_ladder(ins)
+    assert len(rungs) == 12          # 6 OUT + 5 MOV + END
+    txt = render_ascii(ins)
+    assert "( M10 )" in txt and "[ MOV K1 D100 ]" in txt and "[END]" in txt
+
+
+def test_sample_logic():
+    plc = PLC(load_any(SAMPLE).instructions)
+    plc.write("X2", True)
+    plc.scan(20)
+    assert plc.read("M12") is True and plc.read("D100") == 3
+    plc.write("X2", False)
+    plc.write("X0", True)            # D100 already non-zero → no overwrite
+    plc.scan(20)
+    assert plc.read("D100") == 3
+
+
+def test_branches_and_stack():
+    ins = parse_il_text("""
+        LD X0
+        OR Y0
+        LD X1
+        ORI M1
+        ANB
+        ANI X2
+        OUT Y0
+        LD X3
+        MPS
+        AND X4
+        OUT Y1
+        MPP
+        OUT Y2
+        END""")
+    plc = PLC(ins)
+    plc.write("X0", True)
+    plc.scan(10)
+    assert plc.read("Y0") is True         # X0 & !M1 & !X2
+    plc.write("X0", False)
+    plc.scan(10)
+    assert plc.read("Y0") is True         # self-hold via OR Y0
+    plc.write("X2", True)
+    plc.scan(10)
+    assert plc.read("Y0") is False
+    plc.write("X3", True)
+    plc.scan(10)
+    assert (plc.read("Y1"), plc.read("Y2")) == (False, True)
+    lay = [layout_rung(r) for r in build_ladder(ins)]
+    assert lay[0]["rows"] == 2 and lay[1]["rows"] == 2
+
+
+def test_timer_counter_set_rst_pulse():
+    ins = parse_il_text("""
+        LD X0
+        OUT T0 K10
+        LD T0
+        OUT Y0
+        LD X1
+        OUT C0 K3
+        LD C0
+        SET M0
+        LD X2
+        RST C0
+        LDP X3
+        INCP D0
+        END""")
+    plc = PLC(ins)
+    plc.write("X0", True)
+    for _ in range(9):
+        plc.scan(100)
+    assert plc.read("Y0") is False
+    plc.scan(100)
+    plc.scan(1)
+    assert plc.read("Y0") is True
+    for _ in range(3):
+        plc.write("X1", True); plc.scan(1)
+        plc.write("X1", False); plc.scan(1)
+    assert plc.read("M0") is True and plc.get_word("C0") == 3
+    plc.write("X2", True); plc.scan(1)
+    assert plc.get_word("C0") == 0
+    plc.write("X3", True); plc.scan(1); plc.scan(1)
+    assert plc.read("D0") == 1
+
+
+def test_csv_roundtrip():
+    ins = load_any(SAMPLE).instructions
+    back = parse_il_text(to_gxw2_csv(ins))
+    assert [str(i) for i in back] == [str(i) for i in ins]
+
+
+def test_auto_mapping_sample():
+    m = auto_mapping(load_any(SAMPLE).instructions)
+    assert m["inputs"] == {f"X{i}": i for i in range(6)}
+    assert m["outputs"] == {f"M{10 + i}": i for i in range(6)}
+    assert m["holding_registers"] == {"D100": 0}
+
+
+def test_factoryio_link_end_to_end():
+    store = ModbusDataStore()
+    srv = ModbusServer("127.0.0.1", 0, store)
+    srv.start()
+    port = srv.server_address[1]
+    try:
+        ins = load_any(SAMPLE).instructions
+        m = auto_mapping(ins)
+        m["factoryio"] = {"host": "127.0.0.1", "port": port, "unit": 1}
+        m["scan_ms"] = 10
+        rt = Runtime(ins, m, link=True)
+        rt.start()
+        store.discrete[3] = True          # Factory IO sensor 3 → X3
+        deadline = time.time() + 3
+        while time.time() < deadline and store.holding[0] != 4:
+            time.sleep(0.02)
+        assert store.coils[3] is True     # M13 → coil 3
+        assert store.holding[0] == 4      # D100 → holding 0
+        assert rt.status()["link"]["connected"]
+        rt.stop()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_opcua_bridge_roundtrip():
+    import asyncio
+    import pytest
+    asyncua = pytest.importorskip("asyncua")
+    from gxw_ladder.opcua_server import OpcUaBridge
+    plc = PLC(load_any(SAMPLE).instructions)
+    b = OpcUaBridge(lambda: plc, "127.0.0.1", 48411, period_ms=20)
+    assert b.start(), b.error
+    try:
+        async def client():
+            async with asyncua.Client("opc.tcp://127.0.0.1:48411/gxw-ladder/") as c:
+                await c.get_node("ns=2;s=X1").write_value(asyncua.ua.Variant(True, asyncua.ua.VariantType.Boolean))
+                for _ in range(40):
+                    plc.scan(20)
+                    await asyncio.sleep(0.02)
+                return await c.get_node("ns=2;s=D100").read_value()
+        assert asyncio.run(client()) == 2
+        assert plc.read("M11") is True
+    finally:
+        b.stop()
+
+
+def test_learn_opcodes_from_listing():
+    from gxw_ladder.decoder import Instruction, Operand, learn_from_listing
+    dec = [Instruction("LD", [Operand("X0")]), Instruction("?3f-02", [Operand("Y0")], raw=bytes.fromhex("3f02"), known=False)]
+    csv = parse_il_text("LD X0\nSET Y0")
+    learned, problems = learn_from_listing(dec, csv)
+    assert learned == {"3f-02": "SET"} and not problems

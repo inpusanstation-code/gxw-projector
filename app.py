@@ -1,0 +1,668 @@
+"""GXW Ladder — GX Works2 프로젝트(.gxw)를 읽어 래더로 보여 주고, 소프트 PLC로 돌리며 Factory IO와 연결하는 데스크톱 앱
+(스타터 키트에서 시작)
+
+이 앱의 기능(gxw_ladder 패키지):
+- .gxw 읽기(OLE 안의 MELSEC 중간 코드 해석) 또는 명령어 목록 CSV/텍스트 읽기
+- 래더 그리기 + 실시간 모니터(통전 표시), 접점 눌러 강제 ON/OFF, D 값 바꾸기
+- Factory IO 'Modbus TCP/IP Server' 드라이버에 연결: 센서 → X, Y/M → 액추에이터, D ↔ 레지스터
+- AI 질문 창에서 고른 회로(렁) 설명
+
+뼈대에 이미 들어 있는 것:
+- 설정 저장(data/settings.json, 키는 넣지 않음) + API 키는 keystore(자격 증명 관리자)
+- AI 연결(llm.py): 공급자 4종, 서버 붐빔 재시도 안내·취소, 모델 목록, 연결 시험
+- 질문 창: 스트리밍 답변 + 이어 묻기(앞 질문·답변을 함께 보냄) + 멈춤
+- 화면 호출 줄(_js): AI 스레드가 화면을 기다리지 않게 전용 스레드가 순서대로 보낸다
+- 시작할 때 WebView2 확인
+
+새 기능은 Api에 메서드를 더하고 web/app.js에서 api("이름", ...)로 부른다.
+무거운 작업(큰 라이브러리 import, 오래 도는 분석)은 창과 같은 프로세스에서 하지 말고 별도 프로세스로 돌린다
+(같은 프로세스에서 하면 창까지 '응답 없음'이 된다).
+"""
+import collections
+import json
+import re
+import threading
+import time
+import uuid
+from pathlib import Path
+
+import webview
+
+import gxw_ladder
+from gxw_ladder.decoder import learn_from_listing, load_opcode_file, norm_code, save_opcode
+from gxw_ladder.ilcsv import load_il, parse_il_text, to_gxw2_csv, to_il_text
+from gxw_ladder.opcua_server import OpcUaBridge
+from gxw_ladder.plc import unsupported
+from gxw_ladder.ladder import build_ladder, kind, layout_rung, render_ascii
+from gxw_ladder.runtime import FactoryIOLink, Runtime, auto_mapping, load_mapping
+
+import keystore
+import llm
+import prompts
+from webview2 import require_webview2
+
+APP_NAME = "GXW Ladder"
+_FD = getattr(webview, "FileDialog", None)                       # pywebview 5.3+ (예전 이름 OPEN_DIALOG는 경고가 뜸)
+OPEN_DLG = _FD.OPEN if _FD else webview.OPEN_DIALOG
+SAVE_DLG = _FD.SAVE if _FD else webview.SAVE_DIALOG
+BASE = Path(__file__).resolve().parent
+DATA = BASE / "data"
+SETTINGS_FILE = DATA / "settings.json"
+MAPS = DATA / "maps"                            # 프로젝트별 I/O 매핑(Factory IO 주소)
+EDITS = DATA / "edits"                          # 고친 명령어 목록(원본 .gxw는 건드리지 않는다)
+OPCODE_FILE = DATA / "opcodes.json"             # 사용자가 가르친 명령 코드
+
+DEFAULTS = {
+    # AI
+    "provider": "gemini",                       # gemini | ollama | anthropic | openrouter | openai
+    "gemini_model": "gemini-2.5-flash",
+    "ollama_url": "http://127.0.0.1:11434",
+    "ollama_urls": [],                          # 저장한 다른 주소들 [{"name", "url"}] — 연결이 안 되면 차례로 시도
+    "ollama_model": "",
+    "ollama_ctx": 8192,
+    "anthropic_model": "claude-sonnet-5-5",
+    "openai_url": "https://api.openai.com/v1",
+    "openai_model": "gpt-4o-mini",
+    "openrouter_model": "",                     # OpenRouter 모델 id (…:free는 무료)
+    # 화면
+    "level": "beginner",                        # beginner | intermediate | advanced
+    "ai_scroll": "follow",                      # AI가 쓰는 동안: follow(끝을 따라감) | hold(첫 부분에 멈춰 둠)
+    "drag_scroll": "grab",                      # 오른쪽 버튼 끌기: grab(종이를 잡아 끌듯) | follow(마우스 방향) | off
+    "drag_scroll_speed": 3,
+    "font_scale": 1,
+    "theme": "system",                          # system | light | dark
+    "start_view": "home",                       # 앱을 켰을 때 첫 화면 (home | last)
+    "last_view": "home",
+    # PLC / Factory IO
+    "recent": [],                               # 최근 연 파일 [{"path", "title", "at"}]
+    "reopen_last": True,                        # 켤 때 마지막 파일 다시 열기
+    "fio_host": "127.0.0.1",
+    "fio_port": 502,
+    "fio_unit": 1,
+    "scan_ms": 20,
+    "opc_host": "127.0.0.1",                    # 다른 PC의 Factory IO·SCADA가 붙으려면 0.0.0.0
+    "opc_port": 4840,
+}
+
+
+class Settings:
+    """설정 파일 읽기·쓰기. 키는 여기 넣지 않는다(keystore)."""
+    def __init__(self):
+        self._lock = threading.Lock()
+        DATA.mkdir(exist_ok=True)
+        try:
+            saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            saved = {}
+        moved = keystore.migrate_plain(saved)
+        self.data = {**DEFAULTS, **{k: v for k, v in saved.items() if k in DEFAULTS}}
+        if moved:
+            self._write()
+
+    def _write(self):
+        tmp = SETTINGS_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(SETTINGS_FILE)
+
+    def update(self, **patch):
+        with self._lock:
+            self.data.update({k: v for k, v in patch.items() if k in DEFAULTS})
+            self._write()
+            return dict(self.data)
+
+    def get(self):
+        with self._lock:
+            return dict(self.data)
+
+
+class Api:
+    def __init__(self):
+        self._window = None
+        self._settings = Settings()
+        self._stops = {}         # 질문 id → threading.Event (멈춤)
+        self._jsq, self._jsq_cv, self._jsq_thread = collections.deque(), threading.Condition(), None   # 화면 호출 줄 (_js)
+        llm.OLLAMA_SWITCHED = lambda url: self._settings.update(ollama_url=url)
+        self._rt = None          # Runtime (소프트 PLC + Factory IO 연결)
+        self._loaded = None      # gxw_ladder.Loaded
+        self._rt_lock = threading.Lock()
+        self._opc = None         # OpcUaBridge
+        self._original = None    # 파일에서 읽은 그대로의 명령 목록 (편집 되돌리기용)
+        self._edited = False
+        try:
+            load_opcode_file(OPCODE_FILE)
+        except (OSError, ValueError):
+            pass
+
+    # ---------- 화면 호출 ----------
+    def _js(self, fn, *args):
+        """화면 함수 호출을 줄 세워 전용 스레드가 순서대로 보낸다 — 부른 쪽(AI 스트리밍 등)은 화면을 기다리지 않음.
+        evaluate_js는 화면(UI 스레드)이 처리할 때까지 기다리므로, 화면이 바쁠 때 직접 부르면 AI 스레드와 창 전환이 같이 묶여 멈출 수 있다.
+        같은 답변의 onChunk가 밀려 있으면 하나로 합친다."""
+        if self._window is None:
+            return
+        with self._jsq_cv:
+            q = self._jsq
+            if fn == "onChunk" and q and q[-1][0] == "onChunk" and q[-1][1][0] == args[0]:
+                q[-1] = ("onChunk", (args[0], q[-1][1][1] + args[1]))
+            else:
+                q.append((fn, args))
+            if not self._jsq_thread:
+                self._jsq_thread = threading.Thread(target=self._js_pump, daemon=True)
+                self._jsq_thread.start()
+            self._jsq_cv.notify()
+
+    def _js_pump(self):
+        while True:
+            with self._jsq_cv:
+                while not self._jsq:
+                    self._jsq_cv.wait()
+                fn, args = self._jsq.popleft()
+            w = self._window
+            if w is None:
+                continue
+            a = ",".join(json.dumps(x, ensure_ascii=False) for x in args)
+            try:
+                w.evaluate_js(f"window.{fn}&&window.{fn}({a})")
+            except Exception:
+                pass
+
+    # ---------- 시작·설정 ----------
+    def _llm(self):
+        """설정 + 키(자격 증명 관리자)로 LLM을 만든다. 키는 설정 파일에 저장되지 않는다"""
+        return llm.LLM({**self._settings.get(), **keystore.all_keys()})
+
+    def init(self):
+        s = self._settings.get()
+        return {"ok": True, "app_name": APP_NAME, "settings": s, "ai_label": self._llm().label,
+                "project": self._project_json() if self._loaded else None,
+                "ai_local": llm.is_local(s), "keys": keystore.status(), "keyring": keystore.available()}
+
+    def save_settings(self, patch):
+        s = self._settings.update(**(patch or {}))
+        return {"ok": True, "settings": s, "ai_label": self._llm().label, "ai_local": llm.is_local(s)}
+
+    def set_key(self, name, value):
+        try:
+            if (value or "").strip():
+                keystore.put(name, value)
+            else:
+                keystore.delete(name)
+        except keystore.KeyStoreError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "keys": keystore.status()}
+
+    # ---------- AI ----------
+    def list_models(self, provider):
+        s, keys = self._settings.get(), keystore.all_keys()
+        if provider == "gemini":
+            models = llm.gemini_models(keys["gemini_key"])
+        elif provider == "ollama":
+            models = llm.ollama_models(s["ollama_url"])
+        elif provider == "openai":
+            models = llm.openai_models(s["openai_url"], keys["openai_key"])
+        elif provider == "openrouter":
+            models = llm.openrouter_models()
+        else:
+            models = []
+        return {"ok": True, "models": models}
+
+    def ai_test(self):
+        """지금 고른 공급자로만 짧게 시험한다(다른 공급자의 설정은 보지 않는다)"""
+        try:
+            out = self._llm().chat("Reply with exactly: OK", "ping", max_tokens=20, temperature=0, timeout=30)
+        except llm.LLMError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "reply": out.strip()[:80]}
+
+    def ai_wait(self):
+        """서버 붐빔으로 다시 연결을 기다리는 요청들 (화면이 주기적으로 물어 안내를 띄운다)"""
+        return {"ok": True, "waits": llm.wait_state()}
+
+    def ai_wait_cancel(self, key=None):
+        llm.wait_cancel(key)
+        return {"ok": True}
+
+    def ask_start(self, req):
+        """질문 창: 답을 조각으로 보내고(onChunk) 끝나면 onDone. req = {question, context, history}"""
+        qid = uuid.uuid4().hex[:10]
+        stop = self._stops[qid] = threading.Event()
+        lv = self._settings.get()["level"]
+
+        def run():
+            try:
+                for piece in self._llm().stream(prompts.ask_system(lv), prompts.ask_user(req.get("question", ""), req.get("context", "")),
+                                                history=req.get("history"), stop=stop):
+                    self._js("onChunk", qid, piece)
+                self._js("onDone", qid, {"ok": True, "stopped": stop.is_set()})
+            except llm.LLMError as e:
+                self._js("onDone", qid, {"ok": False, "error": str(e)})
+            except Exception as e:  # 예상 못 한 오류도 화면이 기다리지 않게 알린다
+                self._js("onDone", qid, {"ok": False, "error": f"오류: {e}"})
+            finally:
+                self._stops.pop(qid, None)
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "id": qid}
+
+    def ask_stop(self, qid):
+        ev = self._stops.get(qid)
+        if ev:
+            ev.set()
+        return {"ok": True}
+
+    # ---------- 프로젝트 열기 ----------
+    def open_dialog(self):
+        """파일 고르기 — 대화상자는 이 창에서 연다"""
+        types = ("GX Works2 프로젝트 (*.gxw)", "명령어 목록 (*.csv;*.txt;*.il)", "모든 파일 (*.*)")
+        try:
+            r = self._window.create_file_dialog(OPEN_DLG, file_types=types)
+        except Exception as e:
+            return {"ok": False, "error": f"파일 창을 열지 못했습니다: {e}"}
+        if not r:
+            return {"ok": True, "cancel": True}
+        return self.open_project(r[0] if isinstance(r, (list, tuple)) else r)
+
+    def open_project(self, path, program=None):
+        try:
+            loaded = gxw_ladder.load_any(path, program)
+        except FileNotFoundError:
+            self._drop_recent(path)
+            return {"ok": False, "error": f"파일이 없습니다: {path}"}
+        except Exception as e:
+            return {"ok": False, "error": f"읽지 못했습니다 ({type(e).__name__}: {e})"}
+        if not loaded.instructions:
+            return {"ok": False, "error": "프로그램(명령어)을 찾지 못했습니다"}
+        self._original = loaded.instructions
+        self._edited = False
+        ef = self._edit_file(loaded)
+        if ef.exists():                                 # 저장해 둔 편집본이 있으면 그것으로
+            try:
+                loaded.instructions = load_il(ef)
+                self._edited = True
+            except (OSError, ValueError):
+                pass
+        with self._rt_lock:
+            if self._rt:
+                self._rt.stop()
+            self._loaded = loaded
+            self._rt = Runtime(loaded.instructions, self._mapping_for(loaded))
+            self._rt.running = False                    # 처음엔 정지 상태로 연다
+            self._rt.start()
+        s = self._settings.get()
+        rec = [r for r in s["recent"] if r.get("path") != str(path)]
+        rec.insert(0, {"path": str(path), "title": loaded.title, "at": time.strftime("%Y-%m-%d %H:%M")})
+        self._settings.update(recent=rec[:10])
+        return {"ok": True, "project": self._project_json(), "settings": self._settings.get()}
+
+    def _drop_recent(self, path):
+        s = self._settings.get()
+        self._settings.update(recent=[r for r in s["recent"] if r.get("path") != str(path)])
+
+    def forget_recent(self, path):
+        self._drop_recent(path)
+        return {"ok": True, "settings": self._settings.get()}
+
+    def _project_json(self):
+        L = self._loaded
+        ins = L.instructions
+        return {
+            "path": L.path, "title": L.title, "cpu": L.cpu, "programs": L.programs,
+            "program": L.title.split("/")[-1].strip(), "edited": self._edited,
+            "edit_saved": self._edit_file(L).exists(),
+            "unknown": sorted({i.op for i in ins if not i.known}),
+            "unsupported": [{"i": i, "op": op} for i, op in unsupported(ins)],
+            "instructions": [{"op": i.op, "args": [o.text for o in i.operands], "kind": kind(i.op), "known": i.known}
+                             for i in ins],
+            "rungs": [layout_rung(r) for r in build_ladder(ins)],
+            "mapping": self._rt.mapping if self._rt else {},
+            "auto_mapping": auto_mapping(ins),
+        }
+
+    # ---------- 편집 ----------
+    def _edit_file(self, loaded):
+        return EDITS / (self._map_file(loaded).stem + ".il.txt")
+
+    def il_text(self):
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        lines = []
+        rungs = {r.first for r in build_ladder(self._loaded.instructions)}
+        for n, ins in enumerate(self._loaded.instructions):
+            if n in rungs and n:
+                lines.append("")
+            lines.append(str(ins))
+        return {"ok": True, "text": "\n".join(lines) + "\n"}
+
+    def check_il(self, text):
+        """적용하기 전에 검사만: 문법·스택 오류, 시뮬레이터가 모르는 명령"""
+        ins = parse_il_text(text or "")
+        errs = []
+        for r in build_ladder(ins):
+            errs += r.errors
+        if ins and ins[-1].op != "END":
+            errs.append("마지막에 END가 없습니다 (없어도 돌지만 GX Works2에서는 필요)")
+        from gxw_ladder.plc import parse_dev
+        for n, i in enumerate(ins):
+            for o in i.operands:
+                try:
+                    parse_dev(o.text)
+                except ValueError:
+                    errs.append(f"스텝 {n}: 장치 '{o.text}'를 읽을 수 없습니다")
+        return {"ok": True, "steps": len(ins), "errors": errs[:30],
+                "unsupported": [f"스텝 {n}: {op}" for n, op in unsupported(ins)][:30]}
+
+    def apply_il(self, text):
+        """고친 명령어 목록을 바로 시뮬레이터에 적용한다(장치 값·실행 상태·Factory IO 연결은 그대로)"""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        ins = parse_il_text(text or "")
+        if not ins:
+            return {"ok": False, "error": "명령이 하나도 없습니다"}
+        self._swap_program(ins)
+        self._edited = True
+        if not self._map_file(self._loaded).exists():   # 매핑을 저장한 적 없으면 새 프로그램에 맞춰 자동으로
+            self._apply_mapping(self._mapping_for(self._loaded))
+        return {"ok": True, "project": self._project_json(), "check": self.check_il(text)}
+
+    def revert_il(self):
+        """파일에서 읽은 원래 프로그램으로 (저장한 편집본도 지운다)"""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        ef = self._edit_file(self._loaded)
+        if ef.exists():
+            ef.unlink()
+        self._swap_program(self._original)
+        self._edited = False
+        if not self._map_file(self._loaded).exists():
+            self._apply_mapping(self._mapping_for(self._loaded))
+        return {"ok": True, "project": self._project_json()}
+
+    def save_edit(self):
+        """편집본을 앱 데이터에 저장 — 다음에 이 파일을 열면 편집본으로 열린다. 원본 .gxw는 그대로."""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        ef = self._edit_file(self._loaded)
+        ef.parent.mkdir(parents=True, exist_ok=True)
+        ef.write_text("\n".join(str(i) for i in self._loaded.instructions) + "\n", encoding="utf-8")
+        return {"ok": True, "project": self._project_json(), "path": str(ef)}
+
+    def _swap_program(self, ins):
+        with self._rt_lock:
+            old = self._rt
+            old.stop()
+            rt = Runtime(ins, old.mapping)
+            rt.running = old.running
+            rt.link = FactoryIOLink(old.mapping) if old.link else None
+            for k, v in old.plc.bits.items():          # 장치 값은 이어서
+                rt.plc.bits[k] = v
+            for k, v in old.plc.words.items():
+                rt.plc.words[k] = v
+            self._loaded.instructions = ins
+            self._rt = rt
+            rt.start()
+
+    # ---------- 모르는 명령 코드 ----------
+    def teach_opcode(self, code, mnemonic):
+        """해석 못 한 코드(?xx-yy)가 어떤 명령인지 알려 주면 기억하고 다시 읽는다"""
+        mnemonic = (mnemonic or "").strip().upper()
+        if not mnemonic or " " in mnemonic:
+            return {"ok": False, "error": "명령 이름 하나만 넣으세요 (예: SET, ANI, MOVP)"}
+        try:
+            save_opcode(OPCODE_FILE, code, mnemonic)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return self._reopen() | {"learned": {norm_code(code): mnemonic}}
+
+    def learn_from_csv(self):
+        """GX Works2에서 같은 프로그램을 CSV로 내보낸 파일과 맞춰 모르는 코드를 한꺼번에 배운다"""
+        if not self._loaded or not self._loaded.path.lower().endswith(".gxw"):
+            return {"ok": False, "error": "먼저 .gxw 프로젝트를 여세요"}
+        try:
+            r = self._window.create_file_dialog(OPEN_DLG, file_types=("GX Works2 CSV (*.csv)", "모든 파일 (*.*)"))
+        except Exception as e:
+            return {"ok": False, "error": f"파일 창을 열지 못했습니다: {e}"}
+        if not r:
+            return {"ok": True, "cancel": True}
+        return self.learn_from_csv_path(r[0] if isinstance(r, (list, tuple)) else r)
+
+    def learn_from_csv_path(self, path):
+        try:
+            listing = load_il(path)
+            fresh = gxw_ladder.load_any(self._loaded.path, self._loaded.title.split("/")[-1].strip())
+        except Exception as e:
+            return {"ok": False, "error": f"읽지 못했습니다: {e}"}
+        learned, problems = learn_from_listing(fresh.instructions, listing)
+        for code, mn in learned.items():
+            save_opcode(OPCODE_FILE, code, mn)
+        res = self._reopen()
+        res.update({"learned": learned, "problems": problems})
+        return res
+
+    def _reopen(self):
+        L = self._loaded
+        if not L:
+            return {"ok": True}
+        running = self._rt.running if self._rt else False
+        r = self.open_project(L.path, L.title.split("/")[-1].strip())
+        if r.get("ok") and self._rt:
+            self._rt.running = running
+        return r
+
+    def open_program(self, name):
+        """같은 프로젝트의 다른 프로그램(POU)으로"""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        return self.open_project(self._loaded.path, name)
+
+    # ---------- I/O 매핑 ----------
+    def _map_file(self, loaded):
+        name = re.sub(r"[^\w.-]+", "_", Path(loaded.path).stem + "__" + loaded.title.split("/")[-1].strip())
+        return MAPS / f"{name}.json"
+
+    def _mapping_for(self, loaded):
+        s = self._settings.get()
+        f = self._map_file(loaded)
+        m = load_mapping(f) if f.exists() else auto_mapping(loaded.instructions)
+        m["factoryio"] = {"host": s["fio_host"], "port": int(s["fio_port"]), "unit": int(s["fio_unit"])}
+        m["scan_ms"] = int(s["scan_ms"])
+        return m
+
+    def save_mapping(self, mapping):
+        """화면에서 고친 매핑을 검사해 저장하고 바로 적용한다"""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        from gxw_ladder.plc import parse_dev
+        clean = {}
+        for sect in ("inputs", "outputs", "input_registers", "holding_registers"):
+            clean[sect] = {}
+            for dev, addr in (mapping.get(sect) or {}).items():
+                dev = str(dev).strip().upper()
+                try:
+                    parse_dev(dev)
+                    addr = int(addr)
+                except (ValueError, TypeError):
+                    return {"ok": False, "error": f"잘못된 칸: {dev} → {addr}"}
+                if not 0 <= addr <= 65535:
+                    return {"ok": False, "error": f"주소는 0~65535: {dev} → {addr}"}
+                clean[sect][dev] = addr
+        clean["names"] = {str(k).upper(): str(v) for k, v in (mapping.get("names") or {}).items() if str(v).strip()}
+        MAPS.mkdir(parents=True, exist_ok=True)
+        f = self._map_file(self._loaded)
+        f.write_text(json.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
+        self._apply_mapping(self._mapping_for(self._loaded))
+        return {"ok": True, "mapping": self._rt.mapping}
+
+    def reset_mapping(self):
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        f = self._map_file(self._loaded)
+        if f.exists():
+            f.unlink()
+        self._apply_mapping(self._mapping_for(self._loaded))
+        return {"ok": True, "mapping": self._rt.mapping}
+
+    def _apply_mapping(self, m):
+        with self._rt_lock:
+            rt = self._rt
+            rt.mapping = m
+            if rt.link:
+                was = rt.link
+                rt.link = FactoryIOLink(m)
+                was.close()
+
+    # ---------- 소프트 PLC ----------
+    def plc_state(self):
+        if not self._rt:
+            return {"ok": True, "state": None}
+        st = self._rt.status()
+        st["opc"] = self._opc.status() if self._opc else None
+        return {"ok": True, "state": st}
+
+    # ---------- OPC UA 서버 ----------
+    def opc_start(self, cfg=None):
+        """PLC 장치를 OPC UA 태그로 내보내는 서버를 켠다 (Factory IO 'OPC Client DA/UA' 드라이버가 여기에 붙는다)"""
+        if not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        cfg = cfg or {}
+        patch = {k: cfg[k] for k in ("opc_host", "opc_port") if k in cfg}
+        if patch:
+            self._settings.update(**patch)
+        s = self._settings.get()
+        self.opc_stop()
+        b = OpcUaBridge(lambda: self._rt.plc if self._rt else None, s["opc_host"], int(s["opc_port"]),
+                        names=lambda: (self._rt.mapping.get("names") or {}) if self._rt else {})
+        if not b.start():
+            err = b.error or "서버를 켜지 못했습니다"
+            b.stop()
+            return {"ok": False, "error": err}
+        self._opc = b
+        return {"ok": True, "opc": b.status(), "settings": self._settings.get()}
+
+    def opc_stop(self):
+        if self._opc:
+            self._opc.stop()
+            self._opc = None
+        return {"ok": True}
+
+    def plc_run(self, run=True):
+        if not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        self._rt.running = bool(run)
+        return {"ok": True}
+
+    def plc_write(self, dev, value):
+        if not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        try:
+            self._rt.plc.write(dev, value)
+        except ValueError as e:
+            return {"ok": False, "error": f"장치 이름이 잘못됐습니다: {e}"}
+        return {"ok": True}
+
+    def plc_reset(self):
+        if not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        p = self._rt.plc
+        with p.lock:
+            p.bits = {k: False for k in p.bits}
+            p.words = {k: 0 for k in p.words}
+            p.timer_acc_ms.clear()
+            p.prev_edge.clear()
+            p.contact_state.clear()
+            p.power.clear()
+            p.warnings.clear()
+            p.scan_count = 0
+        return {"ok": True}
+
+    # ---------- Factory IO ----------
+    def fio_connect(self, cfg=None):
+        if not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        cfg = cfg or {}
+        patch = {k: cfg[k] for k in ("fio_host", "fio_port", "fio_unit", "scan_ms") if k in cfg}
+        if patch:
+            self._settings.update(**patch)
+        m = self._mapping_for(self._loaded)
+        link = FactoryIOLink(m)
+        try:                                   # 먼저 한 번 붙여 보고 결과를 바로 알려 준다
+            link.client.connect()
+        except OSError as e:
+            link.close()
+            return {"ok": False, "error": f"Factory IO({m['factoryio']['host']}:{m['factoryio']['port']})에 연결하지 못했습니다 — "
+                                          f"Factory IO에서 드라이버를 'Modbus TCP/IP Server'로 고르고 [시작]했는지 확인하세요. ({e})"}
+        with self._rt_lock:
+            self._rt.mapping = m
+            if self._rt.link:
+                self._rt.link.close()
+            self._rt._next_retry = 0.0
+            self._rt.link = link
+        return {"ok": True, "settings": self._settings.get()}
+
+    def fio_disconnect(self):
+        if self._rt and self._rt.link:
+            with self._rt_lock:
+                link, self._rt.link = self._rt.link, None
+            link.close()
+        return {"ok": True}
+
+    # ---------- 내보내기 ----------
+    def export_file(self, fmt):
+        """fmt: 'csv'(GX Works2 '파일에서 읽기'용) | 'txt'(명령어 목록) | 'ladder'(글자 래더)"""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        ins = self._loaded.instructions
+        stem = Path(self._loaded.path).stem
+        body, ext = {"csv": (lambda: to_gxw2_csv(ins), "csv"), "txt": (lambda: to_il_text(ins), "txt"),
+                     "ladder": (lambda: render_ascii(ins), "ladder.txt")}[fmt]
+        try:
+            r = self._window.create_file_dialog(SAVE_DLG, save_filename=f"{stem}.{ext}")
+        except Exception as e:
+            return {"ok": False, "error": f"저장 창을 열지 못했습니다: {e}"}
+        if not r:
+            return {"ok": True, "cancel": True}
+        out = Path(r[0] if isinstance(r, (list, tuple)) else r)
+        enc = "utf-16" if fmt == "csv" else "utf-8"
+        out.write_text(body(), encoding=enc, newline="")
+        return {"ok": True, "path": str(out)}
+
+    def rung_text(self, first):
+        """질문 창에 보낼 회로(렁) 하나의 명령어 목록"""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        ins = self._loaded.instructions
+        rungs = build_ladder(ins)
+        spans = [(r.first, (rungs[k + 1].first if k + 1 < len(rungs) else len(ins))) for k, r in enumerate(rungs)]
+        for a, b in spans:
+            if a == int(first):
+                names = (self._rt.mapping.get("names") or {}) if self._rt else {}
+                lines = [f"{n:4d}  {ins[n]}" for n in range(a, b)]
+                used = sorted({o.text for n in range(a, b) for o in ins[n].operands if o.text in names})
+                if used:
+                    lines.append("")
+                    lines += [f"{d} = {names[d]}" for d in used]
+                return {"ok": True, "text": "\n".join(lines)}
+        return {"ok": False, "error": "그 회로를 찾지 못했습니다"}
+
+    def shutdown(self):
+        self.opc_stop()
+        if self._rt:
+            self._rt.stop()
+
+
+def main():
+    require_webview2(APP_NAME)
+    api = Api()
+    win = webview.create_window(APP_NAME, str(BASE / "web" / "index.html"), js_api=api,
+                                width=1280, height=860, min_size=(900, 600), text_select=True)
+    api._window = win
+    win.events.closed += api.shutdown
+    s = api._settings.get()
+    if s["reopen_last"] and s["recent"]:
+        last = s["recent"][0]["path"]
+        if Path(last).exists():
+            api.open_project(last)
+    webview.start()
+
+
+if __name__ == "__main__":
+    main()

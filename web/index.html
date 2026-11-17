@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GXW Ladder</title>
+<link rel="stylesheet" href="common.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body data-view="home">
+<header class="top">
+  <button class="logo" id="logoBtn" title="홈 (Alt+H)"><span class="logo-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v18M18 3v18M6 8h12M6 16h12"/></svg></span><span>GXW Ladder</span></button>
+  <nav class="tabs" id="tabs">
+    <button data-view="home" title="Alt+1">홈</button>
+    <button data-view="ladder" title="Alt+2">래더</button>
+    <button data-view="io" title="Alt+3">I/O · Factory IO</button>
+    <button data-view="il" title="Alt+4">명령어</button>
+  </nav>
+  <span class="grow"></span>
+  <button class="chip pill" id="plcChip" title="PLC 실행/정지 (F5)"><span class="dot off" id="plcDot"></span><span id="plcLabel">정지</span></button>
+  <button class="chip pill" id="fioChip" title="Factory IO 연결"><span class="dot off" id="fioDot"></span><span id="fioLabel">Factory IO</span></button>
+  <button class="chip pill ai-chip" id="aiChip" title="AI 연결 설정"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span id="aiLabel">AI</span><small id="aiWhere"></small></button>
+  <button class="chip" id="levelChip" title="설명 수준" hidden><span id="levelLabel">초급</span> ▾</button>
+  <button class="iconbtn" id="guideBtn" title="사용법 (F1)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17.5v.01"/></svg></button>
+  <button class="iconbtn" id="settingsBtn" title="설정"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+</header>
+
+<main>
+  <!-- 홈: 할 수 있는 일 + 최근 활동/이어서 하기 -->
+  <section class="view view-scroll" id="view-home">
+    <div class="wrap">
+      <div class="hero">
+        <div><h1 class="hello">GX Works2 래더를 열고, 돌리고, Factory IO에 연결하세요</h1>
+        <p>.gxw 프로젝트를 읽어 래더로 그리고, 소프트 PLC로 시뮬레이션하며 Modbus TCP로 3D 공장과 이어 줍니다.</p></div>
+        <button class="btn primary big" data-open="file"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>프로젝트 열기</button>
+      </div>
+      <div class="cards" id="homeCards">
+        <button class="card" data-open="file"><span class="card-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg></span><b>프로젝트 열기</b><span>GX Works2 프로젝트(.gxw)나 명령어 목록(.csv)을 엽니다.</span><kbd>Ctrl+O</kbd></button>
+        <button class="card" data-go="ladder"><span class="card-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v18M18 3v18M6 8h12M6 16h12"/></svg></span><b>래더 보기 · 시뮬레이션</b><span>회로를 그리고 PLC를 돌려 봅니다. 접점을 누르면 ON/OFF.</span><kbd>Alt+2</kbd></button>
+        <button class="card" data-go="io"><span class="card-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="7" height="10" rx="1.5"/><rect x="14" y="7" width="7" height="10" rx="1.5"/><path d="M10 10h4M10 14h4"/></svg></span><b>Factory IO 연결</b><span>Modbus TCP로 센서 → X, Y/M → 액추에이터, D ↔ 레지스터.</span><kbd>Alt+3</kbd></button>
+        <button class="card" data-ask><span class="card-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg></span><b>회로 질문하기</b><span>고른 회로를 AI가 설명합니다. 어디서나 <kbd>`</kbd>.</span><kbd>`</kbd></button>
+      </div>
+      <h2 class="sub">최근 파일</h2>
+      <ul class="recent" id="recent"><li class="empty">아직 연 파일이 없습니다.</li></ul>
+    </div>
+  </section>
+
+  <!-- 래더: 회로 + 장치 모니터 -->
+  <section class="view" id="view-ladder" hidden>
+    <div class="bar">
+      <button class="proj" id="fileChip" title="프로젝트 열기 (Ctrl+O)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span class="proj-t"><b id="fileLabel">프로젝트 열기</b><small id="cpuLabel"></small></span></button>
+      <select id="progSel" class="prog" title="프로그램(POU)" hidden></select>
+      <button class="tag-edited" id="editedTag" title="편집한 프로그램으로 돌고 있습니다 — [명령어] 화면에서 저장하거나 되돌립니다" hidden>편집됨</button>
+      <span class="sep"></span>
+      <button class="btn run" id="runBtn" title="F5"><span id="runIcon">▶</span><span id="runText">실행</span></button>
+      <button class="iconbtn" id="resetBtn" title="초기화 — 모든 장치를 0으로"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+      <label class="search"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input type="search" id="ldFind" placeholder="장치 찾기  X0, D100 (Ctrl+F)"></label>
+      <span class="grow"></span>
+      <span class="scan" id="scanInfo"></span>
+      <span class="zoom"><button class="iconbtn" id="zoomOut" title="작게 (Ctrl+휠)">−</button><span id="zoomPct">100%</span><button class="iconbtn" id="zoomIn" title="크게 (Ctrl+휠)">+</button></span>
+      <button class="btn soft" id="askRung" title="Alt+Q" disabled><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg>고른 회로 질문</button>
+    </div>
+    <div class="split">
+      <div class="ladder-wrap view-scroll" id="ladderWrap">
+        <div class="empty-big" id="ladderEmpty">프로젝트를 열면 여기에 래더가 나옵니다. <button class="btn" data-open="file">열기 (Ctrl+O)</button></div>
+        <svg id="ladder" class="ladder" hidden></svg>
+      </div>
+      <aside class="devs view-scroll" id="devPanel">
+        <div class="devs-head"><h3>장치 모니터</h3><span class="hint" title="비트는 눌러서 ON/OFF, 워드는 값을 넣고 Enter. Factory IO에 연결돼 있으면 입력(X)은 Factory IO 값으로 덮어씁니다.">?</span></div>
+        <div id="devList"></div>
+        <div id="warnList"></div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- I/O 매핑 · Factory IO -->
+  <section class="view view-scroll" id="view-io" hidden>
+    <div class="wrap wide">
+      <div class="io-grid">
+        <div class="panel">
+          <div class="conn-tabs" id="connTabs"><button class="on" data-conn="modbus">Modbus TCP</button><button data-conn="opc">OPC UA</button></div>
+          <div data-connpane="modbus">
+          <h2>Factory IO 연결 <small>Modbus TCP · 이 앱이 클라이언트</small></h2>
+          <div class="form two">
+            <label>주소 (Factory IO가 도는 PC) <input type="text" class="clearable" id="fHost" placeholder="127.0.0.1"></label>
+            <label>포트 <input type="number" id="fPort" min="1" max="65535"></label>
+            <label>Slave ID <input type="number" id="fUnit" min="0" max="255"></label>
+            <label>스캔 주기 (ms) <input type="number" id="fScan" min="5" max="1000" step="5"></label>
+          </div>
+          <div class="row gap">
+            <button class="btn primary" id="fConnect">연결</button>
+            <button class="btn" id="fDisconnect">끊기</button>
+            <span class="fio-status" id="fStatus"><span class="dot off"></span> 연결 안 됨</span>
+          </div>
+          <p class="note err-note" id="fError" hidden></p>
+          </div>
+          <div data-connpane="opc" hidden>
+          <h2>OPC UA 서버 <small>이 앱이 서버 · Factory IO·SCADA가 붙음</small></h2>
+          <div class="form two">
+            <label>열 주소 <select id="oHost"><option value="127.0.0.1">이 PC에서만 (127.0.0.1)</option><option value="0.0.0.0">다른 PC에서도 (0.0.0.0)</option></select></label>
+            <label>포트 <input type="number" id="oPort" min="1" max="65535"></label>
+          </div>
+          <div class="row gap">
+            <button class="btn primary" id="oStart">서버 켜기</button>
+            <button class="btn" id="oStop">끄기</button>
+            <span class="fio-status" id="oStatus"><span class="dot off"></span> 꺼짐</span>
+          </div>
+          <div class="endpoint" id="oEndpoint" hidden><code id="oUrl"></code><button class="btn small" id="oCopy">복사</button></div>
+          <p class="note err-note" id="oError" hidden></p>
+          <p class="note">태그: <code>Objects / PLC / X0</code> … (NodeId <code>ns=2;s=X0</code>). 비트는 Boolean, D는 Int16. 클라이언트가 쓴 값은 PLC로, PLC 값은 태그로 갑니다.</p>
+          </div>
+        </div>
+        <div class="panel how" data-connpane="modbus">
+          <h2>Factory IO 쪽 준비</h2>
+          <ol>
+            <li>Factory IO에서 장면을 열고 <b>FILE → DRIVERS</b>에서 <b>Modbus TCP/IP Server</b>를 고릅니다.</li>
+            <li><b>CONFIGURATION</b>에서 Host(보통 127.0.0.1)·Port(502)·Slave ID를 왼쪽과 같게 둡니다.</li>
+            <li>센서 태그를 <b>Inputs</b> 칸으로, 액추에이터 태그를 <b>Coils</b> 칸으로 끌어 놓습니다. 아날로그는 Input/Holding Registers.</li>
+            <li>Factory IO에서 ▶(시작)한 뒤 여기서 [연결]을 누릅니다.</li>
+          </ol>
+          <p class="note">아래 표의 번호 = Factory IO 칸 번호(0부터). Factory IO 없이 시험하려면 <code>python -m gxw_ladder fake-fio</code>로 가짜 서버를 띄웁니다.</p>
+        </div>
+        <div class="panel how" data-connpane="opc" hidden>
+          <h2>Factory IO에서 OPC로 붙기</h2>
+          <ol>
+            <li>왼쪽에서 [서버 켜기]를 누르고 주소를 복사합니다.</li>
+            <li>Factory IO <b>FILE → DRIVERS</b>에서 <b>OPC Client DA/UA</b>를 고릅니다.</li>
+            <li><b>CONFIGURATION</b>의 Server에 주소를 넣고 [Connect] → 태그 목록이 뜹니다(<code>PLC</code> 아래 X0, M10, D100 …).</li>
+            <li>센서 태그를 X 태그에, 액추에이터 태그를 Y/M 태그에, 아날로그는 D 태그에 끌어 놓고 ▶(시작)합니다.</li>
+          </ol>
+          <p class="note">OPC는 매핑 표가 필요 없습니다 — 프로그램이 쓰는 모든 장치가 태그로 나옵니다. 아래 표의 이름(메모)은 태그 설명으로 들어갑니다.</p>
+        </div>
+      </div>
+      <div class="row gap map-head">
+        <h2>I/O 매핑</h2>
+        <span class="grow"></span>
+        <button class="btn" id="mapAuto" title="프로그램에서 쓰는 장치로 다시 채우기">자동으로 다시 채우기</button>
+        <button class="btn primary" id="mapSave">저장하고 적용</button>
+      </div>
+      <p class="note" id="mapDirty" hidden>바뀐 내용이 있습니다 — [저장하고 적용]을 눌러야 반영됩니다.</p>
+      <div class="map-grid" id="mapGrid"></div>
+    </div>
+  </section>
+
+  <!-- 명령어 목록 -->
+  <section class="view" id="view-il" hidden>
+    <div class="bar">
+      <button class="btn primary" id="editBtn" title="명령어 목록을 고쳐 바로 시뮬레이션"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>편집</button>
+      <label class="search"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input type="search" id="ilFind" placeholder="찾기"></label>
+      <span class="grow"></span>
+      <span class="note" id="ilInfo"></span>
+      <button class="btn" id="learnCsv" title="GX Works2에서 같은 프로그램을 CSV로 내보낸 파일로 모르는 명령 코드를 배웁니다">CSV로 코드 배우기</button>
+      <button class="btn" data-export="csv" title="GX Works2 '파일에서 읽기'로 다시 넣을 수 있는 CSV">CSV로 저장</button>
+      <button class="btn" data-export="txt">명령어 목록 저장</button>
+      <button class="btn" data-export="ladder">글자 래더 저장</button>
+    </div>
+    <div class="view-scroll il-wrap" id="ilView"><table class="il" id="ilTable"></table></div>
+    <div class="editor" id="editor" hidden>
+      <div class="ed-main">
+        <div class="ed-bar">
+          <b>명령어 편집</b><small>한 줄에 하나: <code>LD X0</code> · <code>OUT Y0</code> · <code>MOV K1 D100</code> · 빈 줄은 회로 구분 · <code>;</code> 메모</small>
+        </div>
+        <textarea id="edText" spellcheck="false" wrap="off"></textarea>
+      </div>
+      <aside class="ed-side">
+        <div class="ed-actions">
+          <button class="btn primary" id="edApply" title="Ctrl+Enter">적용하고 시뮬레이션</button>
+          <button class="btn" id="edSave" title="다음에 이 파일을 열 때 편집본으로 엽니다 (원본 .gxw는 그대로)">편집본 저장</button>
+          <button class="btn" id="edRevert">원래대로</button>
+          <button class="btn ghost" id="edClose">닫기</button>
+        </div>
+        <div id="edCheck" class="ed-check"></div>
+        <details class="ed-help"><summary>쓸 수 있는 명령</summary>
+          <p><b>접점</b> LD LDI LDP LDF · AND ANI ANDP ANDF · OR ORI ORP ORF · LD= LD&lt;&gt; LD&gt; LD&lt; LD&gt;= LD&lt;= (AND·OR도) · ANB ORB MPS MRD MPP INV MEP MEF</p>
+          <p><b>출력</b> OUT (T·C는 <code>OUT T0 K10</code>) SET RST PLS PLF · MOV + - * / INC DEC FMOV BMOV (뒤에 P면 펄스) · END</p>
+          <p class="note">T는 100ms 단위. X·Y·B·W는 16진수 번호(X1F).</p>
+        </details>
+      </aside>
+    </div>
+  </section>
+</main>
+
+<!-- 설정 -->
+<dialog id="settingsDlg">
+  <div class="dlg-head"><h2>설정</h2><button class="btn ghost small" data-close aria-label="닫기">✕</button></div>
+  <div class="dlg-body">
+    <h3>AI 연결</h3>
+    <div class="form">
+      <label>공급자
+        <select id="sProvider">
+          <option value="gemini">Gemini (클라우드, 무료 키 가능)</option>
+          <option value="ollama">Ollama (내 PC·로컬)</option>
+          <option value="anthropic">Claude (Anthropic)</option>
+          <option value="openrouter">OpenRouter (키 하나로 여러 회사 모델)</option>
+          <option value="openai">OpenAI 호환</option>
+        </select>
+      </label>
+      <div class="pv" data-pv="gemini">
+        <label>API 키 <span class="keyst" data-key="gemini_key"></span><input type="password" data-keyin="gemini_key" placeholder="새 키를 넣으면 바뀝니다 (aistudio.google.com)"></label>
+        <label>모델 <span class="row"><select data-model="gemini_model"></select><button class="btn small" data-refresh="gemini">목록</button></span></label>
+      </div>
+      <div class="pv" data-pv="ollama">
+        <label>주소 <input type="text" class="clearable" data-set="ollama_url" placeholder="http://127.0.0.1:11434"></label>
+        <label>모델 <span class="row"><select data-model="ollama_model"></select><button class="btn small" data-refresh="ollama">목록</button></span></label>
+        <label>문맥 크기(토큰) <input type="number" data-set="ollama_ctx" min="2048" step="1024"></label>
+      </div>
+      <div class="pv" data-pv="anthropic">
+        <label>API 키 <span class="keyst" data-key="anthropic_key"></span><input type="password" data-keyin="anthropic_key" placeholder="새 키를 넣으면 바뀝니다"></label>
+        <label>모델 <input type="text" class="clearable" data-set="anthropic_model"></label>
+      </div>
+      <div class="pv" data-pv="openrouter">
+        <label>API 키 <span class="keyst" data-key="openrouter_key"></span><input type="password" data-keyin="openrouter_key" placeholder="새 키를 넣으면 바뀝니다 (openrouter.ai/keys)"></label>
+        <label>모델 <span class="row"><select data-model="openrouter_model"></select><button class="btn small" data-refresh="openrouter">목록</button></span></label>
+        <p class="note">이름 끝이 <b>:free</b>인 모델은 무료(분당·하루 요청 한도), 나머지는 쓴 만큼 크레딧에서 빠집니다. 목록은 무료 먼저.</p>
+      </div>
+      <div class="pv" data-pv="openai">
+        <label>주소 <input type="text" class="clearable" data-set="openai_url"></label>
+        <label>API 키 <span class="keyst" data-key="openai_key"></span><input type="password" data-keyin="openai_key" placeholder="새 키를 넣으면 바뀝니다"></label>
+        <label>모델 <span class="row"><select data-model="openai_model"></select><button class="btn small" data-refresh="openai">목록</button></span></label>
+      </div>
+      <p class="note">API 키는 설정 파일이 아니라 Windows 자격 증명 관리자에 저장됩니다.</p>
+      <div class="row"><button class="btn" id="aiTest">연결 시험</button><span id="aiTestOut" class="note"></span></div>
+    </div>
+    <h3>프로젝트</h3>
+    <div class="form two">
+      <label>켤 때 마지막 파일 <select data-set="reopen_last"><option value="true">다시 열기</option><option value="false">열지 않기</option></select></label>
+    </div>
+    <h3>화면</h3>
+    <div class="form two">
+      <label>설명 수준 <select data-set="level"><option value="beginner">초급</option><option value="intermediate">중급</option><option value="advanced">고급</option></select></label>
+      <label>AI가 쓰는 동안 <select data-set="ai_scroll"><option value="follow">끝을 따라 내려가기</option><option value="hold">첫 부분에 멈춰 두기</option></select></label>
+      <label>오른쪽 버튼 끌기 스크롤 <select data-set="drag_scroll"><option value="grab">종이를 잡아 끌듯</option><option value="follow">마우스 방향대로</option><option value="off">끄기</option></select></label>
+      <label>끌기 배율 <input type="number" data-set="drag_scroll_speed" min="1" max="10" step="0.5"></label>
+      <label>테마 <select data-set="theme"><option value="system">시스템 따라</option><option value="light">밝게</option><option value="dark">어둡게</option></select></label>
+      <label>첫 화면 <select data-set="start_view"><option value="home">홈</option><option value="last">마지막에 보던 화면</option></select></label>
+    </div>
+  </div>
+  <div class="dlg-foot"><button class="btn primary" data-close>닫기</button></div>
+</dialog>
+
+<!-- 사용법: 기능이 바뀌면 이것도 함께 고친다 -->
+<dialog id="guideDlg">
+  <div class="dlg-head"><h2>사용법</h2><button class="btn ghost small" data-close aria-label="닫기">✕</button></div>
+  <div class="dlg-body guide">
+    <h3>단축키</h3>
+    <table>
+      <tr><td><kbd>Ctrl+O</kbd></td><td>프로젝트(.gxw / .csv) 열기</td></tr>
+      <tr><td><kbd>F5</kbd></td><td>PLC 실행 / 정지</td></tr>
+      <tr><td><kbd>Alt+Q</kbd></td><td>고른 회로를 AI에게 질문 (래더 화면에서 회로 번호를 눌러 고름)</td></tr>
+      <tr><td><kbd>`</kbd></td><td>질문 창 열기 (어디서나)</td></tr>
+      <tr><td><kbd>Alt+I</kbd></td><td>지금 화면의 입력칸으로 (질문 창이 떠 있으면 그 입력칸)</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>입력칸에서 빠져나오기 · 질문 창/팝업 닫기</td></tr>
+      <tr><td><kbd>Alt+1</kbd>~<kbd>Alt+4</kbd> · <kbd>Alt+H</kbd></td><td>홈 · 래더 · I/O · 명령어 · 홈</td></tr>
+      <tr><td>텐키 <kbd>8</kbd> <kbd>2</kbd></td><td>본문 위아래로 (NumLock 상관없이)</td></tr>
+      <tr><td><kbd>Ctrl</kbd> + <kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></td><td>글자 크기</td></tr>
+      <tr><td>오른쪽 버튼 누른 채 끌기</td><td>스크롤 (방향·배율은 설정에서)</td></tr>
+    </table>
+    <h3>래더 화면</h3>
+    <p>접점·코일을 누르면 그 비트를 ON/OFF 합니다(정지 중에도 됨). 켜진 접점과 코일은 파란색으로 칠해집니다. 회로 왼쪽 번호(스텝)를 누르면 그 회로를 고릅니다.
+       해석하지 못한 명령은 빨간 <code>?코드</code>로 보이고 실행 때 건너뜁니다.</p>
+    <h3>다른 .gxw 파일 · 편집</h3>
+    <p>어떤 .gxw든 열 수 있습니다. 프로그램이 여러 개면 래더 화면 왼쪽 위에서 고릅니다. 처음 보는 명령 코드는 빨간 <code>?코드</code>로 나오는데,
+       [명령어] 화면에서 그 줄의 [알려 주기]를 누르거나, GX Works2에서 같은 프로그램을 <b>CSV로 내보낸 파일</b>로 [CSV로 코드 배우기]를 하면 한꺼번에 배웁니다.
+       [편집]에서 명령어를 고치고 <kbd>Ctrl+Enter</kbd>로 바로 시뮬레이션합니다. 원본 .gxw는 건드리지 않고, 편집본은 앱에 저장하거나 CSV로 내보내 GX Works2에서 읽습니다.</p>
+    <h3>Factory IO</h3>
+    <p>Factory IO의 <b>Modbus TCP/IP Server</b> 드라이버에 이 앱이 클라이언트로 붙습니다. 매 스캔마다 센서(Inputs) → X를 읽고, 프로그램을 한 번 돌린 뒤, Y/M → Coils, D → Holding Registers를 씁니다.
+       어느 장치를 몇 번 칸에 둘지는 [I/O · Factory IO] 화면의 매핑 표에서 바꿉니다.</p>
+    <p><b>OPC UA</b>: [I/O · Factory IO] → [OPC UA]에서 서버를 켜면 모든 장치가 태그(<code>ns=2;s=X0</code>)로 나옵니다. Factory IO는 <b>OPC Client DA/UA</b> 드라이버로 붙습니다.</p>
+    <h3>질문 창</h3>
+    <p>아래 칸에 쓰면 맨 위 질문에 이어서 묻습니다. 새 질문은 <kbd>/</kbd>로 시작하거나 [새 질문]을 누르세요. 바깥을 누르거나 <kbd>Esc</kbd>를 누르면 닫힙니다.</p>
+  </div>
+  <div class="dlg-foot"><button class="btn primary" data-close>닫기</button></div>
+</dialog>
+
+<!-- 모르는 명령 코드 가르치기 -->
+<dialog id="teachDlg" class="small-dlg">
+  <div class="dlg-head"><h2>이 코드는 어떤 명령인가요?</h2><button class="btn ghost small" data-close aria-label="닫기">✕</button></div>
+  <div class="dlg-body">
+    <p class="note">GX Works2에서 같은 스텝의 명령을 보고 이름을 넣으세요. 한 번 알려 주면 다른 .gxw 파일에서도 기억합니다.</p>
+    <p>코드 <code id="teachCode"></code> · 스텝 <span id="teachStep"></span> · 장치 <code id="teachArgs"></code></p>
+    <div class="form"><label>명령 이름 <input type="text" id="teachMn" list="mnList" placeholder="예: SET, ANI, MOVP"></label></div>
+    <datalist id="mnList">
+      <option>LD</option><option>LDI</option><option>LDP</option><option>LDF</option><option>AND</option><option>ANI</option><option>ANDP</option><option>ANDF</option>
+      <option>OR</option><option>ORI</option><option>ORP</option><option>ORF</option><option>ANB</option><option>ORB</option><option>MPS</option><option>MRD</option><option>MPP</option>
+      <option>INV</option><option>MEP</option><option>MEF</option><option>OUT</option><option>SET</option><option>RST</option><option>PLS</option><option>PLF</option>
+      <option>MOV</option><option>MOVP</option><option>+</option><option>-</option><option>*</option><option>/</option><option>INC</option><option>INCP</option><option>DEC</option><option>DECP</option>
+      <option>LD=</option><option>LD&lt;&gt;</option><option>LD&gt;</option><option>LD&lt;</option><option>LD&gt;=</option><option>LD&lt;=</option>
+      <option>AND=</option><option>AND&lt;&gt;</option><option>AND&gt;</option><option>AND&lt;</option><option>OR=</option><option>FMOV</option><option>BMOV</option><option>END</option>
+    </datalist>
+  </div>
+  <div class="dlg-foot"><button class="btn" data-close>취소</button><button class="btn primary" id="teachOk">기억하고 다시 읽기</button></div>
+</dialog>
+
+<!-- 설명 수준 고르기 -->
+<dialog id="levelDlg" class="small-dlg">
+  <div class="dlg-head"><h2>설명 수준</h2></div>
+  <div class="dlg-body level-pick">
+    <button class="btn" data-level="beginner">초급 — 아주 쉽게, 용어 풀이</button>
+    <button class="btn" data-level="intermediate">중급 — 기본 정의는 건너뛰고</button>
+    <button class="btn" data-level="advanced">고급 — 짧고 정확하게</button>
+  </div>
+</dialog>
+
+<script src="common.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
