@@ -80,11 +80,32 @@ def to_il_text(instrs: list[Instruction]) -> str:
     return "\n".join(f"{i:4d}  {ins}" for i, ins in enumerate(instrs)) + "\n"
 
 
-def to_gxw2_csv(instrs: list[Instruction], program: str = "MAIN") -> str:
-    """CSV in the layout GX Works2 'Read from CSV file' expects (tab separated)."""
+def plc_information(cpu: str) -> str:
+    """'PLC Information:' 칸에 들어갈 CPU 표기 (예: FX 예시 'FXCPU FX3U/FX3UC').
+    Q·L 표기는 실제 GX Works2 파일로 확인하지 못했다 — 다르면 GX Works2가 CPU가 다르다고 묻는 정도일 것"""
+    c = (cpu or "").strip().upper()
+    if not c:
+        return "QCPU (Q mode) Q03UDV"
+    if c.startswith("FX"):
+        return f"FXCPU {c}"
+    if c.startswith("L"):
+        return f"LCPU {c}"
+    return f"QCPU (Q mode) {c}"
+
+
+def to_gxw2_csv(instrs: list[Instruction], program: str = "MAIN", cpu: str = "") -> str:
+    """GX Works2 '명령 목록 CSV' 모양 (GX Works2가 내보낸 실제 파일과 같은 틀).
+
+        "(MAIN)"
+        "PLC Information:"<TAB>"QCPU (Q mode) Q03UDV"
+        "Step No."<TAB>"Line Statement"<TAB>"Instruction"<TAB>"I/O(Device)"<TAB>"Blank"<TAB>"PI Statement"<TAB>"Note"
+        "0"<TAB>""<TAB>"LD"<TAB>"X0"<TAB>""<TAB>""<TAB>""
+        ""<TAB>""<TAB>""<TAB>"K10"<TAB>""<TAB>""<TAB>""      ← 피연산자가 여러 개면 다음 줄에 이어서
+    모든 칸 큰따옴표, 탭 구분, 줄 끝 CRLF. 파일로 쓸 때는 gxw2_csv_bytes()로 UTF-16(BOM)."""
     buf = io.StringIO()
     w = csv.writer(buf, delimiter="\t", quoting=csv.QUOTE_ALL, lineterminator="\r\n")
-    w.writerow([program])
+    w.writerow([f"({program})"])
+    w.writerow(["PLC Information:", plc_information(cpu)])
     w.writerow(["Step No.", "Line Statement", "Instruction", "I/O(Device)", "Blank", "PI Statement", "Note"])
     for n, ins in enumerate(instrs):
         ops = ins.operands or [None]
@@ -92,3 +113,8 @@ def to_gxw2_csv(instrs: list[Instruction], program: str = "MAIN") -> str:
         for o in ops[1:]:
             w.writerow(["", "", "", o.text, "", "", ""])
     return buf.getvalue()
+
+
+def gxw2_csv_bytes(instrs: list[Instruction], program: str = "MAIN", cpu: str = "") -> bytes:
+    """파일에 그대로 쓸 바이트: UTF-16 LE + BOM (GX Works2 CSV 인코딩)"""
+    return b"\xff\xfe" + to_gxw2_csv(instrs, program, cpu).encode("utf-16-le")

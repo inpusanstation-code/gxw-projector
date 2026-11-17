@@ -220,3 +220,20 @@ def test_gxw_export_new_program(tmp_path):
         write_gxw(SAMPLE, tmp_path / "x.gxw", parse_il_text("LD X0\nSET ZZ9\nEND"))
     with pytest.raises(GxwWriteError):
         write_gxw(SAMPLE, SAMPLE, ins)
+
+
+def test_gxw2_csv_matches_real_export_layout(tmp_path):
+    """GX Works2가 내보낸 실제 CSV(FX3U 예시)의 앞부분과 글자 단위로 같아야 한다"""
+    from gxw_ladder.ilcsv import gxw2_csv_bytes, load_il, to_gxw2_csv
+    ins = parse_il_text("LD X000\nANI C1\nOR M1\nOUT C1 K5")
+    text = to_gxw2_csv(ins, "PLC_Project", "FX3U/FX3UC")
+    real = ('"(PLC_Project)"\r\n"PLC Information:"\t"FXCPU FX3U/FX3UC"\r\n'
+            '"Step No."\t"Line Statement"\t"Instruction"\t"I/O(Device)"\t"Blank"\t"PI Statement"\t"Note"\r\n'
+            '"0"\t""\t"LD"\t"X000"\t""\t""\t""\r\n"1"\t""\t"ANI"\t"C1"\t""\t""\t""\r\n'
+            '"2"\t""\t"OR"\t"M1"\t""\t""\t""\r\n"3"\t""\t"OUT"\t"C1"\t""\t""\t""\r\n""\t""\t""\t"K5"\t""\t""\t""\r\n')
+    assert text == real
+    raw = gxw2_csv_bytes(ins, "MAIN", "Q03UDV")
+    assert raw[:2] == b"\xff\xfe" and "QCPU (Q mode) Q03UDV".encode("utf-16-le") in raw
+    f = tmp_path / "p.csv"
+    f.write_bytes(raw)
+    assert [str(i) for i in load_il(f)] == [str(i) for i in ins]

@@ -30,7 +30,7 @@ import webview
 
 import gxw_ladder
 from gxw_ladder.decoder import LAST_FORMS, learn_from_listing, load_opcode_file, norm_code, save_opcode
-from gxw_ladder.ilcsv import load_il, parse_il_text, to_gxw2_csv, to_il_text
+from gxw_ladder.ilcsv import gxw2_csv_bytes, load_il, parse_il_text, to_il_text
 from gxw_ladder.opcua_server import OpcUaBridge
 from gxw_ladder.plc import unsupported
 from gxw_ladder.ladder import build_ladder, kind, layout_rung, render_ascii
@@ -616,7 +616,8 @@ class Api:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
         ins = self._loaded.instructions
         stem = Path(self._loaded.path).stem
-        body, ext = {"csv": (lambda: to_gxw2_csv(ins), "csv"), "txt": (lambda: to_il_text(ins), "txt"),
+        prog, cpu = self._program_name(), self._loaded.cpu
+        body, ext = {"csv": (lambda: gxw2_csv_bytes(ins, prog, cpu), "csv"), "txt": (lambda: to_il_text(ins), "txt"),
                      "ladder": (lambda: render_ascii(ins), "ladder.txt")}[fmt]
         try:
             r = self._window.create_file_dialog(SAVE_DLG, save_filename=f"{stem}.{ext}")
@@ -625,8 +626,11 @@ class Api:
         if not r:
             return {"ok": True, "cancel": True}
         out = Path(r[0] if isinstance(r, (list, tuple)) else r)
-        enc = "utf-16" if fmt == "csv" else "utf-8"
-        out.write_text(body(), encoding=enc, newline="")
+        data = body()
+        if isinstance(data, bytes):
+            out.write_bytes(data)
+        else:
+            out.write_text(data, encoding="utf-8", newline="")
         return {"ok": True, "path": str(out)}
 
     # ---------- .gxw로 내보내기 (실험) ----------
@@ -697,7 +701,8 @@ class Api:
         if not r:
             return {"ok": True, "cancel": True}
         out = Path(r[0] if isinstance(r, (list, tuple)) else r)
-        out.write_text(to_gxw2_csv(ins), encoding="utf-16", newline="")
+        cpu = self._loaded.cpu if self._loaded and self._loaded.cpu else "Q03UDV"
+        out.write_bytes(gxw2_csv_bytes(ins, "MAIN", cpu))
         return {"ok": True, "path": str(out), "steps": len(ins)}
 
     def rung_text(self, first):

@@ -18,7 +18,7 @@ import sys
 import time
 
 from . import load_any
-from .ilcsv import to_gxw2_csv, to_il_text
+from .ilcsv import gxw2_csv_bytes, to_il_text
 from .ladder import render_ascii
 from .modbus import ModbusDataStore, ModbusServer
 from .runtime import Runtime, auto_mapping, load_mapping
@@ -52,8 +52,8 @@ def cmd_ladder(a):
 
 def cmd_csv(a):
     L = load_any(a.file, a.program)
-    with open(a.out, "w", encoding="utf-16", newline="") as f:
-        f.write(to_gxw2_csv(L.instructions, L.programs[0] if L.programs else "MAIN"))
+    with open(a.out, "wb") as f:
+        f.write(gxw2_csv_bytes(L.instructions, L.programs[0] if L.programs else "MAIN", L.cpu))
     print(f"저장: {a.out}")
 
 
