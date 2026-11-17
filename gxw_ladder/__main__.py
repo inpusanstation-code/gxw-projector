@@ -8,6 +8,7 @@
     python -m gxw_ladder run     project.gxw --host 127.0.0.1 --port 502 [--map map.json]
     python -m gxw_ladder run     project.gxw --no-modbus --opc 4840          # OPC UA 서버로만
     python -m gxw_ladder fake-fio --port 5020           # Factory IO 대신 시험용 Modbus 서버
+    python -m gxw_ladder gxw     program.csv --template same_cpu.gxw out.gxw   # CSV → .gxw (실험)
 """
 from __future__ import annotations
 
@@ -141,6 +142,20 @@ def cmd_fake_fio(a):
         srv.shutdown()
 
 
+def cmd_gxw(a):
+    from .gxwwrite import GxwWriteError, plan, write_gxw
+    L = load_any(a.file, a.program)
+    pl = plan(L.instructions)
+    for n in pl["notes"]:
+        print("확인 안 됨:", n)
+    try:
+        r = write_gxw(a.template, a.out, L.instructions, a.target)
+    except GxwWriteError as e:
+        print("쓸 수 없음:", e)
+        sys.exit(1)
+    print(f"저장: {r['path']} ({r['steps']}스텝, 다시 읽어 확인함) — GX Works2에서 변환(F4)을 한 번 하세요")
+
+
 def main(argv=None):
     _utf8()
     ap = argparse.ArgumentParser(prog="gxw_ladder", description="GX Works2 → 래더 → 소프트 PLC → Factory IO")
@@ -171,6 +186,9 @@ def main(argv=None):
     r.add_argument("--no-modbus", action="store_true", help="Modbus(Factory IO) 연결 안 함")
     r.add_argument("--opc", type=int, default=0, metavar="PORT", help="OPC UA 서버 켜기 (예: 4840)")
     r.add_argument("--opc-host", default="127.0.0.1")
+    g = add("gxw", cmd_gxw, out=True)
+    g.add_argument("--template", required=True, help="본으로 쓸 같은 CPU의 .gxw")
+    g.add_argument("--target", default="MAIN", help="본 파일 안의 프로그램 이름")
     f = sub.add_parser("fake-fio")
     f.add_argument("--bind", default="127.0.0.1")
     f.add_argument("--port", type=int, default=5020)

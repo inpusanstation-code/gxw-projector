@@ -5,15 +5,23 @@ from dataclasses import dataclass, field
 
 from .decoder import Instruction
 
+import re
+
 CMP = ("=", "<>", ">", "<", ">=", "<=")
-LOADS = {"LD", "LDI", "LDP", "LDF", "LDPI", "LDFI"} | {"LD" + c for c in CMP}
-ANDS = {"AND", "ANI", "ANDP", "ANDF", "ANDPI", "ANDFI"} | {"AND" + c for c in CMP}
-ORS = {"OR", "ORI", "ORP", "ORF", "ORPI", "ORFI"} | {"OR" + c for c in CMP}
+CMP_TYPES = ("", "D", "E", "ED", "$")     # 16비트 · 32비트 · 실수 · 배정도 · 문자열 비교
+_CMPS = {t + c for t in CMP_TYPES for c in CMP}
+LOADS = {"LD", "LDI", "LDP", "LDF", "LDPI", "LDFI"} | {"LD" + c for c in _CMPS}
+ANDS = {"AND", "ANI", "ANDP", "ANDF", "ANDPI", "ANDFI"} | {"AND" + c for c in _CMPS}
+ORS = {"OR", "ORI", "ORP", "ORF", "ORPI", "ORFI"} | {"OR" + c for c in _CMPS}
 STACK_OPS = {"ANB", "ORB", "MPS", "MRD", "MPP"}
-INLINE_OPS = {"INV", "MEP", "MEF"}       # drawn as a contact-like element in series
+INLINE_OPS = {"INV", "MEP", "MEF", "EGP", "EGF"}       # 직렬로 끼는 접점 모양
+STANDALONE = {"NEXT", "FEND", "RET", "SRET", "IRET", "MCR"}   # 조건 없이 레일에 바로 붙는 명령 — 한 줄씩 따로 그린다
+_LABEL_RE = re.compile(r"^[PI]\d+:?$")                 # 포인터(점프·CALL 목적지) P10 / 인터럽트 I0
 
 
 def kind(op: str) -> str:
+    if _LABEL_RE.match(op):
+        return "label"
     if op in LOADS:
         return "load"
     if op in ANDS:
@@ -67,6 +75,12 @@ def split_rungs(instrs: list[Instruction]) -> list[tuple[int, int]]:
     spans, start, seen_out = [], 0, False
     for i, ins in enumerate(instrs):
         k = kind(ins.op)
+        if k == "label" or ins.op in STANDALONE:
+            if start < i:
+                spans.append((start, i))
+            spans.append((i, i + 1))
+            start, seen_out = i + 1, False
+            continue
         if k == "end":
             if start < i:
                 spans.append((start, i))
@@ -205,7 +219,7 @@ def _contact_txt(ins: Instruction) -> tuple[str, str]:
            "LDF": "-|↓|-", "ANDF": "-|↓|-", "ORF": "-|↓|-",
            "INV": "--/--", "MEP": "--↑--", "MEF": "--↓--"}.get(op, "-| |-")
     label = " ".join(o.text for o in ins.operands)
-    for c in sorted(CMP, key=len, reverse=True):
+    for c in sorted(_CMPS, key=len, reverse=True):
         if op.endswith(c) and op[: -len(c)] in ("LD", "AND", "OR"):
             sym, label = f"[{c}]", label
             break
@@ -218,6 +232,9 @@ def render_ascii(instrs: list[Instruction], rungs: list[Rung] | None = None) -> 
     for r in rungs:
         lay = layout_rung(r)
         first = instrs[lay["first"]]
+        if kind(first.op) == "label":
+            out_lines.append(f"{first.op.rstrip(':'):>5} +")
+            continue
         if kind(first.op) == "end":
             out_lines.append(f"{lay['first']:5d} |" + "-" * (CELL * 2) + "[END]")
             continue

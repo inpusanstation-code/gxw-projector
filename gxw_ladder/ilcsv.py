@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from pathlib import Path
 
 from .decoder import Instruction, Operand
@@ -27,21 +28,30 @@ def _decode(raw: bytes) -> str:
     return raw.decode("latin-1")
 
 
+_TOKEN = re.compile(r'"[^"]*"|;.*|//.*|[^\s,]+')
+
+
+def _dev(s: str) -> str:
+    """장치·상수는 대문자로, "문자열" 상수는 그대로"""
+    s = s.strip()
+    return s if s.startswith('"') else s.upper()
+
+
 def parse_il_text(text: str) -> list[Instruction]:
     lines = text.splitlines()
     header_idx = next((i for i, l in enumerate(lines) if "Instruction" in l and "Device" in l), None)
     if header_idx is None:
         out = []
         for line in lines:
-            line = line.split(";")[0].split("//")[0].strip()
-            if not line:
+            parts = _TOKEN.findall(line)
+            parts = parts[: next((k for k, s in enumerate(parts) if s.startswith((";", "//"))), len(parts))]
+            if not parts:
                 continue
-            parts = line.replace(",", " ").split()
             if parts[0].isdigit():          # optional step number
                 parts = parts[1:]
             if parts:
                 op = parts[0].upper()
-                out.append(Instruction(op, [Operand(p.upper()) for p in parts[1:]], known=not op.startswith("?")))
+                out.append(Instruction(op, [Operand(_dev(p)) for p in parts[1:]], known=not op.startswith("?")))
         return out
 
     body = "\n".join(lines[header_idx:])
@@ -56,9 +66,9 @@ def parse_il_text(text: str) -> list[Instruction]:
             continue
         ins, dev = row[ci].strip(), row[di].strip()
         if ins:
-            out.append(Instruction(ins.upper(), [Operand(dev.upper())] if dev else [], known=not ins.startswith("?")))
+            out.append(Instruction(ins.upper(), [Operand(_dev(dev))] if dev else [], known=not ins.startswith("?")))
         elif dev and out:
-            out[-1].operands.append(Operand(dev.upper()))
+            out[-1].operands.append(Operand(_dev(dev)))
     return out
 
 

@@ -25,7 +25,12 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   **확인된 명령 코드는 `OPCODES`의 5개뿐**(00=LD, 25-02=OUT, 40-03-00-11=AND=, 4c-02-00=MOV, 34-02=END). 추측으로 코드를 더하지 않는다 —
   사용자가 가르친 것(`data/opcodes.json`)이나 CSV 맞추기(`learn_from_listing`)로만 늘린다.
 - `ladder.py` — 명령 목록 → 회로(렁) 나누기 → 직렬/병렬 트리(ANB/ORB/MPS) → 격자 좌표(`layout_rung`) · 글자 래더.
-- `plc.py` — 스캔 실행기(T=100ms, C, SET/RST, PLS/PLF, 비교 접점, MOV·사칙·INC/DEC·FMOV/BMOV, P 펄스). 모르는 출력 명령은 건너뛰고 warnings에.
+- `plc.py` — 스캔 실행기. `parse_operand`(K4M0·D0.F·D0Z1·K/H/E/"문자열"·포인터), rw/rdw/rf/rd64/rs 읽기·쓰기,
+  흐름(CJ/CALL/FOR/MC, 레이블 표), 명령 표 `HANDLERS`(@reg로 등록, 뒤 P는 자동 펄스), `NOOP`(특수 모듈·통신: 건너뜀+알림).
+  새 명령은 `@reg("이름")` 함수 하나 + tests/test_instructions.py에 한 줄.
+- `cfb.py` — OLE 복합 파일 읽기·쓰기(디렉터리 항목은 원본 그대로, 스트림 크기만 바꿈). olefile과 결과 비교 테스트 있음.
+- `gxwwrite.py` + `decoder.encode_program` — .gxw 쓰기(실험). 본 .gxw의 `.pou`(머리말: 코드+20 길이×2, 회로 수, FFFFFFFF)와
+  `.res`([길이][코드]×2) 코드만 바꿈. 명령 코드는 `FORMS`(명령/피연산자 수 → 코드)에서만 — 추측 금지. `training.py` = 학습용 프로그램.
 - `runtime.py` — 스캔 스레드 + `FactoryIOLink`(Modbus: DI→X, 코일←Y/M, IR→D, HR←D), `auto_mapping`.
 - `modbus.py` — 의존성 없는 Modbus TCP 클라이언트·서버(서버는 시험·fake-fio용).
 - `opcua_server.py` — asyncua 서버를 전용 스레드·이벤트 루프로. 태그 = 장치, 클라이언트가 쓴 값→PLC, PLC 값→태그.

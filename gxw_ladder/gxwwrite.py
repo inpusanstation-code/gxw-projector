@@ -1,0 +1,115 @@
+"""명령어 목록(CSV 등) → .gxw 쓰기 (실험 기능).
+
+방식: 같은 CPU의 .gxw를 '본(템플릿)'으로 삼아, 그 안의 프로그램 스트림(<이름>.Program.pou)과
+컴파일 결과(<이름>.res)의 코드만 새 코드로 바꾸고 나머지(파라미터·코멘트·라벨…)는 그대로 둔 새 파일을 만든다.
+원본은 절대 덮어쓰지 않는다. 쓴 뒤에는 다시 읽어 명령 목록이 똑같은지 확인한다.
+
+확인된 것(실제 파일): .pou 머리말 [코드+20 길이 ×2][?][회로 수][?][FFFFFFFF] 코드 [뒤 꼬리],
+.res [코드 길이][코드][8바이트][코드 길이][코드][꼬리]. 체크섬은 없다.
+확인 안 된 것: GX Works2가 이 파일을 그대로 받아들이는지(디버그·분석 정보 스트림은 옛것 그대로) —
+열면 [변환(F4)]을 한 번 하는 것이 안전하다.
+"""
+from __future__ import annotations
+
+import re
+import struct
+from datetime import datetime
+from pathlib import Path
+
+from .cfb import read_cfb, write_cfb
+from .decoder import encode_program, find_code_span
+from .ladder import build_ladder
+
+
+class GxwWriteError(Exception):
+    pass
+
+
+def _systemtime(dt: datetime) -> bytes:
+    return struct.pack("<8H", dt.year, dt.month, (dt.weekday() + 1) % 7, dt.day, dt.hour, dt.minute, dt.second,
+                       dt.microsecond // 1000)
+
+
+def _stream_ids(outer) -> dict[str, str]:
+    xml = outer.get("projectdatalist.xml").decode("utf-8", "replace")
+    return {m.group(2): m.group(1) for m in re.finditer(r"<iID>(\d+)</iID>\s*<szName>([^<]*)</szName>", xml)}
+
+
+def _new_pou(old: bytes, code: bytes, rungs: int, stamp: bytes) -> bytes:
+    a, b = find_code_span(old)
+    old_len = b - a
+    if old[a - 4: a] != b"\xff\xff\xff\xff" or struct.unpack_from("<I", old, a - 0x18)[0] != old_len + 20 \
+            or struct.unpack_from("<I", old, a - 0x14)[0] != old_len + 20:
+        raise GxwWriteError("본 파일의 프로그램 머리말이 처음 보는 형식입니다 (지금은 GX Works2 단순 프로젝트 래더만)")
+    head = bytearray(old[:a])
+    struct.pack_into("<II", head, a - 0x18, len(code) + 20, len(code) + 20)
+    struct.pack_into("<I", head, a - 0x0C, rungs)
+    if head[0x22:0x24] == old[0x22:0x24] and 2000 < struct.unpack_from("<H", head, 0x22)[0] < 2200:
+        head[0x22:0x32] = stamp
+    return bytes(head) + code + old[b:]
+
+
+def _new_res(old: bytes, old_code: bytes, code: bytes, stamp: bytes) -> bytes:
+    lenb = struct.pack("<I", len(old_code))
+    i1 = old.find(lenb + old_code)
+    i2 = old.find(lenb + old_code, i1 + 1)
+    if i1 < 0 or i2 < 0:
+        raise GxwWriteError("본 파일의 .res 형식이 처음 보는 형식입니다")
+    nl = struct.pack("<I", len(code))
+    mid = old[i1 + 4 + len(old_code): i2]
+    out = bytearray(old[:i1] + nl + code + mid + nl + code + old[i2 + 4 + len(old_code):])
+    if 2000 < struct.unpack_from("<H", out, 0x22)[0] < 2200:
+        out[0x22:0x32] = stamp
+    return bytes(out)
+
+
+def plan(instrs) -> dict:
+    """쓰기 전에 검사만: 인코딩 가능 여부와 확인 안 된 점"""
+    code, errors, notes = encode_program(instrs)
+    return {"ok": not errors, "errors": errors[:40], "notes": notes[:40], "bytes": len(code)}
+
+
+def write_gxw(template: str | Path, out: str | Path, instrs, program: str = "MAIN") -> dict:
+    template, out = Path(template), Path(out)
+    if out.resolve() == template.resolve():
+        raise GxwWriteError("본 파일에 덮어쓸 수 없습니다 — 다른 이름으로 저장하세요")
+    code, errors, notes = encode_program(instrs)
+    if errors:
+        raise GxwWriteError("이 명령은 아직 .gxw로 쓸 수 없습니다:\n" + "\n".join(errors[:15]))
+    from .ladder import kind
+    if any(kind(i.op) == "label" for i in instrs):
+        raise GxwWriteError("포인터(P10 같은 라벨)의 .gxw 형식은 아직 확인 안 됨")
+
+    outer = read_cfb(template.read_bytes())
+    inner = read_cfb(outer.get("_hdb"))
+    ids = _stream_ids(outer)
+    pou_name, res_name = f"{program}.Program.pou", f"{program}.res"
+    if pou_name not in ids:
+        raise GxwWriteError(f"본 파일에 프로그램 '{program}'이(가) 없습니다")
+    pou_old = inner.get(ids[pou_name])
+    a, b = find_code_span(pou_old)
+    old_code = pou_old[a:b]
+    rungs = len(build_ladder(instrs if instrs[-1].op == "END" else instrs + []))
+    stamp = _systemtime(datetime.now())
+    inner.set(ids[pou_name], _new_pou(pou_old, code, rungs, stamp))
+    if res_name in ids:
+        try:
+            inner.set(ids[res_name], _new_res(inner.get(ids[res_name]), old_code, code, stamp))
+        except GxwWriteError:
+            notes.append(".res(컴파일 결과)는 그대로 둠 — GX Works2에서 변환(F4) 필요")
+    outer.set("_hdb", write_cfb(inner))
+    data = write_cfb(outer)
+    tmp = out.with_suffix(out.suffix + ".tmp")
+    tmp.write_bytes(data)
+
+    # 다시 읽어 확인
+    from .gxw import load_gxw
+    back = load_gxw(tmp).program(program).instructions
+    want = [str(i) for i in instrs] + ([] if instrs[-1].op == "END" else ["END"])
+    got = [str(i) for i in back]
+    if got != want:
+        tmp.unlink()
+        diff = next((k for k, (x, y) in enumerate(zip(got, want)) if x != y), min(len(got), len(want)))
+        raise GxwWriteError(f"다시 읽은 결과가 다릅니다 (스텝 {diff}) — 저장하지 않았습니다")
+    tmp.replace(out)
+    return {"path": str(out), "steps": len(back), "notes": notes}

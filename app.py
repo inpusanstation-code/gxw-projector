@@ -29,7 +29,7 @@ from pathlib import Path
 import webview
 
 import gxw_ladder
-from gxw_ladder.decoder import learn_from_listing, load_opcode_file, norm_code, save_opcode
+from gxw_ladder.decoder import LAST_FORMS, learn_from_listing, load_opcode_file, norm_code, save_opcode
 from gxw_ladder.ilcsv import load_il, parse_il_text, to_gxw2_csv, to_il_text
 from gxw_ladder.opcua_server import OpcUaBridge
 from gxw_ladder.plc import unsupported
@@ -341,15 +341,22 @@ class Api:
             errs += r.errors
         if ins and ins[-1].op != "END":
             errs.append("마지막에 END가 없습니다 (없어도 돌지만 GX Works2에서는 필요)")
-        from gxw_ladder.plc import parse_dev
+        from gxw_ladder.plc import valid_operand
+        labels = {i.op.rstrip(":") for i in ins if kind(i.op) == "label"}
         for n, i in enumerate(ins):
             for o in i.operands:
-                try:
-                    parse_dev(o.text)
-                except ValueError:
+                if not valid_operand(o.text):
                     errs.append(f"스텝 {n}: 장치 '{o.text}'를 읽을 수 없습니다")
+                elif o.text.upper().startswith("P") and o.text[1:].isdigit() and o.text.upper() not in labels \
+                        and i.op.rstrip("P") in ("CJ", "SCJ", "JMP", "CALL", "FCALL", "BREAK"):
+                    errs.append(f"스텝 {n}: 포인터 {o.text}가 프로그램에 없습니다")
         return {"ok": True, "steps": len(ins), "errors": errs[:30],
                 "unsupported": [f"스텝 {n}: {op}" for n, op in unsupported(ins)][:30]}
+
+    def instruction_list(self):
+        """시뮬레이터가 아는 명령 이름 (편집기 도움말·자동 완성용)"""
+        from gxw_ladder.plc import NOOP, supported_list
+        return {"ok": True, "supported": supported_list(), "noop": sorted(NOOP)}
 
     def apply_il(self, text):
         """고친 명령어 목록을 바로 시뮬레이터에 적용한다(장치 값·실행 상태·Factory IO 연결은 그대로)"""
@@ -408,7 +415,9 @@ class Api:
         if not mnemonic or " " in mnemonic:
             return {"ok": False, "error": "명령 이름 하나만 넣으세요 (예: SET, ANI, MOVP)"}
         try:
-            save_opcode(OPCODE_FILE, code, mnemonic)
+            n_ops = next((len(i.operands) for i in self._loaded.instructions
+                          if not i.known and i.op.lstrip("?") == norm_code(code)), None) if self._loaded else None
+            save_opcode(OPCODE_FILE, code, mnemonic, n_ops)
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         return self._reopen() | {"learned": {norm_code(code): mnemonic}}
@@ -431,9 +440,13 @@ class Api:
             fresh = gxw_ladder.load_any(self._loaded.path, self._loaded.title.split("/")[-1].strip())
         except Exception as e:
             return {"ok": False, "error": f"읽지 못했습니다: {e}"}
+        LAST_FORMS.clear()
         learned, problems = learn_from_listing(fresh.instructions, listing)
         for code, mn in learned.items():
             save_opcode(OPCODE_FILE, code, mn)
+        for key, code in LAST_FORMS.items():
+            mn, n = key.rsplit("/", 1)
+            save_opcode(OPCODE_FILE, code, mn, int(n))
         res = self._reopen()
         res.update({"learned": learned, "problems": problems})
         return res
@@ -562,16 +575,7 @@ class Api:
     def plc_reset(self):
         if not self._rt:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
-        p = self._rt.plc
-        with p.lock:
-            p.bits = {k: False for k in p.bits}
-            p.words = {k: 0 for k in p.words}
-            p.timer_acc_ms.clear()
-            p.prev_edge.clear()
-            p.contact_state.clear()
-            p.power.clear()
-            p.warnings.clear()
-            p.scan_count = 0
+        self._rt.plc.reset()
         return {"ok": True}
 
     # ---------- Factory IO ----------
@@ -624,6 +628,77 @@ class Api:
         enc = "utf-16" if fmt == "csv" else "utf-8"
         out.write_text(body(), encoding=enc, newline="")
         return {"ok": True, "path": str(out)}
+
+    # ---------- .gxw로 내보내기 (실험) ----------
+    def gxw_plan(self):
+        """쓰기 전 검사: 아는 코드만으로 쓸 수 있는지, 확인 안 된 점은 무엇인지"""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        from gxw_ladder.gxwwrite import plan
+        r = plan(self._loaded.instructions)
+        tmpl = self._loaded.path if self._loaded.path.lower().endswith(".gxw") else self._last_gxw()
+        return {"ok": True, "plan": r, "template": tmpl, "program": self._program_name()}
+
+    def _program_name(self):
+        if self._loaded and self._loaded.path.lower().endswith(".gxw"):
+            return self._loaded.title.split("/")[-1].strip()
+        return "MAIN"
+
+    def _last_gxw(self):
+        for r in self._settings.get()["recent"]:
+            if r["path"].lower().endswith(".gxw") and Path(r["path"]).exists():
+                return r["path"]
+        return ""
+
+    def pick_template(self):
+        try:
+            r = self._window.create_file_dialog(OPEN_DLG, file_types=("GX Works2 프로젝트 (*.gxw)",))
+        except Exception as e:
+            return {"ok": False, "error": f"파일 창을 열지 못했습니다: {e}"}
+        if not r:
+            return {"ok": True, "cancel": True}
+        return {"ok": True, "template": r[0] if isinstance(r, (list, tuple)) else r}
+
+    def export_gxw(self, template, program="MAIN", out=None):
+        """본 .gxw(같은 CPU)의 프로그램 코드만 바꾼 새 .gxw를 만든다. 원본·본 파일은 덮어쓰지 않는다."""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        if not template or not Path(template).exists():
+            return {"ok": False, "error": "본(템플릿)으로 쓸 .gxw 파일을 고르세요"}
+        from gxw_ladder.gxwwrite import GxwWriteError, write_gxw
+        if out is None:
+            stem = Path(self._loaded.path).stem
+            try:
+                r = self._window.create_file_dialog(SAVE_DLG, save_filename=f"{stem}_export.gxw",
+                                                    file_types=("GX Works2 프로젝트 (*.gxw)",))
+            except Exception as e:
+                return {"ok": False, "error": f"저장 창을 열지 못했습니다: {e}"}
+            if not r:
+                return {"ok": True, "cancel": True}
+            out = r[0] if isinstance(r, (list, tuple)) else r
+        if not str(out).lower().endswith(".gxw"):
+            out = str(out) + ".gxw"
+        try:
+            res = write_gxw(template, out, self._loaded.instructions, program or "MAIN")
+        except GxwWriteError as e:
+            return {"ok": False, "error": str(e)}
+        except Exception as e:
+            return {"ok": False, "error": f"쓰지 못했습니다 ({type(e).__name__}: {e})"}
+        return {"ok": True, **res}
+
+    def training_csv(self):
+        """명령 코드 학습용 CSV 저장 (GX Works2에서 읽어 .gxw로 저장 → 앱에서 [CSV로 코드 배우기])"""
+        from gxw_ladder.training import training_program
+        ins = parse_il_text(training_program())
+        try:
+            r = self._window.create_file_dialog(SAVE_DLG, save_filename="opcode_training.csv")
+        except Exception as e:
+            return {"ok": False, "error": f"저장 창을 열지 못했습니다: {e}"}
+        if not r:
+            return {"ok": True, "cancel": True}
+        out = Path(r[0] if isinstance(r, (list, tuple)) else r)
+        out.write_text(to_gxw2_csv(ins), encoding="utf-16", newline="")
+        return {"ok": True, "path": str(out), "steps": len(ins)}
 
     def rung_text(self, first):
         """질문 창에 보낼 회로(렁) 하나의 명령어 목록"""

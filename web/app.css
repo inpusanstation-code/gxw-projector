@@ -361,3 +361,11 @@ dialog { border-radius: 18px; }
 .ed-help p { margin: 0.5rem 0 0; line-height: 1.6; }
 .il tr.unsup td { color: var(--warn); background: var(--warn-soft); }
 .il td .btn { font-family: var(--sans); }
+.ladder .label-bg { fill: var(--accent); }
+.ladder .label-txt { fill: #fff; font-size: 12px; font-weight: 700; }
+.ins-list { margin-top: 0.5rem; line-height: 2; max-height: 14rem; overflow: auto; }
+.ins-list code { display: inline-block; margin: 0 0.125rem; }
+.beta { font-size: 0.6875rem; font-weight: 700; color: var(--warn); background: var(--warn-soft); padding: 0.0625rem 0.5rem; border-radius: 999px; margin-left: 0.375rem; vertical-align: middle; }
+#gxwDlg .ed-check, #gxwDlg .ed-help { margin-top: 0.875rem; }
+.steps { margin: 0.375rem 0 0.625rem; padding-left: 1.25rem; font-size: 0.8125rem; }
+.dlg-foot .grow { flex: 1; }

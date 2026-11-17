@@ -150,6 +150,7 @@
       <span class="grow"></span>
       <span class="note" id="ilInfo"></span>
       <button class="btn" id="learnCsv" title="GX Works2에서 같은 프로그램을 CSV로 내보낸 파일로 모르는 명령 코드를 배웁니다">CSV로 코드 배우기</button>
+      <button class="btn soft" id="gxwExport" title="CSV·편집한 프로그램을 .gxw 파일로 (실험 기능)">.gxw로 저장</button>
       <button class="btn" data-export="csv" title="GX Works2 '파일에서 읽기'로 다시 넣을 수 있는 CSV">CSV로 저장</button>
       <button class="btn" data-export="txt">명령어 목록 저장</button>
       <button class="btn" data-export="ladder">글자 래더 저장</button>
@@ -170,10 +171,13 @@
           <button class="btn ghost" id="edClose">닫기</button>
         </div>
         <div id="edCheck" class="ed-check"></div>
-        <details class="ed-help"><summary>쓸 수 있는 명령</summary>
-          <p><b>접점</b> LD LDI LDP LDF · AND ANI ANDP ANDF · OR ORI ORP ORF · LD= LD&lt;&gt; LD&gt; LD&lt; LD&gt;= LD&lt;= (AND·OR도) · ANB ORB MPS MRD MPP INV MEP MEF</p>
-          <p><b>출력</b> OUT (T·C는 <code>OUT T0 K10</code>) SET RST PLS PLF · MOV + - * / INC DEC FMOV BMOV (뒤에 P면 펄스) · END</p>
-          <p class="note">T는 100ms 단위. X·Y·B·W는 16진수 번호(X1F).</p>
+        <details class="ed-help"><summary>쓸 수 있는 명령 <small id="insCount"></small></summary>
+          <p><b>접점</b> LD/AND/OR + I·P·F·PI·FI · 비교 <code>LD= LDD&gt; LDE&lt; LDED= LD$=</code> · ANB ORB MPS MRD MPP INV MEP MEF EGP EGF</p>
+          <p><b>장치</b> <code>K4M0</code> 자리 지정 · <code>D0.F</code> 비트 지정 · <code>D0Z1</code> 인덱스 · 상수 <code>K10 H1F E1.5 "ABC"</code></p>
+          <p><b>흐름</b> 포인터는 한 줄에 <code>P10</code> · CJ CALL RET FEND FOR NEXT BREAK MC MCR STOP</p>
+          <p><b>타이머</b> <code>OUT T0 K10</code>(100ms) · <code>OUTH T0 K10</code>(10ms) · <code>OUT ST0 K10</code>(적산) · <code>OUT C0 K5</code></p>
+          <p class="note">명령 뒤 P = 펄스 실행(MOVP). FROM/TO·통신 명령은 건너뜁니다.</p>
+          <div class="ins-list" id="insList"></div>
         </details>
       </aside>
     </div>
@@ -262,6 +266,9 @@
     <p>어떤 .gxw든 열 수 있습니다. 프로그램이 여러 개면 래더 화면 왼쪽 위에서 고릅니다. 처음 보는 명령 코드는 빨간 <code>?코드</code>로 나오는데,
        [명령어] 화면에서 그 줄의 [알려 주기]를 누르거나, GX Works2에서 같은 프로그램을 <b>CSV로 내보낸 파일</b>로 [CSV로 코드 배우기]를 하면 한꺼번에 배웁니다.
        [편집]에서 명령어를 고치고 <kbd>Ctrl+Enter</kbd>로 바로 시뮬레이션합니다. 원본 .gxw는 건드리지 않고, 편집본은 앱에 저장하거나 CSV로 내보내 GX Works2에서 읽습니다.</p>
+    <h3>.gxw로 저장 (실험)</h3>
+    <p>CSV나 편집한 프로그램을 .gxw로 씁니다. 같은 CPU의 .gxw를 본으로 삼아 프로그램 코드만 바꾼 새 파일을 만들고, 다시 읽어 확인합니다.
+       지금 확실히 아는 명령 코드는 일부뿐이라, 모르는 명령이 있으면 저장 창의 안내대로 학습용 CSV로 먼저 배우게 하세요.</p>
     <h3>Factory IO</h3>
     <p>Factory IO의 <b>Modbus TCP/IP Server</b> 드라이버에 이 앱이 클라이언트로 붙습니다. 매 스캔마다 센서(Inputs) → X를 읽고, 프로그램을 한 번 돌린 뒤, Y/M → Coils, D → Holding Registers를 씁니다.
        어느 장치를 몇 번 칸에 둘지는 [I/O · Factory IO] 화면의 매핑 표에서 바꿉니다.</p>
@@ -270,6 +277,30 @@
     <p>아래 칸에 쓰면 맨 위 질문에 이어서 묻습니다. 새 질문은 <kbd>/</kbd>로 시작하거나 [새 질문]을 누르세요. 바깥을 누르거나 <kbd>Esc</kbd>를 누르면 닫힙니다.</p>
   </div>
   <div class="dlg-foot"><button class="btn primary" data-close>닫기</button></div>
+</dialog>
+
+<!-- .gxw로 내보내기 -->
+<dialog id="gxwDlg">
+  <div class="dlg-head"><h2>.gxw로 저장 <small class="beta">실험 기능</small></h2><button class="btn ghost small" data-close aria-label="닫기">✕</button></div>
+  <div class="dlg-body">
+    <p class="note">같은 CPU의 .gxw를 <b>본(템플릿)</b>으로 삼아, 그 파일의 프로그램 코드만 지금 프로그램으로 바꾼 <b>새 파일</b>을 만듭니다.
+      파라미터·코멘트 등은 본 파일 그대로이고, 본 파일은 바뀌지 않습니다. 저장 뒤 다시 읽어 명령이 같은지 확인합니다.</p>
+    <div class="form">
+      <label>본 파일 <span class="row"><input type="text" id="gxwTemplate" readonly placeholder="본으로 쓸 .gxw를 고르세요"><button class="btn small" id="gxwPick">고르기</button></span></label>
+      <label>프로그램 이름 <input type="text" id="gxwProgram" value="MAIN"></label>
+    </div>
+    <div id="gxwPlan" class="ed-check"></div>
+    <details class="ed-help"><summary>모르는 명령이 있으면</summary>
+      <p>.gxw 안의 명령 코드는 공개된 명세가 없어 하나씩 배워야 합니다. 가장 빠른 방법:</p>
+      <ol class="steps">
+        <li>[학습용 CSV 만들기]로 CSV를 저장합니다(명령 90여 개).</li>
+        <li>GX Works2에서 새 프로젝트(같은 CPU)에 그 CSV를 읽어 들이고 .gxw로 저장합니다.</li>
+        <li>이 앱에서 그 .gxw를 열고 [명령어] → [CSV로 코드 배우기]에 같은 CSV를 줍니다.</li>
+      </ol>
+      <button class="btn small" id="trainCsv">학습용 CSV 만들기</button>
+    </details>
+  </div>
+  <div class="dlg-foot"><span class="note grow" id="gxwFootNote">GX Works2에서 열면 [변환(F4)]을 한 번 하세요.</span><button class="btn" data-close>취소</button><button class="btn primary" id="gxwGo">새 .gxw 저장</button></div>
 </dialog>
 
 <!-- 모르는 명령 코드 가르치기 -->

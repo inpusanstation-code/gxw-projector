@@ -157,7 +157,8 @@ $("#recent").addEventListener("click", async (e) => {
    출력(코일)은 모든 회로에서 오른쪽 끝에 맞춰 그린다(GX Works처럼). */
 const CW = 118, RH = 64, LEFT = 70, COILW = 220, TOPPAD = 14;
 const CMPS = ["<>", ">=", "<=", "=", ">", "<"];
-const isCmp = (op) => CMPS.some((c) => op.endsWith(c) && ["LD", "AND", "OR"].includes(op.slice(0, -c.length)));
+const CMP_RE = /^(LD|AND|OR)(D|E|ED|\$)?(=|<>|>=|<=|>|<)$/;
+const isCmp = (op) => CMP_RE.test(op);
 const svgEl = (tag, attrs, text) => {
   const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
@@ -184,6 +185,12 @@ function drawLadder() {
     g.append(svgEl("rect", { class: "rung-bg", x: 2, y: y0 + 2, width: railR + 12, height: h - 4, rx: 10 }));
     g.append(svgEl("rect", { class: "step-bg", x: 8, y: midY(y0, 0) - 10, width: LEFT - 20, height: 20, rx: 10 }));
     g.append(svgEl("text", { class: "step", x: 8 + (LEFT - 20) / 2, y: midY(y0, 0) + 4, "text-anchor": "middle" }, r.first));
+    if (first.kind === "label") {
+      const lb = first.op.replace(/:$/, "");
+      g.append(svgEl("rect", { class: "label-bg", x: LEFT - 30, y: midY(y0, 0) - 12, width: 56, height: 24, rx: 6 }));
+      g.append(svgEl("text", { class: "label-txt", x: LEFT - 2, y: midY(y0, 0) + 4, "text-anchor": "middle" }, lb));
+      svg.append(g); P.rungTops.push([r.first, y0]); y0 += h; continue;
+    }
     if (first.kind === "end") {
       g.append(svgEl("line", { class: "wire", x1: LEFT, y1: midY(y0, 0), x2: railR - COILW + 40, y2: midY(y0, 0) }));
       g.append(svgEl("rect", { class: "fbox", x: railR - COILW + 40, y: midY(y0, 0) - 13, width: COILW - 56, height: 26, rx: 3 }));
@@ -222,10 +229,13 @@ function drawContact(ins, i, x, y) {
   const g = svgEl("g", { class: "el contact", "data-i": i });
   const cx = x + CW / 2;
   if (isCmp(ins.op)) {
-    const c = CMPS.find((c) => ins.op.endsWith(c));
+    const [, , typ = "", c] = ins.op.match(CMP_RE);
     g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: x + 10, y2: y }), svgEl("line", { class: "wire", x1: x + CW - 10, y1: y, x2: x + CW, y2: y }));
     g.append(svgEl("rect", { class: "cbox", x: x + 10, y: y - 13, width: CW - 20, height: 26, rx: 3 }));
-    g.append(svgEl("text", { class: "ctxt", x: cx, y: y + 4, "text-anchor": "middle" }, `${c} ${ins.args.join(" ")}`));
+    const label = `${typ}${c} ${ins.args.join(" ")}`;
+    const ta = { class: "ctxt", x: cx, y: y + 4, "text-anchor": "middle" };
+    if (label.length > 13) Object.assign(ta, { textLength: CW - 28, lengthAdjust: "spacingAndGlyphs" });
+    g.append(svgEl("text", ta, label));
     g.dataset.dev = "";
     return g;
   }
@@ -238,7 +248,7 @@ function drawContact(ins, i, x, y) {
   if (/^(LDI|ANI|ORI)$|I$/.test(op) && op !== "INV") g.append(svgEl("line", { class: "pin", x1: cx - 9, y1: y + 14, x2: cx + 9, y2: y - 14 }));
   if (/P(I)?$/.test(op) && !/^(MEP)$/.test(op)) g.append(svgEl("text", { class: "edge", x: cx, y: y + 5, "text-anchor": "middle" }, "↑"));
   if (/F(I)?$/.test(op)) g.append(svgEl("text", { class: "edge", x: cx, y: y + 5, "text-anchor": "middle" }, "↓"));
-  if (["INV", "MEP", "MEF"].includes(op)) { g.innerHTML = ""; g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: x + CW, y2: y }), svgEl("text", { class: "edge", x: cx, y: y - 6, "text-anchor": "middle" }, op === "INV" ? "／" : op === "MEP" ? "↑" : "↓")); return g; }
+  if (["INV", "MEP", "MEF", "EGP", "EGF"].includes(op)) { g.innerHTML = ""; g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: x + CW, y2: y }), svgEl("text", { class: "edge", x: cx, y: y - 6, "text-anchor": "middle" }, op === "INV" ? "／" : /P$/.test(op) ? "↑" : "↓")); return g; }
   g.append(svgEl("text", { class: "dev", x: cx, y: y - 22, "text-anchor": "middle" }, dev));
   const nm = devName(dev);
   if (nm) g.append(svgEl("text", { class: "cmt", x: cx, y: y + 28, "text-anchor": "middle" }, nm.length > 14 ? nm.slice(0, 13) + "…" : nm));
@@ -558,6 +568,15 @@ $("#learnCsv").addEventListener("click", async () => {
 
 /* ---------------- 편집 ---------------- */
 let edTimer = 0, edDirty = false;
+let INS_LOADED = false;
+async function loadInsList() {
+  if (INS_LOADED) return;
+  const r = await api("instruction_list");
+  if (!r?.ok) return;
+  INS_LOADED = true;
+  $("#insCount").textContent = `(${r.supported.length}개)`;
+  $("#insList").innerHTML = r.supported.map((n) => `<code>${esc(n)}</code>`).join(" ") + `<p class="note">건너뛰는 명령: ${r.noop.map(esc).join(" ")}</p>`;
+}
 async function openEditor() {
   if (!P.proj) { toast("먼저 프로젝트를 여세요", true); return; }
   const r = await api("il_text");
@@ -565,7 +584,7 @@ async function openEditor() {
   $("#edText").value = r.text; edDirty = false;
   $("#ilView").hidden = true; $("#editor").hidden = false; $("#editBtn").hidden = true;
   $("#edText").focus();
-  checkEditor();
+  checkEditor(); loadInsList();
 }
 function closeEditor(force = false) {
   if (!force && edDirty && !confirm("적용하지 않은 편집이 있습니다. 닫을까요?")) return;
@@ -605,6 +624,36 @@ $("#edRevert").addEventListener("click", async () => {
   refreshProject(r.project);
   const t = await api("il_text"); if (t?.ok) $("#edText").value = t.text;
   edDirty = false; checkEditor(); toast("원래 프로그램으로 되돌렸습니다");
+});
+
+/* ---------------- .gxw로 저장 ---------------- */
+async function gxwPlanShow() {
+  const r = await api("gxw_plan");
+  if (!r?.ok) return null;
+  const pl = r.plan, box = $("#gxwPlan");
+  const items = [...pl.errors.map((e) => `<li class="bad">${esc(e)}</li>`), ...pl.notes.map((e) => `<li class="warn">${esc(e)}</li>`)];
+  box.innerHTML = `<div class="ed-stat">${pl.ok ? `<span class="okc">쓸 수 있음</span>` : `<span class="warnc">아직 쓸 수 없음</span>`} · 코드 ${pl.bytes}바이트${pl.notes.length ? ` · 확인 안 된 점 ${pl.notes.length}` : ""}</div>` + (items.length ? `<ul>${items.join("")}</ul>` : "");
+  $("#gxwGo").disabled = !pl.ok;
+  return r;
+}
+$("#gxwExport").addEventListener("click", async () => {
+  if (!P.proj) { toast("먼저 프로젝트를 여세요", true); return; }
+  const r = await gxwPlanShow();
+  if (!r) return;
+  if (!$("#gxwTemplate").value) $("#gxwTemplate").value = r.template || "";
+  $("#gxwProgram").value = r.program || "MAIN";
+  $("#gxwDlg").showModal();
+});
+$("#gxwPick").addEventListener("click", async () => { const r = await api("pick_template"); if (r?.template) $("#gxwTemplate").value = r.template; });
+$("#gxwGo").addEventListener("click", async () => {
+  const b = $("#gxwGo"); b.disabled = true; b.innerHTML = `<span class="spin"></span> 저장하는 중…`;
+  const r = await api("export_gxw", $("#gxwTemplate").value, $("#gxwProgram").value.trim() || "MAIN");
+  b.disabled = false; b.textContent = "새 .gxw 저장";
+  if (r?.ok && r.path) { $("#gxwDlg").close(); toast(`저장했습니다: ${r.path} (${r.steps}스텝, 다시 읽어 확인함)`, false, 6000); }
+});
+$("#trainCsv").addEventListener("click", async () => {
+  const r = await api("training_csv");
+  if (r?.ok && r.path) toast(`학습용 CSV를 저장했습니다: ${r.path}`, false, 5000);
 });
 
 /* ---------------- 단축키 ---------------- */

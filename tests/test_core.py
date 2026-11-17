@@ -174,3 +174,49 @@ def test_learn_opcodes_from_listing():
     csv = parse_il_text("LD X0\nSET Y0")
     learned, problems = learn_from_listing(dec, csv)
     assert learned == {"3f-02": "SET"} and not problems
+
+
+def test_cfb_roundtrip_identical_streams(tmp_path):
+    from gxw_ladder.cfb import read_cfb, write_cfb
+    raw = SAMPLE.read_bytes()
+    a = read_cfb(raw)
+    b = read_cfb(write_cfb(a))
+    assert a.streams == b.streams
+    ia, ib = read_cfb(a.get("_hdb")), read_cfb(write_cfb(read_cfb(a.get("_hdb"))))
+    assert ia.streams == ib.streams
+
+
+def test_gxw_export_same_program_is_byte_identical(tmp_path):
+    from gxw_ladder.cfb import read_cfb
+    from gxw_ladder.gxwwrite import write_gxw
+    ins = load_any(SAMPLE).instructions
+    out = tmp_path / "same.gxw"
+    write_gxw(SAMPLE, out, ins)
+
+    def pou_res(path):
+        outer = read_cfb(Path(path).read_bytes())
+        inner = read_cfb(outer.get("_hdb"))
+        return inner.get("16"), inner.get("12")
+
+    (p0, r0), (p1, r1) = pou_res(SAMPLE), pou_res(out)
+    strip = lambda b: b[:0x22] + b[0x32:]          # 시간 기록(SYSTEMTIME)만 다름
+    assert strip(p0) == strip(p1) and strip(r0) == strip(r1)
+
+
+def test_gxw_export_new_program(tmp_path):
+    import pytest
+    from gxw_ladder.gxwwrite import GxwWriteError, write_gxw
+    ins = parse_il_text("LD X0\nOUT M10\nLD X3\nAND= D100 K0\nMOV K7 D100\nLD M10\nOUT M20\nEND")
+    out = tmp_path / "new.gxw"
+    r = write_gxw(SAMPLE, out, ins)
+    assert r["steps"] == 8
+    back = load_any(out)
+    assert [str(i) for i in back.instructions] == [str(i) for i in ins] and back.cpu == "Q03UDV"
+    plc = PLC(back.instructions)
+    plc.write("X3", True)
+    plc.scan(10)
+    assert plc.read("D100") == 7
+    with pytest.raises(GxwWriteError):
+        write_gxw(SAMPLE, tmp_path / "x.gxw", parse_il_text("LD X0\nSET ZZ9\nEND"))
+    with pytest.raises(GxwWriteError):
+        write_gxw(SAMPLE, SAMPLE, ins)
