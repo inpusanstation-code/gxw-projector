@@ -656,6 +656,82 @@ $("#trainCsv").addEventListener("click", async () => {
   if (r?.ok && r.path) toast(`학습용 CSV를 저장했습니다: ${r.path}`, false, 5000);
 });
 
+/* ---------------- 업데이트 (GitHub에서 실시간) ----------------
+   파이썬이 켤 때·30분마다 확인해 onUpdateInfo로 알려 준다. 창으로 돌아오면(포커스) 한 번 더 묻는다(5분 안에는 다시 안 감). */
+const UPD = { info: null, ready: null, busy: false };
+function updPaint() {
+  const i = UPD.info, ready = UPD.ready;
+  const has = !!(ready || i?.available);
+  $("#updDot").hidden = !has;
+  $("#updBtn").title = ready ? "업데이트를 받았습니다 — 다시 시작" : i?.available ? `새 버전: ${i.msg || i.latest}` : i?.error ? `업데이트 확인 실패: ${i.error}` : "업데이트 확인";
+  if (!$("#updDlg").open) return;
+  const head = $("#updHead"), list = $("#updList");
+  if (ready) {
+    head.innerHTML = `<b class="okc">받았습니다</b> — ${ready.restart ? "다시 시작하면 새 판으로 돕니다" : "화면을 다시 읽었습니다"} <code>${esc(ready.sha || "")}</code>`;
+    list.innerHTML = "";
+  } else if (!i) {
+    head.innerHTML = `<span class="spin"></span> 확인하는 중…`; list.innerHTML = "";
+  } else if (i.error) {
+    head.innerHTML = `<b class="bad-note">확인하지 못했습니다</b><br><span class="note">${esc(i.error)}</span>`; list.innerHTML = "";
+  } else if (!i.available) {
+    head.innerHTML = `<b>최신 버전입니다</b> <code>${esc(i.current)}</code> · ${esc(i.msg || "")}`; list.innerHTML = "";
+  } else {
+    head.innerHTML = `<b>새 버전이 있습니다</b> <code>${esc(i.current || "?")}</code> → <code>${esc(i.latest)}</code> · ${i.kind === "web" ? "화면만 바뀜(다시 시작 없이)" : "다시 시작 필요"}${i.deps ? " · 패키지도 맞춤" : ""}`;
+    list.innerHTML = (i.commits || []).map((c) => `<li><code>${esc(c.sha)}</code> ${esc(c.msg)} <small>${esc((c.date || "").slice(0, 10))}</small></li>`).join("");
+  }
+  $("#updNote").textContent = i?.note || "";
+  $("#updGo").hidden = !i?.available || !!ready || UPD.busy;
+  $("#updRestart").hidden = !(ready && ready.restart);
+}
+async function updCheck(force) {
+  const r = await api("update_check", !!force);
+  if (r?.ok) { UPD.info = r.info; UPD.ready = r.ready; updPaint(); }
+  return r;
+}
+window.onUpdateInfo = (r) => {
+  const was = UPD.info?.latest;
+  UPD.info = r.info; UPD.ready = r.ready; updPaint();
+  if (r.info?.available && r.info.latest !== was) toast(`새 버전이 있습니다: ${r.info.msg || r.info.latest} — 🔔를 누르세요`, false, 6000);
+};
+window.onUpdateProgress = (m) => { const p = $("#updProg"); p.hidden = false; p.innerHTML = `<span class="spin"></span> ${esc(m)}`; };
+window.onUpdateDone = (res) => {
+  UPD.busy = false; $("#updProg").hidden = true;
+  if (!res.ok) { toast(res.error || "업데이트하지 못했습니다", true, 7000); updPaint(); return; }
+  if (res.nothing) { toast("이미 최신 버전입니다"); updCheck(true); return; }
+  UPD.ready = res; UPD.info = null;
+  if (!res.restart) { toast("화면을 새 판으로 다시 읽습니다"); setTimeout(() => location.reload(), 800); return; }
+  toast("새 판을 받았습니다 — [다시 시작]을 누르면 적용됩니다", false, 6000);
+  updPaint();
+};
+async function openUpdate() {
+  $("#updProg").hidden = !UPD.busy;
+  const st = await api("update_state");
+  if (st?.ok) { UPD.ready = st.ready; UPD.busy = st.busy; $("#updMode").textContent = `지금 판 ${st.current || "?"} · ${st.mode === "git" ? "git으로 받음" : "토큰으로 zip 받음"}`; }
+  $("#updDlg").showModal(); updPaint();
+  if (!UPD.ready) updCheck(true);
+}
+$("#updBtn").addEventListener("click", openUpdate);
+$("#updRecheck").addEventListener("click", () => { UPD.info = null; updPaint(); updCheck(true); });
+$("#updCheckNow").addEventListener("click", () => { $("#settingsDlg").close(); openUpdate(); });
+$("#updGo").addEventListener("click", async () => {
+  if (P.state?.running && !confirm("PLC가 돌고 있습니다. 업데이트를 받는 동안에도 돌지만, 다시 시작하면 멈춥니다. 계속할까요?")) return;
+  UPD.busy = true; updPaint(); window.onUpdateProgress("시작하는 중…");
+  const r = await api("update_apply");
+  if (!r?.ok) { UPD.busy = false; $("#updProg").hidden = true; updPaint(); }
+});
+$("#updRestart").addEventListener("click", async () => {
+  $("#updRestart").disabled = true; $("#updRestart").textContent = "다시 시작하는 중…";
+  await api("update_restart");
+});
+let updFocusAt = 0;
+function updOnReturn() {
+  if (document.hidden || !S.settings.update_auto || Date.now() - updFocusAt < 60000) return;
+  updFocusAt = Date.now();
+  if (KEYS.github_token?.set) updCheck(false);
+}
+window.addEventListener("focus", updOnReturn);
+document.addEventListener("visibilitychange", updOnReturn);
+
 /* ---------------- 단축키 ---------------- */
 Keys.on("*", "`", () => AskBox.open());
 Keys.on("*", "alt+1", () => show("home"));

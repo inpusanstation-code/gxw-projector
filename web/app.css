@@ -369,3 +369,15 @@ dialog { border-radius: 18px; }
 #gxwDlg .ed-check, #gxwDlg .ed-help { margin-top: 0.875rem; }
 .steps { margin: 0.375rem 0 0.625rem; padding-left: 1.25rem; font-size: 0.8125rem; }
 .dlg-foot .grow { flex: 1; }
+
+/* 업데이트 */
+.upd-btn { position: relative; }
+.upd-dot { position: absolute; top: 0.375rem; right: 0.4375rem; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 2px var(--surface); }
+.upd-head { font-size: 0.9375rem; line-height: 1.6; }
+.upd-head code { font-size: 0.75rem; }
+.upd-list { margin: 0.75rem 0 0; padding: 0; list-style: none; max-height: 16rem; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
+.upd-list:empty { display: none; }
+.upd-list li { padding: 0.5rem 0.75rem; border-top: 1px solid var(--line); font-size: 0.875rem; }
+.upd-list li:first-child { border-top: 0; }
+.upd-list small { color: var(--muted); margin-left: 0.25rem; }
+.upd-prog { margin: 0.75rem 0 0; font-size: 0.875rem; color: var(--muted); }

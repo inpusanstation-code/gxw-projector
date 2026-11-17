@@ -10,7 +10,8 @@ SERVICE = "gxw-ladder"
 SECRETS = {"gemini_key": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
            "openai_key": ("OPENAI_API_KEY",),
            "anthropic_key": ("ANTHROPIC_API_KEY",),
-           "openrouter_key": ("OPENROUTER_API_KEY",)}
+           "openrouter_key": ("OPENROUTER_API_KEY",),
+           "github_token": ("GXW_GITHUB_TOKEN", "GITHUB_TOKEN")}     # 업데이트용(gxw-projector Contents 읽기 전용)
 
 try:
     import keyring

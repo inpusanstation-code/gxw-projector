@@ -21,6 +21,7 @@
   <button class="chip pill" id="fioChip" title="Factory IO 연결"><span class="dot off" id="fioDot"></span><span id="fioLabel">Factory IO</span></button>
   <button class="chip pill ai-chip" id="aiChip" title="AI 연결 설정"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span id="aiLabel">AI</span><small id="aiWhere"></small></button>
   <button class="chip" id="levelChip" title="설명 수준" hidden><span id="levelLabel">초급</span> ▾</button>
+  <button class="iconbtn upd-btn" id="updBtn" title="업데이트 확인"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="upd-dot" id="updDot" hidden></span></button>
   <button class="iconbtn" id="guideBtn" title="사용법 (F1)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17.5v.01"/></svg></button>
   <button class="iconbtn" id="settingsBtn" title="설정"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
 </header>
@@ -225,6 +226,15 @@
       <p class="note">API 키는 설정 파일이 아니라 Windows 자격 증명 관리자에 저장됩니다.</p>
       <div class="row"><button class="btn" id="aiTest">연결 시험</button><span id="aiTestOut" class="note"></span></div>
     </div>
+    <h3>업데이트</h3>
+    <div class="form">
+      <label>GitHub 토큰 <span class="keyst" data-key="github_token"></span><input type="password" data-keyin="github_token" placeholder="gxw-projector 저장소 Contents 읽기 전용 토큰 (새로 넣으면 바뀝니다)"></label>
+      <p class="note">비공개 저장소라 읽기 전용 토큰이 필요합니다 — GitHub → Settings → Developer settings → Fine-grained tokens → 저장소 gxw-projector, 권한 Contents: Read-only. 토큰은 Windows 자격 증명 관리자에 저장됩니다.</p>
+    </div>
+    <div class="form two">
+      <label>새 버전 확인 <select data-set="update_auto"><option value="true">자동 (켤 때·돌아올 때·30분마다)</option><option value="false">손으로만</option></select></label>
+      <label>&nbsp;<button class="btn" id="updCheckNow" type="button">지금 확인</button></label>
+    </div>
     <h3>프로젝트</h3>
     <div class="form two">
       <label>켤 때 마지막 파일 <select data-set="reopen_last"><option value="true">다시 열기</option><option value="false">열지 않기</option></select></label>
@@ -277,6 +287,18 @@
     <p>아래 칸에 쓰면 맨 위 질문에 이어서 묻습니다. 새 질문은 <kbd>/</kbd>로 시작하거나 [새 질문]을 누르세요. 바깥을 누르거나 <kbd>Esc</kbd>를 누르면 닫힙니다.</p>
   </div>
   <div class="dlg-foot"><button class="btn primary" data-close>닫기</button></div>
+</dialog>
+
+<!-- 업데이트 -->
+<dialog id="updDlg">
+  <div class="dlg-head"><h2>업데이트</h2><button class="btn ghost small" data-close aria-label="닫기">✕</button></div>
+  <div class="dlg-body">
+    <div class="upd-head" id="updHead"></div>
+    <ul class="upd-list" id="updList"></ul>
+    <p class="note" id="updNote"></p>
+    <p class="upd-prog" id="updProg" hidden></p>
+  </div>
+  <div class="dlg-foot"><span class="note grow" id="updMode"></span><button class="btn" id="updRecheck">다시 확인</button><button class="btn primary" id="updGo" hidden>지금 업데이트</button><button class="btn primary" id="updRestart" hidden>다시 시작</button></div>
 </dialog>
 
 <!-- .gxw로 내보내기 -->

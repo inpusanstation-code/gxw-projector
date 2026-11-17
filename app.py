@@ -37,6 +37,7 @@ from gxw_ladder.ladder import build_ladder, kind, layout_rung, render_ascii
 from gxw_ladder.runtime import FactoryIOLink, Runtime, auto_mapping, load_mapping
 
 import keystore
+import updater
 import llm
 import prompts
 from webview2 import require_webview2
@@ -82,6 +83,9 @@ DEFAULTS = {
     "scan_ms": 20,
     "opc_host": "127.0.0.1",                    # 다른 PC의 Factory IO·SCADA가 붙으려면 0.0.0.0
     "opc_port": 4840,
+    # 업데이트 (GitHub inpusanstation-code/gxw-projector main)
+    "update_auto": True,                        # 켤 때·창으로 돌아올 때·30분마다 확인
+    "update_interval_min": 30,
 }
 
 
@@ -126,6 +130,9 @@ class Api:
         self._loaded = None      # gxw_ladder.Loaded
         self._rt_lock = threading.Lock()
         self._opc = None         # OpcUaBridge
+        self._upd = updater.Updater(BASE, DATA, lambda: keystore.get("github_token")[0])
+        self._upd_info = None    # 마지막 확인 결과
+        self._upd_ready = None   # 받아 둔 업데이트(다시 시작 대기)
         self._original = None    # 파일에서 읽은 그대로의 명령 목록 (편집 되돌리기용)
         self._edited = False
         try:
@@ -723,6 +730,63 @@ class Api:
                 return {"ok": True, "text": "\n".join(lines)}
         return {"ok": False, "error": "그 회로를 찾지 못했습니다"}
 
+    # ---------- 업데이트 (GitHub) ----------
+    def update_check(self, force=False):
+        """새 버전 확인. force가 아니면 5분 안에 다시 묻지 않는다(창으로 돌아올 때마다 부르므로)"""
+        info = self._upd_info
+        if not force and info and time.time() - info.get("checked", 0) < 300:
+            return {"ok": True, "info": info, "ready": self._upd_ready}
+        info = self._upd.check()
+        self._upd_info = info
+        return {"ok": True, "info": info, "ready": self._upd_ready}
+
+    def update_state(self):
+        return {"ok": True, "info": self._upd_info, "ready": self._upd_ready, "busy": self._upd.busy,
+                "mode": "git" if self._upd.is_git() else "zip", "current": self._upd.current()[:7]}
+
+    def update_apply(self):
+        """받아서 앱 폴더에 넣는다(뒤에서). 진행은 onUpdateProgress, 끝나면 onUpdateDone"""
+        if self._upd.busy:
+            return {"ok": False, "error": "이미 업데이트하는 중입니다"}
+
+        def run():
+            try:
+                res = self._upd.apply(lambda m: self._js("onUpdateProgress", m))
+                if not res.get("nothing"):
+                    self._upd_ready = res
+                self._upd_info = None
+                self._js("onUpdateDone", res)
+            except updater.UpdateError as e:
+                self._js("onUpdateDone", {"ok": False, "error": str(e)})
+            except Exception as e:  # 예상 못 한 오류도 화면이 기다리지 않게
+                self._js("onUpdateDone", {"ok": False, "error": f"업데이트 오류: {type(e).__name__}: {e}"})
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True}
+
+    def update_restart(self):
+        """새 판으로 다시 시작 (run.bat이 있으면 의존성도 맞춘다)"""
+        deps = bool((self._upd_ready or {}).get("deps", True))
+        try:
+            self._upd.relaunch(deps)
+        except OSError as e:
+            return {"ok": False, "error": f"다시 시작하지 못했습니다 — 앱을 닫고 직접 켜 주세요 ({e})"}
+        threading.Timer(0.5, lambda: self._window and self._window.destroy()).start()
+        return {"ok": True}
+
+    def _update_loop(self):
+        """켤 때(잠깐 뒤)와 정해진 간격마다 확인 — 새 버전이면 화면에 알림"""
+        time.sleep(6)
+        while True:
+            s = self._settings.get()
+            if s.get("update_auto", True) and keystore.get("github_token")[0] and not self._upd.busy:
+                try:
+                    r = self.update_check(force=True)
+                    self._js("onUpdateInfo", r)
+                except Exception:
+                    pass
+            time.sleep(max(int(s.get("update_interval_min", 30)), 5) * 60)
+
     def shutdown(self):
         self.opc_stop()
         if self._rt:
@@ -736,6 +800,7 @@ def main():
                                 width=1280, height=860, min_size=(900, 600), text_select=True)
     api._window = win
     win.events.closed += api.shutdown
+    threading.Thread(target=api._update_loop, daemon=True).start()
     s = api._settings.get()
     if s["reopen_last"] and s["recent"]:
         last = s["recent"][0]["path"]

@@ -6,6 +6,13 @@ GX Works2 프로젝트(**.gxw**)를 읽어 **래더로 그리고**, **소프트 
 ## 실행
 `run.bat`을 더블클릭한다. 처음 한 번은 필요한 것을 알아서 설치한다(uv, 파이썬과 패키지, WebView2 런타임). 인터넷이 필요하다.
 
+## 업데이트 (🔔)
+GitHub `inpusanstation-code/gxw-projector`의 main에 올라온 새 버전을 앱이 알아서 확인한다(켤 때·창으로 돌아올 때·30분마다). 새 버전이면 위 막대 🔔에 빨간 점 → 눌러서 [지금 업데이트].
+- 처음 한 번: ⚙ 설정 → 업데이트 → **GitHub 토큰**(비공개 저장소라 필요). GitHub → Settings → Developer settings → Fine-grained tokens → 저장소 gxw-projector, 권한 **Contents: Read-only**. 토큰은 Windows 자격 증명 관리자에 저장된다.
+- 앱 폴더가 `git clone`으로 받은 것이면 `git pull`로, 아니면 토큰으로 zip을 받아 바꾼다. `data/`(설정·편집본·매핑·배운 명령 코드)는 그대로 둔다.
+- 화면(web/)만 바뀐 업데이트는 창만 다시 읽는다. 파이썬이 바뀌었으면 [다시 시작] — `run.bat`으로 다시 켜서 패키지도 맞춘다.
+- git 폴더에서 직접 고친 파일이 있으면 덮어쓰지 않고 알려 준다.
+
 ## 할 수 있는 것
 | 화면 | 기능 |
 |---|---|
