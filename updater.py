@@ -227,13 +227,16 @@ class Updater:
 
     # ------------------------------------------------------------ 다시 시작
     def restart_command(self, deps: bool) -> list[str]:
-        """Windows에서 run.bat이 있으면 그걸로(의존성 맞추기 uv sync 포함), 아니면 지금 파이썬으로 app.py"""
-        bat = self.base / "run.bat"
+        """Windows: start.vbs(창 없이 run.bat --hidden → uv sync → pythonw app.py). 없으면 지금 파이썬으로 app.py"""
+        vbs, bat = self.base / "start.vbs", self.base / "run.bat"
+        if sys.platform == "win32" and vbs.exists():          # 창 없이 (run.bat --hidden: uv sync 후 pythonw)
+            return ["wscript.exe", "//nologo", str(vbs)]
         if sys.platform == "win32" and bat.exists():
-            return ["cmd", "/c", "start", "", str(bat)]
+            return ["cmd", "/c", str(bat), "--hidden"]
         return [sys.executable, str(self.base / "app.py")]
 
     def relaunch(self, deps: bool = True) -> None:
         cmd = self.restart_command(deps)
-        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        flags = (getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                 | getattr(subprocess, "CREATE_NO_WINDOW", 0))
         subprocess.Popen(cmd, cwd=str(self.base), creationflags=flags, close_fds=True)

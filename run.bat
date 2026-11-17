@@ -4,6 +4,25 @@ cd /d "%~dp0"
 set "APP=gxw-ladder"
 
 rem Keep this file ASCII-only with CRLF line endings. Korean text or LF endings make cmd misread the lines.
+rem Double-clicked (not typed into an open console)? Then this window is closed at the end, never left open.
+set "DBL="
+echo %cmdcmdline% | findstr /i /c:"%~nx0" >nul && set "DBL=1"
+
+rem --hidden : started by start.vbs with no window (everything is installed): sync packages and run.
+rem --console: always use this window (for troubleshooting).
+if /i "%~1"=="--hidden" goto hidden_run
+if /i "%~1"=="--console" goto setup
+
+rem Fast path: uv, .venv and WebView2 are already here -> hand off to start.vbs (no console) and close.
+where uv >nul 2>nul || goto setup
+if not exist ".venv\Scripts\pythonw.exe" goto setup
+if not exist "start.vbs" goto setup
+call :has_webview2 || goto setup
+start "" wscript.exe //nologo "%~dp0start.vbs"
+goto done
+
+:setup
+rem First run (or something is missing): install with progress shown in this window.
 rem Only uv is needed: it downloads Python and the packages into .venv here.
 rem If uv is missing, install it first (official script, per-user, no admin rights needed).
 where uv >nul 2>nul
@@ -16,13 +35,43 @@ if errorlevel 1 goto fail
 call :ensure_webview2
 if errorlevel 1 exit /b 1
 
+call :make_shortcut
 start "" ".venv\Scripts\pythonw.exe" app.py
+goto done
+
+:hidden_run
+rem No window here, so problems go to data\run.log and a message box.
+if not exist "data" mkdir "data"
+where uv >nul 2>nul || goto hidden_setup
+uv sync --quiet > "data\run.log" 2>&1
+if errorlevel 1 goto hidden_fail
+if not exist ".venv\Scripts\pythonw.exe" goto hidden_setup
+start "" ".venv\Scripts\pythonw.exe" app.py
+exit /b 0
+
+:hidden_setup
+rem Something is not installed: fall back to the visible setup window.
+start "GXW Ladder setup" cmd /c ""%~f0" --console"
+exit /b 0
+
+:hidden_fail
+mshta "javascript:alert('GXW Ladder: updating packages (uv sync) failed.\nDetails: data\\run.log\nTo see it live: run.bat --console');close()"
+exit /b 1
+
+:done
+if defined DBL exit 0
 exit /b 0
 
 :fail
 echo [%APP%] uv sync failed. See the messages above.
 pause
 exit /b 1
+
+:make_shortcut
+rem "GXW Ladder" shortcut in this folder that starts the app with no console window (pin it to taskbar/desktop).
+if exist "%~dp0GXW Ladder.lnk" exit /b 0
+powershell -NoProfile -ExecutionPolicy ByPass -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%~dp0GXW Ladder.lnk'); $s.TargetPath='wscript.exe'; $s.Arguments='//nologo \"%~dp0start.vbs\"'; $s.WorkingDirectory='%~dp0'; $s.Description='GXW Ladder'; $s.Save()" >nul 2>nul
+exit /b 0
 
 :install_uv
 echo [%APP%] uv is not installed on this PC. Installing it first (needs internet)...

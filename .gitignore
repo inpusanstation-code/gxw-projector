@@ -8,3 +8,5 @@ __pycache__/
 *.keystore
 *.jks
 .pytest_cache/
+# run.bat이 만드는 바로가기(이 PC 경로가 들어 있음)
+*.lnk
