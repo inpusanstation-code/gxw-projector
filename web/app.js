@@ -602,6 +602,7 @@ function paintDevices(st) {
           <td class="frc"><button data-forcew="${w}" title="지금 칸의 값으로 고정">이 값 고정</button> <button data-unforce="${w}" title="강제 풀기">풀기</button></td>
           <td class="typ">워드(10진)</td><td class="cmt">${esc(devName(w))}</td></tr>`).join("")
       + `</tbody></table>`;
+    wtRefreshFind();
   }
   const F = new Set(st.forced || []);
   $$("tr.bit", box).forEach((tr) => {
@@ -640,6 +641,69 @@ $("#devList").addEventListener("dblclick", async (e) => {
   const tr = e.target.closest("tr.bit");
   if (tr) { await api("plc_write", tr.dataset.bit, !tr.classList.contains("on")); pollState(true); }
 });
+/* 워치 찾기: 장치는 정확히 같은 이름(T1 → 워치의 TS1·TN1, C1 → CS1·CN1, ST1 → SS1·SN1), 코멘트는 일부.
+   Enter = 다음, Shift+Enter = 이전(돌아감). 찾은 줄 = 노랑, 지금 줄 = 진한 노랑, n/m.
+   워치를 마지막으로 누른 상태면 Ctrl+F가 이 칸으로 온다 */
+const WTF = { q: "", hits: [], k: -1, at: "" };
+const wtRows = () => $$("#devList tbody tr");
+const wtDev = (tr) => tr.dataset.bit || tr.dataset.wdev;
+function wtHits(q) {
+  if (!q) return [];
+  const dq = devKey(q), m = dq.match(/^(T|ST|C)(\d+)$/);
+  const keys = new Set([dq, ...(m ? { T: ["TS", "TN"], ST: ["SS", "SN"], C: ["CS", "CN"] }[m[1]].map((p) => p + m[2]) : [])]);
+  return wtRows().map(wtDev).filter((d) => keys.has(devKey(d)) || devName(d).toUpperCase().includes(q));
+}
+function wtPaint() {
+  wtRows().forEach((tr) => { const d = wtDev(tr); tr.classList.toggle("found", WTF.hits.includes(d)); tr.classList.toggle("cur", !!WTF.q && d === WTF.at); });
+  const c = $("#wtFindCount");
+  c.hidden = !WTF.q;
+  c.textContent = WTF.hits.length ? `${WTF.k + 1}/${WTF.hits.length}` : "0/0";
+  c.classList.toggle("none", !!WTF.q && !WTF.hits.length);
+}
+function wtFindGo(dir) {        // dir: 0 = 지금 줄부터 첫 곳, 1 = 다음, -1 = 이전
+  const q = $("#wtFind").value.trim().toUpperCase();
+  if (q !== WTF.q) { WTF.q = q; WTF.hits = wtHits(q); WTF.k = -1; }
+  if (!WTF.hits.length) { wtPaint(); return; }
+  const n = WTF.hits.length;
+  if (WTF.k < 0) {
+    const order = wtRows().map(wtDev), from = order.indexOf(WTF.at);
+    const before = WTF.hits.filter((d) => order.indexOf(d) < from).length;
+    WTF.k = dir < 0 ? (before - 1 + n) % n : before % n;
+  } else WTF.k = (WTF.k + (dir || 1) + n) % n;
+  WTF.at = WTF.hits[WTF.k];
+  wtPaint();
+  wtRows().find((tr) => wtDev(tr) === WTF.at)?.scrollIntoView({ block: "nearest" });
+}
+function wtRefreshFind() {      // 표를 다시 짠 뒤
+  if (WTF.q) { WTF.hits = wtHits(WTF.q); WTF.k = WTF.hits.indexOf(WTF.at); }
+  wtPaint();
+}
+function wtFindFocus() {
+  if ($("#devPanel").hidden) togglePane("watch");
+  const f = $("#wtFind"); f.focus(); f.select();
+}
+$("#wtFind").addEventListener("input", (e) => {
+  WTF.q = ""; WTF.k = -1;
+  if (!e.target.value.trim()) { WTF.hits = []; wtPaint(); return; }
+  wtFindGo(0);
+});
+$("#wtFind").addEventListener("keydown", (e) => {
+  if (e.isComposing || e.key !== "Enter") return;
+  e.preventDefault(); wtFindGo(e.shiftKey ? -1 : 1);
+});
+$("#devList").addEventListener("click", (e) => {
+  const tr = e.target.closest("tbody tr");
+  if (!tr || e.target.closest("button, input")) return;
+  WTF.at = wtDev(tr); WTF.k = WTF.hits.indexOf(WTF.at); wtPaint();
+});
+/* Ctrl+F가 어느 찾기 칸으로 갈지: 마지막으로 누른 곳이 워치면 워치, 아니면 지금 화면 */
+let lastPane = "";
+document.addEventListener("mousedown", (e) => { lastPane = e.target.closest("#devPanel") ? "watch" : e.target.closest("main, .toolbar, #navPane") ? "" : lastPane; }, true);
+function ctrlF(view) {
+  if (lastPane === "watch" || document.activeElement?.closest?.("#devPanel")) return wtFindFocus();
+  if (view === "il") { const f = $("#ilFind"); f.focus(); f.select(); return; }
+  findFocus();
+}
 $("#devList").addEventListener("keydown", async (e) => {
   const inp = e.target.closest("input[data-word]");
   if (inp && e.key === "Enter") { await api("plc_write", inp.dataset.word, Math.trunc(+inp.value || 0)); inp.blur(); pollState(true); }
@@ -1180,9 +1244,9 @@ Keys.on("*", "ctrl+o", openFile);
 Keys.on("*", "f5", () => P.proj && setRun(!P.state?.running));
 Keys.on("*", "alt+i", () => (AskBox.isOpen() ? AskBox.focusInput() : Keys.mode() === "ladder" ? findFocus() : AskBox.open()));
 Keys.on("ladder", "alt+q", askRung);
-Keys.on("*", "ctrl+f", () => findFocus());
-Keys.on("ladder", "ctrl+f", () => findFocus());
-Keys.on("il", "ctrl+f", () => { const f = $("#ilFind"); f.focus(); f.select(); });
+Keys.on("*", "ctrl+f", () => ctrlF());
+Keys.on("ladder", "ctrl+f", () => ctrlF("ladder"));
+Keys.on("il", "ctrl+f", () => ctrlF("il"));
 Keys.on("*", "ctrl+e", () => { if (P.proj) { show("il"); openEditor(); } });
 Keys.on("il", "ctrl+e", () => ($("#editor").hidden ? openEditor() : $("#edText").focus()));
 for (const [k, d] of [["num8", -1], ["num2", 1]]) Keys.on("*", k, () => { const el = mainScroller(); if (el) el.scrollBy({ top: d * el.clientHeight * 0.4, behavior: "smooth" }); });

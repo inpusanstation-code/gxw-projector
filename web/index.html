@@ -19,7 +19,7 @@
   <button class="tb" id="resetBtn" title="장치 초기화 — 모든 장치를 0으로"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4v4.5h4.5"/></svg></button>
   <span class="tsep"></span>
   <button class="tb" data-act="edit" title="명령어 편집 (Ctrl+E)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>
-  <label class="tfind" title="찾기 (Ctrl+F) — 장치·명령·코멘트. Enter 다음, Shift+Enter 이전"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg><input type="search" id="ldFind" placeholder="찾기 X0, D100, MOV"><span class="fcount" id="ldFindCount" hidden></span></label>
+  <button class="tb" id="findBtn" title="찾기 (Ctrl+F)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg></button>
   <span class="tsep"></span>
   <span class="tzoom"><button class="tb sm" id="zoomOut" title="축소 (Ctrl+휠)">−</button><span id="zoomPct">100%</span><button class="tb sm" id="zoomIn" title="확대 (Ctrl+휠)">+</button></span>
   <span class="tsep"></span>
@@ -99,9 +99,17 @@
       <span class="tsep"></span>
       <button data-lk="shift+enter" title="커서의 비트 ON/OFF (장치 테스트)">ON/OFF<kbd>Shift+Enter</kbd></button>
     </div>
-    <div class="ladder-wrap view-scroll" id="ladderWrap">
-      <div class="empty-big" id="ladderEmpty">프로젝트를 열면 여기에 래더가 나옵니다. <button class="btn" data-open="file">열기 (Ctrl+O)</button></div>
-      <svg id="ladder" class="ladder" hidden></svg>
+    <div class="ld-area">
+      <div class="ld-find" id="ldFindBox" role="search" hidden>
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
+        <input type="search" id="ldFind" placeholder="찾기 X0, D100, MOV" title="장치(정확히 같은 이름)·명령·코멘트 — Enter 다음, Shift+Enter 이전, Esc 닫기" autocomplete="off" spellcheck="false">
+        <span class="fcount" id="ldFindCount" hidden></span>
+        <button id="ldFindPrev" title="이전 (Shift+Enter)">↑</button><button id="ldFindNext" title="다음 (Enter)">↓</button><button id="ldFindClose" title="닫기 (Esc)">✕</button>
+      </div>
+      <div class="ladder-wrap view-scroll" id="ladderWrap">
+        <div class="empty-big" id="ladderEmpty">프로젝트를 열면 여기에 래더가 나옵니다. <button class="btn" data-open="file">열기 (Ctrl+O)</button></div>
+        <svg id="ladder" class="ladder" hidden></svg>
+      </div>
     </div>
   </section>
 
@@ -234,7 +242,7 @@
 </main>
     <div class="split-h" id="watchSplit" title="끌어서 높이 조절"></div>
     <section class="watch" id="devPanel">
-      <div class="pane-title"><span>워치 1 <small>— 비트: 더블클릭 ON/OFF · 워드: 값 넣고 Enter · 강제: 그 값으로 고정(프로그램·Factory IO가 못 바꿈)</small></span><button class="pane-btn" id="unforceAll" title="강제 모두 풀기">강제 모두 풀기</button><button class="pane-x" id="watchClose" title="닫기 (보기 메뉴에서 다시)">×</button></div>
+      <div class="pane-title"><span>워치 1 <small>— 비트: 더블클릭 ON/OFF · 워드: 값 넣고 Enter · 강제: 그 값으로 고정(프로그램·Factory IO가 못 바꿈)</small></span><label class="wfind" title="워치 찾기 (워치를 누른 뒤 Ctrl+F) — 장치·코멘트. Enter 다음, Shift+Enter 이전"><input type="search" id="wtFind" placeholder="찾기 X0, D100"><span class="fcount" id="wtFindCount" hidden></span></label><button class="pane-btn" id="unforceAll" title="강제 모두 풀기">강제 모두 풀기</button><button class="pane-x" id="watchClose" title="닫기 (보기 메뉴에서 다시)">×</button></div>
       <div class="watch-body view-scroll"><div id="devList"></div><div id="warnList"></div></div>
     </section>
   </div>

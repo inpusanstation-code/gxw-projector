@@ -192,7 +192,7 @@ function paintFind() {
   for (const i of FIND.hits) $$(`#ladder .el[data-i="${i}"]`).forEach((el) => el.classList.add("found"));
   const c = $("#ldFindCount");
   c.hidden = !FIND.q;
-  c.textContent = FIND.hits.length ? `${FIND.k + 1}/${FIND.hits.length}` : "0/0";
+  c.textContent = !FIND.hits.length ? "0/0" : FIND.k < 0 ? `${FIND.hits.length}개` : `${FIND.k + 1}/${FIND.hits.length}`;
   c.classList.toggle("none", !!FIND.q && !FIND.hits.length);
 }
 function findGo(dir) {          // dir: 0 = 커서 자리부터 첫 곳, 1 = 다음, -1 = 이전
@@ -209,11 +209,30 @@ function findGo(dir) {          // dir: 0 = 커서 자리부터 첫 곳, 1 = 다
   paintFind();
   $(`#ladder .el[data-i="${FIND.hits[FIND.k]}"]`)?.scrollIntoView({ block: "center", inline: "nearest" });
 }
+/* 찾기 상자: Ctrl+F(또는 도구 모음의 돋보기)로 래더 화면 오른쪽 위에 뜬다. Esc·✕로 닫으면 찾은 표시도 지운다(글은 남겨 두어 다시 열면 그대로) */
 function findFocus() {
   if (!P.proj) return;
   show("ladder");
-  const f = $("#ldFind"); f.focus(); f.select();
+  const box = $("#ldFindBox"), f = $("#ldFind");
+  if (box.hidden) {
+    box.hidden = false;
+    if (f.value.trim()) { FIND.q = f.value.trim().toUpperCase(); refreshFind(); }
+  }
+  f.focus(); f.select();
 }
+function closeFind() {
+  const box = $("#ldFindBox");
+  if (box.hidden) return false;
+  box.hidden = true;
+  FIND.q = ""; FIND.hits = []; FIND.k = -1; paintFind();
+  if (box.contains(document.activeElement)) document.activeElement.blur();
+  return true;
+}
+$("#ldFindPrev").addEventListener("click", () => findGo(-1));
+$("#ldFindNext").addEventListener("click", () => findGo(1));
+$("#ldFindClose").addEventListener("click", closeFind);
+$("#ldFindBox").addEventListener("mousedown", (e) => { if (e.target.closest("button")) e.preventDefault(); });   // 단추를 눌러도 입력칸 초점 유지
+$("#findBtn").addEventListener("click", () => ($("#ldFindBox").hidden || document.body.dataset.view !== "ladder" ? findFocus() : closeFind()));
 function refreshFind() {        // 다시 그린 뒤: 찾은 표시를 다시 칠한다
   if (!FIND.q) return;
   FIND.hits = findHits(FIND.q); FIND.k = L.doc ? FIND.hits.indexOf(elemAtCursor()?.i) : -1; paintFind();
@@ -224,7 +243,9 @@ $("#ldFind").addEventListener("input", (e) => {
   findGo(0);
 });
 $("#ldFind").addEventListener("keydown", (e) => {
-  if (e.isComposing || e.key !== "Enter") return;
+  if (e.isComposing) return;
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeFind(); return; }
+  if (e.key !== "Enter") return;
   e.preventDefault(); findGo(e.shiftKey ? -1 : 1);
 });
 
@@ -676,7 +697,7 @@ const LK = {
   "ctrl+c": () => copySel(),
   "ctrl+x": () => { if (L.mode !== "write") toast("쓰기 모드(F2)에서 편집합니다 — 지금은 모니터 모드"); else if (copySel()) edit(deleteSel); },
   "ctrl+v": () => edit(pasteClip),
-  "escape": () => { if (L.anchor) setCur(L.cur.b, L.cur.y, L.cur.x, false); },
+  "escape": () => { if (L.anchor) setCur(L.cur.b, L.cur.y, L.cur.x, false); else closeFind(); },
   "shift+arrowleft": () => moveCur(-1, 0, true), "shift+arrowright": () => moveCur(1, 0, true), "shift+arrowup": () => moveCur(0, -1, true), "shift+arrowdown": () => moveCur(0, 1, true),
   "shift+home": () => setCur(L.cur.b, L.cur.y, 0, true, true), "shift+end": () => setCur(L.cur.b, L.cur.y, L.doc?.cols ?? 0, true, true),
   "backspace": () => { if (L.mode === "write" && L.cur.x > 0) { moveCur(-1, 0); edit(deleteCell); } },
