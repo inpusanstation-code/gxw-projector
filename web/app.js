@@ -1033,7 +1033,7 @@ $("#gxwGo").addEventListener("click", async () => {
   const b = $("#gxwGo"); b.disabled = true; b.innerHTML = `<span class="spin"></span> 저장하는 중…`;
   const r = await api("export_gxw", $("#gxwTemplate").value, $("#gxwProgram").value.trim() || "MAIN");
   b.disabled = false; b.textContent = "새 .gxw 저장";
-  if (r?.ok && r.path) { $("#gxwDlg").close(); toast(`저장했습니다: ${r.path} (${r.steps}스텝, 다시 읽어 확인함)`, false, 6000); }
+  if (r?.ok && r.path) { $("#gxwDlg").close(); toast(`저장했습니다: ${r.path} (${r.steps}스텝, 다시 읽어 확인함)${r.notes?.length ? " — " + r.notes[0] : ""}`, !!r.notes?.length, r.notes?.length ? 9000 : 6000); }
 });
 $("#trainCsv").addEventListener("click", async () => {
   const r = await api("training_csv");

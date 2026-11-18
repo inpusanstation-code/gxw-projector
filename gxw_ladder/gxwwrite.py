@@ -50,14 +50,20 @@ def _new_pou(old: bytes, code: bytes, rungs: int, stamp: bytes) -> bytes:
 
 
 def _new_res(old: bytes, old_code: bytes, code: bytes, stamp: bytes) -> bytes:
-    lenb = struct.pack("<I", len(old_code))
-    i1 = old.find(lenb + old_code)
-    i2 = old.find(lenb + old_code, i1 + 1)
-    if i1 < 0 or i2 < 0:
+    """.res: [머리 54바이트][코드 길이][코드][8바이트][둘째 길이][둘째 코드][꼬리].
+    둘째 코드는 첫째와 같은 것이 한 번 더 들어 있거나(예전에 만든 프로젝트) 길이 0으로 비어 있다(CSV로 읽어 막 만든 프로젝트).
+    이 길이를 안 고치면 GX Works2가 래더를 예전 프로그램 길이만큼만 읽어 뒤가 잘린다(사용자 화면: 2343스텝이 68스텝으로)."""
+    if len(old) < 70:
+        raise GxwWriteError("본 파일의 .res 형식이 처음 보는 형식입니다")
+    n1 = struct.unpack_from("<I", old, 54)[0]
+    p = 58 + n1
+    if old[58:p] != old_code or len(old) < p + 12:
+        raise GxwWriteError("본 파일의 .res 형식이 처음 보는 형식입니다")
+    mid, n2 = old[p:p + 8], struct.unpack_from("<I", old, p + 8)[0]
+    if n2 not in (0, n1) or (n2 and old[p + 12:p + 12 + n2] != old_code):
         raise GxwWriteError("본 파일의 .res 형식이 처음 보는 형식입니다")
     nl = struct.pack("<I", len(code))
-    mid = old[i1 + 4 + len(old_code): i2]
-    out = bytearray(old[:i1] + nl + code + mid + nl + code + old[i2 + 4 + len(old_code):])
+    out = bytearray(old[:54] + nl + code + mid + (nl + code if n2 else struct.pack("<I", 0)) + old[p + 12 + n2:])
     if 2000 < struct.unpack_from("<H", out, 0x22)[0] < 2200:
         out[0x22:0x32] = stamp
     return bytes(out)
@@ -117,11 +123,13 @@ def write_gxw(template: str | Path, out: str | Path, instrs, program: str = "MAI
     rungs = len(build_ladder(instrs if instrs[-1].op == "END" else instrs + []))
     stamp = _systemtime(datetime.now())
     inner.set(ids[pou_name], _new_pou(pou_old, code, rungs, stamp))
+    if res_name not in ids:
+        raise GxwWriteError(f"본 파일에 {res_name}이(가) 없습니다 — 이 본 파일로는 저장하지 않습니다")
     if res_name in ids:
         try:
             inner.set(ids[res_name], _new_res(inner.get(ids[res_name]), old_code, code, stamp))
-        except GxwWriteError:
-            notes.append(".res(컴파일 결과)는 그대로 둠 — GX Works2에서 변환(F4) 필요")
+        except GxwWriteError as e:                     # 길이가 안 맞는 .res를 남기면 GX Works2에서 래더가 잘린다 → 쓰지 않는다
+            raise GxwWriteError(f"{e} — 이 본 파일로는 저장하지 않습니다(.res를 고치지 못하면 GX Works2에서 래더가 잘립니다)") from None
     outer.set("_hdb", write_cfb(inner))
     data = write_cfb(outer)
     tmp = out.with_suffix(out.suffix + ".tmp")

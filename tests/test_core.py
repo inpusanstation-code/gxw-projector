@@ -616,3 +616,28 @@ def test_reloaded_edit_keeps_file_bytes(tmp_path, monkeypatch):
         assert pl["ok"] and not pl["notes"]
     finally:
         a.shutdown()
+
+
+@pytest.mark.parametrize("template", ["train_Q2_3.gxw", "factoryIO5.gxw"])
+def test_gxw_write_updates_res_lengths(tmp_path, template):
+    """.res의 코드 길이를 같이 고쳐야 한다 — 안 고치면 GX Works2가 래더를 예전 길이만큼만 읽는다(사용자 화면: 2343스텝 프로그램이 68스텝에서 잘림).
+    .res는 코드가 한 번(막 만든 프로젝트) 또는 두 번(예전 프로젝트) 들어 있다."""
+    import struct
+    from gxw_ladder.decoder import find_code_span
+    from gxw_ladder.gxw import load_gxw
+    from gxw_ladder.gxwwrite import write_gxw
+    src = SAMPLE.parent / template
+    il = [str(i) for i in load_any(src).instructions]
+    more = "\n".join(il[:-1] + [f"LD X{n:X}\nOUT M{500 + n}" for n in range(40)] + ["END"])      # 프로그램이 훨씬 길어진다
+    out = tmp_path / "longer.gxw"
+    write_gxw(src, out, parse_il_text(more), source=(load_any(src).instructions, load_any(src).cpu))
+    P = load_gxw(out)
+    pou = P.program(None).raw
+    a, b = find_code_span(pou)
+    code = pou[a:b]
+    res = next(v for k, v in P.files.items() if k.endswith(".res"))
+    old_res = next(v for k, v in load_gxw(src).files.items() if k.endswith(".res"))
+    assert struct.unpack_from("<I", res, 54)[0] == len(code) and res[58:58 + len(code)] == code
+    n2 = struct.unpack_from("<I", res, 58 + len(code) + 8)[0]
+    assert n2 in (0, len(code)) and (res.count(code) == 2) == (old_res.count(load_gxw(src).program(None).raw[79:79 + struct.unpack_from("<I", old_res, 54)[0]]) == 2)
+    assert struct.unpack_from("<I", pou, 55)[0] == len(code) + 20

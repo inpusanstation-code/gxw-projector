@@ -1020,6 +1020,8 @@ class Api:
         from gxw_ladder.gxwwrite import GxwWriteError, write_gxw
         if out is None:
             stem = Path(self._loaded.path).stem
+            if not stem.isascii():                      # GX Works2가 한글 이름의 파일을 못 연 일이 있었다(사용자: 영문으로 바꾸니 열림) → 본 파일 이름으로
+                stem = Path(template).stem if Path(template).stem.isascii() else "project"
             try:
                 r = self._window.create_file_dialog(SAVE_DLG, save_filename=f"{stem}_export.gxw",
                                                     file_types=("GX Works2 프로젝트 (*.gxw)",))
@@ -1036,6 +1038,8 @@ class Api:
             return {"ok": False, "error": str(e)}
         except Exception as e:
             return {"ok": False, "error": f"쓰지 못했습니다 ({type(e).__name__}: {e})"}
+        if not Path(str(out)).stem.isascii():
+            res["notes"] = list(res.get("notes", [])) + ["파일 이름에 한글이 있습니다 — GX Works2에서 안 열리면 영문 이름으로 바꿔 보세요"]
         return {"ok": True, **res}
 
     def training_csv(self):
