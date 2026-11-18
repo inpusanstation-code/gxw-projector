@@ -37,7 +37,7 @@ from gxw_ladder.opcua_server import OpcUaBridge
 from gxw_ladder.plc import unsupported
 from gxw_ladder.ladder import build_ladder, kind, layout_rung, render_ascii, split_rungs, step_numbers
 from gxw_ladder.ladedit import ConvertError, compile_segments, grid_from_layout
-from gxw_ladder.runtime import FactoryIOLink, Runtime, auto_mapping, load_mapping
+from gxw_ladder.runtime import FactoryIOLink, Runtime, ServerLink, auto_mapping, load_mapping
 
 import keystore
 import updater
@@ -88,6 +88,18 @@ DEFAULTS = {
     "ai_enabled": False,                        # AI 도우미(질문 창) — 이 앱은 조작·제어 도구라 기본은 숨김
     "open_autorun": False,                      # 파일을 열면 바로 RUN
     "open_autoconnect": "none",                 # 파일을 열면 연결: none | modbus | opc | both
+    # Modbus 역할 (ModbusHD처럼 네 가지): 마스터 쪽 = TCP 클라이언트(tcp) | RTU 마스터(rtu), 슬레이브 쪽 = TCP 서버(tcp) | RTU 슬레이브(rtu)
+    "mb_role": "tcp_client",                    # 화면에서 마지막으로 고른 역할 (tcp_client | tcp_server | rtu_master | rtu_slave)
+    "mb_master": "tcp",
+    "mb_slave": "tcp",
+    "mb_srv_host": "127.0.0.1",                 # TCP 서버가 열 주소 — 다른 PC의 마스터가 붙으려면 0.0.0.0
+    "mb_srv_port": 502,
+    "mb_srv_unit": 1,                           # RTU 슬레이브 번호
+    "mb_serial": "",                            # RTU 마스터 직렬 포트 (COM3)
+    "mb_serial_slave": "",                      # RTU 슬레이브 직렬 포트
+    "mb_baud": 9600,
+    "mb_parity": "N",                           # N | E | O
+    "mb_stopbits": 1,
     "opc_host": "127.0.0.1",                    # 다른 PC의 Factory IO·SCADA가 붙으려면 0.0.0.0
     "opc_port": 4840,
     # 업데이트 (GitHub inpusanstation-code/gxw-projector main)
@@ -296,6 +308,7 @@ class Api:
                 self._edited = True
             except (OSError, ValueError):
                 pass
+        self.mb_server_stop()                           # 매핑이 프로젝트마다 달라 서버·슬레이브는 끈다
         with self._rt_lock:
             if self._rt:
                 self._rt.stop()
@@ -473,7 +486,10 @@ class Api:
             old.stop()
             rt = Runtime(ins, old.mapping)
             rt.running = old.running
-            rt.link = FactoryIOLink(old.mapping) if old.link else None
+            rt.link, old.link = old.link, None         # 연결(마스터·슬레이브 역할)은 그대로 넘긴다
+            rt.server, old.server = old.server, None
+            if rt.link:
+                rt.link.close()                         # 다음 스캔에 다시 붙는다
             for k, v in old.plc.bits.items():          # 장치 값은 이어서
                 rt.plc.bits[k] = v
             for k, v in old.plc.words.items():
@@ -626,7 +642,11 @@ class Api:
         with self._rt_lock:
             rt = self._rt
             rt.mapping = m
-            if rt.link:
+            if rt.server:
+                rt.server.map = m
+            if rt.link and rt.link.role != "tcp_client":
+                rt.link.map = m
+            elif rt.link:
                 was = rt.link
                 rt.link = FactoryIOLink(m)
                 was.close()
@@ -700,21 +720,44 @@ class Api:
         return {"ok": True}
 
     # ---------- Factory IO ----------
+    def _serial_opener(self, port):
+        from gxw_ladder.modbus import open_serial
+        st = self._settings.get()
+        return lambda: open_serial(port, int(st["mb_baud"]), st["mb_parity"], float(st["mb_stopbits"]))
+
+    def serial_ports(self):
+        from gxw_ladder.modbus import list_serial_ports
+        return {"ok": True, "ports": list_serial_ports()}
+
     def fio_connect(self, cfg=None):
+        """마스터 쪽 연결: Modbus TCP 클라이언트(Factory IO) 또는 RTU 마스터(직렬 포트의 슬레이브 장치)"""
         if not self._rt:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
         cfg = cfg or {}
-        patch = {k: cfg[k] for k in ("fio_host", "fio_port", "fio_unit", "scan_ms") if k in cfg}
+        patch = {k: cfg[k] for k in ("fio_host", "fio_port", "fio_unit", "scan_ms", "mb_master", "mb_serial", "mb_baud", "mb_parity", "mb_stopbits") if k in cfg}
         if patch:
             self._settings.update(**patch)
+        st = self._settings.get()
         m = self._mapping_for(self._loaded)
-        link = FactoryIOLink(m)
-        try:                                   # 먼저 한 번 붙여 보고 결과를 바로 알려 준다
-            link.client.connect()
-        except OSError as e:
-            link.close()
-            return {"ok": False, "error": f"Factory IO({m['factoryio']['host']}:{m['factoryio']['port']})에 연결하지 못했습니다 — "
-                                          f"Factory IO에서 드라이버를 'Modbus TCP/IP Server'로 고르고 [시작]했는지 확인하세요. ({e})"}
+        if st["mb_master"] == "rtu":
+            from gxw_ladder.modbus import ModbusError, ModbusRtuClient
+            port = str(st["mb_serial"]).strip()
+            if not port:
+                return {"ok": False, "error": "직렬 포트를 고르세요 (예: COM3)"}
+            link = FactoryIOLink(m, ModbusRtuClient(unit=int(st["fio_unit"]), opener=self._serial_opener(port), label=port), "rtu_master")
+            try:
+                link.client.connect()
+            except (OSError, ModbusError, ValueError) as e:
+                link.close()
+                return {"ok": False, "error": f"직렬 포트 {port}를 열지 못했습니다 — 다른 프로그램이 쓰고 있지 않은지, 포트 이름이 맞는지 확인하세요. ({e})"}
+        else:
+            link = FactoryIOLink(m)
+            try:                                   # 먼저 한 번 붙여 보고 결과를 바로 알려 준다
+                link.client.connect()
+            except OSError as e:
+                link.close()
+                return {"ok": False, "error": f"Factory IO({m['factoryio']['host']}:{m['factoryio']['port']})에 연결하지 못했습니다 — "
+                                              f"Factory IO에서 드라이버를 'Modbus TCP/IP Server'로 고르고 [시작]했는지 확인하세요. ({e})"}
         with self._rt_lock:
             self._rt.mapping = m
             if self._rt.link:
@@ -722,6 +765,50 @@ class Api:
             self._rt._next_retry = 0.0
             self._rt.link = link
         return {"ok": True, "settings": self._settings.get()}
+
+    def mb_server_start(self, cfg=None):
+        """슬레이브 쪽: PLC를 Modbus TCP 서버 또는 RTU 슬레이브로 — 마스터(SCADA·HMI·다른 PLC·ModbusHD)가 읽고 쓴다"""
+        if not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        cfg = cfg or {}
+        patch = {k: cfg[k] for k in ("mb_slave", "mb_srv_host", "mb_srv_port", "mb_srv_unit", "mb_serial_slave", "mb_baud", "mb_parity", "mb_stopbits") if k in cfg}
+        if patch:
+            self._settings.update(**patch)
+        st = self._settings.get()
+        self.mb_server_stop()
+        from gxw_ladder.modbus import ModbusError, ModbusRtuSlave, ModbusServer
+        if st["mb_slave"] == "rtu":
+            port = str(st["mb_serial_slave"]).strip()
+            if not port:
+                return {"ok": False, "error": "직렬 포트를 고르세요 (예: COM3)"}
+            try:
+                stream = self._serial_opener(port)()
+                stream.timeout = 0.2
+            except (OSError, ModbusError, ValueError) as e:
+                return {"ok": False, "error": f"직렬 포트 {port}를 열지 못했습니다 — 다른 프로그램이 쓰고 있지 않은지 확인하세요. ({e})"}
+            link = ServerLink(self._rt.mapping, "rtu_slave", f"{port} · {st['mb_baud']}bps · 슬레이브 {st['mb_srv_unit']}")
+            slave = ModbusRtuSlave(stream, link.store, int(st["mb_srv_unit"]))
+            slave.start()
+            link.closer = slave.stop
+        else:
+            host, port = st["mb_srv_host"], int(st["mb_srv_port"])
+            link = ServerLink(self._rt.mapping, "tcp_server", f"{host}:{port}")
+            try:
+                srv = ModbusServer(host, port, link.store)
+            except OSError as e:
+                return {"ok": False, "error": f"{host}:{port}에 서버를 열지 못했습니다 — 그 포트를 다른 프로그램(Factory IO 서버 등)이 쓰고 있을 수 있습니다. ({e})"}
+            srv.start()
+            link.closer = lambda: (srv.shutdown(), srv.server_close())
+        with self._rt_lock:
+            self._rt.server = link
+        return {"ok": True, "settings": self._settings.get(), "mbserver": link.status()}
+
+    def mb_server_stop(self):
+        if self._rt and self._rt.server:
+            with self._rt_lock:
+                link, self._rt.server = self._rt.server, None
+            link.close()
+        return {"ok": True}
 
     def fio_disconnect(self):
         if self._rt and self._rt.link:
@@ -913,6 +1000,7 @@ class Api:
 
     def shutdown(self):
         self.opc_stop()
+        self.mb_server_stop()
         if self._rt:
             self._rt.stop()
 

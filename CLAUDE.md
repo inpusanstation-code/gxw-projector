@@ -54,8 +54,12 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
 - `cfb.py` — OLE 복합 파일 읽기·쓰기(디렉터리 항목은 원본 그대로, 스트림 크기만 바꿈). olefile과 결과 비교 테스트 있음.
 - `gxwwrite.py` + `decoder.encode_program` — .gxw 쓰기(실험). 본 .gxw의 `.pou`(머리말: 코드+20 길이×2, 12(회로 수 아님 — 그대로 둠), FFFFFFFF)와
   `.res`([길이][코드]×2) 코드만 바꿈. 명령 코드는 `FORMS`(명령/피연산자 수 → 코드)에서만 — 추측 금지. `training.py` = 학습용 프로그램.
-- `runtime.py` — 스캔 스레드 + `FactoryIOLink`(Modbus: DI→X, 코일←Y/M, IR→D, HR←D), `auto_mapping`.
-- `modbus.py` — 의존성 없는 Modbus TCP 클라이언트·서버(서버는 시험·fake-fio용).
+- `runtime.py` — 스캔 스레드 + `FactoryIOLink`(마스터 쪽: TCP 클라이언트 / RTU 마스터 — DI→X, 코일←Y/M, IR→D, HR←D), `auto_mapping`,
+  `ServerLink`(슬레이브 쪽: PLC가 TCP 서버 / RTU 슬레이브 — 같은 표를 거울로: inputs=코일(마스터가 쓰면 X로), outputs=Discrete Input, input_registers=Holding, holding_registers=Input Register.
+  마스터가 **쓴 주소만** PLC로 넘겨서 아무도 안 쓰는 동안은 화면에서 X를 눌러 볼 수 있다). `Runtime.link`와 `Runtime.server`는 같이 켤 수 있고, 프로그램을 바꿔도(`_swap_program`) 그대로 넘긴다.
+  API: `fio_connect`(mb_master tcp|rtu) · `mb_server_start/stop`(mb_slave tcp|rtu) · `serial_ports`. 화면: I/O 화면의 `#mbRoles`(설정 `mb_role`). 파일을 새로 열면 서버·슬레이브는 끈다.
+- `modbus.py` — Modbus 네 역할(사용자: ModbusHD 기능을 추가 — TCP 서버·클라이언트, RTU 슬레이브·마스터). TCP는 의존성 없이, RTU는 직렬 포트만 pyserial(`open_serial`).
+  RTU 틀(주소+PDU+CRC16)은 read/write만 있는 줄 위에서 돌아 포트 없이 시험한다(tests/test_modbus_roles.py의 Pipe). `process_pdu`는 TCP 서버·RTU 슬레이브 공통.
 - `opcua_server.py` — asyncua 서버를 전용 스레드·이벤트 루프로. 태그 = 장치, 클라이언트가 쓴 값→PLC, PLC 값→태그.
 - `ilcsv.py` — GX Works2 CSV(탭, UTF-16) 읽기·쓰기, 한 줄 텍스트 명령 목록.
 

@@ -479,7 +479,7 @@ async function pollState(once = false) {
   if (window.pywebview?.api?.plc_state && !document.hidden) {
     try { const r = await window.pywebview.api.plc_state(); if (r?.ok) { P.state = r.state; paintState(); } } catch (e) { /* 다음에 다시 */ }
   }
-  if (!once) pollTimer = setTimeout(pollState, P.state?.running || P.state?.link ? 150 : 500);
+  if (!once) pollTimer = setTimeout(pollState, P.state?.running || P.state?.link || P.state?.mbserver ? 150 : 500);
   else pollTimer = setTimeout(pollState, 150);
 }
 function paintState() {
@@ -498,17 +498,25 @@ function paintState() {
   const link = st?.link;
   $("#fioDot").className = "dot " + (!link ? "off" : link.connected ? "on" : "warn");
   const opc = st?.opc;
-  const parts = [link && (link.connected ? "Modbus 연결" : "Modbus 다시 연결 중"), opc?.running && "OPC UA 서버"].filter(Boolean);
+  const mbs = st?.mbserver;
+  const parts = [link && (link.connected ? (link.role === "rtu_master" ? "RTU 마스터" : "Modbus 연결") : "Modbus 다시 연결 중"),
+    mbs && (mbs.role === "rtu_slave" ? "RTU 슬레이브" : "Modbus 서버"), opc?.running && "OPC UA 서버"].filter(Boolean);
   $("#fioLabel").textContent = parts.length ? parts.join(" + ") : "연결 없음";
-  if (opc?.running) $("#fioDot").className = "dot on";
+  if (opc?.running || mbs) $("#fioDot").className = "dot on";
   const os = $("#oStatus");
   os.innerHTML = `<span class="dot ${opc?.running ? "on" : "off"}"></span> ${opc?.running ? `켜짐 · 태그 ${opc.tags}개` : "꺼짐"}`;
   $("#oEndpoint").hidden = !opc?.running; $("#oUrl").textContent = opc?.endpoint || "";
   $("#oError").hidden = !opc?.error; $("#oError").textContent = opc?.error || "";
-  const fs = $("#fStatus");
-  if (fs) fs.innerHTML = `<span class="dot ${!link ? "off" : link.connected ? "on" : "warn"}"></span> ${!link ? "연결 안 됨" : link.connected ? `연결됨 (${esc(link.host)}:${link.port})` : "다시 연결 중…"}`;
-  const fe = $("#fError");
-  if (fe) { fe.hidden = !link?.error; fe.textContent = link?.error ? `연결 오류: ${link.error} — 2초마다 다시 시도합니다` : ""; }
+  const fs = $("#fStatus"), fe = $("#fError");
+  if (typeof mbIsServer === "function" && mbIsServer()) {            // 슬레이브 쪽 역할의 상태
+    const mine = mbs && mbs.role === MBR.role;
+    fs.innerHTML = `<span class="dot ${mine ? "on" : "off"}"></span> ${mine ? `켜짐 (${esc(mbs.info)}) · 요청 ${mbs.requests.toLocaleString()}번` : mbs ? `다른 역할로 켜져 있음 (${esc(mbs.info)})` : "꺼짐"}`;
+    fe.hidden = !mbs?.error; fe.textContent = mbs?.error ? `오류: ${mbs.error}` : "";
+  } else {
+    const mine = link && (link.role || "tcp_client") === (MBR.role);
+    fs.innerHTML = `<span class="dot ${!link ? "off" : !mine ? "off" : link.connected ? "on" : "warn"}"></span> ${!link ? "연결 안 됨" : !mine ? "다른 역할로 연결돼 있음" : link.connected ? `연결됨 (${esc(link.role === "rtu_master" ? link.host : `${link.host}:${link.port}`)})` : "다시 연결 중…"}`;
+    fe.hidden = !link?.error; fe.textContent = link?.error ? `연결 오류: ${link.error} — 2초마다 다시 시도합니다` : "";
+  }
   if (!st) return;
   $("#scanInfo").textContent = `스캔 ${st.scan.toLocaleString()} · ${st.scan_ms} ms`;
   // 래더 모니터
@@ -605,18 +613,59 @@ function fillFio() {
   const s = S.settings;
   $("#oHost").value = s.opc_host || "127.0.0.1"; $("#oPort").value = s.opc_port ?? 4840;
   $("#fHost").value = s.fio_host || "127.0.0.1"; $("#fPort").value = s.fio_port ?? 502; $("#fUnit").value = s.fio_unit ?? 1; $("#fScan").value = s.scan_ms ?? 20;
+  $("#mHost").value = s.mb_srv_host || "127.0.0.1"; $("#mPort").value = s.mb_srv_port ?? 502; $("#mUnit").value = s.mb_srv_unit ?? 1;
+  $("#mSerial").value = s.mb_serial || ""; $("#mSerialS").value = s.mb_serial_slave || "";
+  $("#mBaud").value = String(s.mb_baud ?? 9600); $("#mParity").value = s.mb_parity || "N"; $("#mStop").value = String(s.mb_stopbits ?? 1);
+  mbRole(s.mb_role || "tcp_client", false);
   initClearables($("#view-io"));
 }
+/* Modbus 네 역할 (ModbusHD처럼): 마스터 쪽 = TCP 클라이언트 · RTU 마스터(fio_connect), 슬레이브 쪽 = TCP 서버 · RTU 슬레이브(mb_server_start).
+   마스터 쪽 하나와 슬레이브 쪽 하나는 같이 켜 둘 수 있다. */
+const MBR = { role: "tcp_client" };
+const MB_HELP = {
+  tcp_client: "이 앱이 클라이언트 — Factory IO(Modbus TCP/IP Server)나 다른 서버에 붙어, 매 스캔마다 센서를 읽고 출력을 씁니다.",
+  rtu_master: "이 앱이 마스터 — 직렬 포트(RS-232/485 변환기)에 달린 슬레이브 장치를 매 스캔마다 읽고 씁니다. 표의 뜻은 TCP 클라이언트와 같습니다.",
+  tcp_server: "이 앱(PLC)이 서버 — SCADA·HMI·다른 PLC·ModbusHD 같은 마스터가 붙습니다. 아래 표를 거울처럼 씁니다: 센서 표(X) = 코일(마스터가 쓰면 X로), 출력 표(Y) = Discrete Input(읽기), 아날로그 센서 표 = Holding Register(쓰면 D로), 아날로그 출력 표 = Input Register(읽기).",
+  rtu_slave: "이 앱(PLC)이 슬레이브 — 직렬 포트의 마스터가 묻는 것에 답합니다. 표의 뜻은 TCP 서버와 같습니다(센서 표 = 코일, 출력 표 = Discrete Input …).",
+};
+const mbIsServer = () => MBR.role === "tcp_server" || MBR.role === "rtu_slave";
+function mbRole(role, save = true) {
+  MBR.role = MB_HELP[role] ? role : "tcp_client";
+  $$("#mbRoles button").forEach((b) => b.classList.toggle("on", b.dataset.role === MBR.role));
+  $$("#view-io [data-mb]").forEach((el) => (el.hidden = !el.dataset.mb.split(" ").includes(MBR.role)));
+  $("#mbHelp").textContent = MB_HELP[MBR.role];
+  $("#fConnect").textContent = mbIsServer() ? "켜기" : "연결";
+  $("#fDisconnect").textContent = mbIsServer() ? "끄기" : "끊기";
+  if (MBR.role.startsWith("rtu")) mbSerialPorts();
+  if (save && S.settings.mb_role !== MBR.role) { S.settings.mb_role = MBR.role; api("save_settings", { mb_role: MBR.role }); }
+  if (P.state) paintState();
+}
+async function mbSerialPorts() {
+  const r = await api("serial_ports");
+  if (r?.ok) $("#serialList").innerHTML = r.ports.map((p) => `<option value="${esc(p.port)}">${esc(p.name)}</option>`).join("");
+}
+$("#mbRoles").addEventListener("click", (e) => { const b = e.target.closest("[data-role]"); if (b) mbRole(b.dataset.role); });
+const mbSerialCfg = () => ({ mb_baud: +$("#mBaud").value || 9600, mb_parity: $("#mParity").value, mb_stopbits: +$("#mStop").value || 1 });
 $("#fConnect").addEventListener("click", async () => {
   if (!P.proj) { toast("먼저 프로젝트를 여세요", true); return; }
   if (P.mapDirty) { const ok = await saveMap(); if (!ok) return; }
-  const b = $("#fConnect"); b.disabled = true; b.innerHTML = `<span class="spin"></span> 연결하는 중…`;
-  const r = await api("fio_connect", { fio_host: $("#fHost").value.trim() || "127.0.0.1", fio_port: +$("#fPort").value || 502, fio_unit: +$("#fUnit").value || 1, scan_ms: +$("#fScan").value || 20 });
-  b.disabled = false; b.textContent = "연결";
-  if (r?.ok) { S.settings = r.settings; toast("Factory IO에 연결했습니다. ▶ 실행(F5)을 누르면 PLC가 돕니다."); }
+  const b = $("#fConnect"), label = b.textContent;
+  b.disabled = true; b.innerHTML = `<span class="spin"></span> ${mbIsServer() ? "켜는 중…" : "연결하는 중…"}`;
+  const scan = { scan_ms: +$("#fScan").value || 20 };
+  let r;
+  if (MBR.role === "tcp_client") r = await api("fio_connect", { mb_master: "tcp", fio_host: $("#fHost").value.trim() || "127.0.0.1", fio_port: +$("#fPort").value || 502, fio_unit: +$("#fUnit").value || 1, ...scan });
+  else if (MBR.role === "rtu_master") r = await api("fio_connect", { mb_master: "rtu", mb_serial: $("#mSerial").value.trim(), fio_unit: +$("#fUnit").value || 1, ...mbSerialCfg(), ...scan });
+  else if (MBR.role === "tcp_server") r = await api("mb_server_start", { mb_slave: "tcp", mb_srv_host: $("#mHost").value, mb_srv_port: +$("#mPort").value || 502 });
+  else r = await api("mb_server_start", { mb_slave: "rtu", mb_serial_slave: $("#mSerialS").value.trim(), mb_srv_unit: +$("#mUnit").value || 1, ...mbSerialCfg() });
+  b.disabled = false; b.textContent = label;
+  if (r?.ok) {
+    S.settings = r.settings;
+    toast(({ tcp_client: "Factory IO에 연결했습니다. RUN(F5)을 누르면 PLC가 돕니다.", rtu_master: "직렬 포트를 열었습니다 — 슬레이브 장치를 매 스캔마다 읽고 씁니다.",
+      tcp_server: `Modbus TCP 서버를 켰습니다 (${r.mbserver?.info}) — 마스터가 붙기를 기다립니다.`, rtu_slave: `Modbus RTU 슬레이브로 켰습니다 (${r.mbserver?.info}).` })[MBR.role], false, 4500);
+  }
   pollState(true);
 });
-$("#fDisconnect").addEventListener("click", async () => { await api("fio_disconnect"); pollState(true); });
+$("#fDisconnect").addEventListener("click", async () => { await api(mbIsServer() ? "mb_server_stop" : "fio_disconnect"); pollState(true); });
 $("#fioChip").addEventListener("click", () => show("io"));
 
 function renderMap() {

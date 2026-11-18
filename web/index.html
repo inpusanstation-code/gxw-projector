@@ -110,21 +110,37 @@
     <div class="wrap wide">
       <div class="io-grid">
         <div class="panel">
-          <div class="conn-tabs" id="connTabs"><button class="on" data-conn="modbus">Modbus TCP</button><button data-conn="opc">OPC UA</button></div>
+          <div class="conn-tabs" id="connTabs"><button class="on" data-conn="modbus">Modbus</button><button data-conn="opc">OPC UA</button></div>
           <div data-connpane="modbus">
-          <h2>Factory IO 연결 <small>Modbus TCP · 이 앱이 클라이언트</small></h2>
+          <h2>Modbus <small>네 가지 역할 — TCP 클라이언트·서버, RTU 마스터·슬레이브</small></h2>
+          <div class="mb-roles" id="mbRoles" role="tablist">
+            <button data-role="tcp_client" class="on">TCP 클라이언트<small>Factory IO에 붙기</small></button>
+            <button data-role="tcp_server">TCP 서버<small>SCADA·HMI가 붙음</small></button>
+            <button data-role="rtu_master">RTU 마스터<small>직렬 포트의 장치</small></button>
+            <button data-role="rtu_slave">RTU 슬레이브<small>직렬 포트로 응답</small></button>
+          </div>
           <div class="form two">
-            <label>주소 (Factory IO가 도는 PC) <input type="text" class="clearable" id="fHost" placeholder="127.0.0.1"></label>
-            <label>포트 <input type="number" id="fPort" min="1" max="65535"></label>
-            <label>Slave ID <input type="number" id="fUnit" min="0" max="255"></label>
+            <label data-mb="tcp_client">주소 (Factory IO가 도는 PC) <input type="text" class="clearable" id="fHost" placeholder="127.0.0.1"></label>
+            <label data-mb="tcp_client">포트 <input type="number" id="fPort" min="1" max="65535"></label>
+            <label data-mb="tcp_server">열 주소 <select id="mHost"><option value="127.0.0.1">이 PC에서만 (127.0.0.1)</option><option value="0.0.0.0">다른 PC에서도 (0.0.0.0)</option></select></label>
+            <label data-mb="tcp_server">포트 <input type="number" id="mPort" min="1" max="65535"></label>
+            <label data-mb="rtu_master">직렬 포트 <input type="text" id="mSerial" list="serialList" placeholder="COM3" spellcheck="false"></label>
+            <label data-mb="rtu_slave">직렬 포트 <input type="text" id="mSerialS" list="serialList" placeholder="COM3" spellcheck="false"></label>
+            <label data-mb="tcp_client rtu_master">Slave ID (상대 번호) <input type="number" id="fUnit" min="0" max="255"></label>
+            <label data-mb="rtu_slave">내 슬레이브 번호 <input type="number" id="mUnit" min="1" max="247"></label>
+            <label data-mb="rtu_master rtu_slave">속도 (bps) <select id="mBaud"><option>1200</option><option>2400</option><option>4800</option><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option></select></label>
+            <label data-mb="rtu_master rtu_slave">패리티 <select id="mParity"><option value="N">없음 (N)</option><option value="E">짝수 (E)</option><option value="O">홀수 (O)</option></select></label>
+            <label data-mb="rtu_master rtu_slave">정지 비트 <select id="mStop"><option>1</option><option>2</option></select></label>
             <label>스캔 주기 (ms) <input type="number" id="fScan" min="5" max="1000" step="5"></label>
           </div>
+          <datalist id="serialList"></datalist>
           <div class="row gap">
             <button class="btn primary" id="fConnect">연결</button>
             <button class="btn" id="fDisconnect">끊기</button>
             <span class="fio-status" id="fStatus"><span class="dot off"></span> 연결 안 됨</span>
           </div>
           <p class="note err-note" id="fError" hidden></p>
+          <p class="note" id="mbHelp"></p>
           </div>
           <div data-connpane="opc" hidden>
           <h2>OPC UA 서버 <small>이 앱이 서버 · Factory IO·SCADA가 붙음</small></h2>
@@ -365,6 +381,9 @@
     <h3>Factory IO</h3>
     <p>Factory IO의 <b>Modbus TCP/IP Server</b> 드라이버에 이 앱이 클라이언트로 붙습니다. 매 스캔마다 센서(Inputs) → X를 읽고, 프로그램을 한 번 돌린 뒤, Y/M → Coils, D → Holding Registers를 씁니다.
        어느 장치를 몇 번 칸에 둘지는 [I/O · Factory IO] 화면의 매핑 표에서 바꿉니다.</p>
+    <p><b>Modbus 네 역할</b>: [연결 대상 · I/O] 화면 위쪽에서 고릅니다. <b>TCP 클라이언트</b>(Factory IO 같은 서버에 붙기) · <b>RTU 마스터</b>(직렬 포트에 달린 장치)는 이 앱이 상대를 읽고 씁니다.
+       <b>TCP 서버</b> · <b>RTU 슬레이브</b>는 이 앱의 PLC가 상대(SCADA·HMI·다른 PLC)의 물음에 답합니다 — 이때는 표를 거울처럼 씁니다: 센서 표(X) = 코일(상대가 쓰면 X로),
+       출력 표(Y) = Discrete Input, 아날로그 센서 표 = Holding Register, 아날로그 출력 표 = Input Register. 주소는 0부터입니다. 마스터 쪽 하나와 슬레이브 쪽 하나는 같이 켤 수 있습니다.</p>
     <p><b>OPC UA</b>: [I/O · Factory IO] → [OPC UA]에서 서버를 켜면 모든 장치가 태그(<code>ns=2;s=X0</code>)로 나옵니다. Factory IO는 <b>OPC Client DA/UA</b> 드라이버로 붙습니다.</p>
     <h3>질문 창</h3>
     <p>아래 칸에 쓰면 맨 위 질문에 이어서 묻습니다. 새 질문은 <kbd>/</kbd>로 시작하거나 [새 질문]을 누르세요. 바깥을 누르거나 <kbd>Esc</kbd>를 누르면 닫힙니다.</p>

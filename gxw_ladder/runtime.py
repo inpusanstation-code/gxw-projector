@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .decoder import Instruction
 from .ladder import kind
-from .modbus import ModbusClient
+from .modbus import ModbusClient, ModbusDataStore
 from .plc import PLC, dev_name, parse_dev
 
 DEFAULT_MAP = {
@@ -81,11 +81,15 @@ def _span(mapping: dict) -> tuple[int, int]:
 
 
 class FactoryIOLink:
-    def __init__(self, mapping: dict):
+    """마스터 쪽(Modbus TCP 클라이언트 / RTU 마스터): 상대(Factory IO·슬레이브 장치)의 값을 읽어 PLC로, PLC 값을 상대에 쓴다.
+    client를 주면 그것으로(RTU 마스터는 ModbusRtuClient), 안 주면 매핑의 factoryio 주소로 TCP."""
+
+    def __init__(self, mapping: dict, client: ModbusClient | None = None, role: str = "tcp_client"):
         self.map = mapping
         cfg = mapping.get("factoryio", {})
-        self.client = ModbusClient(cfg.get("host", "127.0.0.1"), int(cfg.get("port", 502)),
-                                   int(cfg.get("unit", 1)))
+        self.client = client or ModbusClient(cfg.get("host", "127.0.0.1"), int(cfg.get("port", 502)),
+                                             int(cfg.get("unit", 1)))
+        self.role = role
         self.connected = False
         self.error = ""
 
@@ -122,17 +126,84 @@ class FactoryIOLink:
         self.connected = False
 
 
+def _signed(v: int) -> int:
+    v &= 0xFFFF
+    return v - 0x10000 if v & 0x8000 else v
+
+
+class ServerLink:
+    """슬레이브 쪽(Modbus TCP 서버 / RTU 슬레이브): PLC가 서버가 되어 마스터(SCADA·HMI·다른 PLC)가 읽고 쓴다.
+    Factory IO가 서버일 때와 거울처럼 같은 표를 쓴다 — 매핑의
+      inputs(X…)            = 코일: 마스터가 쓰면 PLC 입력으로 (읽으면 지금 값)
+      outputs(Y·M…)         = Discrete Input: 마스터가 읽기만
+      input_registers(D…)   = Holding Register: 마스터가 쓰면 PLC 워드로 (읽으면 지금 값)
+      holding_registers(D…) = Input Register: 마스터가 읽기만
+    마스터가 쓴 주소만 PLC로 넘기므로, 아무도 안 쓰는 동안에는 화면에서 X를 눌러 시험할 수 있다."""
+
+    def __init__(self, mapping: dict, role: str = "tcp_server", info: str = ""):
+        self.map, self.role, self.info = mapping, role, info
+        self.store = ModbusDataStore(65536)
+        self.error = ""
+        self.closer = None                         # 서버·슬레이브를 끄는 함수 (app이 넣는다)
+
+    def before_scan(self, plc: PLC) -> None:
+        s = self.store
+        with s.lock:
+            coils, holding = sorted(s.written["coils"]), sorted(s.written["holding"])
+            s.written["coils"].clear()
+            s.written["holding"].clear()
+            cv, hv = {a: s.coils[a] for a in coils}, {a: s.holding[a] for a in holding}
+        if cv:
+            for dev, addr in self.map["inputs"].items():
+                if addr in cv:
+                    plc.write(dev, cv[addr])
+        if hv:
+            for dev, addr in self.map["input_registers"].items():
+                if addr in hv:
+                    plc.write(dev, _signed(hv[addr]))
+
+    def after_scan(self, plc: PLC) -> None:
+        s, m = self.store, self.map
+        vals = [(s.coils, a, bool(plc.read(d))) for d, a in m["inputs"].items()]
+        vals += [(s.discrete, a, bool(plc.read(d))) for d, a in m["outputs"].items()]
+        vals += [(s.holding, a, int(plc.read(d)) & 0xFFFF) for d, a in m["input_registers"].items()]
+        vals += [(s.input, a, int(plc.read(d)) & 0xFFFF) for d, a in m["holding_registers"].items()]
+        with s.lock:
+            for table, addr, v in vals:
+                if not (table is s.coils and addr in s.written["coils"]) and not (table is s.holding and addr in s.written["holding"]):
+                    table[addr] = v                # 방금 마스터가 쓴 값은 다음 스캔에 PLC로 넘어갈 때까지 덮지 않는다
+
+    def close(self) -> None:
+        if self.closer:
+            try:
+                self.closer()
+            finally:
+                self.closer = None
+
+    def status(self) -> dict:
+        return {"role": self.role, "info": self.info, "requests": self.store.requests, "error": self.error}
+
+
 class Runtime:
     def __init__(self, instrs: list[Instruction], mapping: dict | None = None, link: bool = False):
         self.plc = PLC(instrs)
         self.mapping = mapping or auto_mapping(instrs)
         self.link = FactoryIOLink(self.mapping) if link else None
+        self.server: ServerLink | None = None      # Modbus TCP 서버 / RTU 슬레이브 역할
         self.running = True
         self._stop = threading.Event()
         self.thread: threading.Thread | None = None
         self._next_retry = 0.0
 
     def step(self) -> None:
+        srv = self.server
+        if srv:
+            srv.before_scan(self.plc)
+        self._step_link()
+        if srv:
+            srv.after_scan(self.plc)
+
+    def _step_link(self) -> None:
         if self.link and time.monotonic() >= self._next_retry:
             try:
                 self.link.read_inputs(self.plc)
@@ -170,6 +241,7 @@ class Runtime:
         s = self.plc.snapshot()
         s["running"] = self.running
         s["link"] = None if not self.link else {
-            "host": self.link.client.host, "port": self.link.client.port,
+            "host": self.link.client.host, "port": self.link.client.port, "role": self.link.role,
             "connected": self.link.connected, "error": self.link.error}
+        s["mbserver"] = self.server.status() if self.server else None
         return s
