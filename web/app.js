@@ -830,6 +830,7 @@ function paintDevices(st) {
           <td class="frc"><button data-forcew="${w}" title="지금 칸의 값으로 고정">이 값 고정</button> <button data-unforce="${w}" title="강제 풀기">풀기</button></td>
           <td class="typ">워드(10진)</td><td class="cmt">${esc(devName(w))}</td></tr>`).join("")
       + `</tbody></table>`;
+    wtRefreshFind();
   }
   const F = new Set(st.forced || []);
   $$("tr.bit", box).forEach((tr) => {
@@ -868,6 +869,90 @@ $("#devList").addEventListener("dblclick", async (e) => {
   const tr = e.target.closest("tr.bit");
   if (tr) { await api("plc_write", tr.dataset.bit, !tr.classList.contains("on")); pollState(true); }
 });
+/* 워치 찾기: 장치는 정확히 같은 이름(T1 → 워치의 TS1·TN1, C1 → CS1·CN1, ST1 → SS1·SN1), 코멘트는 일부.
+   Enter = 다음, Shift+Enter = 이전(돌아감). 찾은 줄 = 노랑, 지금 줄 = 진한 노랑, n/m.
+   워치를 마지막으로 누른 상태면 Ctrl+F가 이 칸으로 온다 */
+const WTF = { q: "", hits: [], k: -1, at: "" };
+const wtRows = () => $$("#devList tbody tr");
+const wtDev = (tr) => tr.dataset.bit || tr.dataset.wdev;
+function wtHits(q) {
+  if (!q) return [];
+  const dq = devKey(q), m = dq.match(/^(T|ST|C)(\d+)$/);
+  const keys = new Set([dq, ...(m ? { T: ["TS", "TN"], ST: ["SS", "SN"], C: ["CS", "CN"] }[m[1]].map((p) => p + m[2]) : [])]);
+  return wtRows().map(wtDev).filter((d) => keys.has(devKey(d)) || devName(d).toUpperCase().includes(q));
+}
+function wtPaint() {
+  wtRows().forEach((tr) => { const d = wtDev(tr); tr.classList.toggle("found", WTF.hits.includes(d)); tr.classList.toggle("cur", !!WTF.q && d === WTF.at); });
+  const c = $("#wtFindCount");
+  c.hidden = !WTF.q;
+  c.textContent = !WTF.hits.length ? "0/0" : WTF.k < 0 ? `${WTF.hits.length}개` : `${WTF.k + 1}/${WTF.hits.length}`;
+  c.classList.toggle("none", !!WTF.q && !WTF.hits.length);
+}
+function wtFindGo(dir) {        // dir: 0 = 지금 줄부터 첫 곳, 1 = 다음, -1 = 이전
+  const q = $("#wtFind").value.trim().toUpperCase();
+  if (q !== WTF.q) { WTF.q = q; WTF.hits = wtHits(q); WTF.k = -1; }
+  if (!WTF.hits.length) { wtPaint(); return; }
+  const n = WTF.hits.length;
+  if (WTF.k < 0) {
+    const order = wtRows().map(wtDev), from = order.indexOf(WTF.at);
+    const before = WTF.hits.filter((d) => order.indexOf(d) < from).length;
+    WTF.k = dir < 0 ? (before - 1 + n) % n : before % n;
+  } else WTF.k = (WTF.k + (dir || 1) + n) % n;
+  WTF.at = WTF.hits[WTF.k];
+  wtPaint();
+  wtRows().find((tr) => wtDev(tr) === WTF.at)?.scrollIntoView({ block: "nearest" });
+}
+function wtRefreshFind() {      // 표를 다시 짠 뒤
+  if (WTF.q) { WTF.hits = wtHits(WTF.q); WTF.k = WTF.hits.indexOf(WTF.at); }
+  wtPaint();
+}
+$("#wtFind").addEventListener("input", (e) => {
+  WTF.q = ""; WTF.k = -1;
+  if (!e.target.value.trim()) { WTF.hits = []; wtPaint(); return; }
+  wtFindGo(0);
+});
+$("#devList").addEventListener("click", (e) => {
+  const tr = e.target.closest("tbody tr");
+  if (!tr || e.target.closest("button, input")) return;
+  WTF.at = wtDev(tr); WTF.k = WTF.hits.indexOf(WTF.at); wtPaint();
+});
+/* 떠 있는 찾기 상자(명령 목록·워치 공통): ↑·↓·✕, 입력칸에서 Enter 다음 · Shift+Enter 이전 · Esc 닫기.
+   닫으면 찾은 표시를 지우고(clear) 글은 남겨 둔다 — 다시 열면 그 글로 다시 칠한다(reopen) */
+function findBox(boxSel, inputSel, { go, clear, reopen, before }) {
+  const b = $(boxSel), f = $(inputSel);
+  const close = () => { if (b.hidden) return false; b.hidden = true; clear(); if (b.contains(document.activeElement)) document.activeElement.blur(); return true; };
+  const open = () => {
+    if (before && before() === false) return;
+    if (b.hidden) { b.hidden = false; if (f.value.trim()) reopen(f.value.trim().toUpperCase()); }
+    f.focus(); f.select();
+  };
+  b.querySelector("[data-fprev]").addEventListener("click", () => go(-1));
+  b.querySelector("[data-fnext]").addEventListener("click", () => go(1));
+  b.querySelector("[data-fclose]").addEventListener("click", close);
+  b.addEventListener("mousedown", (e) => { if (e.target.closest("button")) e.preventDefault(); });
+  f.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); return; }
+    if (e.key === "Enter") { e.preventDefault(); go(e.shiftKey ? -1 : 1); }
+  });
+  return { open, close, toggle: () => (b.hidden ? open() : close()), isOpen: () => !b.hidden };
+}
+const WTBOX = findBox("#wtFindBox", "#wtFind", {
+  go: (d) => wtFindGo(d),
+  clear: () => { WTF.q = ""; WTF.hits = []; WTF.k = -1; wtPaint(); },
+  reopen: (q) => { WTF.q = q; wtRefreshFind(); },
+  before: () => { if ($("#devPanel").hidden) togglePane("watch"); },
+});
+$("#wtFindBtn").addEventListener("click", () => WTBOX.toggle());
+$("#devPanel").addEventListener("keydown", (e) => { if (e.key === "Escape" && !typing(e.target) && WTBOX.close()) e.preventDefault(); });
+/* Ctrl+F가 어느 찾기 칸으로 갈지: 마지막으로 누른 곳이 워치면 워치, 아니면 지금 화면 */
+let lastPane = "";
+document.addEventListener("mousedown", (e) => { lastPane = e.target.closest("#devPanel") ? "watch" : e.target.closest("main, .toolbar, #navPane") ? "" : lastPane; }, true);
+function ctrlF(view) {
+  if (lastPane === "watch" || document.activeElement?.closest?.("#devPanel")) return WTBOX.open();
+  if (view === "il") return ILBOX.open();
+  findFocus();
+}
 $("#devList").addEventListener("keydown", async (e) => {
   const inp = e.target.closest("input[data-word]");
   if (inp && e.key === "Enter") { await api("plc_write", inp.dataset.word, Math.trunc(+inp.value || 0)); inp.blur(); pollState(true); }
@@ -1111,10 +1196,63 @@ function renderIL() {
   const unsup = new Set((pr.unsupported || []).map((u) => u.i));
   tb.innerHTML = `<thead><tr><th>스텝</th><th>명령</th><th>장치</th><th>이름</th></tr></thead><tbody>` + pr.instructions.map((ins, i) =>
     `<tr class="${starts.has(i) ? "rstart" : ""} ${ins.known === false ? "unknown" : ""} ${unsup.has(i) && ins.known !== false ? "unsup" : ""}" data-i="${i}"><td>${pr.steps[i]}</td><td>${esc(ins.op)}</td><td>${esc(ins.args.join("  "))}</td><td class="note">${ins.known === false ? `<button class="btn small soft" data-teach="${i}">알려 주기</button>` : unsup.has(i) ? "시뮬레이터가 모르는 명령 — 건너뜀" : esc(ins.args.map(devName).filter(Boolean).join(", "))}</td></tr>`).join("") + "</tbody>";
+  ilRefreshFind();
+}
+/* 명령 목록 찾기 (Ctrl+F): 래더 찾기와 같은 규칙(장치는 정확히 같은 이름, 명령 앞부분, 코멘트 일부) + 숫자만 치면 그 스텝, 설명문은 글 일부.
+   Enter = 다음, Shift+Enter = 이전(돌아감). 찾은 줄 = 노랑, 지금 줄 = 진한 노랑, 칸 오른쪽에 n/m. 줄을 누르면 거기서부터 찾는다 */
+const ILF = { q: "", hits: [], k: -1, at: -1 };
+function ilHits(q) {
+  const pr = P.proj;
+  if (!q || !pr) return [];
+  const dq = devKey(q), step = /^\d+$/.test(q) ? +q : null, hits = [];
+  pr.instructions.forEach((ins, i) => {
+    const hit = ins.kind === "note" ? ins.args.join(" ").toUpperCase().includes(q) : insMatch(ins, q, dq) || pr.steps[i] === step;
+    if (hit) hits.push(i);
+  });
+  return hits;
+}
+function ilPaint() {
+  $$("#ilTable tr.found, #ilTable tr.cur").forEach((tr) => tr.classList.remove("found", "cur"));
+  for (const i of ILF.hits) $(`#ilTable tr[data-i="${i}"]`)?.classList.add("found");
+  if (ILF.q && ILF.at >= 0) $(`#ilTable tr[data-i="${ILF.at}"]`)?.classList.add("cur");
+  const c = $("#ilFindCount");
+  c.hidden = !ILF.q;
+  c.textContent = !ILF.hits.length ? "0/0" : ILF.k < 0 ? `${ILF.hits.length}개` : `${ILF.k + 1}/${ILF.hits.length}`;
+  c.classList.toggle("none", !!ILF.q && !ILF.hits.length);
+}
+function ilFindGo(dir) {        // dir: 0 = 지금 줄부터 첫 곳, 1 = 다음, -1 = 이전
+  const q = $("#ilFind").value.trim().toUpperCase();
+  if (q !== ILF.q) { ILF.q = q; ILF.hits = ilHits(q); ILF.k = -1; }
+  if (!ILF.hits.length) { ilPaint(); return; }
+  const n = ILF.hits.length;
+  if (ILF.k < 0) {
+    const before = ILF.hits.filter((i) => i < ILF.at).length;
+    ILF.k = dir < 0 ? (before - 1 + n) % n : before % n;
+  } else ILF.k = (ILF.k + (dir || 1) + n) % n;
+  ILF.at = ILF.hits[ILF.k];
+  ilPaint();
+  $(`#ilTable tr[data-i="${ILF.at}"]`)?.scrollIntoView({ block: "center" });
+}
+function ilRefreshFind() {      // 목록을 다시 그린 뒤
+  if (ILF.q) { ILF.hits = ilHits(ILF.q); ILF.k = ILF.hits.indexOf(ILF.at); }
+  ilPaint();
 }
 $("#ilFind").addEventListener("input", (e) => {
-  const q = e.target.value.trim().toUpperCase();
-  $$("#ilTable tbody tr").forEach((tr) => (tr.hidden = !!q && !tr.textContent.toUpperCase().includes(q)));
+  ILF.q = ""; ILF.k = -1;
+  if (!e.target.value.trim()) { ILF.hits = []; ilPaint(); return; }
+  ilFindGo(0);
+});
+const ILBOX = findBox("#ilFindBox", "#ilFind", {
+  go: (d) => ilFindGo(d),
+  clear: () => { ILF.q = ""; ILF.hits = []; ILF.k = -1; ilPaint(); },
+  reopen: (q) => { ILF.q = q; ilRefreshFind(); },
+  before: () => { if (!P.proj || $("#ilArea").hidden) return false; },   // 편집기가 열려 있으면 그쪽 글
+});
+$("#ilFindBtn").addEventListener("click", () => ILBOX.toggle());
+$("#ilTable").addEventListener("click", (e) => {
+  const tr = e.target.closest("tbody tr[data-i]");
+  if (!tr || e.target.closest("button")) return;
+  ILF.at = +tr.dataset.i; ILF.k = ILF.hits.indexOf(ILF.at); ilPaint();
 });
 $("#view-il").addEventListener("click", async (e) => {
   const tb = e.target.closest("[data-teach]");
@@ -1164,13 +1302,13 @@ async function openEditor() {
   const r = await api("il_text");
   if (!r?.ok) return;
   $("#edText").value = r.text; edDirty = false;
-  $("#ilView").hidden = true; $("#editor").hidden = false; $("#editBtn").hidden = true;
+  $("#ilArea").hidden = true; $("#editor").hidden = false; $("#editBtn").hidden = true;
   $("#edText").focus();
   checkEditor(); loadInsList();
 }
 function closeEditor(force = false) {
   if (!force && edDirty && !confirm("적용하지 않은 편집이 있습니다. 닫을까요?")) return;
-  $("#ilView").hidden = false; $("#editor").hidden = true; $("#editBtn").hidden = false; edDirty = false;
+  $("#ilArea").hidden = false; $("#editor").hidden = true; $("#editBtn").hidden = false; edDirty = false;
 }
 async function checkEditor() {
   const r = await api("check_il", $("#edText").value);
@@ -1361,9 +1499,9 @@ Keys.on("*", "ctrl+o", openFile);
 Keys.on("*", "f5", () => P.proj && setRun(!P.state?.running));
 Keys.on("*", "alt+i", () => (AskBox.isOpen() ? AskBox.focusInput() : Keys.mode() === "ladder" ? findFocus() : AskBox.open()));
 Keys.on("ladder", "alt+q", askRung);
-Keys.on("*", "ctrl+f", () => findFocus());
-Keys.on("ladder", "ctrl+f", () => findFocus());
-Keys.on("il", "ctrl+f", () => $("#ilFind").focus());
+Keys.on("*", "ctrl+f", () => ctrlF());
+Keys.on("ladder", "ctrl+f", () => ctrlF("ladder"));
+Keys.on("il", "ctrl+f", () => ctrlF("il"));
 Keys.on("*", "ctrl+e", () => { if (P.proj) { show("il"); openEditor(); } });
 Keys.on("il", "ctrl+e", () => ($("#editor").hidden ? openEditor() : $("#edText").focus()));
 for (const [k, d] of [["num8", -1], ["num2", 1]]) Keys.on("*", k, () => { const el = mainScroller(); if (el) el.scrollBy({ top: d * el.clientHeight * 0.4, behavior: "smooth" }); });
