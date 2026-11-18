@@ -211,6 +211,49 @@ class Api:
                 "project": self._project_json() if self._loaded else None,
                 "ai_local": llm.is_local(s), "keys": keystore.status(), "keyring": keystore.available()}
 
+    # ---------- 자동 세팅 (autosetup.py) ----------
+    def auto_setup_plan(self, hint="", use_ai=True):
+        """이 PC의 상황을 조사해 연결·매핑 안을 만든다(바꾸지는 않는다). AI 연결이 되면 다듬고, 안 되면 규칙으로 만든 안"""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        import autosetup
+        s = autosetup.survey(self._mcp.control)
+        plan, ai_error = autosetup.rule_plan(s), ""
+        if use_ai:
+            try:
+                plan = autosetup.ai_plan(self._llm(), s, str(hint or "")[:6000], plan)
+            except llm.LLMError as e:
+                ai_error = str(e)
+            except Exception as e:  # noqa: BLE001 — AI가 엉뚱한 것을 줘도 규칙 안으로 계속한다
+                ai_error = f"{type(e).__name__}: {e}"
+        return {"ok": True, "plan": plan, "diff": autosetup.diff(s, plan), "ai_error": ai_error, "ai_label": self._llm().label,
+                "role_label": autosetup.ROLE_KO[plan["role"]],
+                "found": {"tcp": s["probe"]["tcp"], "serial": [p["port"] for p in s["probe"]["serial_ports"]], "connections": s["connections"]}}
+
+    def auto_setup_apply(self, plan, connect=True, run=False):
+        """사용자가 확인한 안을 적용: 설정 → 매핑 저장 → (고르면) 연결 → (고르면) RUN"""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        import autosetup
+        s = autosetup.survey(self._mcp.control)
+        source = (plan or {}).get("source")
+        plan = autosetup.clean(plan or {}, s, autosetup.rule_plan(s))          # 화면을 거쳐 온 것도 한 번 더 검사
+        if plan["settings"]:
+            self._settings.update(**plan["settings"])
+        r = self.save_mapping(plan["mapping"])
+        if not r.get("ok"):
+            return r
+        conn_error = ""
+        if connect and plan["role"] != "none":
+            try:
+                self._mcp.control.gxw_connect({"role": plan["role"]})
+            except mcp_server.ToolError as e:
+                conn_error = str(e)
+        if run and not conn_error:
+            self.plc_run(True)
+        return {"ok": True, "project": self._project_json(), "settings": self._settings.get(), "role": plan["role"], "source": source,
+                "connected": bool(connect and plan["role"] != "none" and not conn_error), "connect_error": conn_error, "running": bool(run and not conn_error)}
+
     def _bump_ui(self):
         self._ui_rev += 1
 

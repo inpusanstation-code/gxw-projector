@@ -74,6 +74,8 @@ const MENUS = () => [
     ...(S.settings.ai_enabled ? ["-", ["고른 회로 AI 질문", "Alt+Q", () => askRung(), P.sel == null], ["질문 창", "`", () => AskBox.open()]] : []),
   ]],
   ["도구(T)", [
+    ["자동 세팅… (연결·I/O 매핑)", "", () => openAutoSetup(), !P.proj],
+    "-",
     ["모르는 명령 코드 검토…", "", () => openSuggest(), !P.proj?.unknown?.length],
     ["CSV로 코드 배우기…", "", () => $("#learnCsv").click(), !P.proj],
     ["학습용 CSV 만들기…", "", () => $("#trainCsv").click()],
@@ -773,6 +775,61 @@ function paintMapValues(st) {
     else if (d in st.words) { td.textContent = st.words[d]; td.className = "val"; }
   });
 }
+
+/* ---------------- 자동 세팅: 조사 → 안(규칙 + AI) → 확인 → 적용 ---------------- */
+const AS = { plan: null };
+const AS_TABLE = { inputs: "센서 → PLC", outputs: "PLC → 액추에이터", input_registers: "아날로그 센서 → PLC", holding_registers: "PLC → 아날로그" };
+function openAutoSetup() {
+  if (!P.proj) { toast("먼저 프로젝트를 여세요", true); return; }
+  AS.plan = null;
+  $("#asPlan").hidden = $("#asOpts").hidden = true; $("#asApply").disabled = true; $("#asBusy").textContent = "";
+  $("#asAiLabel").textContent = $("#aiLabel").textContent ? `— ${$("#aiLabel").textContent} (연결이 안 되면 규칙으로 만든 안)` : "";
+  $("#autoDlg").showModal();
+}
+$("#autoSetupBtn").addEventListener("click", openAutoSetup);
+$("#asGo").addEventListener("click", async () => {
+  const b = $("#asGo"); b.disabled = true; $("#asApply").disabled = true;
+  const useAi = $("#asUseAi").checked;
+  $("#asBusy").innerHTML = `<span class="spin"></span> ${useAi ? "조사하고 AI에게 묻는 중… (몇 초~1분)" : "조사하는 중…"}`;
+  if (useAi) AI_PENDING++;
+  const r = await api("auto_setup_plan", $("#asHint").value, useAi);
+  if (useAi) AI_PENDING--;
+  b.disabled = false; $("#asBusy").textContent = "";
+  if (!r?.ok) return;
+  AS.plan = r.plan;
+  const d = r.diff, li = (a) => a.map((x) => `<li>${esc(x)}</li>`).join("");
+  const found = r.found.tcp.map((t) => `<li><code>${esc(t.host)}:${t.port}</code> ${!t.open ? "닫힘" : typeof t.modbus === "object" ? `<b class="okc">Modbus 서버 응답</b>` : t.port === 4840 ? "열림 (OPC UA)" : "열림 · Modbus 응답 없음"}</li>`).join("")
+    + (r.found.serial.length ? `<li>직렬 포트: ${r.found.serial.map(esc).join(", ")}</li>` : `<li>직렬 포트 없음</li>`);
+  const val = (v) => (v === null || v === undefined || v === "" ? "—" : esc(String(v)));
+  $("#asPlan").innerHTML = `
+    <div class="as-head"><span class="conf ${r.plan.source === "ai" ? "high" : "medium"}">${r.plan.source === "ai" ? "AI가 다듬은 안" : "규칙으로 만든 안"}</span> <b>${esc(r.role_label)}</b></div>
+    ${r.ai_error ? `<p class="note bad-note">AI를 쓰지 못했습니다: ${esc(r.ai_error)} — 설정에서 AI 도우미를 '보임'으로 하면 AI 연결을 고를 수 있습니다.</p>` : ""}
+    <p>${esc(r.plan.summary)}</p>
+    <h4>조사 결과</h4><ul>${found}</ul>
+    ${r.plan.reasons.length ? `<h4>이유</h4><ul>${li(r.plan.reasons)}</ul>` : ""}
+    <h4>바뀌는 것</h4>
+    ${!d.settings.length && !d.mapping.length && !d.names.length ? `<p class="note">설정·매핑은 지금 그대로입니다${r.plan.role !== "none" ? " — [적용]하면 연결만 켭니다" : ""}.</p>` : ""}
+    ${d.settings.length ? `<table class="as-t"><tr><th>설정</th><th>지금</th><th>새 값</th></tr>${d.settings.map((x) => `<tr><td><code>${esc(x.key)}</code></td><td>${val(x.old)}</td><td><b>${val(x.new)}</b></td></tr>`).join("")}</table>` : ""}
+    ${d.mapping.length ? `<table class="as-t"><tr><th>표</th><th>장치</th><th>지금 주소</th><th>새 주소</th></tr>${d.mapping.map((x) => `<tr><td>${AS_TABLE[x.table]}</td><td><code>${esc(x.dev)}</code></td><td>${val(x.old)}</td><td><b>${x.new === null || x.new === undefined ? "뺌" : x.new}</b></td></tr>`).join("")}</table>` : ""}
+    ${d.names.length ? `<table class="as-t"><tr><th>장치</th><th>지금 이름</th><th>새 이름</th></tr>${d.names.map((x) => `<tr><td><code>${esc(x.dev)}</code></td><td>${val(x.old)}</td><td><b>${val(x.new)}</b></td></tr>`).join("")}</table>` : ""}
+    ${r.plan.questions.length ? `<h4>확인할 것</h4><ul class="as-q">${li(r.plan.questions)}</ul>` : ""}`;
+  $("#asPlan").hidden = $("#asOpts").hidden = false;
+  $("#asConnect").disabled = r.plan.role === "none"; $("#asConnect").checked = r.plan.role !== "none";
+  $("#asApply").disabled = false;
+});
+$("#asApply").addEventListener("click", async () => {
+  if (!AS.plan) return;
+  if ($("#asRun").checked && !confirm("연결되면 PLC를 RUN 합니다 — 붙어 있는 장비의 출력이 움직일 수 있습니다. 계속할까요?")) return;
+  const b = $("#asApply"); b.disabled = true;
+  const r = await api("auto_setup_apply", AS.plan, $("#asConnect").checked, $("#asRun").checked);
+  b.disabled = false;
+  if (!r?.ok) return;
+  S.settings = r.settings; P.mapDraft = null; P.mapDirty = false;
+  refreshProject(r.project); fillFio(); pollState(true);
+  if (r.connect_error) { toast(`설정과 매핑은 적용했지만 연결하지 못했습니다 — ${r.connect_error}`, true, 8000); return; }
+  $("#autoDlg").close();
+  toast(`자동 세팅을 적용했습니다${r.connected ? " · 연결됨" : ""}${r.running ? " · RUN" : ""}`, false, 4500);
+});
 
 /* ---------------- OPC UA ---------------- */
 $("#connTabs").addEventListener("click", (e) => {
