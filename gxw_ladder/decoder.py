@@ -42,7 +42,7 @@ STATEMENT = 0x80        # 회로 설명문(GX Works2의 초록 글): [80][종류
 #    (50스텝 [= D4 K4]·T3 b접점→SET M3·INCP D11, 65스텝 DECP, 70스텝 OUT T3 K8, 80스텝 MPS/MPP·RST, 코일 OUT)
 OPCODES: dict[str, str] = {
     "00": "LD",
-    "25-02": "OUT",
+    "25-02": "PLS",          # 예전에는 OUT으로 잘못 넣었다 — Q02·Q03UDV 학습용 파일 모두에서 PLS (OUT은 20)
     "40-03-00-11": "AND=",
     "4c-02-00": "MOV",
     "34-02": "END",
@@ -74,7 +74,7 @@ LAST_FORMS: dict[str, str] = {}            # 마지막 learn_from_listing이 본
 # 쓰기(인코딩)용: CPU 계열 → {(명령/피연산자 수): 코드}. CPU 계열마다 코드가 다르다(OUT: Q03UDV 25-02, Q02 20).
 # "*" = 계열을 모르는 것(사용자가 가르친 것 중 계열 정보가 없는 것).
 FAMILY_FORMS: dict[str, dict[str, str]] = {
-    "Q03UDV": {"LD/1": "00", "OUT/1": "25-02", "AND=/2": "40-03-00-11", "MOV/2": "4c-02-00", "END/0": "34-02"},
+    "Q03UDV": {"AND=/2": "40-03-00-11"},      # 나머지는 아래 opcodes_q03udv 표
     "Q02/Q02H": {"LD/1": "00", "OUT/1": "20", "OUT/2": "21-04", "ANI/1": "0d", "SET/1": "23", "RST/1": "24",
                  "MPS/0": "1a", "MPP/0": "1c", "LD=/2": "40-03-00-10", "AND=/2": "40-03-00-11",
                  "INCP/1": "4a-02-00-02", "DECP/1": "4a-02-02-02", "END/0": "34",
@@ -84,8 +84,11 @@ FAMILY_FORMS: dict[str, dict[str, str]] = {
 FORMS = FAMILY_FORMS["*"]            # 예전 이름
 
 from .opcodes_q02 import CODES as _Q02_CODES, FORMS as _Q02_FORMS   # noqa: E402 — 학습용 파일로 확인한 Q02 표(약 90종)
+from .opcodes_q03udv import CODES as _Q03_CODES, FORMS as _Q03_FORMS   # noqa: E402 — 같은 방법으로 만든 Q03UDV 표
 FAMILY_OPCODES["Q02/Q02H"] = dict(_Q02_CODES)
 FAMILY_FORMS["Q02/Q02H"].update(_Q02_FORMS)
+FAMILY_OPCODES["Q03UDV"] = dict(_Q03_CODES)
+FAMILY_FORMS["Q03UDV"].update(_Q03_FORMS)
 
 
 def code_steps(code: str) -> int:

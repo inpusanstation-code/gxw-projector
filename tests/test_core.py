@@ -17,7 +17,7 @@ def test_decode_sample():
     assert L.programs == ["MAIN"]
     assert not L.unknown
     il = [str(i) for i in L.instructions]
-    assert il[:2] == ["LD X0", "OUT M10"]
+    assert il[:2] == ["LD X0", "PLS M10"]          # 25-02 = PLS (Q03UDV 학습용 파일로 확인 — 예전엔 OUT으로 잘못 읽었다)
     assert il[12:15] == ["LD M10", "AND= D100 K0", "MOV K1 D100"]
     assert il[-1] == "END"
     assert len(L.instructions) == 28
@@ -26,9 +26,9 @@ def test_decode_sample():
 def test_ladder_sample():
     ins = load_any(SAMPLE).instructions
     rungs = build_ladder(ins)
-    assert len(rungs) == 12          # 6 OUT + 5 MOV + END
+    assert len(rungs) == 12          # 6 PLS + 5 MOV + END
     txt = render_ascii(ins)
-    assert "( M10 )" in txt and "[ MOV K1 D100 ]" in txt and "[END]" in txt
+    assert "[ PLS M10 ]" in txt and "[ MOV K1 D100 ]" in txt and "[END]" in txt
 
 
 def test_sample_logic():
@@ -137,7 +137,7 @@ def test_factoryio_link_end_to_end():
         deadline = time.time() + 3
         while time.time() < deadline and store.holding[0] != 4:
             time.sleep(0.02)
-        assert store.coils[3] is True     # M13 → coil 3
+        # M13은 PLS라 한 스캔만 켜진다 → 코일로는 확인하지 않고 결과(D100)만 본다
         assert store.holding[0] == 4      # D100 → holding 0
         assert rt.status()["link"]["connected"]
         rt.stop()
@@ -163,7 +163,7 @@ def test_opcua_bridge_roundtrip():
                     await asyncio.sleep(0.02)
                 return await c.get_node("ns=2;s=D100").read_value()
         assert asyncio.run(client()) == 2
-        assert plc.read("M11") is True
+        assert plc.read("M11") is False      # PLS M11 — 한 스캔만 켜졌다 꺼진다
     finally:
         b.stop()
 
@@ -359,3 +359,31 @@ def test_q02_training_export_byte_identical(tmp_path):
     a, b = find_code_span(prog.raw)
     code, errors, _ = encode_program(parse_il_text("\n".join(str(i) for i in prog.instructions)), "Q02/Q02H")
     assert not errors and code == prog.raw[a:b]
+
+
+TRAIN3 = SAMPLE.parent / "train_Q03UDV.gxw"
+
+
+def test_q03udv_training_file_reads_like_its_csv_and_writes_back():
+    """Q03UDV 학습용 파일: CSV와 같은 명령으로 읽히고, 다시 쓰면 코드가 같다. 스텝 수 바이트가 Q02와 다르다(LDP 02-02, + 49-03-01)"""
+    from gxw_ladder.decoder import encode_program, find_code_span
+    from gxw_ladder.gxw import load_gxw
+    from gxw_ladder.ilcsv import load_il
+    L = load_any(TRAIN3)
+    assert L.cpu == "Q03UDV" and not L.unknown
+    il = [str(i) for i in L.instructions]
+    assert il == [str(i) for i in load_il(TRAIN3.with_suffix(".csv"))]
+    prog = load_gxw(TRAIN3).program(None)
+    a, b = find_code_span(prog.raw)
+    code, errors, _ = encode_program(parse_il_text("\n".join(il)), "Q03UDV")
+    assert not errors and code == prog.raw[a:b]
+
+
+def test_q03udv_training_steps_match_print():
+    """같은 파일의 GX Works2 인쇄물: Q03UDV는 스텝 수가 Q02와 다르다(펄스 접점 2, + D0 D1 D2 3 …) — END 345"""
+    from gxw_ladder.ladder import split_rungs, step_numbers
+    L = load_any(TRAIN3)
+    st = step_numbers(L.instructions, L.cpu)
+    starts = [st[a] for a, _ in split_rungs(L.instructions)]
+    assert starts[:12] == [0, 2, 4, 7, 10, 13, 16, 20, 24, 27, 30, 34] and starts[-1] == 345
+    assert step_numbers(parse_il_text("\n".join(str(i) for i in L.instructions)), L.cpu) == st
