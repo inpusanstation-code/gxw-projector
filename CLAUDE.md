@@ -126,6 +126,7 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   Ctrl+화살표 = `LINE.draw`(지나가는 자리에 선, 이미 있으면 지움 — 사용자: "다시 그리면 없어지는 게 GX Works2 편집 기능").
   선택 `L.anchor`(Shift+화살표·Shift+클릭; `selRange` — 한 블록 안이면 칸 네모, 걸치면 블록 통째), `L.clip`(Ctrl+C/X/V: 칸은 커서 자리에 덮어쓰기, 블록은 커서 블록 위에 끼움).
   모르는 코드·스택 오류가 있는 블록은 `locked`(구조를 믿을 수 없어 통째 지우기만). 입력칸 안에서는 F키·Ctrl+S만 먹는다(`Keys.on(…, {notTyping})`).
+- 찾기 `FIND`(ladedit.js, `#ldFind`, Ctrl+F는 명령 목록 화면 말고는 어디서나 래더로): 장치 앞부분·명령 앞부분·코멘트 일부 → 스텝 순, 찾기 칸에서 Enter 다음·Shift+Enter 이전(돌아감), `#ldFindCount` n/m, drawLadder 뒤 `refreshFind`. F3은 모니터 모드라 쓰지 않음.
 - 강제: `PLC.force/unforce`(이름은 `PLC.forced`, wbit·ww가 건너뜀 → 프로그램·Factory IO·OPC 모두 못 바꿈, reset이 풂), API `plc_force`, 워치 [ON]/[OFF]/[이 값 고정]/[풀기].
 - 열 때 자동: `open_autorun`, `open_autoconnect`(none|modbus|opc|both — 도구 모음 `#connBtn`도 이 방식).
 
