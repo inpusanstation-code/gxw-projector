@@ -352,3 +352,4 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .ld-entry input { width: 300px; font: 1.05rem var(--mono); padding: 2px 5px; border: 1px solid #7A8088; text-transform: uppercase; }
 .ld-entry small { color: #555; font-size: 0.8rem; }
 .ladder .cursor { pointer-events: none; }
+.ladder .selbox { fill: rgba(29, 79, 192, 0.16); stroke: #1D4FC0; stroke-width: 1; stroke-dasharray: 3 2; pointer-events: none; }

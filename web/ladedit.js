@@ -3,14 +3,14 @@
    rows[y].out = {op,args,i}, v = [[x,y]…](x칸 왼쪽 경계에서 y줄↔y+1줄 세로선). 설명문·포인터 블록은 글 한 줄(text).
    모니터 모드(읽기): 화살표로 커서, Shift+Enter = 비트 ON/OFF.   쓰기 모드(F2): F5~F9·글자 입력으로 고치고 F4(변환)로 시뮬레이터에 적용.
    고친 블록은 dirty(회색) — 변환 때 그 블록만 파이썬(ladedit.compile_grid)이 명령으로 바꾸고, 나머지는 원래 명령 그대로 둔다. */
-const L = { doc: null, of: null, cur: { b: 0, y: 0, x: 0 }, mode: "read", undo: [], redo: [], geo: [], changed: false, dim: null };
+const L = { doc: null, of: null, cur: { b: 0, y: 0, x: 0 }, mode: "read", undo: [], redo: [], geo: [], changed: false, dim: null, anchor: null, clip: null };
 const BIT_RE = /^(X|Y|M|L|B|F|SM|V|S)[0-9A-F]+$/i;
 const CONTACT_RE = /^(LD|AND|OR)(I|P|F|PI|FI)?$|^(ANI|ORI)$/;
 const INLINE_RE = /^(INV|MEP|MEF|EGP|EGF)$/;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 function buildDoc(pr) {
-  L.of = pr; L.undo = []; L.redo = []; L.changed = false;
+  L.of = pr; L.undo = []; L.redo = []; L.changed = false; L.anchor = null;
   L.doc = { cols: pr.grid_cols, blocks: JSON.parse(JSON.stringify(pr.blocks || [])) };
   clampCur();
 }
@@ -88,8 +88,15 @@ function markSelected(scroll = false) {
   $$("#ladder .rung").forEach((g) => g.classList.toggle("sel", g.dataset.first !== "" && +g.dataset.first === P.sel));
   $("#askRung").disabled = P.sel == null;
   $("#ladder .cursor")?.remove();
+  $$("#ladder .selbox").forEach((r) => r.remove());
   if (!L.doc || !L.dim) return;
   clampCur();
+  const s = selRange();
+  if (s) {
+    const box = (x, y, w, h) => $("#ladder").append(svgEl("rect", { class: "selbox", x, y, width: w, height: h }));
+    if (s.blocks) for (let k = s.blocks[0]; k <= s.blocks[1]; k++) { const g = L.geo[k]; if (g) box(LEFT, g.y0, L.dim.railR - LEFT, g.rh * g.rows); }
+    else { const g = L.geo[s.b], x0 = LEFT + s.x1 * CW, x1 = s.x2 >= L.dim.cols ? L.dim.railR : LEFT + (s.x2 + 1) * CW; box(x0, g.y0 + s.y1 * RH, x1 - x0, (s.y2 - s.y1 + 1) * RH); }
+  }
   const { b, y, x } = L.cur, geo = L.geo[b], blk = L.doc.blocks[b], d = L.dim;
   if (!geo) return;
   let r;
@@ -100,7 +107,8 @@ function markSelected(scroll = false) {
   $("#ladder").append(rect);
   if (scroll) rect.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
-function setCur(b, y, x, scroll = true) {
+function setCur(b, y, x, scroll = true, extend = false) {
+  if (extend) L.anchor ||= { ...L.cur }; else L.anchor = null;         // Shift+화살표·Shift+클릭 = 범위 선택
   L.cur = { b, y, x }; clampCur();
   const blk = curBlock();
   P.sel = blk && !blk.dirty && blk.first != null ? blk.first : null;
@@ -137,7 +145,7 @@ $("#ladder").addEventListener("click", (e) => {
   const c = cellFromEvent(e);
   if (!c) return;
   if (typing(document.activeElement)) document.activeElement.blur();
-  setCur(c.b, c.y, c.x, false);
+  setCur(c.b, c.y, c.x, false, e.shiftKey);
 });
 $("#ladder").addEventListener("dblclick", (e) => {
   const c = cellFromEvent(e);
@@ -205,14 +213,14 @@ function edit(fn) {
   const snap = JSON.stringify({ doc: L.doc, cur: L.cur, changed: L.changed });
   if (fn() === false) { Object.assign(L, JSON.parse(snap)); return false; }
   L.undo.push(snap); if (L.undo.length > 200) L.undo.shift();
-  L.redo = []; L.changed = true;
+  L.redo = []; L.changed = true; L.anchor = null;
   drawLadder(); markSelected(true);
   return true;
 }
 function undoRedo(from, to) {
   if (L.mode !== "write" || !from.length) return;
   to.push(JSON.stringify({ doc: L.doc, cur: L.cur, changed: L.changed }));
-  Object.assign(L, JSON.parse(from.pop()));
+  Object.assign(L, JSON.parse(from.pop())); L.anchor = null;
   drawLadder(); markSelected(true);
 }
 const fail = (msg) => { toast(msg, true, 4000); return false; };
@@ -363,6 +371,99 @@ function deleteCol() {
   blk.dirty = true;
 }
 
+/* ---------------- 범위 선택 · 복사 · 잘라내기 · 붙여넣기 ----------------
+   Shift+화살표(Shift+클릭)로 고른다. 한 회로 안이면 칸 네모(출력 칸 포함 가능), 여러 회로에 걸치면 회로 통째.
+   고르지 않았으면 커서 한 칸(설명문·포인터는 그 줄). 클립보드(L.clip)는 변환·파일을 바꿔도 남는다. */
+function selRange() {
+  const a = L.anchor, c = L.cur, d = L.doc;
+  if (!a || !d || !d.blocks[a.b]) return null;
+  if (a.b !== c.b || !d.blocks[c.b].grid) return { blocks: [Math.min(a.b, c.b), Math.max(a.b, c.b)] };
+  const rows = d.blocks[c.b].grid.rows;
+  const s = { b: c.b, y1: Math.min(a.y, c.y), y2: Math.min(Math.max(a.y, c.y), rows.length - 1), x1: Math.min(a.x, c.x), x2: Math.max(a.x, c.x) };
+  for (let y = s.y1; y <= s.y2; y++) {                    // 넓은 접점은 통째로
+    s.x1 = Math.min(s.x1, elemStart(rows[y], Math.min(s.x1, d.cols - 1)));
+    if (s.x2 < d.cols) { const st = elemStart(rows[y], s.x2); s.x2 = Math.max(s.x2, st + (rows[y].cells[st]?.w || 1) - 1); }
+  }
+  return s;
+}
+const bare = (c) => c && (c.t === "c" ? { t: "c", op: c.op, args: [...c.args], w: c.w || 1 } : { t: c.t });
+const bareOut = (o) => o && { op: o.op, args: [...o.args] };
+function curRange() {
+  const s = selRange();
+  if (s) return s;
+  const blk = curBlock(), { b, y, x } = L.cur;
+  if (!blk.grid) return { blocks: [b, b] };
+  return { b, y1: y, y2: y, x1: x, x2: x < L.doc.cols ? x + (blk.grid.rows[y].cells[x]?.w || 1) - 1 : x };
+}
+function copySel() {
+  if (!L.doc) return false;
+  const s = curRange(), cols = L.doc.cols;
+  if (s.blocks) {
+    const src = L.doc.blocks.slice(s.blocks[0], s.blocks[1] + 1).filter((k) => k.kind !== "end" && !k.locked);
+    if (!src.length) return fail("복사할 회로가 없습니다 (END·모르는 명령 코드가 있는 회로는 복사하지 않습니다)");
+    L.clip = { cols, blocks: src.map((k) => (k.grid ? { kind: "rung", grid: { rows: k.grid.rows.map((r) => ({ cells: r.cells.map(bare), out: bareOut(r.out) })), v: k.grid.v.map((p) => [...p]) } } : { kind: k.kind, text: k.text })) };
+    toast(`회로 ${src.length}개를 복사했습니다 — Ctrl+V: 커서 회로 위에 넣기`);
+    return true;
+  }
+  const blk = L.doc.blocks[s.b];
+  if (blk.locked) return fail("모르는 명령 코드가 있는 회로는 복사하지 않습니다");
+  const xe = Math.min(s.x2, cols - 1), w = Math.max(0, xe - s.x1 + 1);
+  L.clip = { w, hasOut: s.x2 >= cols,
+    rows: blk.grid.rows.slice(s.y1, s.y2 + 1).map((r) => ({ cells: r.cells.slice(s.x1, s.x1 + w).map(bare), out: s.x2 >= cols ? bareOut(r.out) : null })),
+    v: blk.grid.v.filter(([x, y]) => x >= s.x1 && x <= xe + 1 && y >= s.y1 && y < s.y2).map(([x, y]) => [x - s.x1, y - s.y1]) };
+  toast(`${s.y2 - s.y1 + 1}줄 × ${w + (L.clip.hasOut ? 1 : 0)}칸을 복사했습니다 — Ctrl+V: 커서 자리에 덮어쓰기`);
+  return true;
+}
+function deleteSel() {                           // 고른 범위 지우기 (Delete · 잘라내기)
+  const s = curRange();
+  if (s.blocks) {
+    const keep = (k, n) => n < s.blocks[0] || n > s.blocks[1] || k.kind === "end";
+    if (L.doc.blocks.every(keep)) return fail("END는 지울 수 없습니다");
+    L.doc.blocks = L.doc.blocks.filter(keep);
+    L.cur = { b: s.blocks[0], y: 0, x: 0 };
+    return;
+  }
+  const blk = L.doc.blocks[s.b], cols = L.doc.cols;
+  if (blk.kind === "end") return fail("END는 지울 수 없습니다");
+  if (blk.locked) return fail(LOCK_MSG);
+  for (let y = s.y1; y <= s.y2; y++) {
+    const r = blk.grid.rows[y];
+    for (let x = s.x1; x <= Math.min(s.x2, cols - 1); x++) r.cells[x] = null;
+    if (s.x2 >= cols) r.out = null;
+  }
+  blk.grid.v = blk.grid.v.filter(([x, y]) => !(x > s.x1 && x <= Math.min(s.x2, cols - 1) && y >= s.y1 && y < s.y2));
+  blk.dirty = true;
+  L.cur = { b: s.b, y: s.y1, x: s.x1 };
+}
+function pasteClip() {
+  const c = L.clip;
+  if (!c) return fail("복사한 것이 없습니다 (Ctrl+C)");
+  if (c.blocks) {                                 // 회로 통째: 커서 회로 위에 끼운다
+    while (L.doc.cols < c.cols) growCols();
+    const fresh = JSON.parse(JSON.stringify(c.blocks)).map((k) => {
+      if (!k.grid) return { ...k, first: null, n: 0, dirty: true };
+      for (const r of k.grid.rows) while (r.cells.length < L.doc.cols) r.cells.push(r.out && r.cells[r.cells.length - 1] ? { t: "h" } : null);
+      return { kind: "rung", first: null, n: 0, dirty: true, grid: { cols: L.doc.cols, ...k.grid } };
+    });
+    L.doc.blocks.splice(L.cur.b, 0, ...fresh);
+    L.cur = { b: L.cur.b, y: 0, x: 0 };
+    return;
+  }
+  const blk = editableBlock();
+  if (!blk) return false;
+  const { y, x } = L.cur, g = blk.grid;
+  if (c.w && x >= L.doc.cols) return fail("접점은 출력 칸에 붙일 수 없습니다 — ←로 옮기세요");
+  while (x + c.w > L.doc.cols) growCols();
+  while (y + c.rows.length > g.rows.length) g.rows.push(emptyRow());
+  c.rows.forEach((src, dy) => {
+    const r = g.rows[y + dy];
+    for (let k = 0; k < c.w; k++) if (r.cells[x + k] && r.cells[x + k].t !== "h") clearElem(r, x + k);   // 겹치는 접점은 통째로 치운다
+    for (let k = 0; k < c.w; k++) r.cells[x + k] = bare(src.cells[k]);
+    if (src.out) r.out = bareOut(src.out);
+  });
+  for (const [dx, dy] of c.v) addV(g, x + dx, y + dy);
+}
+
 /* ---------------- 회로 입력 상자 (GX Works2의 '회로 입력' 창) ---------------- */
 const HANGUL = (() => {                           // 한글 상태로 친 글자 → 영문 키 (ㅣㅇ → LD)
   const J = { ㅂ: "q", ㅈ: "w", ㄷ: "e", ㄱ: "r", ㅅ: "t", ㅛ: "y", ㅕ: "u", ㅑ: "i", ㅐ: "o", ㅔ: "p", ㅁ: "a", ㄴ: "s", ㅇ: "d", ㄹ: "f", ㅎ: "g", ㅗ: "h", ㅓ: "j", ㅏ: "k", ㅣ: "l",
@@ -477,7 +578,7 @@ async function saveLadder() {
 }
 
 /* ---------------- 키 (GX Works2와 같은 자리) ---------------- */
-function moveCur(dx, dy) {
+function moveCur(dx, dy, extend = false) {
   if (!L.doc) return;
   let { b, y, x } = L.cur;
   const blocks = L.doc.blocks;
@@ -490,7 +591,7 @@ function moveCur(dx, dy) {
     if (dy > 0) { if (y + 1 < blockRows(blocks[b])) y++; else if (b + 1 < blocks.length) { b++; y = 0; } }
     else if (y > 0) y--; else if (b > 0) { b--; y = blockRows(blocks[b]) - 1; }
   }
-  setCur(b, y, x);
+  setCur(b, y, x, true, extend);
 }
 const contactKey = (pre) => () => openEntry(pre);
 const LK = {
@@ -506,7 +607,13 @@ const LK = {
   "ctrl+alt+f10": () => edit(() => placeContact("INV", [], false)),
   "ctrl+arrowright": () => edit(LINE.h),
   "ctrl+arrowdown": () => edit(() => { const r = LINE.v(); if (r !== false) { L.cur.y++; } return r; }),
-  "delete": () => edit(deleteCell),
+  "delete": () => edit(L.anchor ? deleteSel : deleteCell),
+  "ctrl+c": () => copySel(),
+  "ctrl+x": () => { if (L.mode !== "write") toast("쓰기 모드(F2)에서 편집합니다 — 지금은 모니터 모드"); else if (copySel()) edit(deleteSel); },
+  "ctrl+v": () => edit(pasteClip),
+  "escape": () => { if (L.anchor) setCur(L.cur.b, L.cur.y, L.cur.x, false); },
+  "shift+arrowleft": () => moveCur(-1, 0, true), "shift+arrowright": () => moveCur(1, 0, true), "shift+arrowup": () => moveCur(0, -1, true), "shift+arrowdown": () => moveCur(0, 1, true),
+  "shift+home": () => setCur(L.cur.b, L.cur.y, 0, true, true), "shift+end": () => setCur(L.cur.b, L.cur.y, L.doc?.cols ?? 0, true, true),
   "backspace": () => { if (L.mode === "write" && L.cur.x > 0) { moveCur(-1, 0); edit(deleteCell); } },
   "shift+insert": () => edit(insertRowAtCursor), "shift+delete": () => edit(deleteRow),
   "ctrl+insert": () => edit(insertCol), "ctrl+delete": () => edit(deleteCol),

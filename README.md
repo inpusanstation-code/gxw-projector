@@ -32,7 +32,7 @@ GitHub `inpusanstation-code/gxw-projector`의 main에 올라온 새 버전을 �
 |---|---|
 | 래더 | .gxw / 명령어 CSV 열기(Ctrl+O), 프로그램(POU) 고르기, 래더 그리기, ▶ 실행(F5)·정지·초기화, 통전 표시, 접점·코일 눌러 ON/OFF, 장치 모니터(비트·워드 값 바꾸기), 장치 찾기, 확대(Ctrl+휠), 고른 회로 AI 설명(Alt+Q) |
 | I/O · Factory IO | **Modbus TCP**: Factory IO 'Modbus TCP/IP Server' 드라이버에 클라이언트로 연결, I/O 매핑 표(센서→X, Y/M→코일, D↔레지스터) · **OPC UA**: 모든 장치를 태그(`ns=2;s=X0`)로 내보내는 서버 — Factory IO 'OPC Client DA/UA', Node-RED, SCADA가 붙음 |
-| 래더 편집 | GX Works2처럼 **키보드로 래더를 고친다**: F2 쓰기 모드 → 화살표로 커서 → F5 a접점 · F6 b접점 · F7 코일 · F8 명령 · F9/Shift+F9 선(병렬은 Shift+F5/F6) 또는 `LD X0`·`OUT Y20`을 바로 침 → **F4 변환**(돌고 있는 PLC에 바로 적용) → F3 모니터 · F5 RUN · Shift+Enter 비트 ON/OFF · Ctrl+S 편집본 저장 |
+| 래더 편집 | GX Works2처럼 **키보드로 래더를 고친다**: F2 쓰기 모드 → 화살표로 커서 → F5 a접점 · F6 b접점 · F7 코일 · F8 명령 · F9/Shift+F9 선(병렬은 Shift+F5/F6) 또는 `LD X0`·`OUT Y20`을 바로 침 → **F4 변환**(돌고 있는 PLC에 바로 적용) → F3 모니터 · F5 RUN · Shift+Enter 비트 ON/OFF · Ctrl+S 편집본 저장. Shift+화살표로 범위를 골라 Ctrl+C/X/V(칸 네모 또는 회로 통째) |
 | 명령어 | 명령어 목록, **편집**(고쳐서 Ctrl+Enter로 바로 시뮬레이션, 편집본 저장/원래대로), 처음 보는 명령 코드 **알려 주기**·**CSV로 코드 배우기**, CSV(GX Works2용)·명령어·글자 래더 저장, **.gxw로 저장**(실험) |
 
 ## 시뮬레이터가 아는 명령 (Q/L 시리즈, 230여 개)
