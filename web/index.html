@@ -305,17 +305,35 @@
       <details id="mcpLogBox"><summary>AI가 한 일 <span id="mcpLogN"></span></summary><ul class="mcp-log" id="mcpLog"></ul></details>
     </div>
     <p class="note">이 PC 안(127.0.0.1)에서만 열리고 토큰이 있어야 붙습니다. '조작까지'는 AI가 PLC를 돌리고 출력을 바꿀 수 있으니 장비가 붙어 있을 때는 주의하세요.</p>
-    <h3 class="ai-only">AI 연결</h3>
-    <div class="form ai-only">
+    <h3 id="aiConnHead">AI 연결</h3>
+    <div class="form">
       <label>공급자
         <select id="sProvider">
+          <option value="cli">구독 플랜 (Claude · ChatGPT · Google 계정 — API 키 없이)</option>
           <option value="gemini">Gemini (클라우드, 무료 키 가능)</option>
           <option value="ollama">Ollama (내 PC·로컬)</option>
-          <option value="anthropic">Claude (Anthropic)</option>
+          <option value="anthropic">Claude API (Anthropic, API 키)</option>
           <option value="openrouter">OpenRouter (키 하나로 여러 회사 모델)</option>
-          <option value="openai">OpenAI 호환</option>
+          <option value="openai">OpenAI API (ChatGPT, API 키) · 호환 서버</option>
         </select>
       </label>
+      <div class="pv" data-pv="cli">
+        <label>도구
+          <select data-set="cli_tool">
+            <option value="claude">Claude Code — Claude Pro · Max 구독</option>
+            <option value="codex">OpenAI Codex — ChatGPT Plus · Pro 구독</option>
+            <option value="gemini">Gemini CLI — Google 계정</option>
+          </select>
+        </label>
+        <div class="cli-box">
+          <p class="note" id="cliState">확인하는 중…</p>
+          <div class="row gap" id="cliInstall" hidden><code id="cliInstallCmd"></code><button class="btn small" type="button" data-copy="cliInstallCmd">복사</button></div>
+          <div class="row gap"><button class="btn small" type="button" id="cliLogin">로그인 창 열기</button><button class="btn small" type="button" id="cliRecheck">다시 확인</button></div>
+        </div>
+        <label>모델 <input type="text" class="clearable" data-set="cli_model" placeholder="비우면 도구의 기본 모델"></label>
+        <p class="note">API 키 대신 이 PC에 설치한 공식 명령줄 도구에 <b>구독 계정으로 로그인</b>해 두고 앱이 그 도구를 불러 씁니다. 쓴 만큼 그 플랜의 사용 한도에서 빠집니다.
+          처음 한 번: ① Node.js 설치 → ② 위 설치 명령을 명령 프롬프트에 붙여 넣기 → ③ [로그인 창 열기] → ④ [연결 시험]. 답은 조각이 아니라 다 끝난 뒤 한 번에 나옵니다.</p>
+      </div>
       <div class="pv" data-pv="gemini">
         <label>API 키 <span class="keyst" data-key="gemini_key"></span><input type="password" data-keyin="gemini_key" placeholder="새 키를 넣으면 바뀝니다 (aistudio.google.com)"></label>
         <label>모델 <span class="row"><select data-model="gemini_model"></select><button class="btn small" data-refresh="gemini">목록</button></span></label>
@@ -326,8 +344,9 @@
         <label>문맥 크기(토큰) <input type="number" data-set="ollama_ctx" min="2048" step="1024"></label>
       </div>
       <div class="pv" data-pv="anthropic">
-        <label>API 키 <span class="keyst" data-key="anthropic_key"></span><input type="password" data-keyin="anthropic_key" placeholder="새 키를 넣으면 바뀝니다"></label>
-        <label>모델 <input type="text" class="clearable" data-set="anthropic_model"></label>
+        <label>API 키 <span class="keyst" data-key="anthropic_key"></span><input type="password" data-keyin="anthropic_key" placeholder="sk-ant-… 새 키를 넣으면 바뀝니다"></label>
+        <label>모델 <span class="row"><select data-model="anthropic_model"></select><button class="btn small" data-refresh="anthropic">목록</button></span></label>
+        <p class="note">키는 Claude Console(platform.claude.com) → API Keys에서 만듭니다. 쓴 만큼 크레딧에서 빠집니다 — Claude Pro·Max 구독으로 쓰려면 공급자 <b>구독 플랜</b>을 고르세요.</p>
       </div>
       <div class="pv" data-pv="openrouter">
         <label>API 키 <span class="keyst" data-key="openrouter_key"></span><input type="password" data-keyin="openrouter_key" placeholder="새 키를 넣으면 바뀝니다 (openrouter.ai/keys)"></label>
@@ -336,8 +355,9 @@
       </div>
       <div class="pv" data-pv="openai">
         <label>주소 <input type="text" class="clearable" data-set="openai_url"></label>
-        <label>API 키 <span class="keyst" data-key="openai_key"></span><input type="password" data-keyin="openai_key" placeholder="새 키를 넣으면 바뀝니다"></label>
+        <label>API 키 <span class="keyst" data-key="openai_key"></span><input type="password" data-keyin="openai_key" placeholder="sk-… 새 키를 넣으면 바뀝니다 (platform.openai.com/api-keys)"></label>
         <label>모델 <span class="row"><select data-model="openai_model"></select><button class="btn small" data-refresh="openai">목록</button></span></label>
+        <p class="note">OpenAI는 주소를 그대로(https://api.openai.com/v1) 두고 키만 넣으면 됩니다. LM Studio·vLLM 같은 호환 서버는 주소를 바꾸세요. ChatGPT Plus·Pro 구독으로 쓰려면 공급자 <b>구독 플랜</b>.</p>
       </div>
       <p class="note">API 키는 설정 파일이 아니라 Windows 자격 증명 관리자에 저장됩니다.</p>
       <div class="row"><button class="btn" id="aiTest">연결 시험</button><span id="aiTestOut" class="note"></span></div>

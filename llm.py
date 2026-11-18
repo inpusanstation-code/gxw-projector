@@ -1,4 +1,4 @@
-"""LLM 연결: Ollama(로컬) / Gemini / Anthropic Claude / OpenAI 호환 API.
+"""LLM 연결: Ollama(로컬) / Gemini / Anthropic Claude / OpenAI 호환 API / 구독 플랜(CLI — aicli.py).
 
 Five Ways·Code Tutor·Story Writer에서 고쳐 온 것을 처음부터 넣은 판:
 - 서버 붐빔(502·503·504·529)이면 취소할 때까지 기다렸다가 다시 보낸다. 화면은 wait_state()로 안내 + [취소]
@@ -15,6 +15,8 @@ import time
 import uuid
 
 import requests
+
+import aicli
 
 
 class LLMError(Exception):
@@ -162,6 +164,10 @@ class LLM:
             return f"Gemini · {self.cfg.get('gemini_model')}"
         if p == "openrouter":
             return f"OpenRouter · {self.cfg.get('openrouter_model') or '모델 미선택'}"
+        if p == "cli":
+            t = aicli.TOOLS.get(self.cfg.get("cli_tool") or "claude", aicli.TOOLS["claude"])
+            m = (self.cfg.get("cli_model") or "").strip()
+            return f"구독 · {t['name']}{' · ' + m if m else ''}"
         return f"OpenAI 호환 · {self.cfg.get('openai_model')}"
 
     def chat_json(self, system, user, max_tokens=900, temperature=0.4, timeout=90, history=None):
@@ -216,7 +222,15 @@ class LLM:
                 return
             yield clean_text(piece)
 
+    def _cli(self, msgs, timeout):
+        try:
+            return aicli.run(self.cfg.get("cli_tool") or "claude", msgs, self.cfg.get("cli_model") or "", timeout)
+        except aicli.CliError as e:
+            raise LLMError(str(e)) from None
+
     def _chat_once(self, msgs, max_tokens, temperature, timeout, want_json):
+        if self.provider == "cli":                  # 구독 플랜: CLI가 답을 통째로 준다
+            return self._cli(msgs, timeout)
         try:
             if self.provider == "ollama":
                 return self._ollama(msgs, temperature, timeout, want_json, max_tokens)
@@ -305,10 +319,11 @@ class LLM:
         if not key:
             raise LLMError("설정에서 Anthropic API 키를 입력하세요.")
         system = "\n\n".join(m["content"] for m in msgs if m["role"] == "system")
+        # temperature는 보내지 않는다 — 새 모델(Sonnet 5.5·Opus 5.5 …)은 기본값이 아닌 temperature를 400으로 거절한다.
+        # 새 모델은 생각(thinking)이 늘 켜져 있고 그것도 max_tokens에 들어가므로, 짧은 요청도 한도를 넉넉히(쓴 만큼만 낸다)
         body = {
             "model": self.cfg["anthropic_model"],
-            "max_tokens": max_tokens,
-            "temperature": temperature,
+            "max_tokens": max(max_tokens, 8000),
             "messages": [m for m in msgs if m["role"] != "system"],
         }
         if system:
@@ -316,18 +331,26 @@ class LLM:
         if stream:
             body["stream"] = True
         r = requests.post(
-            "https://api.anthropic.com/v1/messages",
+            ANTHROPIC_URL + "/messages",
             headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
             json=body, timeout=timeout, stream=stream,
         )
         _busy(r, "Claude API")
+        if r.status_code in (401, 403):
+            raise LLMError("Claude API 키가 올바르지 않습니다. 설정 → AI 연결에서 키를 다시 넣으세요.")
+        if r.status_code == 404:
+            raise LLMError(f"Claude API에 '{body['model']}' 모델이 없습니다. 설정에서 [목록]을 눌러 고르세요.")
         if r.status_code >= 400:
             raise LLMError(f"Claude API 오류 {r.status_code}: {r.text[:200]}")
         return r
 
     def _anthropic(self, msgs, max_tokens, temperature, timeout):
         r = self._anthropic_req(msgs, max_tokens, temperature, timeout)
-        return "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
+        d = r.json()
+        text = "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text")
+        if d.get("stop_reason") == "refusal" and not text:
+            raise LLMError("Claude가 이 요청에 답하지 않았습니다(안전 거절). 질문을 바꾸거나 다른 모델을 고르세요.")
+        return text
 
     # ---------- OpenAI 호환 ----------
     def _openai_req(self, msgs, max_tokens, temperature, timeout, want_json, stream=False):
@@ -453,6 +476,9 @@ class LLM:
     # ---------- 스트리밍 ----------
     def _stream_once(self, msgs, max_tokens, temperature, timeout):
         p = self.provider
+        if p == "cli":                              # 조각으로 주지 않으니 다 받은 뒤 한 번에
+            yield self._cli(msgs, timeout)
+            return
         if p == "ollama":
             body = self._ollama_body(msgs, temperature, max_tokens, True)
             with self._ollama_send(body, timeout, stream=True) as r:
@@ -563,6 +589,22 @@ def ollama_models(url):
         r = ollama_request("GET", url, "/api/tags", timeout=8)
         r.raise_for_status()
         return sorted(m["name"] for m in r.json().get("models", []))
+    except (requests.RequestException, ValueError, KeyError):
+        return []
+
+
+ANTHROPIC_URL = "https://api.anthropic.com/v1"
+
+
+def anthropic_models(key):
+    """Claude API 모델 목록(GET /v1/models — 새 모델이 먼저 온다)"""
+    if not key:
+        return []
+    try:
+        r = requests.get(ANTHROPIC_URL + "/models", params={"limit": 100},
+                         headers={"x-api-key": key, "anthropic-version": "2023-06-01"}, timeout=10)
+        r.raise_for_status()
+        return [m["id"] for m in r.json().get("data", [])]
     except (requests.RequestException, ValueError, KeyError):
         return []
 

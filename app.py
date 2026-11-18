@@ -39,6 +39,7 @@ from gxw_ladder.ladder import build_ladder, kind, layout_rung, render_ascii, spl
 from gxw_ladder.ladedit import ConvertError, compile_segments, grid_from_layout
 from gxw_ladder.runtime import FactoryIOLink, Runtime, ServerLink, auto_mapping, load_mapping
 
+import aicli
 import keystore
 import mcp_server
 import updater
@@ -62,7 +63,9 @@ GRID_COLS = 9                                   # 래더 격자의 접점 칸 �
 
 DEFAULTS = {
     # AI
-    "provider": "gemini",                       # gemini | ollama | anthropic | openrouter | openai
+    "provider": "gemini",                       # gemini | ollama | anthropic | openrouter | openai | cli(구독 플랜)
+    "cli_tool": "claude",                       # 구독 플랜 도구: claude(Claude Code) | codex(ChatGPT) | gemini(Gemini CLI)
+    "cli_model": "",                            # 비우면 도구의 기본 모델
     "gemini_model": "gemini-2.5-flash",
     "ollama_url": "http://127.0.0.1:11434",
     "ollama_urls": [],                          # 저장한 다른 주소들 [{"name", "url"}] — 연결이 안 되면 차례로 시도
@@ -316,14 +319,30 @@ class Api:
             models = llm.openai_models(s["openai_url"], keys["openai_key"])
         elif provider == "openrouter":
             models = llm.openrouter_models()
+        elif provider == "anthropic":
+            models = llm.anthropic_models(keys["anthropic_key"])
         else:
             models = []
         return {"ok": True, "models": models}
 
+    def cli_status(self):
+        """구독 플랜 도구들이 이 PC에 있는지 (설정 창)"""
+        return {"ok": True, "tools": aicli.status()}
+
+    def cli_login(self, tool):
+        """그 도구의 로그인 창을 연다 — 사용자가 브라우저로 구독 계정에 로그인"""
+        try:
+            return {"ok": True, "note": aicli.open_login(tool)}
+        except aicli.CliError as e:
+            return {"ok": False, "error": str(e)}
+        except OSError as e:
+            return {"ok": False, "error": f"창을 열지 못했습니다: {e}"}
+
     def ai_test(self):
         """지금 고른 공급자로만 짧게 시험한다(다른 공급자의 설정은 보지 않는다)"""
         try:
-            out = self._llm().chat("Reply with exactly: OK", "ping", max_tokens=20, temperature=0, timeout=30)
+            out = self._llm().chat("Reply with exactly: OK", "ping", max_tokens=20, temperature=0,
+                                   timeout=180 if self._settings.get().get("provider") == "cli" else 30)
         except llm.LLMError as e:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "reply": out.strip()[:80]}

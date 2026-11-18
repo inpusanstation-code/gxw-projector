@@ -82,6 +82,7 @@ const MENUS = () => [
     ["CSV로 코드 배우기…", "", () => $("#learnCsv").click(), !P.proj],
     ["학습용 CSV 만들기…", "", () => $("#trainCsv").click()],
     "-",
+    ["AI 연결…", "", () => openSettings("aiConnHead")],
     ["업데이트 확인…", "", () => openUpdate()],
     ["설정…", "", () => openSettings()],
   ]],
@@ -263,6 +264,7 @@ function fillSettings() {
   const s = S.settings;
   $("#sProvider").value = s.provider;
   $$("#settingsDlg .pv").forEach((el) => (el.hidden = el.dataset.pv !== s.provider));
+  cliPaint();
   $$("#settingsDlg [data-set]").forEach((el) => { el.value = String(s[el.dataset.set] ?? ""); });
   $$("#settingsDlg [data-model]").forEach((sel) => {
     const cur = s[sel.dataset.model] || "";
@@ -303,7 +305,29 @@ async function aiChanged() {
   if ($("#settingsDlg").open) { fillSettings(); mcpPaint(); }
   toast("AI가 설정을 바꿨습니다 — 설정 → AI 조작에서 한 일을 볼 수 있습니다", false, 3500);
 }
-function openSettings() { mcpPaint(); fillSettings(); $("#aiTestOut").textContent = ""; $("#settingsDlg").showModal(); }
+function openSettings(section) {
+  mcpPaint(); fillSettings(); $("#aiTestOut").textContent = ""; $("#settingsDlg").showModal();
+  if (section) $("#" + section)?.scrollIntoView({ block: "start" });
+}
+/* 구독 플랜(CLI): 고른 도구가 이 PC에 있는지 · 설치 명령 · 로그인 창 */
+let CLI = null;
+async function cliPaint(recheck = false) {
+  if (S.settings.provider !== "cli") return;
+  if (!CLI || recheck) { $("#cliState").textContent = "확인하는 중…"; const r = await api("cli_status"); CLI = r?.tools || {}; }
+  const t = CLI[S.settings.cli_tool || "claude"];
+  if (!t) return;
+  $("#cliState").innerHTML = t.path
+    ? `<span class="dot on"></span> ${esc(t.name)} 설치됨 <small>${esc(t.path)}</small><br>로그인한 적이 없으면 [로그인 창 열기] → ${esc(t.plan)} 계정으로 로그인 → [연결 시험]`
+    : `<span class="dot warn"></span> ${esc(t.name)}이(가) 이 PC에 없습니다 — Node.js(nodejs.org)를 설치한 뒤 명령 프롬프트에서 아래 명령을 실행하고 [다시 확인]`;
+  $("#cliInstall").hidden = !!t.path;
+  $("#cliInstallCmd").textContent = t.install;
+  $("#cliLogin").disabled = !t.path;
+}
+$("#cliRecheck").addEventListener("click", () => cliPaint(true));
+$("#cliLogin").addEventListener("click", async () => {
+  const r = await api("cli_login", S.settings.cli_tool || "claude");
+  if (r?.ok) toast(r.note, false, 9000); else toast(r?.error || "로그인 창을 열지 못했습니다", true, 7000);
+});
 $("#sProvider").addEventListener("change", async (e) => { await saveSettings({ provider: e.target.value }); fillSettings(); });
 $("#settingsDlg").addEventListener("change", async (e) => {
   const el = e.target;
@@ -311,6 +335,7 @@ $("#settingsDlg").addEventListener("change", async (e) => {
     const v = el.type === "number" ? +el.value : el.value === "true" ? true : el.value === "false" ? false : el.value;
     await saveSettings({ [el.dataset.set]: v });
     if (el.dataset.set === "theme") applyTheme(v);
+    if (el.dataset.set === "cli_tool") cliPaint();
   } else if (el.dataset.model) {
     await saveSettings({ [el.dataset.model]: el.value });
   } else if (el.dataset.keyin) {

@@ -7,6 +7,12 @@
 - `llm.py` — AI 연결(Gemini / Ollama / Claude / OpenRouter / OpenAI 호환), 붐빔 재시도, JSON 수리, 스트리밍, 이어 묻기 history.
 - `prompts.py` — 프롬프트와 `VERSION`(고치면 올리고, 캐시 키에 넣는다).
 - `keystore.py` — API 키는 자격 증명 관리자(서비스 `gxw-ladder`). 설정 파일에 키를 쓰지 않는다.
+- `aicli.py` — **구독 플랜으로 AI**(공급자 `cli`, 설정 `cli_tool` claude|codex|gemini · `cli_model`): 사용자가 로그인해 둔 공식 CLI를 부른다 — API 키 없음.
+  `claude -p --output-format text --tools "" --no-session-persistence --system-prompt …` · `codex exec --skip-git-repo-check --sandbox read-only --color never -o 파일 -` · `gemini -p "…"`(표준 입력 글 뒤에 붙음).
+  옵션은 각 CLI의 도움말·설명서에서 확인한 것만. 인자에는 고정된 짧은 글만, 질문·지시·이전 대화는 모두 표준 입력(.cmd 중계 파일 따옴표 문제). 빈 임시 폴더에서 CREATE_NO_WINDOW로 실행.
+  스트리밍 없음(다 받은 뒤 한 번에). 설정 창 `#cliState`(API `cli_status`), [로그인 창 열기](API `cli_login` → 새 콘솔 창에서 `claude /login`·`codex login`·`gemini`).
+  Claude API(`_anthropic_req`)는 **temperature를 보내지 않는다**(Sonnet 5.5·Opus 5.5가 400) · max_tokens는 최소 8000(늘 켜진 생각이 한도를 먹음) · 모델 목록 `anthropic_models`(GET /v1/models).
+  설정의 **AI 연결 칸은 AI 도우미를 숨겨도 늘 보인다**(예전엔 `ai-only`라 기본 설정에서 안 보였다). 도구 메뉴 → AI 연결….
 - `autosetup.py` — **자동 세팅**(I/O 화면 [자동 세팅…] · 도구 메뉴): `survey`(조사 — mcp_server.Control의 status·mapping·probe + `factoryio.survey`) → `rule_plan`(AI 없이: 응답하는 Modbus 서버가 있으면 TCP 클라이언트, 장면의 태그로 이름·매핑)
   → `ai_plan`(앱의 AI 연결로 다듬기, 프롬프트 `prompts.AUTOSETUP_SYSTEM`) → `clean`(허용된 설정 키·읽히는 장치만) → 화면에서 바뀌는 것(`diff`)을 보고 [적용] → `Api.auto_setup_apply`.
   AI가 안 되면 규칙 안으로 계속한다. **AI가 Factory IO 태그 번호를 지어내지 않게** 한다 — 태그는 장면 파일에서 읽은 것(`FACTORYIO_TAGS`)만 주고, 장면에 없는 주소로 이은 칸은 `clean`이 questions에 적는다.

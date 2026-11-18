@@ -379,6 +379,8 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 /* ---------------- AI 조작 창구 (설정 창) ---------------- */
 .mcp-box { border: 1px solid var(--line); background: var(--surface-2); padding: 8px 10px; margin: 6px 0; display: grid; gap: 6px; }
 .mcp-box[hidden] { display: none; }
+.cli-box { border: 1px solid var(--line); background: var(--surface-2); padding: 8px 10px; margin: 6px 0; display: grid; gap: 6px; }
+.cli-box code { user-select: all; }
 .mcp-line { display: grid; gap: 3px; font-size: 0.92rem; }
 .mcp-line code, .mcp-line pre { flex: 1; min-width: 0; margin: 0; padding: 3px 6px; background: #fff; border: 1px solid var(--line); font: 0.85rem var(--mono); white-space: pre-wrap; word-break: break-all; user-select: all; }
 .mcp-log { margin: 4px 0 0; padding: 0; list-style: none; max-height: 180px; overflow: auto; font: 0.85rem var(--mono); }

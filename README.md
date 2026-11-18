@@ -81,4 +81,11 @@ python -m pytest tests
 ```
 
 ## AI 연결
-오른쪽 위 AI 칸(또는 ⚙ 설정)에서 공급자를 고른다. API 키는 Windows 자격 증명 관리자에 저장된다.
+⚙ 설정 → **AI 연결**(또는 도구 메뉴 → AI 연결…)에서 공급자를 고른다. API 키는 Windows 자격 증명 관리자에 저장된다.
+
+- **구독 플랜**(API 키 없이): Claude Pro·Max, ChatGPT Plus·Pro, Google 계정으로. 각 회사의 공식 명령줄 도구를 이 PC에 깔고 로그인해 두면 앱이 그 도구를 불러 쓴다(쓴 만큼 그 플랜의 한도에서 빠짐).
+  1. [Node.js](https://nodejs.org) 설치
+  2. 명령 프롬프트에서 하나 설치 — `npm install -g @anthropic-ai/claude-code` (Claude) · `npm install -g @openai/codex` (ChatGPT) · `npm install -g @google/gemini-cli` (Google)
+  3. 설정 → AI 연결 → 공급자 **구독 플랜** → 도구 고르기 → **[로그인 창 열기]** → 브라우저에서 로그인
+  4. **[연결 시험]**
+- **API 키**: Gemini(무료 키 가능) · Claude · OpenRouter · OpenAI 호환, 또는 내 PC의 Ollama.
