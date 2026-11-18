@@ -212,13 +212,15 @@ class Api:
                 "ai_local": llm.is_local(s), "keys": keystore.status(), "keyring": keystore.available()}
 
     # ---------- 자동 세팅 (autosetup.py) ----------
-    def auto_setup_plan(self, hint="", use_ai=True):
-        """이 PC의 상황을 조사해 연결·매핑 안을 만든다(바꾸지는 않는다). AI 연결이 되면 다듬고, 안 되면 규칙으로 만든 안"""
+    def auto_setup_plan(self, hint="", use_ai=True, chosen=None):
+        """이 PC의 상황을 조사해 연결·매핑 안을 만든다(바꾸지는 않는다). AI 연결이 되면 다듬고, 안 되면 규칙으로 만든 안.
+        chosen = 사용자가 고른 선택지({"scene": 장면 경로, "mapping": 방식}) — 안의 choices에서 고른 것"""
         if not self._loaded:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
         import autosetup
-        s = autosetup.survey(self._mcp.control)
-        plan, ai_error = autosetup.rule_plan(s), ""
+        chosen = chosen if isinstance(chosen, dict) else {}
+        s = autosetup.survey(self._mcp.control, chosen)
+        plan, ai_error = autosetup.rule_plan(s, chosen), ""
         if use_ai:
             try:
                 plan = autosetup.ai_plan(self._llm(), s, str(hint or "")[:6000], plan)
@@ -228,16 +230,20 @@ class Api:
                 ai_error = f"{type(e).__name__}: {e}"
         return {"ok": True, "plan": plan, "diff": autosetup.diff(s, plan), "ai_error": ai_error, "ai_label": self._llm().label,
                 "role_label": autosetup.ROLE_KO[plan["role"]],
-                "found": {"tcp": s["probe"]["tcp"], "serial": [p["port"] for p in s["probe"]["serial_ports"]], "connections": s["connections"]}}
+                "found": {"tcp": s["probe"]["tcp"], "serial": [p["port"] for p in s["probe"]["serial_ports"]], "connections": s["connections"],
+                          "factoryio": {"running": s["factoryio"]["process"]["running"], "server": s["factoryio"]["server"],
+                                        "scene": s["factoryio"]["scene"]["name"] if s["factoryio"]["scene"] else "",
+                                        "guess": s["factoryio"]["scene_guess"]}}}
 
     def auto_setup_apply(self, plan, connect=True, run=False):
         """사용자가 확인한 안을 적용: 설정 → 매핑 저장 → (고르면) 연결 → (고르면) RUN"""
         if not self._loaded:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
         import autosetup
-        s = autosetup.survey(self._mcp.control)
+        chosen = (plan or {}).get("chosen") if isinstance((plan or {}).get("chosen"), dict) else {}
+        s = autosetup.survey(self._mcp.control, chosen)
         source = (plan or {}).get("source")
-        plan = autosetup.clean(plan or {}, s, autosetup.rule_plan(s))          # 화면을 거쳐 온 것도 한 번 더 검사
+        plan = autosetup.clean(plan or {}, s, autosetup.rule_plan(s, chosen))  # 화면을 거쳐 온 것도 한 번 더 검사
         if plan["settings"]:
             self._settings.update(**plan["settings"])
         r = self.save_mapping(plan["mapping"])
@@ -365,6 +371,7 @@ class Api:
         return self.open_project(r[0] if isinstance(r, (list, tuple)) else r)
 
     def open_project(self, path, program=None):
+        path = os.path.abspath(str(path))               # 최근 파일·매핑 파일 이름이 어디서 켰는지에 따라 달라지지 않게
         try:
             loaded = gxw_ladder.load_any(path, program)
         except FileNotFoundError:
@@ -407,6 +414,36 @@ class Api:
         rec.insert(0, {"path": str(path), "title": loaded.title, "at": time.strftime("%Y-%m-%d %H:%M")})
         self._settings.update(recent=rec[:10])
         return {"ok": True, "project": self._project_json(), "settings": self._settings.get(), "auto": self._auto}
+
+    def new_project(self, name, il, scene_path=None, names=None, server=None):
+        """AI가 만든 명령 목록을 새 프로젝트로 올리고 연다(data/projects). scene_path를 주면 그 Factory IO 장면의 태그로 매핑·이름을 채운다
+        (센서 n → X n, 액추에이터 n → Y(20+n) …). names = 안쪽 장치 메모, server = {"host", "port"}면 Factory IO 주소로 저장."""
+        import newproject
+        ins = parse_il_text(il or "")
+        if not ins:
+            return {"ok": False, "error": "명령이 하나도 없습니다"}
+        mapping = None
+        if scene_path:
+            from gxw_ladder import factoryio
+            try:
+                mapping = factoryio.scene_mapping(factoryio.read_scene(scene_path))
+            except Exception as e:  # noqa: BLE001 — 장면 파일이 없거나 깨졌으면 이유를 그대로
+                return {"ok": False, "error": f"장면 파일을 읽지 못했습니다 ({type(e).__name__}: {e})"}
+        if names:
+            mapping = mapping or {**auto_mapping(ins)}
+            mapping["names"] = {**(mapping.get("names") or {}), **{str(k).upper(): str(v)[:40] for k, v in names.items()}}
+        path = newproject.write_files(DATA, name, il, mapping)
+        if server and server.get("host") and server.get("port"):
+            self._settings.update(fio_host=str(server["host"]), fio_port=int(server["port"]))
+        r = self.open_project(str(path))
+        if r.get("ok"):
+            r["check"] = self.check_il(il)
+        return r
+
+    def fio_survey(self, scene_path=None):
+        """이 PC의 Factory IO: 켜져 있는지·Modbus 포트·장면 후보·고른 장면의 태그(이름·주소·지금 값)"""
+        from gxw_ladder import factoryio
+        return {"ok": True, "factoryio": factoryio.survey(self._settings.get(), scene_path)}
 
     def _drop_recent(self, path):
         s = self._settings.get()
@@ -668,8 +705,8 @@ class Api:
 
     # ---------- I/O 매핑 ----------
     def _map_file(self, loaded):
-        name = re.sub(r"[^\w.-]+", "_", Path(loaded.path).stem + "__" + loaded.title.split("/")[-1].strip())
-        return MAPS / f"{name}.json"
+        import newproject
+        return MAPS / newproject.map_file_name(loaded.path, loaded.title)
 
     def _mapping_for(self, loaded):
         s = self._settings.get()

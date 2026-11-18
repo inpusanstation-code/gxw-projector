@@ -1,0 +1,248 @@
+"""이 PC의 Factory IO 찾기: 프로세스가 연 포트, 장면 파일(.factoryio)의 태그 이름 ↔ Modbus 주소.
+
+Modbus로는 태그 이름을 알 수 없지만 장면 파일(XML)에는 다 들어 있다:
+  <Drivers CurrentDriver="32" RunInputKey=… RunOutputKey=…>   32 = Modbus TCP/IP Server (탱크 공장 장면들로 확인)
+    <ModbusTCPServer>
+      <PointIOOffset BitInputOffset="0" …/>
+      <BitInput0 PointIOKey="…"/>      센서        → Discrete Input 0
+      <BitOutput0 PointIOKey="…"/>     액추에이터  → Coil 0
+      <NumericInput0 …/>               아날로그 센서 → Input Register 0
+      <NumericOutput0 …/>              아날로그 출력 → Holding Register 0
+  <Object><Proxy PrefabName="Pusher"/> … <BinaryInput Name="불량 푸셔 전진 리밋" Key="…"/>
+포트 번호는 장면 파일에 없다(Factory IO 기본 502, 이 PC는 504였다) → 프로세스가 듣고 있는 포트를 본다.
+어느 장면이 열려 있는지는 Factory IO가 알려 주지 않는다 → 지금 읽히는 값과 맞는 정도로 줄을 세우고 사용자가 고른다.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+DRIVERS = {"0": "없음", "32": "ModbusTCPServer"}          # 확인된 번호만 (나머지는 번호 그대로 보여 준다)
+SPECIAL = {"RunInputKey": "FACTORY I/O (Running)", "PauseInputKey": "FACTORY I/O (Paused)", "ResetInputKey": "FACTORY I/O (Reset)",
+           "TimeScaleInputKey": "FACTORY I/O (Time Scale)", "RunOutputKey": "FACTORY I/O (Run)", "PauseOutputKey": "FACTORY I/O (Pause)",
+           "ResetOutputKey": "FACTORY I/O (Reset)", "CameraIndexOutputKey": "FACTORY I/O (Camera Position)"}
+# 표 이름(앱의 매핑과 같다) ← 장면 파일의 칸 이름, 자리 옮김(Offset) 이름
+TABLES = {"inputs": ("BitInput", "BitInputOffset"), "outputs": ("BitOutput", "BitOutputOffset"),
+          "input_registers": ("NumericInput", "NumericInputOffset"), "holding_registers": ("NumericOutput", "NumericOutputOffset")}
+TABLE_KO = {"inputs": "센서(Discrete Input)", "outputs": "액추에이터(Coil)", "input_registers": "아날로그 센서(Input Register)",
+            "holding_registers": "아날로그 출력(Holding Register)"}
+NO_KEY = "00000000-0000-0000-0000-000000000000"
+# 가만히 있을 때 켜져 있는 센서(B접점 버튼) / 꺼져 있는 센서 — 어느 장면이 열려 있는지 가릴 때만 쓴다
+REST_ON = {"StopPushButton", "EmergencyStopButton"}
+REST_OFF = {"StartPushButton", "ResetPushButton"}
+REST_ON_SENSOR = {"Elevator", "RetroreflectivePhotoelectricSensor"}   # 엘리베이터의 입구측·출구측 감지도 반사형
+
+
+def _run(cmd: list[str]) -> str:
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)         # 앱은 창 없이 돈다 — 콘솔이 깜빡이지 않게
+        return subprocess.run(cmd, capture_output=True, timeout=8, creationflags=flags).stdout.decode("mbcs" if os.name == "nt" else "utf-8", "replace")
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def find_process() -> dict:
+    """Factory IO가 켜져 있는지와 듣고 있는 TCP 포트(Modbus 서버 드라이버를 Connect 하면 생긴다)"""
+    if os.name != "nt":
+        return {"running": False, "pid": None, "ports": []}
+    pid = None
+    for line in _run(["tasklist", "/FI", "IMAGENAME eq Factory IO.exe", "/FO", "CSV", "/NH"]).splitlines():
+        cells = [c.strip('"') for c in line.split('","')]
+        if len(cells) > 1 and cells[0].lower().startswith("factory io") and cells[1].isdigit():
+            pid = int(cells[1])
+            break
+    if pid is None:
+        return {"running": False, "pid": None, "ports": []}
+    ports = []
+    for line in _run(["netstat", "-ano", "-p", "TCP"]).splitlines():
+        c = line.split()                                             # TCP  127.0.0.1:504  0.0.0.0:0  LISTENING  20600
+        if len(c) >= 5 and c[0] == "TCP" and c[-1] == str(pid) and c[2].endswith(":0"):
+            host, _, port = c[1].rpartition(":")
+            if port.isdigit():
+                ports.append({"host": "127.0.0.1" if host in ("0.0.0.0", "[::]", "[::1]") else host, "port": int(port)})
+    return {"running": True, "pid": pid, "ports": sorted(ports, key=lambda p: p["port"])}
+
+
+def documents_dir() -> Path:
+    """'문서' 폴더 (OneDrive로 옮겨져 있을 수 있어 Windows에 묻는다)"""
+    if os.name == "nt":
+        try:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(520)
+            if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) == 0 and buf.value:
+                return Path(buf.value)
+        except (OSError, AttributeError):
+            pass
+    return Path.home() / "Documents"
+
+
+def scene_dir() -> Path:
+    return documents_dir() / "Factory IO" / "My Scenes"
+
+
+def list_scenes(folder: Path | None = None, limit: int = 40) -> list[Path]:
+    """장면 파일들, 최근에 저장한 것부터"""
+    folder = folder or scene_dir()
+    try:
+        files = [p for p in folder.glob("*.factoryio") if p.is_file()]
+    except OSError:
+        return []
+    return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)[:limit]
+
+
+def suggest_device(table: str, addr: int) -> str:
+    """새 래더를 만들 때 쓸 장치 이름: 센서 n → X(16진 n), 액추에이터 n → Y(20+n), 아날로그 센서 n → D n, 아날로그 출력 n → D(100+n)"""
+    return {"inputs": f"X{addr:X}", "outputs": f"Y{0x20 + addr:X}", "input_registers": f"D{addr}", "holding_registers": f"D{100 + addr}"}[table]
+
+
+def read_scene(path: str | Path) -> dict:
+    """장면 파일 → {name, description, driver, modbus_server(지금 드라이버가 Modbus 서버인가), tags{표: [{addr, name, part, device}]}, counts, notes}"""
+    p = Path(path)
+    root = ET.parse(p).getroot()
+    if root.tag != "FactoryIO":
+        raise ValueError("Factory IO 장면 파일이 아닙니다")
+    keys: dict[str, tuple[str, str]] = {}
+    for obj in root.iter("Object"):
+        proxy = obj.find("Proxy")
+        part = proxy.get("PrefabName", "") if proxy is not None else ""
+        for el in obj.iter():
+            if el.get("Key") and el.tag.endswith(("Input", "Output")):
+                keys[el.get("Key")] = (el.get("Name", ""), part)
+    drivers = root.find("Drivers")
+    out = {"path": str(p), "name": p.stem, "mtime": p.stat().st_mtime, "description": (root.find("Description").get("Data", "") if root.find("Description") is not None else ""),
+           "driver": "", "modbus_server": False, "tags": {t: [] for t in TABLES}, "counts": {t: 0 for t in TABLES}, "notes": []}
+    if drivers is None:
+        return out
+    for attr, name in SPECIAL.items():
+        if drivers.get(attr):
+            keys[drivers.get(attr)] = (name, "FactoryIO")
+    cur = drivers.get("CurrentDriver", "")
+    out["driver"] = DRIVERS.get(cur, f"드라이버 {cur}")
+    out["modbus_server"] = DRIVERS.get(cur) == "ModbusTCPServer"
+    block = drivers.find("ModbusTCPServer")
+    if block is None:
+        return out
+    offs = block.find("PointIOOffset")
+    cnt = block.find("PointIOCount")
+    for t, (prefix, off_name) in TABLES.items():
+        off = int((offs.get(off_name) if offs is not None else 0) or 0)
+        for el in block:
+            if not el.tag.startswith(prefix) or not el.tag[len(prefix):].isdigit():
+                continue
+            key = el.get("PointIOKey", NO_KEY)
+            if key == NO_KEY:
+                continue
+            addr = int(el.tag[len(prefix):]) + off
+            name, part = keys.get(key, ("", ""))
+            out["tags"][t].append({"addr": addr, "name": name if name and name != "-" else f"({part or '이름 없음'})", "part": part,
+                                   "device": suggest_device(t, addr)})
+        out["tags"][t].sort(key=lambda x: x["addr"])
+        out["counts"][t] = len(out["tags"][t])
+    if cnt is not None and any(int(cnt.get(k) or 0) for k in ("FloatInputCount", "FloatOutputCount", "IntInputCount", "IntOutputCount")):
+        out["notes"].append("이 장면은 Float/Int 칸도 쓴다 — 레지스터 순서를 확인하지 못해 표에 넣지 않았다")
+    return out
+
+
+def scene_summary(scene: dict) -> dict:
+    return {"path": scene["path"], "name": scene["name"], "driver": scene["driver"], "modbus_server": scene["modbus_server"],
+            "counts": scene["counts"], "description": scene["description"][:200]}
+
+
+def read_live(host: str, port: int, unit: int = 1, bits: int = 256, words: int = 32) -> dict:
+    """Factory IO의 Modbus 서버에서 지금 값 읽기 (쓰지 않는다)"""
+    from .modbus import ModbusClient
+    c = ModbusClient(host, int(port), int(unit), timeout=1.5)
+    try:
+        return {"inputs": c.read_discrete_inputs(0, bits), "outputs": c.read_coils(0, bits),
+                "input_registers": c.read_input_registers(0, words), "holding_registers": c.read_holding_registers(0, words)}
+    finally:
+        c.close()
+
+
+def score_scene(scene: dict, live: dict | None) -> dict:
+    """지금 읽히는 값이 이 장면과 맞는가: 태그가 없는 주소가 켜져 있으면 다른 장면(fits False),
+    정지 버튼(B접점)은 켜져 있고 시작·리셋 버튼은 꺼져 있어야 그럴듯하다(score)."""
+    if not live:
+        return {"fits": None, "score": 0, "why": []}
+    why, score, fits = [], 0, True
+    for t in ("inputs", "input_registers"):          # 코일·보유 레지스터는 앞서 붙었던 제어기가 쓴 값이 남아 있을 수 있어 보지 않는다
+        have = {x["addr"] for x in scene["tags"][t]}
+        stray = [a for a, v in enumerate(live.get(t) or []) if v and a not in have]
+        if stray:
+            fits = False
+            why.append(f"{TABLE_KO[t]} {stray[:6]}번에 값이 있는데 이 장면에는 그 칸이 없다")
+    di = live.get("inputs") or []
+    for x in scene["tags"]["inputs"]:
+        if x["addr"] < len(di) and x["part"] in REST_ON | REST_OFF and x["name"] in ("Stop", "Emergency stop", "Start", "Reset"):
+            ok = bool(di[x["addr"]]) == (x["part"] in REST_ON)
+            score += 1 if ok else -1
+            if not ok:
+                why.append(f"{x['name']} 버튼({x['addr']}번)의 값이 평소와 다르다")
+        elif x["addr"] < len(di) and x["part"] in REST_ON_SENSOR:      # 반사형 센서는 비어 있으면 켜져 있다 — 같은 크기의 장면을 가릴 때 쓸모 있다
+            score += 1 if di[x["addr"]] else -1
+    run_in = next((x["addr"] for x in scene["tags"]["inputs"] if x["name"] == SPECIAL["RunInputKey"]), None)
+    run_out = next((x["addr"] for x in scene["tags"]["outputs"] if x["name"] == SPECIAL["RunOutputKey"]), None)
+    co = live.get("outputs") or []
+    if run_in is not None and run_out is not None and run_in < len(di) and run_out < len(co) and co[run_out]:
+        score += 2 if di[run_in] else -2                             # Run 코일이 켜져 있으면 Running 센서도 켜져 있어야 한다
+        if not di[run_in]:
+            why.append("Run 코일은 켜져 있는데 Running 센서가 꺼져 있다")
+    return {"fits": fits, "score": score, "why": why}
+
+
+def rank_scenes(live: dict | None, folder: Path | None = None, limit: int = 40) -> list[dict]:
+    """장면 후보: Modbus 서버 드라이버로 저장된 것 중 지금 값과 맞는 것 → 점수 → 최근 저장 순"""
+    out = []
+    for p in list_scenes(folder, limit):
+        try:
+            sc = read_scene(p)
+        except (OSError, ValueError, ET.ParseError):
+            continue
+        if not any(sc["counts"].values()):
+            continue
+        out.append({**scene_summary(sc), "mtime": sc["mtime"], **score_scene(sc, live)})
+    out.sort(key=lambda s: (not s["modbus_server"], s["fits"] is False, -s["score"], -s["mtime"]))
+    return out
+
+
+def scene_mapping(scene: dict) -> dict:
+    """장면의 태그를 그대로 옮긴 매핑(새 래더용): 장치 이름은 suggest_device, 이름(메모)은 태그 이름"""
+    m = {t: {x["device"]: x["addr"] for x in scene["tags"][t]} for t in TABLES}
+    m["names"] = {x["device"]: x["name"] for t in TABLES for x in scene["tags"][t]}
+    return m
+
+
+def survey(settings: dict | None = None, scene_path: str | None = None, folder: Path | None = None) -> dict:
+    """한 번에: 프로세스·포트 → 응답하는 Modbus 서버 → 지금 값 → 장면 후보 → 고른(또는 가장 그럴듯한) 장면의 태그"""
+    s = settings or {}
+    proc = find_process()
+    cands = [(p["host"], p["port"]) for p in proc["ports"]]
+    cands += [(s.get("fio_host", "127.0.0.1"), int(s.get("fio_port", 502))), ("127.0.0.1", 502)]
+    live, server, seen = None, None, set()
+    for host, port in cands:
+        if (host, port) in seen:
+            continue
+        seen.add((host, port))
+        try:
+            live = read_live(host, port, int(s.get("fio_unit", 1)))
+            server = {"host": host, "port": port}
+            break
+        except Exception:  # noqa: BLE001 — 조사일 뿐: 안 열려 있거나 Modbus가 아니면 다음 후보
+            continue
+    scenes = rank_scenes(live, folder)
+    chosen, scene = None, None
+    if scene_path:
+        chosen = next((x for x in scenes if os.path.normcase(x["path"]) == os.path.normcase(str(scene_path))), None)
+    if chosen is None:
+        chosen = next((x for x in scenes if x["modbus_server"] and x["fits"] is not False), None)
+    if chosen:
+        scene = read_scene(chosen["path"])
+        if live:
+            for t in TABLES:
+                for x in scene["tags"][t]:
+                    x["value"] = live[t][x["addr"]] if x["addr"] < len(live[t]) else None
+    return {"process": proc, "server": server, "scenes": scenes[:20], "scene": scene,
+            "scene_guess": bool(chosen) and not scene_path,
+            "note": "어느 장면이 열려 있는지는 Factory IO가 알려 주지 않는다 — scenes는 지금 값과 맞는 순서의 후보이고, scene은 그중 고른 것이다. 다르면 사용자에게 물을 것."}

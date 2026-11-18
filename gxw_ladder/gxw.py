@@ -62,7 +62,8 @@ def _read_utf16_name(data: bytes, offset: int) -> str | None:
 
 def load_gxw(path: str | Path) -> GxwProject:
     path = str(path)
-    outer = olefile.OleFileIO(path)
+    # 파일을 쥐고 있지 않게 통째로 읽는다 — 열어 둔 채로 두면 Windows에서 그 파일을 바꿔치기(.gxw 내보내기의 .tmp → 원래 이름)하지 못한다
+    outer = olefile.OleFileIO(io.BytesIO(Path(path).read_bytes()))
     proj = GxwProject(path=path)
 
     xml = outer.openstream("projectdatalist.xml").read().decode("utf-8", "replace")

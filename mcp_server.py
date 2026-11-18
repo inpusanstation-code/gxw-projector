@@ -28,10 +28,13 @@ SETTING_KEYS = {"fio_host", "fio_port", "fio_unit", "scan_ms", "mb_master", "mb_
                 "open_autorun", "open_autoconnect", "reopen_last"}
 
 INSTRUCTIONS = """GXW Ladder: GX Works2 프로젝트(.gxw)의 래더를 소프트 PLC로 돌려 Factory IO(Modbus·OPC UA)나 다른 장비에 잇는 앱.
-세팅 순서: gxw_status로 지금 상태 → gxw_probe로 이 PC의 상황(Factory IO 서버가 응답하는지, 직렬 포트) → 필요하면 gxw_open_project →
-gxw_get_mapping을 보고 gxw_set_mapping(장치 ↔ Modbus 주소, 0부터) → gxw_connect → gxw_status로 연결 확인.
+세팅 순서: gxw_status로 지금 상태 → gxw_factoryio로 이 PC의 Factory IO(Modbus 포트, 장면 후보, 태그 이름·주소·지금 값) →
+gxw_probe(다른 포트·직렬 포트) → 필요하면 gxw_open_project → gxw_get_mapping을 보고 gxw_set_mapping(장치 ↔ Modbus 주소, 0부터) → gxw_connect → gxw_status로 연결 확인.
+래더가 없으면: gxw_factoryio의 tags(장치 이름 X…/Y…/D… 포함)로 명령 목록을 써서 gxw_new_project로 올린다(매핑·이름이 장면대로 채워지고 화면에 바로 보인다).
+그다음 gxw_connect → gxw_run → gxw_read_devices로 공장이 실제로 움직이는지 보고 gxw_apply_program으로 고친다.
 RUN·장치 쓰기·프로그램 고치기는 사용자가 앱 설정에서 '조작'까지 허락했을 때만 된다. 거절되면 사용자에게 그렇게 알려 줄 것.
-Modbus로는 Factory IO의 태그 이름을 알 수 없다 — 어느 센서가 몇 번 칸인지는 사용자에게 묻거나 Factory IO의 태그 목록을 받아서 맞춘다."""
+태그 이름은 Modbus가 아니라 장면 파일(.factoryio)에서 읽는다. 어느 장면이 열려 있는지는 추정이다(gxw_factoryio의 scene_guess) —
+후보가 여럿이면 사용자에게 어느 장면인지 고르게 하고 scene에 그 경로를 줄 것. 장면 파일에 없는 것을 지어내지 말 것."""
 
 
 def _obj(props=None, required=()):
@@ -55,6 +58,15 @@ TOOLS = [
      "열려 있는 Modbus 서버에 실제로 읽기 요청, 직렬 포트 목록, 최근에 연 파일, 예제 파일.",
      _obj({"targets": {"type": "array", "items": _obj({"host": {"type": "string"}, "port": {"type": "integer"}}, ["host", "port"]),
                        "description": "더 확인할 주소들"}})),
+    ("gxw_factoryio", "read", "이 PC의 Factory IO: 켜져 있는지, Modbus 서버 포트(프로세스가 연 포트 — 502가 아닐 수 있다), 장면 파일 후보(scenes: 지금 값과 맞는 순서), "
+     "고른 장면(scene)의 태그 — 표마다 [{addr, name, part(설비 종류), device(새 래더에서 쓸 장치 이름), value(지금 값)}]. "
+     "scene을 안 주면 가장 그럴듯한 장면을 고른다(scene_guess=true면 추정 — 사용자에게 확인).",
+     _obj({"scene": {"type": "string", "description": "장면 파일(.factoryio)의 절대 경로"}})),
+    ("gxw_new_project", "setup", "명령 목록(한 줄에 명령 하나, NOTE \"글\"은 회로 설명문)을 새 프로젝트로 올리고 화면에 연다. scene(장면 파일 경로)을 주면 "
+     "매핑·이름을 그 장면의 태그로 채운다: 센서 n → X(16진 n), 액추에이터 n → Y(20+n), 아날로그 센서 n → D n, 아날로그 출력 n → D(100+n). "
+     "names = 안쪽 장치 메모({\"M0\": \"운전 중\"}). host·port = Factory IO의 Modbus 주소(gxw_factoryio의 server).",
+     _obj({"name": {"type": "string"}, "il": {"type": "string"}, "scene": {"type": "string"},
+           "names": {"type": "object", "additionalProperties": {"type": "string"}}, "host": {"type": "string"}, "port": {"type": "integer"}}, ["name", "il"])),
     ("gxw_open_project", "setup", ".gxw 프로젝트나 명령 목록(.csv/.txt)을 연다. path는 이 PC의 절대 경로. program은 프로그램(POU) 이름(없으면 첫 번째).",
      _obj({"path": {"type": "string"}, "program": {"type": "string"}}, ["path"])),
     ("gxw_set_mapping", "setup", "I/O 매핑을 통째로 바꿔 저장하고 바로 적용한다(주지 않은 표는 빈 표가 된다 — 먼저 gxw_get_mapping으로 받아 고칠 것).",
@@ -165,9 +177,12 @@ class Control:
         return {k: s.get(k) for k in sorted(SETTING_KEYS)}
 
     def gxw_probe(self, a):
+        from gxw_ladder import factoryio
         from gxw_ladder.modbus import ModbusClient, list_serial_ports
         s = self.api._settings.get()
-        targets = [("127.0.0.1", 502), ("127.0.0.1", 4840), (s["fio_host"], int(s["fio_port"]))]
+        proc = factoryio.find_process()
+        targets = [(p["host"], p["port"]) for p in proc["ports"]]            # Factory IO가 실제로 연 포트부터 (502가 아닐 수 있다)
+        targets += [("127.0.0.1", 502), ("127.0.0.1", 4840), (s["fio_host"], int(s["fio_port"]))]
         targets += [(t["host"], int(t["port"])) for t in a.get("targets") or []]
         seen, ports = set(), []
         for host, port in targets:
@@ -185,12 +200,25 @@ class Control:
                     c.close()
             ports.append(item)
         ex = self.base / "examples"
-        return {"tcp": ports, "serial_ports": list_serial_ports(),
+        return {"tcp": ports, "serial_ports": list_serial_ports(), "factoryio_process": proc,
                 "recent_files": [{"path": r["path"], "exists": Path(r["path"]).exists(), "at": r.get("at")} for r in s.get("recent", [])],
                 "example_files": sorted(str(p) for p in ex.glob("*.gxw")) if ex.is_dir() else [],
-                "note": "Factory IO는 FILE → DRIVERS에서 'Modbus TCP/IP Server'를 고르고 ▶ 해야 502가 열린다. 태그 이름은 Modbus로 알 수 없다."}
+                "note": "Factory IO는 FILE → DRIVERS에서 'Modbus TCP/IP Server'를 고르고 CONNECT 해야 포트가 열린다(기본 502, 드라이버 설정에 따라 다름). "
+                        "태그 이름·주소는 gxw_factoryio가 장면 파일에서 읽는다."}
+
+    def gxw_factoryio(self, a):
+        from gxw_ladder import factoryio
+        return factoryio.survey(self.api._settings.get(), a.get("scene"))
 
     # ---- 세팅
+    def gxw_new_project(self, a):
+        server = {"host": a["host"], "port": a["port"]} if a.get("host") and a.get("port") else None
+        r = self._ok(self.api.new_project(a["name"], a["il"], a.get("scene"), a.get("names"), server), "새 프로젝트")
+        m = r["project"]["mapping"]
+        return {"opened": r["project"]["title"], "path": r["project"]["path"], "steps": r["project"]["step_total"],
+                "problems": r["check"]["errors"], "skipped_instructions": r["check"]["unsupported"],
+                "mapped": {k: len(m.get(k) or {}) for k in ("inputs", "outputs", "input_registers", "holding_registers")}}
+
     def gxw_open_project(self, a):
         r = self._ok(self.api.open_project(a["path"], a.get("program")), "열기")
         return {"opened": r["project"]["title"], "steps": r["project"]["step_total"], "unknown_codes": r["project"]["unknown"], "auto": r.get("auto")}

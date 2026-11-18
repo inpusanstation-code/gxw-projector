@@ -777,11 +777,11 @@ function paintMapValues(st) {
 }
 
 /* ---------------- 자동 세팅: 조사 → 안(규칙 + AI) → 확인 → 적용 ---------------- */
-const AS = { plan: null };
+const AS = { plan: null, chosen: {} };   // chosen = 사용자가 고른 선택지(장면·매핑 방식) — 고르면 그 값으로 안을 다시 만든다
 const AS_TABLE = { inputs: "센서 → PLC", outputs: "PLC → 액추에이터", input_registers: "아날로그 센서 → PLC", holding_registers: "PLC → 아날로그" };
 function openAutoSetup() {
   if (!P.proj) { toast("먼저 프로젝트를 여세요", true); return; }
-  AS.plan = null;
+  AS.plan = null; AS.chosen = {};
   $("#asPlan").hidden = $("#asOpts").hidden = true; $("#asApply").disabled = true; $("#asBusy").textContent = "";
   $("#asAiLabel").textContent = $("#aiLabel").textContent ? `— ${$("#aiLabel").textContent} (연결이 안 되면 규칙으로 만든 안)` : "";
   $("#autoDlg").showModal();
@@ -792,19 +792,24 @@ $("#asGo").addEventListener("click", async () => {
   const useAi = $("#asUseAi").checked;
   $("#asBusy").innerHTML = `<span class="spin"></span> ${useAi ? "조사하고 AI에게 묻는 중… (몇 초~1분)" : "조사하는 중…"}`;
   if (useAi) AI_PENDING++;
-  const r = await api("auto_setup_plan", $("#asHint").value, useAi);
+  const r = await api("auto_setup_plan", $("#asHint").value, useAi, AS.chosen);
   if (useAi) AI_PENDING--;
   b.disabled = false; $("#asBusy").textContent = "";
   if (!r?.ok) return;
   AS.plan = r.plan;
   const d = r.diff, li = (a) => a.map((x) => `<li>${esc(x)}</li>`).join("");
-  const found = r.found.tcp.map((t) => `<li><code>${esc(t.host)}:${t.port}</code> ${!t.open ? "닫힘" : typeof t.modbus === "object" ? `<b class="okc">Modbus 서버 응답</b>` : t.port === 4840 ? "열림 (OPC UA)" : "열림 · Modbus 응답 없음"}</li>`).join("")
+  const fio = r.found.factoryio;
+  const choices = (r.plan.choices || []).map((c) => `<label>${esc(c.label)} <select data-aschoice="${esc(c.id)}">${c.options.map((o) =>
+    `<option value="${esc(o.value)}"${o.value === c.value ? " selected" : ""}>${esc(o.label)}${o.hint ? ` — ${esc(o.hint)}` : ""}</option>`).join("")}</select></label>`).join("");
+  const found = (fio ? `<li>Factory IO: ${fio.running ? "켜져 있음" : "꺼져 있음"}${fio.server ? ` · Modbus 서버 <code>${esc(fio.server.host)}:${fio.server.port}</code>` : ""}${fio.scene ? ` · 장면 <b>${esc(fio.scene)}</b>${fio.guess ? " (추정)" : ""}` : ""}</li>` : "")
+    + r.found.tcp.map((t) => `<li><code>${esc(t.host)}:${t.port}</code> ${!t.open ? "닫힘" : typeof t.modbus === "object" ? `<b class="okc">Modbus 서버 응답</b>` : t.port === 4840 ? "열림 (OPC UA)" : "열림 · Modbus 응답 없음"}</li>`).join("")
     + (r.found.serial.length ? `<li>직렬 포트: ${r.found.serial.map(esc).join(", ")}</li>` : `<li>직렬 포트 없음</li>`);
   const val = (v) => (v === null || v === undefined || v === "" ? "—" : esc(String(v)));
   $("#asPlan").innerHTML = `
     <div class="as-head"><span class="conf ${r.plan.source === "ai" ? "high" : "medium"}">${r.plan.source === "ai" ? "AI가 다듬은 안" : "규칙으로 만든 안"}</span> <b>${esc(r.role_label)}</b></div>
     ${r.ai_error ? `<p class="note bad-note">AI를 쓰지 못했습니다: ${esc(r.ai_error)} — 설정에서 AI 도우미를 '보임'으로 하면 AI 연결을 고를 수 있습니다.</p>` : ""}
     <p>${esc(r.plan.summary)}</p>
+    ${choices ? `<h4>고를 것</h4><div class="form as-choices">${choices}</div><p class="note">바꾸면 그 값으로 안을 다시 만듭니다.</p>` : ""}
     <h4>조사 결과</h4><ul>${found}</ul>
     ${r.plan.reasons.length ? `<h4>이유</h4><ul>${li(r.plan.reasons)}</ul>` : ""}
     <h4>바뀌는 것</h4>
@@ -816,6 +821,13 @@ $("#asGo").addEventListener("click", async () => {
   $("#asPlan").hidden = $("#asOpts").hidden = false;
   $("#asConnect").disabled = r.plan.role === "none"; $("#asConnect").checked = r.plan.role !== "none";
   $("#asApply").disabled = false;
+});
+$("#asPlan").addEventListener("change", (e) => {
+  const sel = e.target.closest("[data-aschoice]");
+  if (!sel) return;
+  AS.chosen = { ...(AS.plan?.chosen || {}), ...AS.chosen, [sel.dataset.aschoice]: sel.value };
+  if (sel.dataset.aschoice === "scene") delete AS.chosen.mapping;      // 장면이 바뀌면 매핑 방식은 다시 정한다
+  $("#asGo").click();
 });
 $("#asApply").addEventListener("click", async () => {
   if (!AS.plan) return;

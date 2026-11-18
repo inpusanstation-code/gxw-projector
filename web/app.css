@@ -379,6 +379,7 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .as-plan[hidden] { display: none; }
 .as-plan h4 { margin: 8px 0 2px; font-size: 0.95rem; }
 .as-plan ul { margin: 0; padding-left: 20px; }
+.as-choices select { max-width: 100%; }
 .as-plan .as-q li { color: #8A4B00; }
 .as-head .conf { font-size: 0.85em; font-weight: 700; padding: 0 6px; }
 .as-head .conf.high { color: var(--ok); background: var(--ok-soft); }
