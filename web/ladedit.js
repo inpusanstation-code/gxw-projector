@@ -81,6 +81,7 @@ function drawLadder() {
   markSelected();
   paintLMode();
   if (P.state) paintState();
+  refreshFind();
 }
 const noteText = (t) => t.replace(/^NOTE\s*/i, "").replace(/^"|"$/g, "");
 
@@ -169,22 +170,59 @@ async function toggleAtCursor(quiet = false) {
   pollState(true);
 }
 
-/* ---------------- 장치 찾기 ---------------- */
-$("#ldFind").addEventListener("input", (e) => {
-  const q = e.target.value.trim().toUpperCase();
-  $$("#ladder .el").forEach((el) => el.classList.remove("found"));
-  if (!q || !P.proj) return;
-  if (document.body.dataset.view !== "ladder") show("ladder");
-  let first = null;
+/* ---------------- 찾기 (Ctrl+F) ----------------
+   장치(X0 → X0·X0A…처럼 앞부분), 명령(INCP), 디바이스 코멘트 이름(글 일부). 찾기 칸에서 Enter = 다음, Shift+Enter = 이전(끝에서 처음으로).
+   F3은 GX Works2처럼 모니터 모드라 쓰지 않는다. 찾은 곳 = 빨간 글, 지금 곳 = 커서, 칸 오른쪽에 n/m */
+const FIND = { q: "", hits: [], k: -1 };
+function findHits(q) {
+  if (!q || !P.proj) return [];
+  const hits = [];
   P.proj.instructions.forEach((ins, i) => {
-    if (!ins.args.some((a) => a === q || a.startsWith(q))) return;
-    const els = $$(`#ladder .el[data-i="${i}"]`);
-    els.forEach((el) => el.classList.add("found"));
-    if (first == null && els.length) first = i;
+    if (ins.kind === "note" || !$(`#ladder .el[data-i="${i}"]`)) return;
+    if (ins.args.some((a) => a.toUpperCase().startsWith(q) || devName(a).toUpperCase().includes(q)) || ins.op.toUpperCase().startsWith(q)) hits.push(i);
   });
-  if (first != null) curToInstr(first);
+  return hits;
+}
+function paintFind() {
+  $$("#ladder .el.found").forEach((el) => el.classList.remove("found"));
+  for (const i of FIND.hits) $$(`#ladder .el[data-i="${i}"]`).forEach((el) => el.classList.add("found"));
+  const c = $("#ldFindCount");
+  c.hidden = !FIND.q;
+  c.textContent = FIND.hits.length ? `${FIND.k + 1}/${FIND.hits.length}` : "0/0";
+  c.classList.toggle("none", !!FIND.q && !FIND.hits.length);
+}
+function findGo(dir) {          // dir: 0 = 커서 자리부터 첫 곳, 1 = 다음, -1 = 이전
+  const q = $("#ldFind").value.trim().toUpperCase();
+  if (q !== FIND.q) { FIND.q = q; FIND.hits = findHits(q); FIND.k = -1; }
+  if (!FIND.hits.length) { paintFind(); return; }
+  if (document.body.dataset.view !== "ladder") show("ladder");
+  const n = FIND.hits.length;
+  if (FIND.k < 0) {
+    const from = (L.doc && elemAtCursor()?.i) ?? -1, before = FIND.hits.filter((i) => i < from).length;
+    FIND.k = dir < 0 ? (before - 1 + n) % n : before % n;
+  } else FIND.k = (FIND.k + (dir || 1) + n) % n;
+  curToInstr(FIND.hits[FIND.k]);
+  paintFind();
+  $(`#ladder .el[data-i="${FIND.hits[FIND.k]}"]`)?.scrollIntoView({ block: "center", inline: "nearest" });
+}
+function findFocus() {
+  if (!P.proj) return;
+  show("ladder");
+  const f = $("#ldFind"); f.focus(); f.select();
+}
+function refreshFind() {        // 다시 그린 뒤: 찾은 표시를 다시 칠한다
+  if (!FIND.q) return;
+  FIND.hits = findHits(FIND.q); FIND.k = L.doc ? FIND.hits.indexOf(elemAtCursor()?.i) : -1; paintFind();
+}
+$("#ldFind").addEventListener("input", (e) => {
+  FIND.q = ""; FIND.k = -1;
+  if (!e.target.value.trim()) { FIND.hits = []; paintFind(); return; }
+  findGo(0);
 });
-$("#ldFind").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
+$("#ldFind").addEventListener("keydown", (e) => {
+  if (e.isComposing || e.key !== "Enter") return;
+  e.preventDefault(); findGo(e.shiftKey ? -1 : 1);
+});
 
 /* ---------------- 모드 (GX Works2: F2 쓰기 · Shift+F2 읽기 · F3 모니터) ---------------- */
 async function setLMode(m) {

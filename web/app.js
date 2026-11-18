@@ -45,7 +45,9 @@ const MENUS = () => [
     ["회로 기호", "F5~F9 (도구 모음)", () => { show("ladder"); setLMode("write"); }, !P.proj],
     "-",
     ["명령어 편집 (글자)", "Ctrl+E", () => { show("il"); openEditor(); }, !P.proj],
-    ["장치 찾기", "Ctrl+F", () => { show("ladder"); $("#ldFind").focus(); }, !P.proj],
+    ["찾기", "Ctrl+F", () => findFocus(), !P.proj],
+    ["다음 찾기", "Enter", () => findGo(1), !FIND.q],
+    ["이전 찾기", "Shift+Enter", () => findGo(-1), !FIND.q],
     ["디바이스 코멘트(I/O 이름)", "", () => show("io"), !P.proj],
   ]],
   ["변환(C)", [
@@ -1126,9 +1128,10 @@ Keys.on("*", "alt+h", () => show("home"));
 Keys.on("*", "f1", () => $("#guideDlg").showModal());
 Keys.on("*", "ctrl+o", openFile);
 Keys.on("*", "f5", () => P.proj && setRun(!P.state?.running));
-Keys.on("*", "alt+i", () => (AskBox.isOpen() ? AskBox.focusInput() : Keys.mode() === "ladder" ? $("#ldFind").focus() : AskBox.open()));
+Keys.on("*", "alt+i", () => (AskBox.isOpen() ? AskBox.focusInput() : Keys.mode() === "ladder" ? findFocus() : AskBox.open()));
 Keys.on("ladder", "alt+q", askRung);
-Keys.on("ladder", "ctrl+f", () => $("#ldFind").focus());
+Keys.on("*", "ctrl+f", () => findFocus());
+Keys.on("ladder", "ctrl+f", () => findFocus());
 Keys.on("il", "ctrl+f", () => $("#ilFind").focus());
 Keys.on("*", "ctrl+e", () => { if (P.proj) { show("il"); openEditor(); } });
 Keys.on("il", "ctrl+e", () => ($("#editor").hidden ? openEditor() : $("#edText").focus()));
