@@ -313,3 +313,15 @@ def test_q02_step_numbers_match_gx_works2_print():
     assert steps[il.index("LD= D4 K1")] == 20           # 교차 참조: D4를 20·58·99·137스텝에서 읽는다
     assert [steps[n] for n, s in enumerate(il) if s.startswith("LD= D4")] == [20, 58, 99]
     assert steps[il.index("+ D3 D4 D5")] == 137 and steps[il.index("OR M0")] == 1 and steps[il.index("LD M0")] == 168
+
+
+def test_ldi_code_and_steps_match_second_print():
+    """두 번째 인쇄물(다른 파일): 0 자기유지 · 4 M0 → Y20 Y28 Y29 · 8 X5 b접점에서 갈라져 T1 b접점 → Y21, T1 K30 · 17 END"""
+    from gxw_ladder.decoder import OPCODES
+    from gxw_ladder.ladder import split_rungs, step_numbers
+    assert OPCODES["01"] == "LDI"
+    ins = parse_il_text("LD X0\nOR M0\nANI X1\nOUT M0\nLD M0\nOUT Y20\nOUT Y28\nOUT Y29\n"
+                        "LDI X5\nMPS\nANI T1\nOUT Y21\nMPP\nOUT T1 K30\nEND")
+    steps = step_numbers(ins)
+    assert [steps[a] for a, _ in split_rungs(ins)] == [0, 4, 8, 17]
+    assert steps[ins.index(next(i for i in ins if str(i) == "OUT T1 K30"))] == 13
