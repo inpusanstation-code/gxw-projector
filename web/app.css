@@ -1,5 +1,6 @@
 /* GXW Ladder — GX Works2 모양(사용자 요청: "uiux도 gxworks2처럼", 참고 화면 = factoryIO5.gxw의 [PRG]Write MAIN).
-   색은 common.css 토큰을 GX Works2(윈도 기본 회색 틀 + 흰 래더 + 파란 선택) 값으로 다시 정한다. 밝은 화면 하나만 쓴다. */
+   색은 common.css 토큰을 GX Works2(윈도 기본 회색 틀 + 흰 래더 + 파란 선택) 값으로 다시 정한다.
+   여기는 밝은 화면의 색만 적는다 — 다크 모드(dark.css)는 tools/make_dark.py가 이 파일에서 만든다(색을 고치면 다시 돌릴 것). */
 :root, :root[data-theme="dark"], :root[data-theme="light"] {
   --paper: #F0F0F0; --surface: #FFFFFF; --surface-2: #F7F7F7; --ink: #1A1A1A; --muted: #5F6368; --faint: #9AA0A6; --line: #C9CDD3;
   --accent: #0A5FD0; --accent-soft: #DCE9FB; --warn: #9A6A00; --warn-soft: #FFF6D6; --ok: #137333; --ok-soft: #E3F3E7;
@@ -432,9 +433,20 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .fix-diff > header { padding: 2px 6px; background: #F4F7FB; border-bottom: 1px solid var(--line); display: flex; gap: 6px; }
 .fix-diff > header .steplink { color: var(--accent); cursor: pointer; text-decoration: underline dotted; }
 .fix-diff pre { margin: 0; padding: 3px 6px; font: 0.82rem/1.45 var(--mono); white-space: pre-wrap; }
-.fix-diff pre.del { background: #FDECEC; color: #8A1F1F; }
-.fix-diff pre.add { background: #E9F7EC; color: #145A2A; }
+.fix-diff pre.del { background: #FDECEC; color: #5E1010; }
+.fix-diff pre.add { background: #E9F7EC; color: #0C3D1B; }
 .fix-diff .why { padding: 3px 6px; color: var(--muted); border-top: 1px dashed var(--line); }
 .fix-acts { display: flex; gap: 4px; margin-top: 8px; align-items: center; flex-wrap: wrap; }
 .fix-state { font-size: 0.84rem; color: var(--muted); }
 .fix-state.ok { color: #14803C; font-weight: 600; } .fix-state.bad { color: var(--bad); }
+.tutor-tb { width: auto; padding: 0 8px; gap: 5px; display: inline-flex; align-items: center; font-size: 0.9rem; }
+.tutor-tb.on { background: #DCE8F8; border-color: #7FA3D6; }
+.py-dlg { width: min(980px, 94vw); }
+.py-code { margin: 0; max-height: 62vh; overflow: auto; padding: 10px 12px; background: #1E2430; color: #E6EAF2; border-radius: 4px; font: 0.86rem/1.5 var(--mono); white-space: pre; tab-size: 4; user-select: text; }
+.py-code .c { color: #8FA3BF; } .py-code .s { color: #B5E08D; } .py-code .k { color: #7FB6FF; }
+/* 설정 창: 넓게, 두 단으로 (세로로만 길던 것) */
+#settingsDlg { width: min(1120px, calc(100vw - 2rem)); }
+.set-cols { column-count: 2; column-gap: 22px; column-rule: 1px solid var(--line); }
+.set-sec { break-inside: avoid; margin: 0 0 14px; }
+.set-sec > h3:first-child { margin-top: 0; }
+@media (max-width: 900px) { .set-cols { column-count: 1; } }

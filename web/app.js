@@ -59,6 +59,8 @@ const MENUS = () => [
     ["축소", "Ctrl+휠↓", () => setZoom(P.zoom - 0.1)],
     ["100%", "", () => setZoom(1)],
     "-",
+    ["다크 모드", "", () => saveSettings({ theme: document.documentElement.dataset.theme === "dark" ? "light" : "dark" }), false, document.documentElement.dataset.theme === "dark"],
+    "-",
     ["내비게이션", "", () => togglePane("nav"), false, !$("#navPane").hidden],
     ["워치", "", () => togglePane("watch"), false, !$("#devPanel").hidden],
   ]],
@@ -86,7 +88,7 @@ const MENUS = () => [
     ["설정…", "", () => openSettings()],
   ]],
   ["해설(L)", [
-    ["AI 해설 패널", "Shift+F1", () => ($("#tutorPane").hidden ? openTutor() : ($("#tutorPane").hidden = true)), false, !$("#tutorPane").hidden],
+    ["AI 해설 패널", "Shift+F1", () => ($("#tutorPane").hidden ? openTutor() : closeTutor()), false, !$("#tutorPane").hidden],
     "-",
     ["이 래더의 공정 전체", "", () => openTutor("process"), !P.proj],
     ["고른 회로 설명", "Alt+E", () => openTutor("rung"), P.sel == null],
@@ -94,6 +96,7 @@ const MENUS = () => [
     ["커서의 장치는 어디에 쓰이나", "", () => openTutor("device"), !P.proj],
     "-",
     ["Modbus 연결 원리", "", () => openTutor("modbus"), !P.proj],
+    ["pymodbus 코드 보기…", "", () => openPyCode(), !P.proj],
     ["OPC UA 연결 원리", "", () => openTutor("opc"), !P.proj],
     ["Factory IO 부품이 움직이는 원리·조건", "", () => openTutor("factoryio"), !P.proj],
     "-",
@@ -525,8 +528,9 @@ $("#askRung").addEventListener("click", askRung);
    앱 밖의 AI(MCP gxw_show_explanation)가 보낸 해설도 여기 카드로 뜬다(plc_state의 tutor_rev). */
 const Tutor = { topics: null, cards: [], busy: null, rev: 0, shown: 0 };
 function tutorDevice() { const el = typeof elemAtCursor === "function" && L.doc ? elemAtCursor() : null; return el?.args?.find((a) => /^[A-Z]+[0-9A-F]+$/.test(a) && !/^[KHE]/.test(a)) || ""; }
+function closeTutor() { $("#tutorPane").hidden = true; $("#tutorBtn").classList.remove("on"); }
 async function openTutor(topic) {
-  $("#tutorPane").hidden = false;
+  $("#tutorPane").hidden = false; $("#tutorBtn").classList.add("on");
   if (!Tutor.topics) {
     const r = await api("tutor_topics");
     if (!r?.ok) return;
@@ -627,7 +631,7 @@ function tutorNotes(r) {
 }
 async function tutorIncoming() {                         // 앱 밖의 AI가 해설을 보냈다 → 패널을 열고 보여 준다
   if (!Tutor.topics) { await openTutor(); return; }
-  $("#tutorPane").hidden = false;
+  $("#tutorPane").hidden = false; $("#tutorBtn").classList.add("on");
   const r = await api("tutor_topics"); if (r?.ok) { if ((r.notes || []).length < (Tutor.shown || 0)) Tutor.shown = 0; tutorNotes(r); }
   tutorButtons();
 }
@@ -720,8 +724,33 @@ $("#fixRecord").addEventListener("click", async () => {
   Tutor.cards.unshift(card);
 });
 
-$("#tutorBtn").addEventListener("click", () => ($("#tutorPane").hidden ? openTutor() : ($("#tutorPane").hidden = true)));
-$("#tutorClose").addEventListener("click", () => ($("#tutorPane").hidden = true));
+/* ---------------- pymodbus 코드 보기 ---------------- */
+function pyPaint(code) {                                   // 가벼운 색칠: 주석·문자열·예약어 (한 줄씩)
+  const KW = /\b(def|return|import|from|if|else|elif|for|in|while|try|except|finally|raise|pass|not|and|or|True|False|None|continue|lambda)\b/g;
+  return code.split("\n").map((line) => {
+    const m = line.match(/^((?:[^#"']|"[^"]*"|'[^']*')*)(#.*)?$/) || [null, line, ""];
+    const body = esc(m[1]).replace(/(&quot;[^&]*?&quot;|&#39;[^&]*?&#39;)/g, '<span class="s">$1</span>').replace(KW, '<span class="k">$1</span>');
+    return body + (m[2] ? `<span class="c">${esc(m[2])}</span>` : "");
+  }).join("\n");
+}
+async function openPyCode() {
+  if (!P.proj) { toast("먼저 프로젝트를 여세요"); return; }
+  const r = await api("pymodbus_code");
+  if (!r?.ok) { toast(r?.error || "코드를 만들지 못했습니다", true); return; }
+  $("#pyCode").dataset.code = r.code; $("#pyCode").innerHTML = pyPaint(r.code);
+  if (!$("#pyDlg").open) $("#pyDlg").showModal();
+}
+$("#pyBtn").addEventListener("click", openPyCode);
+$("#pyCopy").addEventListener("click", async () => {
+  const code = $("#pyCode").dataset.code || "";
+  try { await navigator.clipboard.writeText(code); toast("복사했습니다"); }
+  catch (e) { const s = getSelection(), rg = document.createRange(); rg.selectNodeContents($("#pyCode")); s.removeAllRanges(); s.addRange(rg); document.execCommand("copy"); toast("복사했습니다"); }
+});
+$("#pySave").addEventListener("click", async () => { const r = await api("pymodbus_save"); if (r?.ok && r.path) toast(`저장했습니다: ${r.path}`); else if (r && !r.ok) toast(r.error, true); });
+$("#pyExplain").addEventListener("click", () => { $("#pyDlg").close(); openTutor("modbus"); });
+
+$("#tutorBtn").addEventListener("click", () => ($("#tutorPane").hidden ? openTutor() : closeTutor()));
+$("#tutorClose").addEventListener("click", () => closeTutor());
 $("#tutorTopics").addEventListener("click", (e) => { const b = e.target.closest("[data-topic]"); if (b && !b.disabled) tutorAsk(b.dataset.topic); });
 $("#tutorSend").addEventListener("click", tutorFollow);
 $("#tutorStop").addEventListener("click", () => { if (Tutor.busy && Tutor.busy !== "pending") api("ask_stop", Tutor.busy); });
@@ -1492,7 +1521,7 @@ Keys.on("*", "alt+3", () => show("io"));
 Keys.on("*", "alt+4", () => show("il"));
 Keys.on("*", "alt+h", () => show("home"));
 Keys.on("*", "f1", () => $("#guideDlg").showModal());
-Keys.on("*", "shift+f1", () => ($("#tutorPane").hidden ? openTutor() : ($("#tutorPane").hidden = true)));
+Keys.on("*", "shift+f1", () => ($("#tutorPane").hidden ? openTutor() : closeTutor()));
 Keys.on("ladder", "alt+e", () => openTutor("rung"));
 Keys.on("ladder", "alt+w", () => openTutor("why"));
 Keys.on("*", "ctrl+o", openFile);

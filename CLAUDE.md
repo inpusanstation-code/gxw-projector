@@ -141,6 +141,12 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   명령 목록·워치도 떠 있는 상자(`findBox` 공통 부품: ↑·↓·✕, Esc 닫기 — `ILBOX` `#ilFindBox`는 목록 위(`#ilArea`, 편집기 열면 숨김), `WTBOX` `#wtFindBox`는 워치 표 위, 여는 단추 `#ilFindBtn`·`#wtFindBtn`).
   명령 목록 화면은 `ILF`(app.js, `#ilFind`·`#ilFindCount`): 같은 규칙(`insMatch`) + 숫자만 = 그 스텝, 설명문은 글 일부. 줄을 거르지 않고 노랑 표시·이동, 줄 클릭 = 거기서부터.
   워치 표는 `WTF`(app.js, `#wtFind`·`#wtFindCount`): 장치 정확히(T1 → TS1·TN1, C1 → CS1·CN1) · 코멘트 일부. 워치를 마지막으로 눌렀으면 Ctrl+F가 워치 칸으로(`ctrlF`, `lastPane`).
+- **다크 모드**(사용자: "앱 다크모드도"): 설정 `theme` light|dark|system → `applyTheme`(common.js)이 `html[data-theme]`를 정한다. 색은 `web/dark.css` —
+  **`python tools/make_dark.py`가 common.css·app.css에서 만든다**(색 든 선언을 `:root[data-theme="dark"]` 아래에 다시 쓰고 색상은 두고 밝기만 뒤집음, 반투명 검정 그림자는 그대로, `KEEP`의 선택자는 건너뜀).
+  CSS에서 색을 고치면 다시 돌릴 것(tests/test_dark.py가 어긋나면 걸린다). 색은 JS·HTML에 직접 쓰지 않는다(다크 모드에서 안 바뀐다). 보기 메뉴 [다크 모드]·설정 → 화면 → 화면 색.
+- 설정 창은 넓게 두 단(`.set-cols` — `section.set-sec` 단위로 나뉜다. 사용자: "세로로 너무 기니 가로를 늘려").
+- `pycode.py` — **pymodbus 코드 보기**(도구 모음 `#pyBtn`, 해설 메뉴 → `#pyDlg`: 복사·.py로 저장·AI 해설로): 지금 설정·매핑 그대로 Factory IO를 읽고 쓰는 스크립트(센서 읽기 → `control()` → 출력 쓰기, 래더는 안 옮김).
+  유닛 인자 이름이 pymodbus 판마다 달라 `call()`이 device_id/slave/unit을 차례로 쓴다 — 실제 pymodbus 3.6.9·3.16.2로 앱의 ModbusServer에 붙여 확인. AI 해설 단추 `#tutorBtn`도 도구 모음 오른쪽(패널 바로 위).
 - 강제: `PLC.force/unforce`(이름은 `PLC.forced`, wbit·ww가 건너뜀 → 프로그램·Factory IO·OPC 모두 못 바꿈, reset이 풂), API `plc_force`, 워치 [ON]/[OFF]/[이 값 고정]/[풀기].
 - 열 때 자동: `open_autorun`, `open_autoconnect`(none|modbus|opc|both — 도구 모음 `#connBtn`도 이 방식).
 

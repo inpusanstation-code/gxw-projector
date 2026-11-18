@@ -6,6 +6,7 @@
 <title>GXW Ladder</title>
 <link rel="stylesheet" href="common.css">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="dark.css">
 </head>
 <body class="gx" data-view="home">
 <!-- GX Works2처럼: 메뉴 막대 · 도구 모음 · 내비게이션 · 문서 탭 · 워치 · 상태 표시줄 -->
@@ -25,10 +26,11 @@
   <span class="tsep"></span>
   <button class="tb conn-tb" id="connBtn" title="연결 켜기/끄기 (설정의 '연결 방식' — Factory IO Modbus · OPC UA)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0z"/><path d="M12 16v5"/></svg><span id="connBtnText">연결</span></button>
   <button class="tb" data-act="conn" title="연결 대상 (Factory IO · OPC UA)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="7" height="12" rx="1"/><rect x="15" y="6" width="7" height="12" rx="1"/><path d="M9 10h6M9 14h6"/></svg></button>
-  <button class="tb" id="tutorBtn" title="AI 해설 — 공정·회로·연결 원리를 설명 (F1 옆: Shift+F1)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4L2 9l10 5 8-4v6M6 11.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-4.5"/></svg></button>
   <button class="tb" id="askRung" title="고른 회로를 AI에게 질문 (Alt+Q)" disabled><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg></button>
   <button class="tb warn-tb" id="suggestBtn" title="모르는 명령 코드 — 추정 검토" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-4 10.5c.7.6 1 1.4 1 2.5h6c0-1.1.3-1.9 1-2.5A6 6 0 0 0 12 3z"/></svg><span id="suggestCount"></span></button>
   <span class="grow"></span>
+  <button class="tb tutor-tb" id="pyBtn" title="pymodbus 코드 보기 — 지금 연결·매핑으로 Factory IO를 직접 읽고 쓰는 파이썬 코드"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/></svg><span>pymodbus 코드</span></button>
+  <button class="tb tutor-tb" id="tutorBtn" title="AI 해설 — 공정·회로·연결 원리를 설명 (Shift+F1)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4L2 9l10 5 8-4v6M6 11.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-4.5"/></svg><span>AI 해설</span></button>
   <button class="tb upd-btn" id="updBtn" title="업데이트 확인"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="upd-dot" id="updDot" hidden></span></button>
   <button class="tb" id="guideBtn" title="사용법 (F1)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17.5v.01"/></svg></button>
   <button class="tb" id="settingsBtn" title="설정"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></button>
@@ -284,7 +286,8 @@
 <!-- 설정 -->
 <dialog id="settingsDlg">
   <div class="dlg-head"><h2>설정</h2><button class="btn ghost small" data-close aria-label="닫기">✕</button></div>
-  <div class="dlg-body">
+  <div class="dlg-body set-cols">
+    <section class="set-sec">
     <h3>AI 조작 <small>이 PC의 AI 도구(Claude Code 등)가 앱을 직접 세팅</small></h3>
     <div class="form two">
       <label>허용 수준 <select data-set="mcp_level" id="mcpLevel">
@@ -305,6 +308,8 @@
       <details id="mcpLogBox"><summary>AI가 한 일 <span id="mcpLogN"></span></summary><ul class="mcp-log" id="mcpLog"></ul></details>
     </div>
     <p class="note">이 PC 안(127.0.0.1)에서만 열리고 토큰이 있어야 붙습니다. '조작까지'는 AI가 PLC를 돌리고 출력을 바꿀 수 있으니 장비가 붙어 있을 때는 주의하세요.</p>
+    </section>
+    <section class="set-sec ai-only">
     <h3 class="ai-only">AI 연결</h3>
     <div class="form ai-only">
       <label>공급자
@@ -342,6 +347,8 @@
       <p class="note">API 키는 설정 파일이 아니라 Windows 자격 증명 관리자에 저장됩니다.</p>
       <div class="row"><button class="btn" id="aiTest">연결 시험</button><span id="aiTestOut" class="note"></span></div>
     </div>
+    </section>
+    <section class="set-sec">
     <h3>업데이트</h3>
     <div class="form">
       <label>GitHub 토큰 <span class="keyst" data-key="github_token"></span><input type="password" data-keyin="github_token" placeholder="gxw-projector 저장소 Contents 읽기 전용 토큰 (새로 넣으면 바뀝니다)"></label>
@@ -351,18 +358,25 @@
       <label>새 버전 확인 <select data-set="update_auto"><option value="true">자동 (켤 때·돌아올 때·30분마다)</option><option value="false">손으로만</option></select></label>
       <label>&nbsp;<button class="btn" id="updCheckNow" type="button">지금 확인</button></label>
     </div>
+    </section>
+    <section class="set-sec">
     <h3>운전</h3>
     <div class="form two">
       <label>파일을 열면 <select data-set="open_autorun"><option value="false">STOP 상태로</option><option value="true">바로 RUN</option></select></label>
       <label>열 때 연결 (도구 모음 연결 단추도 이것으로) <select data-set="open_autoconnect"><option value="none">연결 안 함</option><option value="modbus">Factory IO (Modbus TCP)</option><option value="opc">OPC UA 서버</option><option value="both">둘 다</option></select></label>
       <label>AI 도우미(회로 질문) <select data-set="ai_enabled"><option value="false">숨김</option><option value="true">보이기</option></select></label>
     </div>
+    </section>
+    <section class="set-sec">
     <h3>프로젝트</h3>
     <div class="form two">
       <label>켤 때 마지막 파일 <select data-set="reopen_last"><option value="true">다시 열기</option><option value="false">열지 않기</option></select></label>
     </div>
+    </section>
+    <section class="set-sec">
     <h3>화면</h3>
     <div class="form two">
+      <label>화면 색 <select data-set="theme"><option value="light">밝게</option><option value="dark">어둡게 (다크 모드)</option><option value="system">Windows 설정 따라</option></select></label>
       <label class="ai-only">설명 수준 <select data-set="level"><option value="beginner">초급</option><option value="intermediate">중급</option><option value="advanced">고급</option></select></label>
       <label class="ai-only">AI가 쓰는 동안 <select data-set="ai_scroll"><option value="follow">끝을 따라 내려가기</option><option value="hold">첫 부분에 멈춰 두기</option></select></label>
       <label>오른쪽 버튼 끌기 스크롤 <select data-set="drag_scroll"><option value="grab">종이를 잡아 끌듯</option><option value="follow">마우스 방향대로</option><option value="off">끄기</option></select></label>
@@ -370,6 +384,7 @@
       <label hidden>테마 <select data-set="theme"><option value="system">시스템 따라</option><option value="light">밝게</option><option value="dark">어둡게</option></select></label>
       <label>첫 화면 <select data-set="start_view"><option value="home">홈</option><option value="last">마지막에 보던 화면</option></select></label>
     </div>
+    </section>
   </div>
   <div class="dlg-foot"><button class="btn primary" data-close>닫기</button></div>
 </dialog>
@@ -474,6 +489,17 @@
     </div>
   </div>
   <div class="dlg-foot"><button class="btn" data-close>닫기</button><button class="btn primary" id="asApply" disabled>적용</button></div>
+</dialog>
+
+<!-- pymodbus 코드 보기 -->
+<dialog id="pyDlg" class="py-dlg">
+  <div class="dlg-head"><h2>pymodbus 코드 <small>지금 연결 설정 · I/O 매핑 그대로</small></h2><button class="btn ghost small" data-close aria-label="닫기">✕</button></div>
+  <div class="dlg-body">
+    <p class="note">앱이 스캔마다 Factory IO와 주고받는 일(센서 읽기 → 제어 → 출력 쓰기)을 pymodbus로 옮긴 코드입니다. 래더는 들어 있지 않습니다 — <code>control()</code>에 직접 써 봅니다.
+      실행: <code>uv run --with pymodbus python 파일.py</code> · 앱이 같은 Factory IO에 붙어 RUN 중이면 앱은 STOP 하고 돌리세요.</p>
+    <pre class="py-code" id="pyCode" tabindex="0"></pre>
+  </div>
+  <div class="dlg-foot"><button class="btn" id="pyExplain">AI 해설로 설명 듣기</button><span class="grow"></span><button class="btn" id="pyCopy">복사</button><button class="btn primary" id="pySave">.py로 저장…</button><button class="btn" data-close>닫기</button></div>
 </dialog>
 
 <dialog id="gxwDlg">

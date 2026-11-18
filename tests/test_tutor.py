@@ -84,3 +84,15 @@ def test_outside_ai_gets_context_and_can_show_a_note(api):
     assert api.plc_state()["tutor_rev"] == before + 1
     assert api.tutor_topics()["notes"][-1]["text"] == "스텝 0에서 시작"
     assert {t[0]: t[1] for t in mcp_server.TOOLS}["gxw_show_explanation"] == "read"
+
+
+def test_pymodbus_code_uses_the_real_settings_and_mapping(api):
+    api._settings.update(fio_host="10.0.0.7", fio_port=504)
+    api._rt.mapping["names"] = {"X0": "시작 버튼"}
+    r = api.pymodbus_code()
+    code = r["code"]
+    compile(code, "gen", "exec")                           # 문법이 맞는 파이썬
+    assert 'HOST, PORT, UNIT = "10.0.0.7", 504, 1' in code and r["name"].endswith("_pymodbus.py")
+    for dev, addr in api._rt.mapping["inputs"].items():
+        assert f'"{dev}": {addr},' in code
+    assert '"X0": 0,   # 시작 버튼' in code and "read_discrete_inputs" in code and "write_coils" in code

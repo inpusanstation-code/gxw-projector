@@ -198,10 +198,13 @@ document.addEventListener("mouseup", (e) => {
 document.addEventListener("contextmenu", (e) => { if (DS.eatMenu) { e.preventDefault(); DS.eatMenu = false; } });
 
 /* ---------------- 테마·글자 크기 ---------------- */
-function applyTheme(t) {
-  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
-  else delete document.documentElement.dataset.theme;
+const DARK_MQ = window.matchMedia ? matchMedia("(prefers-color-scheme: dark)") : null;
+let THEME = "light";
+function applyTheme(t) {                                   // light | dark | system(Windows 설정 따라) — 색은 dark.css([data-theme="dark"])
+  THEME = t === "dark" || t === "system" ? t : "light";
+  document.documentElement.dataset.theme = THEME === "system" ? (DARK_MQ?.matches ? "dark" : "light") : THEME;
 }
+DARK_MQ?.addEventListener?.("change", () => THEME === "system" && applyTheme("system"));
 function applyFontScale(f) { document.documentElement.style.setProperty("--font-scale", f || 1); }
 async function stepFont(d) {
   const f = d === 0 ? 1 : Math.round(Math.min(1.6, Math.max(0.8, (+S.settings.font_scale || 1) + d * 0.1)) * 10) / 10;

@@ -46,6 +46,7 @@ import llm
 import prompts
 import tutor
 import fixer
+import pycode
 from webview2 import require_webview2
 
 APP_NAME = "GXW Ladder"
@@ -78,6 +79,7 @@ DEFAULTS = {
     "drag_scroll": "grab",                      # 오른쪽 버튼 끌기: grab(종이를 잡아 끌듯) | follow(마우스 방향) | off
     "drag_scroll_speed": 3,
     "font_scale": 1,
+    "theme": "light",                           # 화면 색: light | dark | system(Windows 설정 따라) — web/dark.css는 tools/make_dark.py가 만든다
     "theme": "system",                          # system | light | dark
     "start_view": "home",                       # 앱을 켰을 때 첫 화면 (home | last)
     "last_view": "home",
@@ -402,6 +404,29 @@ class Api:
         del self._tutor_notes[:-20]
         self._tutor_rev += 1
         return {"ok": True, "rev": self._tutor_rev}
+
+    # ---------- pymodbus 코드 보기 (pycode.py) ----------
+    def pymodbus_code(self):
+        """지금 연결 설정·I/O 매핑으로 Factory IO를 직접 읽고 쓰는 pymodbus 스크립트(글)"""
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        title = Path(str(self._project_json()["title"])).stem
+        return {"ok": True, "code": pycode.pymodbus_script(self._settings.get(), self._rt.mapping, title), "name": f"{title}_pymodbus.py"}
+
+    def pymodbus_save(self):
+        r = self.pymodbus_code()
+        if not r["ok"]:
+            return r
+        name = r["name"] if r["name"].isascii() else "factoryio_pymodbus.py"
+        try:
+            out = self._window.create_file_dialog(SAVE_DLG, save_filename=name)
+        except Exception as e:
+            return {"ok": False, "error": f"저장 창을 열지 못했습니다: {e}"}
+        if not out:
+            return {"ok": True, "cancel": True}
+        out = Path(out[0] if isinstance(out, (list, tuple)) else out)
+        out.write_text(r["code"], encoding="utf-8")
+        return {"ok": True, "path": str(out)}
 
     # ---------- 문제 고치기 (fixer.py) ----------
     def fix_start(self, req):
