@@ -248,6 +248,7 @@
   <span class="grow"></span>
   <button class="sb" id="plcChip" title="PLC RUN/STOP (F5)"><span class="dot off" id="plcDot"></span><span id="plcLabel">STOP</span></button>
   <button class="sb" id="fioChip" title="연결 대상"><span class="dot off" id="fioDot"></span><span id="fioLabel">연결 없음</span></button>
+  <button class="sb ai-sb" id="aiCtlChip" title="AI 조작 창구가 켜져 있음 — 누르면 설정" hidden></button>
   <button class="sb forced-sb" id="forcedChip" title="강제 중인 장치 — 누르면 모두 풀기" hidden></button>
   <span class="sb mono" id="scanInfo"></span>
   <button class="sb" id="aiChip" title="AI 연결 설정"><span id="aiLabel">AI</span><small id="aiWhere"></small></button>
@@ -259,6 +260,26 @@
 <dialog id="settingsDlg">
   <div class="dlg-head"><h2>설정</h2><button class="btn ghost small" data-close aria-label="닫기">✕</button></div>
   <div class="dlg-body">
+    <h3>AI 조작 <small>이 PC의 AI 도구(Claude Code 등)가 앱을 직접 세팅</small></h3>
+    <div class="form two">
+      <label>허용 수준 <select data-set="mcp_level" id="mcpLevel">
+        <option value="off">꺼짐</option>
+        <option value="read">보기만 (상태·프로그램·장치 값·PC 상황 조사)</option>
+        <option value="setup">세팅까지 (파일 열기·I/O 매핑·연결·설정)</option>
+        <option value="control">조작까지 (RUN·장치 쓰기·강제·프로그램 고치기)</option></select></label>
+      <label>포트 <input type="number" data-set="mcp_port" min="1024" max="65535"></label>
+    </div>
+    <div class="mcp-box" id="mcpBox" hidden>
+      <p class="note" id="mcpState"></p>
+      <label class="mcp-line">Claude Code에 등록 (터미널에 붙여 넣기)<span class="row gap"><code id="mcpCmd"></code><button class="btn small" type="button" data-copy="mcpCmd">복사</button></span></label>
+      <details><summary>다른 AI 도구 (주소·토큰 / stdio 설정)</summary>
+        <label class="mcp-line">주소<span class="row gap"><code id="mcpUrl"></code><button class="btn small" type="button" data-copy="mcpUrl">복사</button></span></label>
+        <label class="mcp-line">토큰 (머리말 <code>Authorization: Bearer …</code>)<span class="row gap"><code id="mcpTok"></code><button class="btn small" type="button" data-copy="mcpTok">복사</button><button class="btn small" type="button" id="mcpNewTok" title="토큰을 새로 만든다 — 전에 등록한 도구는 다시 등록해야 한다">새 토큰</button></span></label>
+        <label class="mcp-line">stdio만 되는 도구(Claude 데스크톱 등)의 설정 파일에<span class="row gap"><pre id="mcpStdio"></pre><button class="btn small" type="button" data-copy="mcpStdio">복사</button></span></label>
+      </details>
+      <details id="mcpLogBox"><summary>AI가 한 일 <span id="mcpLogN"></span></summary><ul class="mcp-log" id="mcpLog"></ul></details>
+    </div>
+    <p class="note">이 PC 안(127.0.0.1)에서만 열리고 토큰이 있어야 붙습니다. '조작까지'는 AI가 PLC를 돌리고 출력을 바꿀 수 있으니 장비가 붙어 있을 때는 주의하세요.</p>
     <h3 class="ai-only">AI 연결</h3>
     <div class="form ai-only">
       <label>공급자
@@ -385,6 +406,10 @@
        <b>TCP 서버</b> · <b>RTU 슬레이브</b>는 이 앱의 PLC가 상대(SCADA·HMI·다른 PLC)의 물음에 답합니다 — 이때는 표를 거울처럼 씁니다: 센서 표(X) = 코일(상대가 쓰면 X로),
        출력 표(Y) = Discrete Input, 아날로그 센서 표 = Holding Register, 아날로그 출력 표 = Input Register. 주소는 0부터입니다. 마스터 쪽 하나와 슬레이브 쪽 하나는 같이 켤 수 있습니다.</p>
     <p><b>OPC UA</b>: [I/O · Factory IO] → [OPC UA]에서 서버를 켜면 모든 장치가 태그(<code>ns=2;s=X0</code>)로 나옵니다. Factory IO는 <b>OPC Client DA/UA</b> 드라이버로 붙습니다.</p>
+    <h3>AI 조작 — AI가 앱을 직접 세팅</h3>
+    <p>설정 → <b>AI 조작</b>에서 허용 수준을 고르면 이 PC 안에서만 열리는 창구(MCP)가 켜집니다. 거기 나오는 명령을 Claude Code 터미널에 붙여 넣거나, 다른 AI 도구에 주소·토큰을 등록하면
+       AI가 앱의 상태를 보고 직접 세팅합니다(예: "Factory IO에 맞게 연결해 줘"). <b>보기</b>는 읽기만, <b>세팅</b>은 파일 열기·I/O 매핑·연결·설정까지, <b>조작</b>은 RUN·장치 쓰기·강제·프로그램 고치기까지입니다.
+       허락하지 않은 일을 AI가 하려 하면 거절되고, AI가 한 일은 설정 창의 [AI가 한 일]에 남습니다. 켜져 있는 동안 아래 상태 표시줄에 보라색 <b>AI: …</b> 표시가 뜹니다.</p>
     <h3>질문 창</h3>
     <p>아래 칸에 쓰면 맨 위 질문에 이어서 묻습니다. 새 질문은 <kbd>/</kbd>로 시작하거나 [새 질문]을 누르세요. 바깥을 누르거나 <kbd>Esc</kbd>를 누르면 닫힙니다.</p>
   </div>

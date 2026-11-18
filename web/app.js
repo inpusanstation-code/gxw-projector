@@ -251,7 +251,38 @@ function fillSettings() {
   $$("#settingsDlg .keyst").forEach((el) => { const k = KEYS[el.dataset.key]; el.textContent = k?.set ? `저장됨 ${k.masked}${k.source !== "keyring" ? ` (${k.source})` : ""}` : ""; });
   initClearables($("#settingsDlg"));
 }
-function openSettings() { fillSettings(); $("#aiTestOut").textContent = ""; $("#settingsDlg").showModal(); }
+/* ---------------- AI 조작 창구 (MCP) ---------------- */
+const MCP_LEVELS = { read: "보기", setup: "세팅", control: "조작" };
+async function mcpPaint(newToken = false) {
+  const r = await api("mcp_info", newToken);
+  if (!r?.ok) return;
+  const m = r.mcp, box = $("#mcpBox");
+  box.hidden = m.level === "off";
+  $("#mcpState").innerHTML = m.running ? `<span class="dot on"></span> 켜짐 — 허용: <b>${MCP_LEVELS[m.level]}</b>` : `<span class="dot warn"></span> ${esc(m.error || "켜지 못했습니다")}`;
+  $("#mcpCmd").textContent = m.claude_code || ""; $("#mcpUrl").textContent = m.url || ""; $("#mcpTok").textContent = m.token || ""; $("#mcpStdio").textContent = m.stdio || "";
+  $("#mcpLogN").textContent = m.log.length ? `(${m.log.length})` : "(아직 없음)";
+  $("#mcpLog").innerHTML = m.log.map((l) => `<li class="${l.ok ? "" : "bad"}"><b>${esc(l.at)}</b> ${esc(l.tool)} <small>${esc(l.args === "{}" ? "" : l.args)}</small>${l.error ? `<br><small>→ ${esc(l.error)}</small>` : ""}</li>`).join("");
+}
+$("#mcpNewTok").addEventListener("click", () => mcpPaint(true));
+$("#settingsDlg").addEventListener("change", (e) => { if (["mcp_level", "mcp_port"].includes(e.target.dataset.set)) setTimeout(mcpPaint, 150); });
+$("#settingsDlg").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-copy]");
+  if (!b) return;
+  const text = $("#" + b.dataset.copy).textContent;
+  try { await navigator.clipboard.writeText(text); toast("복사했습니다"); }
+  catch (err) { const r = document.createRange(); r.selectNodeContents($("#" + b.dataset.copy)); getSelection().removeAllRanges(); getSelection().addRange(r); toast("골라 두었습니다 — Ctrl+C로 복사하세요"); }
+});
+$("#aiCtlChip").addEventListener("click", () => openSettings());
+async function aiChanged() {
+  const r = await api("init");
+  if (!r) return;
+  S.settings = r.settings;
+  if (r.project) { if (L.changed) toast("AI가 프로그램·설정을 바꿨습니다 — 변환하지 않은 편집은 사라졌습니다", true, 5000); P.mapDraft = null; P.mapDirty = false; refreshProject(r.project); }
+  renderRecent(); fillFio(); connPaint();
+  if ($("#settingsDlg").open) { fillSettings(); mcpPaint(); }
+  toast("AI가 설정을 바꿨습니다 — 설정 → AI 조작에서 한 일을 볼 수 있습니다", false, 3500);
+}
+function openSettings() { mcpPaint(); fillSettings(); $("#aiTestOut").textContent = ""; $("#settingsDlg").showModal(); }
 $("#sProvider").addEventListener("change", async (e) => { await saveSettings({ provider: e.target.value }); fillSettings(); });
 $("#settingsDlg").addEventListener("change", async (e) => {
   const el = e.target;
@@ -477,7 +508,14 @@ let pollTimer = 0;
 async function pollState(once = false) {
   clearTimeout(pollTimer);
   if (window.pywebview?.api?.plc_state && !document.hidden) {
-    try { const r = await window.pywebview.api.plc_state(); if (r?.ok) { P.state = r.state; paintState(); } } catch (e) { /* 다음에 다시 */ }
+    try {
+      const r = await window.pywebview.api.plc_state();
+      if (r?.ok) {
+        P.state = r.state; paintState();
+        if (r.rev !== undefined && P.rev !== undefined && r.rev !== P.rev) aiChanged();   // AI(조작 창구)가 뭔가 바꿨다 → 화면을 다시 읽는다
+        P.rev = r.rev;
+      }
+    } catch (e) { /* 다음에 다시 */ }
   }
   if (!once) pollTimer = setTimeout(pollState, P.state?.running || P.state?.link || P.state?.mbserver ? 150 : 500);
   else pollTimer = setTimeout(pollState, 150);
@@ -492,6 +530,7 @@ function paintState() {
   $("#runBtn").classList.toggle("running", running);
   $("#plcChip").classList.toggle("live", running);
   tabTitles(); connPaint();
+  $("#aiCtlChip").hidden = !st?.ai; $("#aiCtlChip").textContent = st?.ai ? `AI: ${MCP_LEVELS[st.ai] || ""}` : "";
   const fc = st?.forced?.length || 0;
   $("#forcedChip").hidden = !fc; $("#forcedChip").textContent = fc ? `강제 ${fc}개` : "";
 

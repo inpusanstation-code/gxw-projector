@@ -40,6 +40,7 @@ from gxw_ladder.ladedit import ConvertError, compile_segments, grid_from_layout
 from gxw_ladder.runtime import FactoryIOLink, Runtime, ServerLink, auto_mapping, load_mapping
 
 import keystore
+import mcp_server
 import updater
 import llm
 import prompts
@@ -102,6 +103,9 @@ DEFAULTS = {
     "mb_stopbits": 1,
     "opc_host": "127.0.0.1",                    # 다른 PC의 Factory IO·SCADA가 붙으려면 0.0.0.0
     "opc_port": 4840,
+    # AI 조작 창구 (이 PC 안에서만 열리는 MCP 서버 — mcp_server.py)
+    "mcp_level": "off",                         # off | read(보기만) | setup(파일·매핑·연결·설정) | control(RUN·장치 쓰기·프로그램 고치기까지)
+    "mcp_port": 8770,
     # 업데이트 (GitHub inpusanstation-code/gxw-projector main)
     "update_auto": True,                        # 켤 때·창으로 돌아올 때·30분마다 확인
     "update_interval_min": 30,
@@ -153,6 +157,9 @@ class Api:
         self._upd = updater.Updater(BASE, DATA, lambda: keystore.get("github_token")[0])
         self._upd_info = None    # 마지막 확인 결과
         self._upd_ready = None   # 받아 둔 업데이트(다시 시작 대기)
+        self._ui_rev = 0         # AI(조작 창구)가 뭔가 바꾸면 올린다 → 화면이 plc_state에서 보고 다시 읽는다
+        self._mcp = mcp_server.McpServer(self, BASE, DATA)
+        self._mcp.changed = self._bump_ui
         self._original = None    # 파일에서 읽은 그대로의 명령 목록 (편집 되돌리기용)
         self._edited = False
         try:
@@ -204,8 +211,33 @@ class Api:
                 "project": self._project_json() if self._loaded else None,
                 "ai_local": llm.is_local(s), "keys": keystore.status(), "keyring": keystore.available()}
 
+    def _bump_ui(self):
+        self._ui_rev += 1
+
+    def _mcp_apply(self):
+        """설정(mcp_level·mcp_port)에 맞춰 AI 조작 창구를 켜거나 끈다"""
+        s = self._settings.get()
+        if s.get("mcp_level", "off") == "off":
+            self._mcp.stop()
+            self._mcp.error = ""
+        elif not self._mcp.httpd or self._mcp.port != int(s.get("mcp_port") or 8770):
+            self._mcp.start(int(s.get("mcp_port") or 8770))
+
+    def mcp_info(self, new_token=False):
+        """설정 창에 보여 줄 것: 켜졌는지·주소·토큰·등록 명령·최근에 AI가 부른 기록"""
+        if new_token:
+            self._mcp.new_token()
+        i = self._mcp.info()
+        py = BASE / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        if i["running"]:
+            i["claude_code"] = f'claude mcp add --transport http gxw-ladder {i["url"]} --header "Authorization: Bearer {i["token"]}"'
+            i["stdio"] = json.dumps({"mcpServers": {"gxw-ladder": {"command": str(py), "args": [i["bridge"]]}}}, ensure_ascii=False, indent=2)
+        return {"ok": True, "mcp": i}
+
     def save_settings(self, patch):
         s = self._settings.update(**(patch or {}))
+        if patch and ("mcp_level" in patch or "mcp_port" in patch):
+            self._mcp_apply()
         return {"ok": True, "settings": s, "ai_label": self._llm().label, "ai_local": llm.is_local(s)}
 
     def set_key(self, name, value):
@@ -654,10 +686,11 @@ class Api:
     # ---------- 소프트 PLC ----------
     def plc_state(self):
         if not self._rt:
-            return {"ok": True, "state": None}
+            return {"ok": True, "state": None, "rev": self._ui_rev}
         st = self._rt.status()
         st["opc"] = self._opc.status() if self._opc else None
-        return {"ok": True, "state": st}
+        st["ai"] = self._mcp.level if self._mcp.httpd else None
+        return {"ok": True, "state": st, "rev": self._ui_rev}
 
     # ---------- OPC UA 서버 ----------
     def opc_start(self, cfg=None):
@@ -999,6 +1032,7 @@ class Api:
         return {"ok": True}
 
     def shutdown(self):
+        self._mcp.stop()
         self.opc_stop()
         self.mb_server_stop()
         if self._rt:
@@ -1034,6 +1068,7 @@ def main():
     api._window = win
     win.events.closed += api.shutdown
     threading.Thread(target=api._update_loop, daemon=True).start()
+    api._mcp_apply()
     s = api._settings.get()
     if s["reopen_last"] and s["recent"]:
         last = s["recent"][0]["path"]
