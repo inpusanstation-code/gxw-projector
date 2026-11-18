@@ -25,6 +25,7 @@
   <span class="tsep"></span>
   <button class="tb conn-tb" id="connBtn" title="연결 켜기/끄기 (설정의 '연결 방식' — Factory IO Modbus · OPC UA)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0z"/><path d="M12 16v5"/></svg><span id="connBtnText">연결</span></button>
   <button class="tb" data-act="conn" title="연결 대상 (Factory IO · OPC UA)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="7" height="12" rx="1"/><rect x="15" y="6" width="7" height="12" rx="1"/><path d="M9 10h6M9 14h6"/></svg></button>
+  <button class="tb" id="tutorBtn" title="AI 해설 — 공정·회로·연결 원리를 설명 (F1 옆: Shift+F1)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4L2 9l10 5 8-4v6M6 11.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-4.5"/></svg></button>
   <button class="tb" id="askRung" title="고른 회로를 AI에게 질문 (Alt+Q)" disabled><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg></button>
   <button class="tb warn-tb" id="suggestBtn" title="모르는 명령 코드 — 추정 검토" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-4 10.5c.7.6 1 1.4 1 2.5h6c0-1.1.3-1.9 1-2.5A6 6 0 0 0 12 3z"/></svg><span id="suggestCount"></span></button>
   <span class="grow"></span>
@@ -231,6 +232,13 @@
       </aside>
     </div>
   </section>
+  <!-- AI 해설 (학습) — 래더 옆에 붙어 있어 보면서 읽는다 -->
+  <aside id="tutorPane" hidden aria-label="AI 해설">
+    <div class="pane-title"><span>AI 해설 <small id="tutorAi"></small></span><button class="pane-btn" id="tutorLevel" title="설명 수준">초급</button><button class="pane-x" id="tutorClose" title="닫기 (F1 옆 해설 메뉴에서 다시)">×</button></div>
+    <div class="tutor-topics" id="tutorTopics"></div>
+    <div class="tutor-list view-scroll" id="tutorList"><p class="tutor-empty">위에서 알고 싶은 것을 고르세요.<br>회로·장치 해설은 래더에서 먼저 그 자리를 누릅니다.</p></div>
+    <div class="tutor-foot"><textarea id="tutorInput" class="clearable" rows="2" placeholder="이어서 묻기 · 답 적기 (Enter 보내기)"></textarea><button class="btn primary small" id="tutorSend">보내기</button><button class="btn small" id="tutorStop" hidden>멈춤</button></div>
+  </aside>
 </main>
     <div class="split-h" id="watchSplit" title="끌어서 높이 조절"></div>
     <section class="watch" id="devPanel">

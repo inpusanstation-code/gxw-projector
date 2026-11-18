@@ -389,3 +389,24 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .as-t { border-collapse: collapse; margin: 4px 0; font-size: 0.92rem; }
 .as-t th, .as-t td { border: 1px solid var(--line); padding: 1px 8px; text-align: left; background: #fff; }
 .as-t th { background: var(--chrome); font-weight: 700; }
+
+/* ---------------- AI 해설 패널 ---------------- */
+#tutorPane { flex: none; width: var(--tutor-w, 380px); max-width: 55vw; min-width: 260px; display: flex; flex-direction: column; border-left: 1px solid #9DB6D6; background: #fff; overflow: hidden; }
+#tutorPane[hidden] { display: none; }
+.tutor-topics { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; border-bottom: 1px solid var(--line); background: #F4F7FB; }
+.tutor-topics button { font: inherit; font-size: 0.86rem; padding: 3px 8px; border: 1px solid #B9C6D8; border-radius: 3px; background: #fff; cursor: pointer; }
+.tutor-topics button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.tutor-topics button:disabled { opacity: 0.45; cursor: default; }
+.tutor-list { flex: 1; min-height: 0; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+.tutor-empty { color: var(--muted); font-size: 0.9rem; margin: auto; text-align: center; line-height: 1.7; }
+.tutor-card { border: 1px solid var(--line); border-radius: 4px; padding: 7px 9px; background: #fff; }
+.tutor-card.latest { border-color: var(--accent); }
+.tutor-card h4 { margin: 0 0 4px; font-size: 0.9rem; display: flex; gap: 6px; align-items: baseline; }
+.tutor-card h4 small { color: var(--muted); font-weight: 400; }
+.tutor-card .who { margin-left: auto; font-size: 0.75rem; color: #fff; background: #6B7A90; border-radius: 3px; padding: 0 5px; }
+.tutor-q { font-weight: 600; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.tutor-a { white-space: pre-wrap; line-height: 1.6; font-size: 0.93rem; overflow-wrap: anywhere; }
+.tutor-a.err { color: var(--bad); }
+.tutor-a .steplink { color: var(--accent); cursor: pointer; text-decoration: underline dotted; }
+.tutor-foot { display: flex; gap: 4px; align-items: flex-end; padding: 6px; border-top: 1px solid var(--line); }
+.tutor-foot textarea { flex: 1; min-height: 2.4rem; max-height: 7rem; resize: none; font: inherit; font-size: 0.9rem; }

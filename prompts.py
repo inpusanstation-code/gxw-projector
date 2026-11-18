@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 3
+VERSION = 4
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -51,3 +51,53 @@ Rules:
   For every device whose tag you cannot tell, keep the address from BASE_PLAN and add a question naming the device.
 - Keep names the user already has. Add short Korean names only when the program or the notes make the meaning clear.
 - If the notes contradict the survey, follow the notes and say so in reasons."""
+
+
+# AI 해설(tutor.py): 주제마다 무엇을 설명할지. 상황 글(실제 프로그램·값·연결·태그)은 tutor.context가 만든다
+TUTOR_TASKS = {
+    "process": "Explain the whole process this ladder controls: first a 3-5 line overview of what the machine/line does, then the sequence step by step "
+               "(which sensor/condition starts each step, which output moves, what ends it), then interlocks/safety (stop, emergency, reset) and timers/counters. "
+               "Refer to rungs by step number so the student can find them on screen.",
+    "rung": "Explain the selected rung: (1) one sentence on its purpose, (2) the condition as a plain-language logic sentence (AND = series, OR = parallel, "
+            "self-holding if present), (3) what each output/instruction does when the condition is true, (4) using CURRENT VALUES say whether it is on right now and why.",
+    "why": "Using the CURRENT VALUES, trace the selected rung contact by contact: which contacts are conducting, which one blocks the power flow, and therefore "
+           "whether each output is ON or OFF right now. Then tell the student exactly what must change (which sensor/bit, set where in the program) to flip it, "
+           "and how to try it in this app (double-click a bit to toggle it, or force it from the watch panel).",
+    "device": "Explain this device: what kind it is (X input, Y output, M internal relay, D data register, T timer, C counter ...), its role in THIS program, "
+              "where it is written and where it is read (by step number), and what it is wired to outside the PLC if the I/O mapping says so.",
+    "modbus": "Teach how the Modbus link works in THIS app with the current settings: client/server (master/slave) roles and who connects to whom, the four tables "
+              "(Discrete Input, Coil, Input Register, Holding Register) and their function codes, 0-based addresses, what happens every scan "
+              "(read inputs -> run ladder -> write outputs), using 2-3 real rows of the mapping as worked examples. "
+              "If it is not connected or shows an error, explain the likely causes and what to check in Factory IO (FILE > DRIVERS > Modbus TCP/IP Server, CONNECT, port) and in this app.",
+    "opc": "Teach how the OPC UA link works in THIS app: this app is the OPC UA server and Factory IO / SCADA is the client, endpoint URL, nodes(tags) = PLC devices, "
+           "reading/subscribing vs writing, and how this differs from Modbus (names instead of numeric addresses, no mapping table by address). "
+           "Say how to connect from Factory IO (driver OPC Client DA/UA, server URL, browse, tag assignment). If the server is off, say how to turn it on in the I/O screen.",
+    "factoryio": "Teach how the Factory IO parts in the scene work and under which conditions they act: for each kind of part that appears in the tag list "
+                 "(conveyor, sensor types such as diffuse/retro-reflective/capacitive, pusher, emitter/remover, stop/start buttons with NO/NC contacts, elevators, tanks, valves ...) "
+                 "explain the physical behaviour, what its tag means when 1/0 (or the analog range), and which PLC device and rung drives or reads it. "
+                 "Point out normally-closed sensors/buttons that are ON at rest. Only talk about parts that are in the tag list or mapping.",
+    "quiz": "Write 4 short questions that check whether the student understands THIS program (mix: read a rung, predict an output for given inputs, "
+            "find the interlock, what a timer/counter does). Number them. Do NOT give the answers yet; end by telling the student to type their answers "
+            "and you will check them. When the student answers in a later turn, grade each answer and explain the right one.",
+}
+
+
+def tutor_system(level):
+    """AI 해설 패널 — 학생이 화면(래더·모니터·I/O)을 보며 읽는다"""
+    return ("You are a tutor for students learning Mitsubishi MELSEC PLC ladder logic and factory automation, inside the desktop app 'GXW Ladder' "
+            "(reads GX Works2 projects, draws the ladder, runs it as a soft PLC, links to Factory IO by Modbus or OPC UA). Answer in Korean.\n"
+            + LEVELS.get(level, LEVELS["beginner"]) + "\n"
+            "You get the app's real situation as [sections]: program with GX Works2 step numbers, device names, current values, connection status, I/O mapping, Factory IO tags.\n"
+            "Rules:\n"
+            "- Base everything on the given sections. Never invent devices, addresses, tag names or values. If something is not given, say that it is not known.\n"
+            "- Devices without a name: infer the role only from how the program uses them and say it is an inference ('~로 보입니다').\n"
+            "- Refer to places as '스텝 N' and devices by name plus their label, e.g. X0(시작 버튼).\n"
+            "- Use short paragraphs and '-' lists, plain text, no HTML, no markdown tables. Headings as a line ending with ':' are fine.\n"
+            "- End with one line starting with '해 보기:' that suggests one thing to try in the app (toggle a bit, watch a device, RUN/STOP), unless it is a quiz.\n"
+            "If the student asks a follow-up, answer it in the context of the same sections.")
+
+
+def tutor_user(topic, context, question=""):
+    task = TUTOR_TASKS.get(topic, TUTOR_TASKS["process"])
+    q = f"\n\n[학생의 질문 — 이것에 맞춰 답할 것]\n{question}" if question else ""
+    return f"[할 일]\n{task}{q}\n\n{context}"

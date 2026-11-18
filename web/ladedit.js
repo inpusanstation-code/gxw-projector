@@ -88,6 +88,7 @@ const noteText = (t) => t.replace(/^NOTE\s*/i, "").replace(/^"|"$/g, "");
 function markSelected(scroll = false) {
   $$("#ladder .rung").forEach((g) => g.classList.toggle("sel", g.dataset.first !== "" && +g.dataset.first === P.sel));
   $("#askRung").disabled = P.sel == null;
+  if (typeof tutorButtons === "function") tutorButtons();
   $("#ladder .cursor")?.remove();
   $$("#ladder .selbox").forEach((r) => r.remove());
   if (!L.doc || !L.dim) return;

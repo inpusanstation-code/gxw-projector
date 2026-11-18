@@ -85,6 +85,20 @@ const MENUS = () => [
     ["업데이트 확인…", "", () => openUpdate()],
     ["설정…", "", () => openSettings()],
   ]],
+  ["해설(L)", [
+    ["AI 해설 패널", "Shift+F1", () => ($("#tutorPane").hidden ? openTutor() : ($("#tutorPane").hidden = true)), false, !$("#tutorPane").hidden],
+    "-",
+    ["이 래더의 공정 전체", "", () => openTutor("process"), !P.proj],
+    ["고른 회로 설명", "Alt+E", () => openTutor("rung"), P.sel == null],
+    ["지금 왜 켜졌나 / 안 켜지나", "Alt+W", () => openTutor("why"), P.sel == null],
+    ["커서의 장치는 어디에 쓰이나", "", () => openTutor("device"), !P.proj],
+    "-",
+    ["Modbus 연결 원리", "", () => openTutor("modbus"), !P.proj],
+    ["OPC UA 연결 원리", "", () => openTutor("opc"), !P.proj],
+    ["Factory IO 부품이 움직이는 원리·조건", "", () => openTutor("factoryio"), !P.proj],
+    "-",
+    ["이해 확인 문제", "", () => openTutor("quiz"), !P.proj],
+  ]],
   ["도움말(H)", [
     ["사용법", "F1", () => $("#guideDlg").showModal()],
     ["업데이트", "", () => openUpdate()],
@@ -502,6 +516,126 @@ async function askRung() {
 }
 $("#askRung").addEventListener("click", askRung);
 
+/* ================================================================ AI 해설 (학습) ================================================================
+   오른쪽 패널. 주제를 누르면 파이썬(tutor.py)이 지금 상황(프로그램·값·연결·태그)을 모아 AI에게 묻고 답이 흘러 들어온다.
+   맨 위 카드에 이어 묻기(첫 질문의 상황 글이 history에 들어 있다). 답 속의 "스텝 N"을 누르면 그 회로로 간다.
+   앱 밖의 AI(MCP gxw_show_explanation)가 보낸 해설도 여기 카드로 뜬다(plc_state의 tutor_rev). */
+const Tutor = { topics: null, cards: [], busy: null, rev: 0, shown: 0 };
+function tutorDevice() { const el = typeof elemAtCursor === "function" && L.doc ? elemAtCursor() : null; return el?.args?.find((a) => /^[A-Z]+[0-9A-F]+$/.test(a) && !/^[KHE]/.test(a)) || ""; }
+async function openTutor(topic) {
+  $("#tutorPane").hidden = false;
+  if (!Tutor.topics) {
+    const r = await api("tutor_topics");
+    if (!r?.ok) return;
+    Tutor.topics = r.topics; $("#tutorAi").textContent = `— ${r.ai_label || "AI 연결 없음"}`;
+    $("#tutorTopics").innerHTML = r.topics.map((t) => `<button data-topic="${t.id}" data-needs="${t.needs}">${esc(t.title)}</button>`).join("");
+    tutorNotes(r);
+  }
+  $("#tutorLevel").textContent = LEVELS[S.settings.level] || "초급";
+  tutorButtons();
+  if (topic) tutorAsk(topic);
+}
+function tutorButtons() {
+  if ($("#tutorPane").hidden) return;
+  const dev = tutorDevice();
+  $$("#tutorTopics button").forEach((b) => {
+    const n = b.dataset.needs;
+    b.disabled = !P.proj || !!Tutor.busy || (n === "rung" && P.sel == null) || (n === "device" && !dev);
+    b.title = !P.proj ? "먼저 프로젝트를 여세요" : n === "rung" && P.sel == null ? "래더에서 회로를 먼저 누르세요" : n === "device" ? (dev ? `커서의 장치 ${dev}` : "래더에서 접점·코일을 먼저 누르세요") : "";
+  });
+  $("#tutorSend").hidden = !!Tutor.busy; $("#tutorStop").hidden = !Tutor.busy;
+}
+function tutorCard(title, sub, who) {
+  $(".tutor-empty", $("#tutorList"))?.remove();
+  const el = document.createElement("article"); el.className = "tutor-card";
+  el.innerHTML = `<h4>${esc(title)}<small>${esc(sub || "")}</small>${who ? `<span class="who">${esc(who)}</span>` : ""}</h4>`;
+  $("#tutorList").prepend(el);
+  $$("#tutorList .tutor-card").forEach((c) => c.classList.toggle("latest", c === el));
+  $("#tutorList").scrollTop = 0;
+  return el;
+}
+/* 답이 끝나면 "스텝 12"를 누를 수 있게 */
+function tutorLinkify(a) {
+  const text = a.textContent; a.textContent = "";
+  let last = 0;
+  for (const m of text.matchAll(/스텝\s*(\d+)/g)) {
+    a.append(text.slice(last, m.index));
+    const s = document.createElement("span"); s.className = "steplink"; s.dataset.step = m[1]; s.textContent = m[0]; s.title = "이 회로로 가기";
+    a.append(s); last = m.index + m[0].length;
+  }
+  a.append(text.slice(last));
+}
+function tutorGoStep(step) {
+  if (!L.doc) return;
+  let b = -1;
+  L.doc.blocks.forEach((k, i) => { if (!k.dirty && k.step != null && k.step <= step) b = i; });
+  if (b < 0) return;
+  show("ladder"); setCur(b, 0, 0);
+}
+async function tutorAsk(topic, question = "") {
+  if (Tutor.busy) return;
+  const t = Tutor.topics?.find((x) => x.id === topic); if (!t) return;
+  const dev = tutorDevice(), blk = L.doc ? curBlock() : null;
+  const sub = t.needs === "rung" ? (blk?.step != null ? `스텝 ${blk.step}` : "") : t.needs === "device" ? dev : "";
+  const card = { el: tutorCard(t.title, sub), topic, turns: [], first: null };
+  Tutor.cards.unshift(card);
+  const rec = { q: "", a: "" }; card.turns.push(rec);
+  await tutorRunFirst(card, { topic, rung: P.sel, device: dev, question }, rec);   // 첫 user 글(상황 포함)은 파이썬이 돌려준다 → 이어 물을 때 history로
+}
+async function tutorRunFirst(card, req, rec) {
+  const a = document.createElement("div"); a.className = "tutor-a"; a.innerHTML = `<span class="spin"></span> 해설을 만드는 중…`;
+  card.el.append(a);
+  let first = true;
+  Tutor.busy = "pending"; tutorButtons();
+  AI_PENDING++;
+  const r = await api("tutor_start", req);
+  if (!r?.ok) { AI_PENDING--; Tutor.busy = null; tutorButtons(); a.classList.add("err"); a.textContent = r?.error || "시작하지 못했습니다"; card.turns.pop(); return; }
+  if (r.first) rec.q = r.first;
+  Tutor.busy = r.id; tutorButtons();
+  STREAMS[r.id] = {
+    onText: (piece) => { if (first) { a.textContent = ""; first = false; } rec.a += piece; appendKeepingScroll($("#tutorList"), () => (a.textContent += piece)); },
+    onDone: (res) => {
+      Tutor.busy = null; tutorButtons();
+      if (!res.ok) { a.classList.add("err"); a.textContent = (res.error || "실패했습니다") + "\n→ 상태 막대의 AI 칩(또는 설정)에서 AI 연결을 확인하세요."; card.turns.pop(); }
+      else if (first) a.textContent = "(빈 답변)";
+      else tutorLinkify(a);
+    },
+  };
+}
+async function tutorFollow() {
+  const input = $("#tutorInput"), q = input.value.trim();
+  if (!q || Tutor.busy) return;
+  const card = Tutor.cards[0];
+  if (!card || !card.turns.length) { toast("먼저 위에서 주제를 고르세요"); return; }
+  const history = card.turns.flatMap((t) => [{ role: "user", content: t.q }, { role: "assistant", content: t.a }]);
+  const qe = document.createElement("div"); qe.className = "tutor-q"; qe.textContent = q; card.el.append(qe);
+  input.value = ""; syncClear(input);
+  const rec = { q, a: "" }; card.turns.push(rec);
+  await tutorRunFirst(card, { topic: card.topic, question: q, history }, rec);
+}
+function tutorNotes(r) {
+  (r.notes || []).slice(Tutor.shown || 0).forEach((n) => {
+    const card = { el: tutorCard(n.title, n.at, n.who), topic: "process", turns: [{ q: `[${n.who}가 보낸 해설: ${n.title}]`, a: n.text }], first: null };
+    const a = document.createElement("div"); a.className = "tutor-a"; a.textContent = n.text; card.el.append(a); tutorLinkify(a);
+    Tutor.cards.unshift(card);
+  });
+  Tutor.shown = (r.notes || []).length; Tutor.rev = r.rev ?? Tutor.rev;
+}
+async function tutorIncoming() {                         // 앱 밖의 AI가 해설을 보냈다 → 패널을 열고 보여 준다
+  if (!Tutor.topics) { await openTutor(); return; }
+  $("#tutorPane").hidden = false;
+  const r = await api("tutor_topics"); if (r?.ok) { if ((r.notes || []).length < (Tutor.shown || 0)) Tutor.shown = 0; tutorNotes(r); }
+  tutorButtons();
+}
+$("#tutorBtn").addEventListener("click", () => ($("#tutorPane").hidden ? openTutor() : ($("#tutorPane").hidden = true)));
+$("#tutorClose").addEventListener("click", () => ($("#tutorPane").hidden = true));
+$("#tutorTopics").addEventListener("click", (e) => { const b = e.target.closest("[data-topic]"); if (b && !b.disabled) tutorAsk(b.dataset.topic); });
+$("#tutorSend").addEventListener("click", tutorFollow);
+$("#tutorStop").addEventListener("click", () => { if (Tutor.busy && Tutor.busy !== "pending") api("ask_stop", Tutor.busy); });
+$("#tutorInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); tutorFollow(); } });
+$("#tutorList").addEventListener("click", (e) => { const s = e.target.closest(".steplink"); if (s) tutorGoStep(+s.dataset.step); });
+$("#tutorLevel").addEventListener("click", () => $("#levelChip").click());
+
 /* ================================================================ PLC 실행 · 상태 ================================================================ */
 async function setRun(run) { await api("plc_run", run); pollState(true); }
 $("#runBtn").addEventListener("click", () => setRun(!P.state?.running));
@@ -518,6 +652,7 @@ async function pollState(once = false) {
         P.state = r.state; paintState();
         if (r.rev !== undefined && P.rev !== undefined && r.rev !== P.rev) aiChanged();   // AI(조작 창구)가 뭔가 바꿨다 → 화면을 다시 읽는다
         P.rev = r.rev;
+        if (r.tutor_rev !== undefined && r.tutor_rev !== Tutor.rev) { Tutor.rev = r.tutor_rev; if (r.tutor_rev) tutorIncoming(); }
       }
     } catch (e) { /* 다음에 다시 */ }
   }
@@ -1126,6 +1261,9 @@ Keys.on("*", "alt+3", () => show("io"));
 Keys.on("*", "alt+4", () => show("il"));
 Keys.on("*", "alt+h", () => show("home"));
 Keys.on("*", "f1", () => $("#guideDlg").showModal());
+Keys.on("*", "shift+f1", () => ($("#tutorPane").hidden ? openTutor() : ($("#tutorPane").hidden = true)));
+Keys.on("ladder", "alt+e", () => openTutor("rung"));
+Keys.on("ladder", "alt+w", () => openTutor("why"));
 Keys.on("*", "ctrl+o", openFile);
 Keys.on("*", "f5", () => P.proj && setRun(!P.state?.running));
 Keys.on("*", "alt+i", () => (AskBox.isOpen() ? AskBox.focusInput() : Keys.mode() === "ladder" ? findFocus() : AskBox.open()));

@@ -1,0 +1,208 @@
+"""AI 해설 — 학생이 화면을 보며 이해하도록, 지금 앱의 상황을 글로 모아 AI에게 준다.
+
+사용자: "해당 래더의 공정이나 특정 부분, Modbus·OPC 연결 원리, Factory IO 유닛이 작동하는 원리·조건을 연결된 AI가 설명".
+- 앱 안(API AI): `Api.tutor_start` → `context()` + `prompts.tutor_system/tutor_task` → 스트리밍.
+- 앱 밖(구독 AI — MCP로 붙은 Claude 등): 도구 gxw_explain_context가 같은 글을 주고, gxw_show_explanation이 해설을 앱 화면에 띄운다.
+
+AI가 지어내지 않게 **실제 값만** 준다: 프로그램(스텝 번호), 장치 이름, 지금 값, 연결 상태, 매핑, 장면 파일의 태그.
+없는 것은 "없음"이라고 적는다(예: Factory IO 장면을 못 찾음).
+"""
+from __future__ import annotations
+
+import re
+
+from gxw_ladder.ladder import build_ladder, step_numbers
+
+# 주제: id → (화면 이름, 무엇이 필요한가: rung = 고른 회로, device = 장치 이름)
+TOPICS = [
+    ("process", "이 래더의 공정 전체", ""),
+    ("rung", "고른 회로 설명", "rung"),
+    ("why", "지금 왜 켜졌나 / 안 켜지나", "rung"),
+    ("device", "이 장치는 어디에 쓰이나", "device"),
+    ("modbus", "Modbus 연결 원리", ""),
+    ("opc", "OPC UA 연결 원리", ""),
+    ("factoryio", "Factory IO 부품이 움직이는 원리·조건", ""),
+    ("quiz", "이해 확인 문제", ""),
+]
+TOPIC_IDS = [t[0] for t in TOPICS]
+MAX_PROGRAM = 16000          # 프로그램 글이 이보다 길면 가운데를 줄인다(글자 수)
+
+ROLE_KO = {"tcp_client": "Modbus TCP 클라이언트(앱이 Factory IO 같은 서버에 붙는다)", "tcp_server": "Modbus TCP 서버(다른 쪽이 앱에 붙는다)",
+           "rtu_master": "Modbus RTU 마스터(직렬 포트)", "rtu_slave": "Modbus RTU 슬레이브(직렬 포트)"}
+TABLE_KO = {"inputs": "inputs — 상대의 Discrete Input(센서)을 읽어 PLC 비트로 (FC 02)",
+            "outputs": "outputs — PLC 비트를 상대의 Coil(액추에이터)로 쓴다 (FC 15)",
+            "input_registers": "input_registers — 상대의 Input Register(아날로그 센서)를 읽어 PLC 워드로 (FC 04)",
+            "holding_registers": "holding_registers — PLC 워드를 상대의 Holding Register로 쓴다 (FC 16)"}
+
+
+def _names(api) -> dict:
+    return (api._rt.mapping.get("names") or {}) if api._rt else {}
+
+
+def _rung_spans(ins) -> list[tuple[int, int]]:
+    rungs = build_ladder(ins)
+    return [(r.first, rungs[k + 1].first if k + 1 < len(rungs) else len(ins)) for k, r in enumerate(rungs)]
+
+
+def _span_of(ins, first) -> tuple[int, int] | None:
+    for a, b in _rung_spans(ins):
+        if a <= int(first) < b:
+            return a, b
+    return None
+
+
+def _listing(ins, steps, a, b) -> str:
+    return "\n".join(f"{steps[n]:5d}  {ins[n]}" for n in range(a, b))
+
+
+def _devices(ins, a, b) -> list[str]:
+    seen = []
+    for n in range(a, b):
+        for o in ins[n].operands:
+            t = o.text
+            if re.fullmatch(r"[XYMLBFSTCDWRZ][0-9A-F]+", t) and t not in seen:      # 상수(K·H·E)·자리 지정·인덱스는 뺀다
+                seen.append(t)
+    return seen
+
+
+def _values(api, devs) -> str:
+    plc, names, out = api._rt.plc, _names(api), []
+    for d in devs:
+        try:
+            v = plc.read(d)
+        except Exception:  # noqa: BLE001 — K4M0·D0Z1 같은 것은 건너뛴다
+            continue
+        v = ("ON" if v else "OFF") if isinstance(v, bool) else v
+        out.append(f"{d} = {v}" + (f"   ({names[d]})" if d in names else ""))
+    return "\n".join(out) or "(읽을 수 있는 장치 없음)"
+
+
+def _program(api) -> str:
+    L = api._loaded
+    ins = L.instructions
+    steps = step_numbers(ins, L.cpu)
+    text = _listing(ins, steps, 0, len(ins))
+    if len(text) > MAX_PROGRAM:                               # 너무 길면 앞·뒤만 — 줄였다고 적는다
+        half = MAX_PROGRAM // 2
+        head, tail = text[:half].rsplit("\n", 1)[0], text[-half:].split("\n", 1)[-1]
+        text = f"{head}\n   …… (가운데 {len(text) - len(head) - len(tail)}글자 줄임 — 이 부분은 보지 못했다고 말할 것) ……\n{tail}"
+    return f"CPU {L.cpu or '모름'}, {steps[-1]}스텝. 왼쪽 숫자는 GX Works2 스텝 번호. NOTE는 회로 설명문.\n{text}"
+
+
+def _name_table(api, only=None) -> str:
+    names = _names(api)
+    rows = [f"{d} = {n}" for d, n in names.items() if n and (only is None or d in only)]
+    return "\n".join(rows) or "(이름 붙인 장치 없음)"
+
+
+def _mapping(api) -> str:
+    m, names, out = api._rt.mapping, _names(api), []
+    for t, label in TABLE_KO.items():
+        rows = m.get(t) or {}
+        out.append(f"[{label}] {len(rows)}개")
+        out += [f"  {d} ↔ 주소 {a}" + (f"   ({names[d]})" if d in names else "") for d, a in list(rows.items())[:60]]
+        if len(rows) > 60:
+            out.append(f"  … 외 {len(rows) - 60}개")
+    return "\n".join(out)
+
+
+def _plc_state(api) -> str:
+    st = api.plc_state()["state"] or {}
+    return (f"PLC {'RUN' if st.get('running') else 'STOP'}, 스캔 {st.get('scan')}회, 스캔 시간 {st.get('scan_ms')}ms"
+            + (f", 강제 중: {', '.join(st.get('forced') or [])}" if st.get("forced") else ""))
+
+
+def _modbus(api) -> str:
+    s, st = api._settings.get(), api.plc_state()["state"] or {}
+    link, srv = st.get("link"), st.get("mbserver")
+    out = [f"화면에서 고른 역할: {ROLE_KO.get(s.get('mb_role'), s.get('mb_role'))}",
+           f"설정: 상대 주소 {s['fio_host']}:{s['fio_port']}, 유닛 {s['fio_unit']}, 스캔 주기 {s.get('scan_ms')}ms / 서버로 열 주소 {s['mb_srv_host']}:{s['mb_srv_port']}"]
+    out.append("마스터 쪽 연결: " + ("꺼짐" if not link else f"{ROLE_KO.get(link['role'], link['role'])} → {link['host']}:{link['port']}, "
+                                 f"{'연결됨' if link['connected'] else '연결 안 됨'}" + (f", 오류: {link['error']}" if link.get("error") else "")))
+    out.append("서버·슬레이브 쪽: " + ("꺼짐" if not srv else f"{ROLE_KO.get(srv['role'], srv['role'])}, {srv.get('info')}, 받은 요청 {srv.get('requests')}건"
+                                + (f", 오류: {srv['error']}" if srv.get("error") else "")))
+    return "\n".join(out) + "\n\n[I/O 매핑 — 주소는 0부터]\n" + _mapping(api)
+
+
+def _opc(api) -> str:
+    s, st = api._settings.get(), api.plc_state()["state"] or {}
+    o = st.get("opc")
+    plc = api._rt.plc.snapshot()
+    tags = list(plc["bits"])[:40] + list(plc["words"])[:20]
+    return (f"설정: opc.tcp://{s['opc_host']}:{s['opc_port']}\n서버 상태: " + ("꺼짐" if not o else str(o))
+            + "\n이 앱이 서버이고 Factory IO(OPC Client DA/UA 드라이버)·SCADA가 클라이언트다. 태그 하나 = PLC 장치 하나. "
+              "클라이언트가 쓴 값은 PLC 장치로, PLC 값은 태그로 간다.\n태그가 되는 장치(일부): " + ", ".join(tags))
+
+
+def _factoryio(api) -> str:
+    from gxw_ladder import factoryio
+    try:
+        sv = factoryio.survey(api._settings.get())
+    except Exception as e:  # noqa: BLE001 — 조사가 안 돼도 해설은 한다
+        return f"(Factory IO 조사 실패: {type(e).__name__}: {e})"
+    out = ["Factory IO 프로세스: " + ("켜져 있음" if sv["process"].get("running") else "안 보임"),
+           "응답하는 Modbus 서버: " + (f"{sv['server']['host']}:{sv['server']['port']}" if sv.get("server") else "없음")]
+    sc = sv.get("scene")
+    if not sc:
+        return "\n".join(out) + "\n장면 파일: 찾지 못함 — 부품 이름은 아래 I/O 매핑의 이름만 안다.\n\n" + _mapping(api)
+    out.append(f"장면 파일: {sc.get('name') or sc.get('path')}" + (" (추정 — 어느 장면이 열려 있는지 Factory IO는 알려 주지 않는다)" if sv.get("scene_guess") else ""))
+    kind = {"inputs": "센서(Discrete Input)", "outputs": "액추에이터(Coil)", "input_registers": "아날로그 센서(Input Register)", "holding_registers": "아날로그 출력(Holding Register)"}
+    back = {t: {a: d for d, a in (api._rt.mapping.get(t) or {}).items()} for t in kind}
+    for t, label in kind.items():
+        rows = sc["tags"].get(t) or []
+        out.append(f"[{label}] {len(rows)}개")
+        for x in rows[:80]:
+            dev = back[t].get(x["addr"])
+            out.append(f"  주소 {x['addr']}: {x.get('name')}" + (f" · 부품 {x['part']}" if x.get("part") else "")
+                       + (f" · 지금 값 {x['value']}" if x.get("value") is not None else "") + (f" · PLC {dev}" if dev else " · PLC에 안 이어짐"))
+    return "\n".join(out)
+
+
+def context(api, topic: str, rung=None, device: str = "") -> str:
+    """주제에 맞는 상황 글. 프로젝트가 없으면 ValueError."""
+    if topic not in TOPIC_IDS:
+        raise ValueError(f"모르는 주제: {topic} (가능: {', '.join(TOPIC_IDS)})")
+    if not api._loaded or not api._rt:
+        raise ValueError("먼저 프로젝트를 여세요")
+    L = api._loaded
+    ins = L.instructions
+    steps = step_numbers(ins, L.cpu)
+    parts = [("프로젝트", f"{getattr(L, 'path', '') or ''} · CPU {L.cpu or '모름'} · {steps[-1]}스텝 · {_plc_state(api)}")]
+    if topic in ("rung", "why"):
+        span = _span_of(ins, rung) if rung is not None else None
+        if not span:
+            raise ValueError("회로를 먼저 눌러 고르세요")
+        a, b = span
+        devs = _devices(ins, a, b)
+        parts.append(("고른 회로 (스텝 번호 · 명령)", _listing(ins, steps, a, b)))
+        parts.append(("이 회로의 장치 이름", _name_table(api, set(devs))))
+        parts.append(("지금 값 (시뮬레이터)", _values(api, devs)))
+        if topic == "why":                                   # 조건을 만드는 다른 회로도 봐야 한다
+            writers = [f"{steps[n]:5d}  {ins[n]}" for n in range(len(ins)) if not a <= n < b and ins[n].operands
+                       and ins[n].op in ("OUT", "SET", "RST", "PLS", "PLF", "MOV", "INC", "DEC", "INCP", "DECP", "MOVP")
+                       and ins[n].operands[-1].text in devs][:40]
+            parts.append(("이 회로의 장치를 바꾸는 다른 곳", "\n".join(writers) or "(없음 — 입력이거나 이 회로에서만 쓴다)"))
+    elif topic == "device":
+        d = str(device or "").strip().upper()
+        if not d:
+            raise ValueError("장치 이름을 적으세요 (예: X0, Y20, D100)")
+        uses = [f"{steps[n]:5d}  {ins[n]}" for n in range(len(ins)) if any(o.text == d for o in ins[n].operands)]
+        parts.append(("장치", f"{d}" + (f" = {_names(api)[d]}" if d in _names(api) else "")))
+        parts.append(("지금 값", _values(api, [d])))
+        parts.append((f"{d}가 나오는 명령 ({len(uses)}곳)", "\n".join(uses[:80]) or "(프로그램에 없음)"))
+        for t, label in TABLE_KO.items():
+            if d in (api._rt.mapping.get(t) or {}):
+                parts.append(("I/O 매핑", f"{label}: {d} ↔ 주소 {api._rt.mapping[t][d]}"))
+    elif topic == "modbus":
+        parts.append(("Modbus 연결 (지금 상태)", _modbus(api)))
+    elif topic == "opc":
+        parts.append(("OPC UA (지금 상태)", _opc(api)))
+    elif topic == "factoryio":
+        parts.append(("Factory IO (이 PC에서 조사한 것)", _factoryio(api)))
+        parts.append(("프로그램", _program(api)))
+        parts.append(("장치 이름", _name_table(api)))
+    else:                                                    # process · quiz
+        parts.append(("프로그램", _program(api)))
+        parts.append(("장치 이름", _name_table(api)))
+        parts.append(("I/O 매핑", _mapping(api)))
+    return "\n\n".join(f"[{k}]\n{v}" for k, v in parts)

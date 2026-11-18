@@ -34,7 +34,8 @@ gxw_probe(다른 포트·직렬 포트) → 필요하면 gxw_open_project → gx
 그다음 gxw_connect → gxw_run → gxw_read_devices로 공장이 실제로 움직이는지 보고 gxw_apply_program으로 고친다.
 RUN·장치 쓰기·프로그램 고치기는 사용자가 앱 설정에서 '조작'까지 허락했을 때만 된다. 거절되면 사용자에게 그렇게 알려 줄 것.
 태그 이름은 Modbus가 아니라 장면 파일(.factoryio)에서 읽는다. 어느 장면이 열려 있는지는 추정이다(gxw_factoryio의 scene_guess) —
-후보가 여럿이면 사용자에게 어느 장면인지 고르게 하고 scene에 그 경로를 줄 것. 장면 파일에 없는 것을 지어내지 말 것."""
+후보가 여럿이면 사용자에게 어느 장면인지 고르게 하고 scene에 그 경로를 줄 것. 장면 파일에 없는 것을 지어내지 말 것.
+해설(학생이 물을 때): gxw_explain_context(topic)로 실제 상황 글과 설명할 것을 받아 한국어로 풀어 주고, gxw_show_explanation으로 앱의 [AI 해설] 패널에도 띄운다. '보기' 수준이면 된다."""
 
 
 def _obj(props=None, required=()):
@@ -62,6 +63,14 @@ TOOLS = [
      "고른 장면(scene)의 태그 — 표마다 [{addr, name, part(설비 종류), device(새 래더에서 쓸 장치 이름), value(지금 값)}]. "
      "scene을 안 주면 가장 그럴듯한 장면을 고른다(scene_guess=true면 추정 — 사용자에게 확인).",
      _obj({"scene": {"type": "string", "description": "장면 파일(.factoryio)의 절대 경로"}})),
+    ("gxw_explain_context", "read", "학생에게 해설할 때 쓸 상황 글(실제 프로그램·스텝 번호·장치 이름·지금 값·연결 상태·매핑·Factory IO 태그)과 무엇을 설명할지(task). "
+     "topic: process(공정 전체) · rung(회로 하나) · why(지금 왜 켜졌나/안 켜지나) · device(장치 하나) · modbus · opc · factoryio(부품 원리·조건) · quiz. "
+     "rung·why는 step(그 회로 안의 스텝 번호), device는 device가 필요하다. 이 글에 없는 장치·주소·태그를 지어내지 말 것.",
+     _obj({"topic": {"type": "string", "enum": ["process", "rung", "why", "device", "modbus", "opc", "factoryio", "quiz"]},
+           "step": {"type": "integer"}, "device": {"type": "string"}}, ["topic"])),
+    ("gxw_show_explanation", "read", "해설 글을 앱의 [AI 해설] 패널에 띄운다(학생이 래더를 보며 읽는다). 글만 보여 줄 뿐 설정·프로그램은 바뀌지 않는다. "
+     "text는 한국어 보통 글(짧은 문단·'-' 목록), 자리는 '스텝 N'으로.",
+     _obj({"title": {"type": "string"}, "text": {"type": "string"}}, ["title", "text"])),
     ("gxw_new_project", "setup", "명령 목록(한 줄에 명령 하나, NOTE \"글\"은 회로 설명문)을 새 프로젝트로 올리고 화면에 연다. scene(장면 파일 경로)을 주면 "
      "매핑·이름을 그 장면의 태그로 채운다: 센서 n → X(16진 n), 액추에이터 n → Y(20+n), 아날로그 센서 n → D n, 아날로그 출력 n → D(100+n). "
      "names = 안쪽 장치 메모({\"M0\": \"운전 중\"}). host·port = Factory IO의 Modbus 주소(gxw_factoryio의 server).",
@@ -209,6 +218,27 @@ class Control:
     def gxw_factoryio(self, a):
         from gxw_ladder import factoryio
         return factoryio.survey(self.api._settings.get(), a.get("scene"))
+
+    def gxw_explain_context(self, a):
+        import prompts
+        import tutor
+        from gxw_ladder.ladder import step_numbers
+        self._need_project()
+        rung = None
+        if a.get("step") is not None:                        # 스텝 번호 → 그 스텝이 든 명령
+            L = self.api._loaded
+            steps = step_numbers(L.instructions, L.cpu)
+            rung = max((n for n in range(len(L.instructions)) if steps[n] <= int(a["step"])), default=0)
+        try:
+            ctx = tutor.context(self.api, a["topic"], rung, a.get("device") or "")
+        except ValueError as e:
+            raise ToolError(str(e)) from None
+        return {"task": prompts.TUTOR_TASKS[a["topic"]], "level": self.api._settings.get().get("level"), "context": ctx,
+                "then": "설명을 한국어로 쓰고, 학생이 앱에서 보도록 gxw_show_explanation으로도 보낼 수 있다."}
+
+    def gxw_show_explanation(self, a):
+        self._ok(self.api.tutor_note(a["title"], a["text"], "연결된 AI"))
+        return {"shown": True}
 
     # ---- 세팅
     def gxw_new_project(self, a):

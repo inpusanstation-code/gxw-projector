@@ -44,6 +44,7 @@ import mcp_server
 import updater
 import llm
 import prompts
+import tutor
 from webview2 import require_webview2
 
 APP_NAME = "GXW Ladder"
@@ -157,6 +158,7 @@ class Api:
         self._upd = updater.Updater(BASE, DATA, lambda: keystore.get("github_token")[0])
         self._upd_info = None    # 마지막 확인 결과
         self._upd_ready = None   # 받아 둔 업데이트(다시 시작 대기)
+        self._tutor_notes, self._tutor_rev = [], 0   # 앱 밖 AI가 보낸 해설 (tutor_note)
         self._ui_rev = 0         # AI(조작 창구)가 뭔가 바꾸면 올린다 → 화면이 plc_state에서 보고 다시 읽는다
         self._mcp = mcp_server.McpServer(self, BASE, DATA)
         self._mcp.changed = self._bump_ui
@@ -351,6 +353,51 @@ class Api:
 
         threading.Thread(target=run, daemon=True).start()
         return {"ok": True, "id": qid}
+
+    # ---------- AI 해설 (tutor.py) ----------
+    def tutor_topics(self):
+        return {"ok": True, "topics": [{"id": t, "title": n, "needs": need} for t, n, need in tutor.TOPICS],
+                "ai_label": self._llm().label, "notes": self._tutor_notes[-20:], "rev": self._tutor_rev}
+
+    def tutor_start(self, req):
+        """해설: req = {topic, rung(회로의 첫 명령 번호), device, question, history}. 답은 onChunk/onDone (질문 창과 같은 길).
+        history가 있으면 이어 묻기 — 상황 글은 첫 질문에 들어 있으므로 다시 붙이지 않는다."""
+        req = req or {}
+        history = req.get("history") or None
+        try:
+            if history:
+                user = str(req.get("question") or "")
+            else:
+                ctx = tutor.context(self, str(req.get("topic") or "process"), req.get("rung"), str(req.get("device") or ""))
+                user = prompts.tutor_user(req.get("topic"), ctx, str(req.get("question") or "")[:2000])
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        qid = uuid.uuid4().hex[:10]
+        stop = self._stops[qid] = threading.Event()
+        lv = self._settings.get()["level"]
+
+        def run():
+            try:
+                for piece in self._llm().stream(prompts.tutor_system(lv), user, history=history, stop=stop):
+                    self._js("onChunk", qid, piece)
+                self._js("onDone", qid, {"ok": True, "stopped": stop.is_set()})
+            except llm.LLMError as e:
+                self._js("onDone", qid, {"ok": False, "error": str(e)})
+            except Exception as e:  # 예상 못 한 오류도 화면이 기다리지 않게 알린다
+                self._js("onDone", qid, {"ok": False, "error": f"오류: {e}"})
+            finally:
+                self._stops.pop(qid, None)
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "id": qid, "first": user}          # first = 이어 물을 때 history의 첫 user 글
+
+    def tutor_note(self, title, text, who="AI"):
+        """앱 밖의 AI(MCP)가 쓴 해설을 해설 패널에 띄운다 — 화면은 plc_state의 tutor_rev를 보고 가져간다"""
+        self._tutor_notes.append({"title": str(title or "해설")[:120], "text": str(text or "")[:20000], "who": str(who)[:40],
+                                  "at": time.strftime("%H:%M")})
+        del self._tutor_notes[:-20]
+        self._tutor_rev += 1
+        return {"ok": True, "rev": self._tutor_rev}
 
     def ask_stop(self, qid):
         ev = self._stops.get(qid)
@@ -776,11 +823,11 @@ class Api:
     # ---------- 소프트 PLC ----------
     def plc_state(self):
         if not self._rt:
-            return {"ok": True, "state": None, "rev": self._ui_rev}
+            return {"ok": True, "state": None, "rev": self._ui_rev, "tutor_rev": self._tutor_rev}
         st = self._rt.status()
         st["opc"] = self._opc.status() if self._opc else None
         st["ai"] = self._mcp.level if self._mcp.httpd else None
-        return {"ok": True, "state": st, "rev": self._ui_rev}
+        return {"ok": True, "state": st, "rev": self._ui_rev, "tutor_rev": self._tutor_rev}
 
     # ---------- OPC UA 서버 ----------
     def opc_start(self, cfg=None):
