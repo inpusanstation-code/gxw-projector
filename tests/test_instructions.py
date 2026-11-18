@@ -317,3 +317,20 @@ def test_many_instructions_known():
               "PLF", "FF"]:
         assert n in names, n
     assert len(names) > 200
+
+
+def test_force_holds_against_program_and_io():
+    p = PLC(parse_il_text("LD X0\nOUT Y0\nLD SM400\nMOV K5 D0\nEND"))
+    p.force("Y0", True)                  # 프로그램은 Y0를 끄려 하지만(X0 OFF) 강제가 이긴다
+    p.force("D0", 99)                    # MOV K5 D0도 못 바꾼다
+    p.scan(10)
+    assert p.read("Y0") is True and p.read("D0") == 99
+    p.force("X0", False)
+    p.write("X0", True)                  # Factory IO·OPC가 써도 강제값 그대로
+    p.scan(10)
+    assert p.read("X0") is False
+    p.unforce("Y0"); p.unforce("D0")
+    p.scan(10)
+    assert p.read("Y0") is False and p.read("D0") == 5
+    p.unforce()
+    assert not p.forced

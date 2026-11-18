@@ -237,3 +237,56 @@ def test_gxw2_csv_matches_real_export_layout(tmp_path):
     f = tmp_path / "p.csv"
     f.write_bytes(raw)
     assert [str(i) for i in load_il(f)] == [str(i) for i in ins]
+
+
+FIO5 = SAMPLE.parent / "factoryIO5.gxw"
+
+
+def test_q02_file_matches_gx_works2_screen():
+    """사용자가 보낸 GX Works2 화면(50~118스텝)과 같은 회로로 읽혀야 한다"""
+    L = load_any(FIO5)
+    assert L.cpu == "Q02/Q02H"
+    il = [str(i) for i in L.instructions]
+    i = il.index('NOTE "두번째 비전"')
+    assert il[i + 1: i + 5] == ["LD= D4 K4", "ANI T3", "SET M3", "INCP D11"]
+    assert il[i + 5: i + 9] == ["LD M3", "ANI X7", "SET M12", "DECP D11"]
+    assert il[i + 9: i + 11] == ["LD M12", "OUT T3 K8"]
+    assert "MPS" in il and "MPP" in il and il[-1] == "END"
+    assert [s for s in il if s.startswith("NOTE")] == ['NOTE "스토퍼"', 'NOTE "첫번째 비전"', 'NOTE "두번째 비전"',
+                                                       'NOTE "세번째 비전"', 'NOTE "종료 및 리셋"', 'NOTE "출력부"']
+    assert sorted(L.unknown) == ["?06", "?24-04", "?49-04-01", "?4c-04-07", "?52-03-04"]
+
+
+def test_q02_timer_contact_is_timer_not_current_value():
+    L = load_any(FIO5)
+    plc = PLC(L.instructions)
+    plc.write("M12", True)               # 70스텝: M12 → OUT T3 K8, 75스텝: T3 · [= D12 K0] → Y22
+    plc.scan(100)
+    assert not plc.read("Y22")           # 세기 시작했다고 바로 켜지면 안 된다(예전엔 TN으로 읽어 켜졌다)
+    for _ in range(8):
+        plc.scan(100)
+    assert plc.read("Y22")
+
+
+def test_q02_export_same_program_byte_identical(tmp_path):
+    from gxw_ladder.cfb import read_cfb
+    from gxw_ladder.gxwwrite import write_gxw
+    ins = load_any(FIO5).instructions
+    out = tmp_path / "same.gxw"
+    write_gxw(FIO5, out, ins)
+
+    def pou(path):
+        outer = read_cfb(Path(path).read_bytes())
+        inner = read_cfb(outer.get("_hdb"))
+        ids = {n: i for n, i in __import__("re").findall(r"<iID>(\d+)</iID>\s*<szName>([^<]*)</szName>",
+                                                          outer.get("projectdatalist.xml").decode())}
+        return inner.get(dict((b, a) for a, b in ids.items())["MAIN.Program.pou"])
+    strip = lambda b: b[:0x22] + b[0x32:]
+    assert strip(pou(FIO5)) == strip(pou(out))
+
+
+def test_suggestions_for_q02_unknowns():
+    from gxw_ladder.suggest import suggest
+    L = load_any(FIO5)
+    s = {x["code"]: x["op"] for x in suggest(L.instructions, L.cpu)}
+    assert s == {"06": "OR", "24-04": "RST", "4c-04-07": "FMOV", "52-03-04": "BKRST", "49-04-01": "+"}

@@ -4,7 +4,7 @@
 컴파일 결과(<이름>.res)의 코드만 새 코드로 바꾸고 나머지(파라미터·코멘트·라벨…)는 그대로 둔 새 파일을 만든다.
 원본은 절대 덮어쓰지 않는다. 쓴 뒤에는 다시 읽어 명령 목록이 똑같은지 확인한다.
 
-확인된 것(실제 파일): .pou 머리말 [코드+20 길이 ×2][?][회로 수][?][FFFFFFFF] 코드 [뒤 꼬리],
+확인된 것(실제 파일 두 개, Q03UDV·Q02): .pou 머리말 [코드+20 길이 ×2][?][12 — 회로 수 아님, 그대로][?][FFFFFFFF] 코드 [뒤 꼬리],
 .res [코드 길이][코드][8바이트][코드 길이][코드][꼬리]. 체크섬은 없다.
 확인 안 된 것: GX Works2가 이 파일을 그대로 받아들이는지(디버그·분석 정보 스트림은 옛것 그대로) —
 열면 [변환(F4)]을 한 번 하는 것이 안전하다.
@@ -43,7 +43,7 @@ def _new_pou(old: bytes, code: bytes, rungs: int, stamp: bytes) -> bytes:
         raise GxwWriteError("본 파일의 프로그램 머리말이 처음 보는 형식입니다 (지금은 GX Works2 단순 프로젝트 래더만)")
     head = bytearray(old[:a])
     struct.pack_into("<II", head, a - 0x18, len(code) + 20, len(code) + 20)
-    struct.pack_into("<I", head, a - 0x0C, rungs)
+    # a-0x0C 칸은 회로 수가 아니었다(두 파일 모두 12 — 회로 31개인 Q02 파일도 12): GX Works2 래더 칸 수 같은 설정으로 보고 본 파일 값 그대로 둔다
     if head[0x22:0x24] == old[0x22:0x24] and 2000 < struct.unpack_from("<H", head, 0x22)[0] < 2200:
         head[0x22:0x32] = stamp
     return bytes(head) + code + old[b:]
@@ -63,9 +63,17 @@ def _new_res(old: bytes, old_code: bytes, code: bytes, stamp: bytes) -> bytes:
     return bytes(out)
 
 
-def plan(instrs) -> dict:
-    """쓰기 전에 검사만: 인코딩 가능 여부와 확인 안 된 점"""
-    code, errors, notes = encode_program(instrs)
+def template_cpu(template: str | Path) -> str:
+    try:
+        from .gxw import load_gxw
+        return load_gxw(template).cpu
+    except Exception:
+        return ""
+
+
+def plan(instrs, cpu: str = "") -> dict:
+    """쓰기 전에 검사만: 인코딩 가능 여부와 확인 안 된 점 (cpu = 본 파일의 CPU — 계열마다 코드가 다르다)"""
+    code, errors, notes = encode_program(instrs, cpu)
     return {"ok": not errors, "errors": errors[:40], "notes": notes[:40], "bytes": len(code)}
 
 
@@ -73,7 +81,8 @@ def write_gxw(template: str | Path, out: str | Path, instrs, program: str = "MAI
     template, out = Path(template), Path(out)
     if out.resolve() == template.resolve():
         raise GxwWriteError("본 파일에 덮어쓸 수 없습니다 — 다른 이름으로 저장하세요")
-    code, errors, notes = encode_program(instrs)
+    cpu = template_cpu(template)
+    code, errors, notes = encode_program(instrs, cpu)
     if errors:
         raise GxwWriteError("이 명령은 아직 .gxw로 쓸 수 없습니다:\n" + "\n".join(errors[:15]))
     from .ladder import kind

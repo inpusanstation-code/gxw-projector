@@ -433,6 +433,35 @@ class PLC:
             else:
                 self.wbit(text, bool(value))
 
+    def _names(self, text: str) -> list[str]:
+        """강제에 쓰는 실제 메모리 이름 (T0 → TS0 접점, D0 → D0)"""
+        r = parse_operand(text)
+        if r[0] in ("bit", "word"):
+            return [dev_name(r[1], r[2] + self._z(r[3]))]
+        if r[0] == "tc":
+            return [f"{TC_BIT[r[1]]}{r[2]}"]
+        if r[0] == "digit":
+            return [dev_name(r[2], r[3] + self._z(r[4]) + j) for j in range(r[1] * 4)]
+        raise ValueError(f"강제할 수 없는 장치: {text}")
+
+    def force(self, text: str, value) -> None:
+        """강제: 이 값으로 고정 — 프로그램(OUT·MOV…)·Factory IO·OPC가 써도 바뀌지 않는다(풀 때까지)"""
+        with self.lock:
+            names = self._names(text)
+            for n in names:
+                self.forced.discard(n)
+            self.write(text, value)
+            self.forced.update(names)
+
+    def unforce(self, text: str | None = None) -> None:
+        """강제 풀기 (None이면 모두)"""
+        with self.lock:
+            if text is None:
+                self.forced.clear()
+            else:
+                for n in self._names(text):
+                    self.forced.discard(n)
+
     def read(self, text: str):
         with self.lock:
             r = parse_operand(text)
@@ -517,7 +546,7 @@ class PLC:
                     k = kind(ins.op)
                     nxt = i + 1
                     try:
-                        if k == "label":
+                        if k in ("label", "note"):
                             in_out = True
                         elif k == "load":
                             if in_out:
@@ -690,6 +719,7 @@ class PLC:
             self.scan_count = 0
             self.sim_ms = 0.0
             self.stopped_by_program = False
+            self.forced.clear()
 
     def snapshot(self) -> dict:
         with self.lock:

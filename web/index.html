@@ -7,70 +7,77 @@
 <link rel="stylesheet" href="common.css">
 <link rel="stylesheet" href="app.css">
 </head>
-<body data-view="home">
-<header class="top">
-  <button class="logo" id="logoBtn" title="홈 (Alt+H)"><span class="logo-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v18M18 3v18M6 8h12M6 16h12"/></svg></span><span>GXW Ladder</span></button>
-  <nav class="tabs" id="tabs">
-    <button data-view="home" title="Alt+1">홈</button>
-    <button data-view="ladder" title="Alt+2">래더</button>
-    <button data-view="io" title="Alt+3">I/O · Factory IO</button>
-    <button data-view="il" title="Alt+4">명령어</button>
-  </nav>
+<body class="gx" data-view="home">
+<!-- GX Works2처럼: 메뉴 막대 · 도구 모음 · 내비게이션 · 문서 탭 · 워치 · 상태 표시줄 -->
+<nav class="menubar" id="menubar" aria-label="메뉴"></nav>
+<div class="toolbar" role="toolbar">
+  <button class="tb" data-open="file" title="프로젝트 열기 (Ctrl+O)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/><path d="M3 7V5h6"/></svg></button>
+  <button class="tb" data-export="csv" title="CSV로 저장 (GX Works2용)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 13h6M9 17h6"/></svg></button>
+  <button class="tb" data-act="gxw" title=".gxw로 저장 (실험)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h8V3"/><rect x="8" y="13" width="8" height="5"/></svg></button>
+  <span class="tsep"></span>
+  <button class="tb run" id="runBtn" title="PLC RUN / STOP (F5)"><span id="runIcon">▶</span><span id="runText">RUN</span></button>
+  <button class="tb" id="resetBtn" title="장치 초기화 — 모든 장치를 0으로"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4v4.5h4.5"/></svg></button>
+  <span class="tsep"></span>
+  <button class="tb" data-act="edit" title="명령어 편집 (Ctrl+E)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>
+  <label class="tfind" title="장치 찾기 (Ctrl+F)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg><input type="search" id="ldFind" placeholder="장치 찾기 X0, D100"></label>
+  <span class="tsep"></span>
+  <span class="tzoom"><button class="tb sm" id="zoomOut" title="축소 (Ctrl+휠)">−</button><span id="zoomPct">100%</span><button class="tb sm" id="zoomIn" title="확대 (Ctrl+휠)">+</button></span>
+  <span class="tsep"></span>
+  <button class="tb conn-tb" id="connBtn" title="연결 켜기/끄기 (설정의 '연결 방식' — Factory IO Modbus · OPC UA)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0z"/><path d="M12 16v5"/></svg><span id="connBtnText">연결</span></button>
+  <button class="tb" data-act="conn" title="연결 대상 (Factory IO · OPC UA)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="7" height="12" rx="1"/><rect x="15" y="6" width="7" height="12" rx="1"/><path d="M9 10h6M9 14h6"/></svg></button>
+  <button class="tb" id="askRung" title="고른 회로를 AI에게 질문 (Alt+Q)" disabled><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg></button>
+  <button class="tb warn-tb" id="suggestBtn" title="모르는 명령 코드 — 추정 검토" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-4 10.5c.7.6 1 1.4 1 2.5h6c0-1.1.3-1.9 1-2.5A6 6 0 0 0 12 3z"/></svg><span id="suggestCount"></span></button>
   <span class="grow"></span>
-  <button class="chip pill" id="plcChip" title="PLC 실행/정지 (F5)"><span class="dot off" id="plcDot"></span><span id="plcLabel">정지</span></button>
-  <button class="chip pill" id="fioChip" title="Factory IO 연결"><span class="dot off" id="fioDot"></span><span id="fioLabel">Factory IO</span></button>
-  <button class="chip pill ai-chip" id="aiChip" title="AI 연결 설정"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span id="aiLabel">AI</span><small id="aiWhere"></small></button>
-  <button class="chip" id="levelChip" title="설명 수준" hidden><span id="levelLabel">초급</span> ▾</button>
-  <button class="iconbtn upd-btn" id="updBtn" title="업데이트 확인"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="upd-dot" id="updDot" hidden></span></button>
-  <button class="iconbtn" id="guideBtn" title="사용법 (F1)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17.5v.01"/></svg></button>
-  <button class="iconbtn" id="settingsBtn" title="설정"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
-</header>
+  <button class="tb upd-btn" id="updBtn" title="업데이트 확인"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="upd-dot" id="updDot" hidden></span></button>
+  <button class="tb" id="guideBtn" title="사용법 (F1)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17.5v.01"/></svg></button>
+  <button class="tb" id="settingsBtn" title="설정"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></button>
+</div>
 
+<div class="gx-body">
+  <aside class="nav" id="navPane">
+    <div class="pane-title"><span>내비게이션</span><button class="pane-x" id="navClose" title="닫기 (보기 메뉴에서 다시)">×</button></div>
+    <div class="nav-head" id="navHead">프로젝트</div>
+    <div class="tree-wrap view-scroll"><ul class="tree" id="navTree"></ul></div>
+    <div class="nav-acc">
+      <button data-acc="project" class="on"><span class="acc-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/></svg></span>프로젝트</button>
+      <button data-acc="recent"><span class="acc-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></span>최근 파일</button>
+      <button data-acc="conn"><span class="acc-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="7" height="12" rx="1"/><rect x="15" y="6" width="7" height="12" rx="1"/><path d="M9 10h6M9 14h6"/></svg></span>연결 대상</button>
+    </div>
+  </aside>
+  <div class="split-v" id="navSplit" title="끌어서 폭 조절"></div>
+
+  <div class="work">
+    <div class="doctabs" id="tabs">
+      <button data-view="home"><span class="dt-ic prj"></span><span class="dt-t">프로젝트</span></button>
+      <button data-view="ladder"><span class="dt-ic prg"></span><span class="dt-t" id="tabLadder">[PRG]모니터 MAIN</span></button>
+      <button data-view="il"><span class="dt-ic prg"></span><span class="dt-t" id="tabIl">[PRG]명령 목록 MAIN</span></button>
+      <button data-view="io"><span class="dt-ic conn"></span><span class="dt-t">연결 대상 · I/O</span></button>
+    </div>
 <main>
-  <!-- 홈: 할 수 있는 일 + 최근 활동/이어서 하기 -->
+  <!-- 프로젝트(시작 화면) -->
   <section class="view view-scroll" id="view-home">
-    <div class="wrap">
-      <div class="hero">
-        <div><h1 class="hello">GX Works2 래더를 열고, 돌리고, Factory IO에 연결하세요</h1>
-        <p>.gxw 프로젝트를 읽어 래더로 그리고, 소프트 PLC로 시뮬레이션하며 Modbus TCP로 3D 공장과 이어 줍니다.</p></div>
-        <button class="btn primary big" data-open="file"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>프로젝트 열기</button>
+    <div class="startpage">
+      <div class="sp-box">
+        <h1>GXW Ladder</h1>
+        <p>GX Works2 프로젝트(.gxw)를 래더로 보고, 소프트 PLC로 돌리고, Factory IO와 연결합니다.</p>
+        <div class="sp-actions">
+          <button class="btn primary" data-open="file">프로젝트 열기… <kbd>Ctrl+O</kbd></button>
+          <button class="btn" data-ask>회로 질문하기 <kbd>`</kbd></button>
+        </div>
+        <div class="cards" id="homeCards" hidden></div>
+        <h2 class="sub">최근 파일</h2>
+        <ul class="recent" id="recent"><li class="empty">아직 연 파일이 없습니다.</li></ul>
+        <h2 class="sub" id="projInfoHead" hidden>프로젝트 정보</h2>
+        <table class="pinfo" id="projInfo" hidden></table>
       </div>
-      <div class="cards" id="homeCards">
-        <button class="card" data-open="file"><span class="card-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg></span><b>프로젝트 열기</b><span>GX Works2 프로젝트(.gxw)나 명령어 목록(.csv)을 엽니다.</span><kbd>Ctrl+O</kbd></button>
-        <button class="card" data-go="ladder"><span class="card-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v18M18 3v18M6 8h12M6 16h12"/></svg></span><b>래더 보기 · 시뮬레이션</b><span>회로를 그리고 PLC를 돌려 봅니다. 접점을 누르면 ON/OFF.</span><kbd>Alt+2</kbd></button>
-        <button class="card" data-go="io"><span class="card-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="7" height="10" rx="1.5"/><rect x="14" y="7" width="7" height="10" rx="1.5"/><path d="M10 10h4M10 14h4"/></svg></span><b>Factory IO 연결</b><span>Modbus TCP로 센서 → X, Y/M → 액추에이터, D ↔ 레지스터.</span><kbd>Alt+3</kbd></button>
-        <button class="card" data-ask><span class="card-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg></span><b>회로 질문하기</b><span>고른 회로를 AI가 설명합니다. 어디서나 <kbd>`</kbd>.</span><kbd>`</kbd></button>
-      </div>
-      <h2 class="sub">최근 파일</h2>
-      <ul class="recent" id="recent"><li class="empty">아직 연 파일이 없습니다.</li></ul>
     </div>
   </section>
 
-  <!-- 래더: 회로 + 장치 모니터 -->
+  <!-- 래더 (GX Works2 모니터 화면처럼) -->
   <section class="view" id="view-ladder" hidden>
-    <div class="bar">
-      <button class="proj" id="fileChip" title="프로젝트 열기 (Ctrl+O)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span class="proj-t"><b id="fileLabel">프로젝트 열기</b><small id="cpuLabel"></small></span></button>
-      <select id="progSel" class="prog" title="프로그램(POU)" hidden></select>
-      <button class="tag-edited" id="editedTag" title="편집한 프로그램으로 돌고 있습니다 — [명령어] 화면에서 저장하거나 되돌립니다" hidden>편집됨</button>
-      <span class="sep"></span>
-      <button class="btn run" id="runBtn" title="F5"><span id="runIcon">▶</span><span id="runText">실행</span></button>
-      <button class="iconbtn" id="resetBtn" title="초기화 — 모든 장치를 0으로"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
-      <label class="search"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input type="search" id="ldFind" placeholder="장치 찾기  X0, D100 (Ctrl+F)"></label>
-      <span class="grow"></span>
-      <span class="scan" id="scanInfo"></span>
-      <span class="zoom"><button class="iconbtn" id="zoomOut" title="작게 (Ctrl+휠)">−</button><span id="zoomPct">100%</span><button class="iconbtn" id="zoomIn" title="크게 (Ctrl+휠)">+</button></span>
-      <button class="btn soft" id="askRung" title="Alt+Q" disabled><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg>고른 회로 질문</button>
-    </div>
-    <div class="split">
-      <div class="ladder-wrap view-scroll" id="ladderWrap">
-        <div class="empty-big" id="ladderEmpty">프로젝트를 열면 여기에 래더가 나옵니다. <button class="btn" data-open="file">열기 (Ctrl+O)</button></div>
-        <svg id="ladder" class="ladder" hidden></svg>
-      </div>
-      <aside class="devs view-scroll" id="devPanel">
-        <div class="devs-head"><h3>장치 모니터</h3><span class="hint" title="비트는 눌러서 ON/OFF, 워드는 값을 넣고 Enter. Factory IO에 연결돼 있으면 입력(X)은 Factory IO 값으로 덮어씁니다.">?</span></div>
-        <div id="devList"></div>
-        <div id="warnList"></div>
-      </aside>
+    <div class="ladder-wrap view-scroll" id="ladderWrap">
+      <div class="empty-big" id="ladderEmpty">프로젝트를 열면 여기에 래더가 나옵니다. <button class="btn" data-open="file">열기 (Ctrl+O)</button></div>
+      <svg id="ladder" class="ladder" hidden></svg>
     </div>
   </section>
 
@@ -184,13 +191,35 @@
     </div>
   </section>
 </main>
+    <div class="split-h" id="watchSplit" title="끌어서 높이 조절"></div>
+    <section class="watch" id="devPanel">
+      <div class="pane-title"><span>워치 1 <small>— 비트: 더블클릭 ON/OFF · 워드: 값 넣고 Enter · 강제: 그 값으로 고정(프로그램·Factory IO가 못 바꿈)</small></span><button class="pane-btn" id="unforceAll" title="강제 모두 풀기">강제 모두 풀기</button><button class="pane-x" id="watchClose" title="닫기 (보기 메뉴에서 다시)">×</button></div>
+      <div class="watch-body view-scroll"><div id="devList"></div><div id="warnList"></div></div>
+    </section>
+  </div>
+</div>
+
+<footer class="statusbar">
+  <button class="sb" id="fileChip" title="프로젝트 열기 (Ctrl+O)"><b id="fileLabel">프로젝트 없음</b></button>
+  <span class="sb" id="cpuLabel"></span>
+  <select id="progSel" class="sb prog" title="프로그램(POU)" hidden></select>
+  <button class="sb tag-edited" id="editedTag" hidden>편집됨</button>
+  <span class="grow"></span>
+  <button class="sb" id="plcChip" title="PLC RUN/STOP (F5)"><span class="dot off" id="plcDot"></span><span id="plcLabel">STOP</span></button>
+  <button class="sb" id="fioChip" title="연결 대상"><span class="dot off" id="fioDot"></span><span id="fioLabel">연결 없음</span></button>
+  <button class="sb forced-sb" id="forcedChip" title="강제 중인 장치 — 누르면 모두 풀기" hidden></button>
+  <span class="sb mono" id="scanInfo"></span>
+  <button class="sb" id="aiChip" title="AI 연결 설정"><span id="aiLabel">AI</span><small id="aiWhere"></small></button>
+  <button class="sb" id="levelChip" hidden><span id="levelLabel">초급</span></button>
+</footer>
+
 
 <!-- 설정 -->
 <dialog id="settingsDlg">
   <div class="dlg-head"><h2>설정</h2><button class="btn ghost small" data-close aria-label="닫기">✕</button></div>
   <div class="dlg-body">
-    <h3>AI 연결</h3>
-    <div class="form">
+    <h3 class="ai-only">AI 연결</h3>
+    <div class="form ai-only">
       <label>공급자
         <select id="sProvider">
           <option value="gemini">Gemini (클라우드, 무료 키 가능)</option>
@@ -235,17 +264,23 @@
       <label>새 버전 확인 <select data-set="update_auto"><option value="true">자동 (켤 때·돌아올 때·30분마다)</option><option value="false">손으로만</option></select></label>
       <label>&nbsp;<button class="btn" id="updCheckNow" type="button">지금 확인</button></label>
     </div>
+    <h3>운전</h3>
+    <div class="form two">
+      <label>파일을 열면 <select data-set="open_autorun"><option value="false">STOP 상태로</option><option value="true">바로 RUN</option></select></label>
+      <label>열 때 연결 (도구 모음 연결 단추도 이것으로) <select data-set="open_autoconnect"><option value="none">연결 안 함</option><option value="modbus">Factory IO (Modbus TCP)</option><option value="opc">OPC UA 서버</option><option value="both">둘 다</option></select></label>
+      <label>AI 도우미(회로 질문) <select data-set="ai_enabled"><option value="false">숨김</option><option value="true">보이기</option></select></label>
+    </div>
     <h3>프로젝트</h3>
     <div class="form two">
       <label>켤 때 마지막 파일 <select data-set="reopen_last"><option value="true">다시 열기</option><option value="false">열지 않기</option></select></label>
     </div>
     <h3>화면</h3>
     <div class="form two">
-      <label>설명 수준 <select data-set="level"><option value="beginner">초급</option><option value="intermediate">중급</option><option value="advanced">고급</option></select></label>
-      <label>AI가 쓰는 동안 <select data-set="ai_scroll"><option value="follow">끝을 따라 내려가기</option><option value="hold">첫 부분에 멈춰 두기</option></select></label>
+      <label class="ai-only">설명 수준 <select data-set="level"><option value="beginner">초급</option><option value="intermediate">중급</option><option value="advanced">고급</option></select></label>
+      <label class="ai-only">AI가 쓰는 동안 <select data-set="ai_scroll"><option value="follow">끝을 따라 내려가기</option><option value="hold">첫 부분에 멈춰 두기</option></select></label>
       <label>오른쪽 버튼 끌기 스크롤 <select data-set="drag_scroll"><option value="grab">종이를 잡아 끌듯</option><option value="follow">마우스 방향대로</option><option value="off">끄기</option></select></label>
       <label>끌기 배율 <input type="number" data-set="drag_scroll_speed" min="1" max="10" step="0.5"></label>
-      <label>테마 <select data-set="theme"><option value="system">시스템 따라</option><option value="light">밝게</option><option value="dark">어둡게</option></select></label>
+      <label hidden>테마 <select data-set="theme"><option value="system">시스템 따라</option><option value="light">밝게</option><option value="dark">어둡게</option></select></label>
       <label>첫 화면 <select data-set="start_view"><option value="home">홈</option><option value="last">마지막에 보던 화면</option></select></label>
     </div>
   </div>
@@ -323,6 +358,17 @@
     </details>
   </div>
   <div class="dlg-foot"><span class="note grow" id="gxwFootNote">GX Works2에서 열면 [변환(F4)]을 한 번 하세요.</span><button class="btn" data-close>취소</button><button class="btn primary" id="gxwGo">새 .gxw 저장</button></div>
+</dialog>
+
+<!-- 모르는 명령 코드 — 추정 검토 -->
+<dialog id="suggestDlg">
+  <div class="dlg-head"><h2>모르는 명령 코드 <small id="sgCpu"></small></h2><button class="btn ghost small" data-close aria-label="닫기">✕</button></div>
+  <div class="dlg-body">
+    <p class="note">이 파일에서 처음 보는 코드입니다. 놓인 자리와 같은 파일의 다른 회로를 보고 추정했습니다 — GX Works2에서 그 스텝을 확인하고 맞는 것만 체크해 적용하세요.
+      가장 확실한 방법은 GX Works2에서 이 프로그램을 CSV로 내보내 [CSV로 코드 배우기]를 하는 것입니다.</p>
+    <table class="sg" id="sgTable"></table>
+  </div>
+  <div class="dlg-foot"><button class="btn" id="sgCsv">CSV로 코드 배우기…</button><span class="grow"></span><button class="btn" data-close>취소</button><button class="btn primary" id="sgApply">체크한 것 적용</button></div>
 </dialog>
 
 <!-- 모르는 명령 코드 가르치기 -->

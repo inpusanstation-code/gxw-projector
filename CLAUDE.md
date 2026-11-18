@@ -16,6 +16,8 @@
 - 실행은 창 없이: `run.bat`은 설치가 다 돼 있으면 `start.vbs`(wscript, 창 숨김)로 `run.bat --hidden`(uv sync → `data\run.log`, 실패면 mshta 알림 → pythonw app.py)을 넘기고 닫는다.
   처음 설치·뭔가 빠졌을 때만 보이는 창(`:setup`, `--console`로도). 더블클릭으로 켠 창은 `exit 0`으로 닫는다(Windows Terminal에서 남지 않게 — 콘솔에서 친 경우는 `exit /b`).
   첫 설치 때 앱 폴더에 `GXW Ladder.lnk`(wscript start.vbs, .gitignore). 업데이트 후 다시 시작도 start.vbs로(`updater.restart_command`). `start.vbs`도 ASCII + CRLF.
+  **uv 가상환경의 `pythonw.exe`(중계 파일)가 콘솔을 여는 일이 있었다**(사용자 스크린샷: 창 제목 `.venv\Scripts\pythonw.exe`) → 앱은 늘 숨긴 콘솔에서 켠다
+  (첫 설치 직후에도 start.vbs로, 숨김 cmd 안에서 `start /b`), 그리고 `app._detach_console()`이 켜자마자 `FreeConsole`(출력·오류는 `data/app.log`).
 - 커밋·푸시는 사용자가 "올려"라고 할 때만. 커밋 메시지는 한국어.
 - 저장소: 비공개 `inpusanstation-code/gxw-projector`(기본 main — 앱 업데이트도 main에서 받는다) / 작성자는 저장소 안에서 로컬로 설정.
 
@@ -25,14 +27,17 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
 ### gxw_ladder 패키지 (화면과 독립, `python -m gxw_ladder`)
 - `gxw.py` — 바깥 OLE → `projectdatalist.xml`(iID→파일 이름) → `_hdb`(안쪽 OLE, 스트림 이름 = iID). `*.Program.pou`가 프로그램, `*.pji`에 CPU 이름.
 - `decoder.py` — 중간 코드: 레코드마다 `[길이] 내용 [길이]`. 첫 바이트가 장치 코드(MC 프로토콜 값: 9C=X, 9D=Y, 90=M, A8=D, E8=K 상수…)면 피연산자, 아니면 명령.
-  **확인된 명령 코드는 `OPCODES`의 5개뿐**(00=LD, 25-02=OUT, 40-03-00-11=AND=, 4c-02-00=MOV, 34-02=END). 추측으로 코드를 더하지 않는다 —
-  사용자가 가르친 것(`data/opcodes.json`)이나 CSV 맞추기(`learn_from_listing`)로만 늘린다.
+  **CPU 계열마다 코드가 다르다.** 확인된 것만 `OPCODES`에: Q03UDV(mqttrobotplc.gxw) 00 25-02 40-03-00-11 4c-02-00 34-02,
+  Q02/Q02H(factoryIO5.gxw — 사용자가 보낸 **같은 파일의 GX Works2 화면**과 맞춤) 20 21-04 0d 23 24 1a 1c 40-03-00-10 4a-02-00-02(INCP) 4a-02-02-02(DECP) 34.
+  추측으로 코드를 더하지 않는다 — 사용자가 가르친 것(`data/opcodes.json`), CSV 맞추기(`learn_from_listing`), [모르는 명령 코드 검토](`suggest.py`의 근거 있는 추정을 사용자가 체크)로만.
+  쓰기용 `FAMILY_FORMS[계열][명령/피연산자 수]`(계열 = CPU 문자열). `80` 레코드 = 회로 설명문(CP949) → `NOTE "글"`(kind note, 실행 안 함, 쓰기는 원래 바이트 그대로).
+  장치 코드 C2·C5·C8 = T·C·ST 자체(접점·코일·RST 모두) — TN으로 읽으면 타이머 접점이 바로 켜지는 버그였다.
 - `ladder.py` — 명령 목록 → 회로(렁) 나누기 → 직렬/병렬 트리(ANB/ORB/MPS) → 격자 좌표(`layout_rung`) · 글자 래더.
 - `plc.py` — 스캔 실행기. `parse_operand`(K4M0·D0.F·D0Z1·K/H/E/"문자열"·포인터), rw/rdw/rf/rd64/rs 읽기·쓰기,
   흐름(CJ/CALL/FOR/MC, 레이블 표), 명령 표 `HANDLERS`(@reg로 등록, 뒤 P는 자동 펄스), `NOOP`(특수 모듈·통신: 건너뜀+알림).
   새 명령은 `@reg("이름")` 함수 하나 + tests/test_instructions.py에 한 줄.
 - `cfb.py` — OLE 복합 파일 읽기·쓰기(디렉터리 항목은 원본 그대로, 스트림 크기만 바꿈). olefile과 결과 비교 테스트 있음.
-- `gxwwrite.py` + `decoder.encode_program` — .gxw 쓰기(실험). 본 .gxw의 `.pou`(머리말: 코드+20 길이×2, 회로 수, FFFFFFFF)와
+- `gxwwrite.py` + `decoder.encode_program` — .gxw 쓰기(실험). 본 .gxw의 `.pou`(머리말: 코드+20 길이×2, 12(회로 수 아님 — 그대로 둠), FFFFFFFF)와
   `.res`([길이][코드]×2) 코드만 바꿈. 명령 코드는 `FORMS`(명령/피연산자 수 → 코드)에서만 — 추측 금지. `training.py` = 학습용 프로그램.
 - `runtime.py` — 스캔 스레드 + `FactoryIOLink`(Modbus: DI→X, 코일←Y/M, IR→D, HR←D), `auto_mapping`.
 - `modbus.py` — 의존성 없는 Modbus TCP 클라이언트·서버(서버는 시험·fake-fio용).
@@ -48,7 +53,14 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
 - 화면: 위 막대 🔔(`#updBtn`, 빨간 점 `#updDot`) → `#updDlg`. 파이썬 → `onUpdateInfo`·`onUpdateProgress`·`onUpdateDone`.
 - **올릴 때**: main에 올리면 사용자 앱이 받아 간다. 화면만 고쳤으면 다시 시작 없이 적용된다 — 화면이 새 API를 쓰면 app.py도 같이 바뀌므로 자동으로 다시 시작 쪽.
 
-### 화면 (web/app.js)
+### 화면 (web/app.js) — GX Works2 모양, 조작·제어 중심
+- 사용자: "uiux도 gxworks2처럼"(같은 파일의 GX Works2 화면을 보냄), "학습툴이 아니라 조작 컨트롤 기능을 주로". AI 도우미는 기본 숨김(`ai_enabled`, body.no-ai).
+- 틀: `#menubar`(MENUS 정의 → 드롭다운) · `.toolbar` · `#navPane`(트리 `renderNav`) · `#tabs`(문서 탭 = 화면) · `main` · `#devPanel`(워치 표) · `.statusbar`. 창 제목은 `set_title`.
+- 래더 `drawLadder`: CW 78 · RH 50, 출력 3칸(`OUTC`)은 레일에 붙음, 비교 접점 3칸(파이썬 `ladder._cw`), 설명문 `stmt` 줄, 클릭 = `P.cur` 커서, 더블클릭 = 비트 쓰기.
+  모니터: `.el.on`(파랑 `--mon`), 워드 값 `[data-mdev]`(T/C는 TN/CN), 강제는 `.forced`(주황).
+- 강제: `PLC.force/unforce`(이름은 `PLC.forced`, wbit·ww가 건너뜀 → 프로그램·Factory IO·OPC 모두 못 바꿈, reset이 풂), API `plc_force`, 워치 [ON]/[OFF]/[이 값 고정]/[풀기].
+- 열 때 자동: `open_autorun`, `open_autoconnect`(none|modbus|opc|both — 도구 모음 `#connBtn`도 이 방식).
+
 - 상태는 `plc_state`를 150~500ms마다 물어 그린다(evaluate_js로 밀지 않음).
 - 래더 SVG는 파이썬 격자 좌표로 그림. 출력은 오른쪽 끝 정렬. 켜짐 = `--live`(초록), 선택·버튼 = `--accent`.
 - 원본 .gxw는 쓰지 않는다. 편집본 `data/edits/*.il.txt`, 매핑 `data/maps/*.json`.

@@ -36,17 +36,23 @@ call :ensure_webview2
 if errorlevel 1 exit /b 1
 
 call :make_shortcut
-start "" ".venv\Scripts\pythonw.exe" app.py
+rem Start the app the same hidden way as every later run, so its console (if any) is never visible.
+if exist "start.vbs" (
+  start "" wscript.exe //nologo "%~dp0start.vbs"
+) else (
+  start "" /b ".venv\Scripts\pythonw.exe" app.py
+)
 goto done
 
 :hidden_run
 rem No window here, so problems go to data\run.log and a message box.
+rem start /b: no new console window for pythonw (uv's pythonw.exe can open one); the app also detaches itself.
 if not exist "data" mkdir "data"
 where uv >nul 2>nul || goto hidden_setup
 uv sync --quiet > "data\run.log" 2>&1
 if errorlevel 1 goto hidden_fail
 if not exist ".venv\Scripts\pythonw.exe" goto hidden_setup
-start "" ".venv\Scripts\pythonw.exe" app.py
+start "" /b ".venv\Scripts\pythonw.exe" app.py
 exit /b 0
 
 :hidden_setup

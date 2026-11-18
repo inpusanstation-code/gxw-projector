@@ -25,26 +25,53 @@ DEVICES: dict[int, tuple[str, int]] = {
     0x92: ("L", 10), 0x93: ("F", 10), 0x94: ("V", 10), 0xA0: ("B", 16),
     0xA1: ("SB", 16), 0xA8: ("D", 10), 0xA9: ("SD", 10), 0xB4: ("W", 16),
     0xB5: ("SW", 16), 0xAF: ("R", 10), 0xB0: ("ZR", 10), 0xCC: ("Z", 10),
-    0xC0: ("TC", 10), 0xC1: ("TS", 10), 0xC2: ("TN", 10),
-    0xC3: ("CC", 10), 0xC4: ("CS", 10), 0xC5: ("CN", 10),
-    0xC6: ("SC", 10), 0xC7: ("SS", 10), 0xC8: ("SN", 10),
+    0xC0: ("TC", 10), 0xC1: ("TS", 10),
+    # C2·C5·C8: 중간 코드에서는 타이머·카운터 '그 자체'(접점·코일·RST 모두 이 코드 — factoryIO5.gxw, Q02).
+    # MC 프로토콜에서는 현재값(TN·CN·STN)이지만 여기서 TN으로 읽으면 타이머 접점이 세기 시작하자마자 켜진다.
+    0xC2: ("T", 10), 0xC3: ("CC", 10), 0xC4: ("CS", 10), 0xC5: ("C", 10),
+    0xC6: ("SC", 10), 0xC7: ("SS", 10), 0xC8: ("ST", 10),
 }
 CONST_K = 0xE8
 
-# payload hex -> mnemonic.  Verified against MAIN.Program.pou of a Q03UDV project.
+STATEMENT = 0x80        # 회로 설명문(GX Works2의 초록 글): [80][종류?][CP949 글자…]
+
+# payload hex -> mnemonic. 확인된 것만.
+#  - Q03UDV(mqttrobotplc.gxw): 00 25-02 40-03-00-11 4c-02-00 34-02
+#  - Q02/Q02H(factoryIO5.gxw): 사용자가 보낸 같은 파일의 GX Works2 화면과 한 줄씩 맞춤
+#    (50스텝 [= D4 K4]·T3 b접점→SET M3·INCP D11, 65스텝 DECP, 70스텝 OUT T3 K8, 80스텝 MPS/MPP·RST, 코일 OUT)
 OPCODES: dict[str, str] = {
     "00": "LD",
     "25-02": "OUT",
     "40-03-00-11": "AND=",
     "4c-02-00": "MOV",
     "34-02": "END",
+    "20": "OUT",
+    "21-04": "OUT",
+    "0d": "ANI",
+    "23": "SET",
+    "24": "RST",
+    "1a": "MPS",
+    "1c": "MPP",
+    "40-03-00-10": "LD=",
+    "4a-02-00-02": "INCP",
+    "4a-02-02-02": "DECP",
+    "34": "END",
 }
+END_CODES = {bytes.fromhex("3402"), bytes.fromhex("34")}
 
 
 LAST_FORMS: dict[str, str] = {}            # 마지막 learn_from_listing이 본 형태(저장은 호출한 쪽이)
 
-# (명령, 피연산자 수) → 코드. 같은 이름이라도 피연산자 수에 따라 코드가 다를 수 있어 쓰기(인코딩)에 쓴다.
-FORMS: dict[str, str] = {"LD/1": "00", "OUT/1": "25-02", "AND=/2": "40-03-00-11", "MOV/2": "4c-02-00", "END/0": "34-02"}
+# 쓰기(인코딩)용: CPU 계열 → {(명령/피연산자 수): 코드}. CPU 계열마다 코드가 다르다(OUT: Q03UDV 25-02, Q02 20).
+# "*" = 계열을 모르는 것(사용자가 가르친 것 중 계열 정보가 없는 것).
+FAMILY_FORMS: dict[str, dict[str, str]] = {
+    "Q03UDV": {"LD/1": "00", "OUT/1": "25-02", "AND=/2": "40-03-00-11", "MOV/2": "4c-02-00", "END/0": "34-02"},
+    "Q02/Q02H": {"LD/1": "00", "OUT/1": "20", "OUT/2": "21-04", "ANI/1": "0d", "SET/1": "23", "RST/1": "24",
+                 "MPS/0": "1a", "MPP/0": "1c", "LD=/2": "40-03-00-10", "AND=/2": "40-03-00-11",
+                 "INCP/1": "4a-02-00-02", "DECP/1": "4a-02-02-02", "END/0": "34"},
+    "*": {},
+}
+FORMS = FAMILY_FORMS["*"]            # 예전 이름
 
 
 def norm_code(code: str) -> str:
@@ -64,17 +91,26 @@ def load_opcode_file(path: str | Path) -> dict[str, str]:
     forms = data.pop("__forms__", {}) if isinstance(data.get("__forms__"), dict) else {}
     learned = {norm_code(k): str(v).upper() for k, v in data.items()}
     OPCODES.update(learned)
-    FORMS.update({k: norm_code(v) for k, v in forms.items()})
+    for k, v in forms.items():
+        if isinstance(v, dict):                  # {계열: {형태: 코드}}
+            FAMILY_FORMS.setdefault(k, {}).update({kk: norm_code(vv) for kk, vv in v.items()})
+        else:                                    # 예전 판: {형태: 코드}
+            FAMILY_FORMS["*"][k] = norm_code(v)
     return learned
 
 
-def save_opcode(path: str | Path, code: str, mnemonic: str, n_operands: int | None = None) -> None:
+def save_opcode(path: str | Path, code: str, mnemonic: str, n_operands: int | None = None, family: str = "*") -> None:
     p = Path(path)
     data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
     data[norm_code(code)] = mnemonic.strip().upper()
     if n_operands is not None:
-        data.setdefault("__forms__", {})[f"{mnemonic.strip().upper()}/{n_operands}"] = norm_code(code)
-        FORMS[f"{mnemonic.strip().upper()}/{n_operands}"] = norm_code(code)
+        family = family or "*"
+        forms = data.setdefault("__forms__", {})
+        for k in [k for k, v in forms.items() if not isinstance(v, dict)]:      # 예전 판 → "*"
+            forms.setdefault("*", {})[k] = forms.pop(k)
+        key = f"{mnemonic.strip().upper()}/{n_operands}"
+        forms.setdefault(family, {})[key] = norm_code(code)
+        FAMILY_FORMS.setdefault(family, {})[key] = norm_code(code)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
     OPCODES[norm_code(code)] = mnemonic.strip().upper()
@@ -158,7 +194,7 @@ def find_code_span(data: bytes) -> tuple[int, int]:
     best = (0, 0, 0)
     for start in range(0x20, min(len(data), 0x400)):
         recs = _walk(data, start)
-        if recs and recs[-1] == bytes.fromhex("3402") and len(recs) > best[2]:
+        if recs and recs[-1] in END_CODES and len(recs) > best[2]:
             end = start + sum(len(r) + 2 for r in recs)
             best = (start, end, len(recs))
     if not best[2]:
@@ -168,7 +204,7 @@ def find_code_span(data: bytes) -> tuple[int, int]:
 
 # ---------------------------------------------------------------- 인코딩 (.gxw 쓰기용)
 DEV_CODES = {name: code for code, (name, _) in DEVICES.items()}
-VERIFIED_DEVICES = {"X", "M", "D"}            # 실제 파일에서 확인한 장치 코드 (나머지는 MC 프로토콜 값과 같다고 가정)
+VERIFIED_DEVICES = {"X", "Y", "M", "D", "SM", "T"}   # 실제 파일에서 확인한 장치 코드 (나머지는 MC 프로토콜 값과 같다고 가정)
 
 
 def _num_bytes(v: int, signed: bool) -> bytes:
@@ -180,7 +216,7 @@ def _num_bytes(v: int, signed: bool) -> bytes:
             n += 1
 
 
-def encode_operand(text: str) -> tuple[bytes, list[str]]:
+def encode_operand(text: str, family: str = "*") -> tuple[bytes, list[str]]:
     """피연산자 → 레코드 내용. (내용, 확인 안 된 점들). 못 하면 ValueError"""
     from .plc import parse_operand, TC_BIT
     r = parse_operand(text)
@@ -192,9 +228,9 @@ def encode_operand(text: str) -> tuple[bytes, list[str]]:
         return bytes([CONST_K]) + _num_bytes(v, True), notes
     if r[0] in ("bit", "word", "tc") and (len(r) < 4 or r[3] is None):
         d = r[1]
-        if r[0] == "tc":
-            d = TC_BIT[d] if d != "ST" else "SS"         # 접점/코일 문맥은 GX Works2가 정한다 — 접점 코드로 둔다
-            notes.append(f"{text}: 타이머·카운터 장치 코드는 확인 안 됨")
+        if r[0] == "tc":                                # T·C·ST는 접점·코일·RST 모두 같은 코드(C2·C5·C8, Q02에서 확인)
+            if family != "Q02/Q02H" or d != "T":
+                notes.append(f"{text}: {d} 장치 코드(0x{DEV_CODES[d]:02X})는 Q02 타이머에서만 확인됨")
         if d not in DEV_CODES:
             raise ValueError(f"{text}: 장치 코드를 모릅니다")
         if d not in VERIFIED_DEVICES and r[0] != "tc":
@@ -205,39 +241,63 @@ def encode_operand(text: str) -> tuple[bytes, list[str]]:
     raise ValueError(f"{text}: 이 형식(자리 지정·비트 지정·인덱스·실수·문자열·포인터)은 .gxw 코드가 아직 확인 안 됨")
 
 
-def encode_program(instrs: list["Instruction"]) -> tuple[bytes, list[str], list[str]]:
-    """명령 목록 → 중간 코드. (코드, 못 하는 것, 확인 안 된 점)"""
-    rev = {}
-    for code, mn in OPCODES.items():
-        rev.setdefault(mn, code)
-    for key, code in FORMS.items():
-        rev.setdefault(key.split("/")[0], code)
+def family_of(cpu: str) -> str:
+    return (cpu or "").strip() or "*"
+
+
+def _form(op: str, n: int, family: str) -> tuple[str | None, str]:
+    """(코드, 확인 정도 메모). 같은 CPU 계열에서 확인된 형태 → 계열 모르는 것 → 다른 계열 순"""
+    key = f"{op}/{n}"
+    fam = FAMILY_FORMS.get(family, {})
+    if key in fam:
+        return fam[key], ""
+    if key in FAMILY_FORMS["*"]:
+        return FAMILY_FORMS["*"][key], f"{op}: CPU 계열을 모르는 코드(가르친 것)를 씀"
+    for f, forms in FAMILY_FORMS.items():
+        if key in forms:
+            return forms[key], f"{op}: {f}에서 확인된 코드를 씀 — {family} 계열에서는 다를 수 있음"
+    return None, ""
+
+
+def encode_program(instrs: list["Instruction"], cpu: str = "") -> tuple[bytes, list[str], list[str]]:
+    """명령 목록 → 중간 코드. (코드, 못 하는 것, 확인 안 된 점). cpu = 본 파일의 CPU(계열별 코드표)"""
+    family = family_of(cpu)
     out = bytearray()
     errors: list[str] = []
     notes: list[str] = []
+
+    def rec(payload: bytes):
+        out.extend(bytes([len(payload) + 2]) + payload + bytes([len(payload) + 2]))
+
     for n, ins in enumerate(instrs):
-        code = FORMS.get(f"{ins.op}/{len(ins.operands)}")
-        if code is None and rev.get(ins.op) is not None:
-            code = rev[ins.op]
-            notes.append(f"{ins.op}: 피연산자 {len(ins.operands)}개 형태의 코드는 확인 안 됨 (다른 형태의 코드를 씀)")
+        if ins.op == "NOTE":
+            if ins.raw and ins.raw[:1] == bytes([STATEMENT]):
+                rec(ins.raw)
+            else:
+                text = ins.operands[0].text.strip('"') if ins.operands else ""
+                notes.append(f"스텝 {n}: 새 설명문은 종류 바이트를 몰라 '06'으로 씀 (기존 설명문은 그대로)")
+                rec(bytes([STATEMENT, 0x06]) + text.encode("cp949", "replace"))
+            continue
+        code, note = _form(ins.op, len(ins.operands), family)
+        if note:
+            notes.append(note)
         if code is None and ins.op.startswith("?"):
             code = ins.op[1:]
         if code is None:
-            errors.append(f"스텝 {n}: {ins.op} — 이 명령의 .gxw 코드를 아직 모릅니다")
+            errors.append(f"스텝 {n}: {ins.op} (피연산자 {len(ins.operands)}개) — 이 명령의 .gxw 코드를 아직 모릅니다")
             continue
-        payload = bytes.fromhex(code.replace("-", ""))
-        out += bytes([len(payload) + 2]) + payload + bytes([len(payload) + 2])
+        rec(bytes.fromhex(code.replace("-", "")))
         for o in ins.operands:
             try:
-                pl, nt = encode_operand(o.text)
+                pl, nt = encode_operand(o.text, family)
                 notes += nt
             except ValueError as e:
                 errors.append(f"스텝 {n}: {e}")
                 continue
-            out += bytes([len(pl) + 2]) + pl + bytes([len(pl) + 2])
+            rec(pl)
     if not instrs or instrs[-1].op != "END":
-        payload = bytes.fromhex(FORMS["END/0"].replace("-", ""))
-        out += bytes([len(payload) + 2]) + payload + bytes([len(payload) + 2])
+        code, _ = _form("END", 0, family)
+        rec(bytes.fromhex((code or "34-02").replace("-", "")))
         notes.append("마지막에 END를 붙였습니다")
     return bytes(out), errors, sorted(set(notes))
 
@@ -250,7 +310,7 @@ def find_code(data: bytes) -> list[bytes]:
         recs = _walk(data, start)
         if not recs:
             continue
-        if recs[-1] == bytes.fromhex("3402") and len(recs) > len(best):
+        if recs[-1] in END_CODES and len(recs) > len(best):
             best = recs
         elif len(recs) > len(fallback):
             fallback = recs
@@ -264,6 +324,10 @@ def find_code(data: bytes) -> list[bytes]:
 def decode_records(recs: list[bytes]) -> list[Instruction]:
     out: list[Instruction] = []
     for payload in recs:
+        if payload[0] == STATEMENT and len(payload) >= 2:      # 회로 설명문 → NOTE "글"
+            text = payload[2:].decode("cp949", "replace").strip()
+            out.append(Instruction("NOTE", [Operand('"' + text.replace('"', "'") + '"', payload)], payload))
+            continue
         opnd = _operand(payload) if len(payload) >= 2 else None
         if opnd is not None and out:
             out[-1].operands.append(opnd)

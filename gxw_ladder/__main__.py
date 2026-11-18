@@ -145,7 +145,8 @@ def cmd_fake_fio(a):
 def cmd_gxw(a):
     from .gxwwrite import GxwWriteError, plan, write_gxw
     L = load_any(a.file, a.program)
-    pl = plan(L.instructions)
+    from .gxwwrite import template_cpu
+    pl = plan(L.instructions, template_cpu(a.template))
     for n in pl["notes"]:
         print("확인 안 됨:", n)
     try:

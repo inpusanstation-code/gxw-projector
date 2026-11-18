@@ -20,6 +20,8 @@ _LABEL_RE = re.compile(r"^[PI]\d+:?$")                 # 포인터(점프·CALL 
 
 
 def kind(op: str) -> str:
+    if op == "NOTE":
+        return "note"                     # 회로 설명문 — 그리기만, 실행 안 함
     if _LABEL_RE.match(op):
         return "label"
     if op in LOADS:
@@ -41,6 +43,7 @@ def kind(op: str) -> str:
 @dataclass
 class Contact:
     idx: int                       # index in the instruction list
+    w: int = 1                     # 칸 수 (비교 접점 [= D4 K4]는 GX Works2처럼 3칸)
 
 @dataclass
 class Series:
@@ -75,7 +78,7 @@ def split_rungs(instrs: list[Instruction]) -> list[tuple[int, int]]:
     spans, start, seen_out = [], 0, False
     for i, ins in enumerate(instrs):
         k = kind(ins.op)
-        if k == "label" or ins.op in STANDALONE:
+        if k in ("label", "note") or ins.op in STANDALONE:
             if start < i:
                 spans.append((start, i))
             spans.append((i, i + 1))
@@ -108,11 +111,11 @@ def build_rung(instrs: list[Instruction], a: int, b: int) -> Rung:
             if k == "load":
                 if cur is not None:
                     stack.append(cur)
-                cur = Contact(i)
+                cur = Contact(i, _cw(instrs[i]))
             elif k in ("and", "inline"):
-                cur = _series(cur, Contact(i)) if cur is not None else Contact(i)
+                cur = _series(cur, Contact(i, _cw(instrs[i]))) if cur is not None else Contact(i, _cw(instrs[i]))
             elif k == "or":
-                cur = _parallel(cur, Contact(i)) if cur is not None else Contact(i)
+                cur = _parallel(cur, Contact(i, _cw(instrs[i]))) if cur is not None else Contact(i, _cw(instrs[i]))
             elif k == "anb":
                 cur = _series(stack.pop(), cur)
             elif k == "orb":
@@ -147,9 +150,14 @@ def build_ladder(instrs: list[Instruction]) -> list[Rung]:
 
 
 # ---------------------------------------------------------------- grid layout
+def _cw(ins: Instruction) -> int:
+    """접점이 차지하는 칸 수: 비교 접점은 3칸(연산자 · 피연산자 둘), 나머지 1칸"""
+    return 3 if ins.op[-1:] in ("=", "<", ">") and ins.op[:2] in ("LD", "AN", "OR") else 1
+
+
 def size(el) -> tuple[int, int]:
     if isinstance(el, Contact):
-        return 1, 1
+        return el.w, 1
     if isinstance(el, Series):
         sz = [size(e) for e in el.items] or [(0, 1)]
         return sum(w for w, _ in sz), max(h for _, h in sz)
@@ -162,7 +170,7 @@ def place(el, x: int, y: int, out: list, width: int | None = None) -> None:
     w, h = size(el)
     width = w if width is None else width
     if isinstance(el, Contact):
-        out.append({"t": "contact", "x": x, "y": y, "i": el.idx})
+        out.append({"t": "contact", "x": x, "y": y, "i": el.idx, "w": el.w})
     elif isinstance(el, Series):
         cx = x
         for e in el.items:
@@ -232,6 +240,9 @@ def render_ascii(instrs: list[Instruction], rungs: list[Rung] | None = None) -> 
     for r in rungs:
         lay = layout_rung(r)
         first = instrs[lay["first"]]
+        if kind(first.op) == "note":
+            out_lines.append("      * " + (first.operands[0].text.strip('"') if first.operands else ""))
+            continue
         if kind(first.op) == "label":
             out_lines.append(f"{first.op.rstrip(':'):>5} +")
             continue
@@ -251,9 +262,9 @@ def render_ascii(instrs: list[Instruction], rungs: list[Rung] | None = None) -> 
         for it in lay["items"]:
             if it["t"] == "contact":
                 label, sym = _contact_txt(instrs[it["i"]])
-                cx = it["x"] * CELL
-                put(it["y"] * 2, cx, label.center(CELL)[:CELL])
-                put(it["y"] * 2 + 1, cx, ("-" * 3 + sym).ljust(CELL, "-")[:CELL])
+                cx, cw = it["x"] * CELL, it.get("w", 1) * CELL
+                put(it["y"] * 2, cx, label.center(cw)[:cw])
+                put(it["y"] * 2 + 1, cx, ("-" * 3 + sym).ljust(cw, "-")[:cw])
             elif it["t"] == "hline":
                 put(it["y"] * 2 + 1, it["x"] * CELL, "-" * (it["w"] * CELL))
             elif it["t"] == "coil":

@@ -2,24 +2,187 @@
 
 const LEVELS = { beginner: "초급", intermediate: "중급", advanced: "고급" };
 
-/* ---------------- 화면 이동 ---------------- */
+/* ---------------- 화면 이동 (문서 탭) ---------------- */
 function show(view) {
   if (!$(`#view-${view}`)) view = "home";
   document.body.dataset.view = view;
   $$(".view").forEach((el) => (el.hidden = el.id !== `view-${view}`));
   $$("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
+  $$("#navTree .tn").forEach((n) => n.classList.toggle("sel", n.dataset.view === view && !n.dataset.prog || (view === "ladder" && n.dataset.prog === P.proj?.program)));
   if (S.settings.last_view !== view) { S.settings.last_view = view; api("save_settings", { last_view: view }); }
 }
 $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-view]"); if (b) show(b.dataset.view); });
-$("#logoBtn").addEventListener("click", () => show("home"));
-$("#homeCards").addEventListener("click", (e) => {
-  const c = e.target.closest(".card");
-  if (!c) return;
-  if (c.dataset.go) show(c.dataset.go);
-  if (c.dataset.ask !== undefined) AskBox.open();
-  if (c.dataset.open === "settings") openSettings();
-  if (c.dataset.open === "file") openFile();
+$("#homeCards").addEventListener("click", () => {});
+document.addEventListener("click", (e) => { if (e.target.closest("[data-ask]") && S.settings.ai_enabled) AskBox.open(); });
+
+/* ---------------- 메뉴 막대 (GX Works2처럼: 프로젝트 · 편집 · 보기 · 온라인 · 디버그 · 도구 · 도움말) ---------------- */
+const MENUS = () => [
+  ["프로젝트(P)", [
+    ["프로젝트 열기…", "Ctrl+O", () => openFile()],
+    ["최근 파일", "", () => show("home")],
+    "-",
+    [".gxw로 저장… (실험)", "", () => $("#gxwExport").click(), !P.proj],
+    ["CSV로 저장 (GX Works2용)…", "", () => exportAs("csv"), !P.proj],
+    ["명령 목록 저장…", "", () => exportAs("txt"), !P.proj],
+    ["글자 래더 저장…", "", () => exportAs("ladder"), !P.proj],
+    "-",
+    ["설정…", "", () => openSettings()],
+  ]],
+  ["편집(E)", [
+    ["명령어 편집", "Ctrl+E", () => { show("il"); openEditor(); }, !P.proj],
+    ["장치 찾기", "Ctrl+F", () => { show("ladder"); $("#ldFind").focus(); }, !P.proj],
+    ["디바이스 코멘트(I/O 이름)", "", () => show("io"), !P.proj],
+  ]],
+  ["보기(V)", [
+    ["확대", "Ctrl+휠↑", () => setZoom(P.zoom + 0.1)],
+    ["축소", "Ctrl+휠↓", () => setZoom(P.zoom - 0.1)],
+    ["100%", "", () => setZoom(1)],
+    "-",
+    ["내비게이션", "", () => togglePane("nav"), false, !$("#navPane").hidden],
+    ["워치", "", () => togglePane("watch"), false, !$("#devPanel").hidden],
+  ]],
+  ["온라인(O)", [
+    [P.state?.running ? "PLC STOP" : "PLC RUN", "F5", () => setRun(!P.state?.running), !P.proj],
+    ["장치 초기화", "", () => $("#resetBtn").click(), !P.proj],
+    "-",
+    ["Factory IO 연결 (Modbus TCP)…", "", () => { show("io"); connTab("modbus"); }],
+    ["OPC UA 서버…", "", () => { show("io"); connTab("opc"); }],
+  ]],
+  ["디버그(B)", [
+    ["강제 모두 풀기", "", () => unforceAll(), !P.state?.forced?.length],
+    ["장치 초기화", "", () => $("#resetBtn").click(), !P.proj],
+    ...(S.settings.ai_enabled ? ["-", ["고른 회로 AI 질문", "Alt+Q", () => askRung(), P.sel == null], ["질문 창", "`", () => AskBox.open()]] : []),
+  ]],
+  ["도구(T)", [
+    ["모르는 명령 코드 검토…", "", () => openSuggest(), !P.proj?.unknown?.length],
+    ["CSV로 코드 배우기…", "", () => $("#learnCsv").click(), !P.proj],
+    ["학습용 CSV 만들기…", "", () => $("#trainCsv").click()],
+    "-",
+    ["업데이트 확인…", "", () => openUpdate()],
+    ["설정…", "", () => openSettings()],
+  ]],
+  ["도움말(H)", [
+    ["사용법", "F1", () => $("#guideDlg").showModal()],
+    ["업데이트", "", () => openUpdate()],
+  ]],
+];
+const MB = { open: null, el: null };
+function renderMenubar() { $("#menubar").innerHTML = MENUS().map(([n], k) => `<button data-mi="${k}">${esc(n)}</button>`).join(""); }
+function openMenu(k) {
+  closeMenu();
+  const def = MENUS()[k], btn = $(`#menubar [data-mi="${k}"]`);
+  const m = document.createElement("div"); m.className = "menu"; m.setAttribute("role", "menu");
+  m.innerHTML = def[1].map((it, j) => it === "-" ? "<hr>" : `<button data-j="${j}" ${it[3] ? "disabled" : ""} class="${it[4] ? "chk" : ""}"><span>${esc(it[0])}</span><span class="k">${esc(it[1] || "")}</span></button>`).join("");
+  const r = btn.getBoundingClientRect();
+  Object.assign(m.style, { left: r.left + "px", top: r.bottom + "px" });
+  m.addEventListener("click", (e) => { const b = e.target.closest("[data-j]"); if (!b || b.disabled) return; closeMenu(); def[1][+b.dataset.j][2](); });
+  document.body.append(m); btn.classList.add("open"); MB.open = k; MB.el = m;
+}
+function closeMenu() { MB.el?.remove(); MB.el = null; MB.open = null; $$("#menubar button").forEach((b) => b.classList.remove("open")); }
+$("#menubar").addEventListener("mousedown", (e) => { const b = e.target.closest("[data-mi]"); if (!b) return; e.preventDefault(); MB.open === +b.dataset.mi ? closeMenu() : openMenu(+b.dataset.mi); });
+$("#menubar").addEventListener("mouseover", (e) => { const b = e.target.closest("[data-mi]"); if (b && MB.open != null && MB.open !== +b.dataset.mi) openMenu(+b.dataset.mi); });
+document.addEventListener("mousedown", (e) => { if (MB.el && !e.target.closest(".menu") && !e.target.closest("#menubar")) closeMenu(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && MB.el) { closeMenu(); e.stopPropagation(); } }, true);
+
+/* 도구 모음 단추 */
+document.addEventListener("click", (e) => {
+  const a = e.target.closest(".toolbar [data-act]");
+  if (a) ({ gxw: () => $("#gxwExport").click(), edit: () => { show("il"); openEditor(); }, conn: () => show("io") })[a.dataset.act]?.();
+  const x = e.target.closest(".toolbar [data-export]");
+  if (x) exportAs(x.dataset.export);
 });
+async function exportAs(fmt) {
+  if (!P.proj) { toast("먼저 프로젝트를 여세요", true); return; }
+  const r = await api("export_file", fmt);
+  if (r?.ok && r.path) toast(`저장했습니다: ${r.path}`);
+}
+
+/* 내비게이션·워치 창: 닫기/보이기, 끌어서 크기 조절(폭·높이는 이 PC 브라우저 저장소에 기억) */
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* 저장 못 해도 동작엔 지장 없음 */ } };
+function togglePane(which, on) {
+  const el = which === "nav" ? $("#navPane") : $("#devPanel");
+  el.hidden = on === undefined ? !el.hidden : !on;
+  (which === "nav" ? $("#navSplit") : $("#watchSplit")).hidden = el.hidden;
+  lsSet(`gx_${which}_hidden`, el.hidden ? "1" : "0");
+}
+$("#navClose").onclick = () => togglePane("nav", false);
+$("#watchClose").onclick = () => togglePane("watch", false);
+function dragSize(handle, onMove) {
+  handle.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    const mv = (m) => onMove(m), up = () => { removeEventListener("mousemove", mv); removeEventListener("mouseup", up); document.body.style.cursor = ""; };
+    addEventListener("mousemove", mv); addEventListener("mouseup", up);
+  });
+}
+dragSize($("#navSplit"), (m) => { const w = Math.min(520, Math.max(160, m.clientX)); document.body.style.setProperty("--nav-w", w + "px"); lsSet("gx_nav_w", w); });
+dragSize($("#watchSplit"), (m) => { const h = Math.min(innerHeight - 220, Math.max(70, innerHeight - m.clientY - 28)); document.body.style.setProperty("--watch-h", h + "px"); lsSet("gx_watch_h", h); });
+(() => {
+  const w = lsGet("gx_nav_w"), h = lsGet("gx_watch_h");
+  if (w) document.body.style.setProperty("--nav-w", w + "px");
+  if (h) document.body.style.setProperty("--watch-h", h + "px");
+  if (lsGet("gx_nav_hidden") === "1") togglePane("nav", false);
+  if (lsGet("gx_watch_hidden") === "1") togglePane("watch", false);
+})();
+
+/* 내비게이션 트리 (GX Works2 프로젝트 트리처럼) */
+const NAV_OPEN = { param: false, pou: true, prg: true };
+function renderNav() {
+  const pr = P.proj, tree = $("#navTree");
+  $("#navHead").textContent = pr ? pr.title.split("/")[0].trim() : "프로젝트";
+  const node = (key, ico, label, attrs = "", kids = null, meta = "") =>
+    `<li><div class="tn" ${attrs}>${kids ? `<span class="tw" data-tw="${key}">${NAV_OPEN[key] ? "−" : "+"}</span>` : `<span class="tw none"></span>`}<span class="tico ${ico}"></span><span>${esc(label)}</span>${meta}</div>${kids && NAV_OPEN[key] ? `<ul>${kids}</ul>` : ""}</li>`;
+  if (!pr) { tree.innerHTML = node("open", "folder", "프로젝트 열기…", 'data-open="file"'); return; }
+  const progs = (pr.programs || []).map((n) => node("p_" + n, "prg", n, `data-prog="${esc(n)}"`, null,
+    n === pr.program ? `<span class="tmeta">${pr.instructions.length}스텝</span>${pr.unknown?.length ? `<span class="tbad">모르는 코드 ${pr.unknown.length}</span>` : ""}${pr.edited ? `<span class="tbad">편집됨</span>` : ""}` : "")).join("");
+  tree.innerHTML =
+    node("param", "param", "파라미터", 'data-view="home"', node("cpu", "param", `PLC 파라미터 (${pr.cpu || "CPU 모름"})`, 'data-view="home"')) +
+    node("cmt", "cmt", "전역 디바이스 코멘트", 'data-view="io"') +
+    node("pou", "folder", "POU", "", node("prg", "folder", "프로그램", "", progs) + node("il", "prg", "명령 목록 (IL)", 'data-view="il"')) +
+    node("dev", "dev", "디바이스 메모리 (워치)", 'data-act="watch"') +
+    node("conn", "conn", "연결 대상 (Factory IO · OPC)", 'data-view="io"');
+  show(document.body.dataset.view);
+}
+$("#navTree").addEventListener("click", async (e) => {
+  const tw = e.target.closest("[data-tw]");
+  if (tw) { NAV_OPEN[tw.dataset.tw] = !NAV_OPEN[tw.dataset.tw]; renderNav(); return; }
+  const n = e.target.closest(".tn");
+  if (!n) return;
+  if (n.dataset.prog) {
+    if (n.dataset.prog !== P.proj.program) { const r = await api("open_program", n.dataset.prog); if (r?.ok) { P.sel = null; refreshProject(r.project); } }
+    show("ladder"); return;
+  }
+  if (n.dataset.view) show(n.dataset.view);
+  if (n.dataset.act === "watch") togglePane("watch", true);
+});
+$("#navTree").addEventListener("dblclick", (e) => { const n = e.target.closest(".tn"); const tw = n?.querySelector("[data-tw]"); if (tw && !e.target.closest("[data-tw]")) tw.click(); });
+$(".nav-acc").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-acc]");
+  if (!b) return;
+  $$(".nav-acc button").forEach((x) => x.classList.toggle("on", x === b));
+  ({ project: () => show(P.proj ? "ladder" : "home"), recent: () => show("home"), conn: () => show("io") })[b.dataset.acc]();
+});
+function connMode() { const m = S.settings.open_autoconnect; return m && m !== "none" ? m : "modbus"; }
+function connPaint() {
+  const st = P.state, link = st?.link, opc = st?.opc?.running;
+  const on = !!(link?.connected || opc), trying = !!(link && !link.connected);
+  const b = $("#connBtn");
+  b.classList.toggle("on", on && !trying); b.classList.toggle("warn", trying);
+  $("#connBtnText").textContent = trying ? "연결 중…" : on ? "연결됨" : ({ modbus: "Modbus 연결", opc: "OPC 켜기", both: "연결" })[connMode()];
+}
+$("#connBtn").addEventListener("click", async () => {
+  if (!P.proj) { toast("먼저 프로젝트를 여세요", true); return; }
+  const st = P.state;
+  if (st?.link || st?.opc?.running) {                    // 끄기
+    await api("fio_disconnect"); await api("opc_stop"); toast("연결을 끊었습니다"); pollState(true); return;
+  }
+  const m = connMode(), msgs = [];
+  if (m === "modbus" || m === "both") { const r = await api("fio_connect"); if (r?.ok) msgs.push("Factory IO(Modbus) 연결"); }
+  if (m === "opc" || m === "both") { const r = await api("opc_start"); if (r?.ok) msgs.push(`OPC UA 서버 ${r.opc.endpoint}`); }
+  if (msgs.length) toast(msgs.join(" · "));
+  pollState(true);
+});
+function connTab(which) { $(`#connTabs [data-conn="${which}"]`)?.click(); }
 
 /* ---------------- 위 막대: AI 연결·설명 수준 ---------------- */
 function renderTop(r) {
@@ -42,11 +205,13 @@ $("#guideBtn").addEventListener("click", () => $("#guideDlg").showModal());
 $("#settingsBtn").addEventListener("click", () => openSettings());
 document.addEventListener("click", (e) => { if (e.target.closest("dialog [data-close]")) e.target.closest("dialog").close(); });
 
+function applyAiVisible() { document.body.classList.toggle("no-ai", !S.settings.ai_enabled); }
 async function saveSettings(patch) {
   const r = await api("save_settings", patch);
   if (!r?.ok) return null;
   S.settings = r.settings;
   applyTheme(S.settings.theme);
+  applyAiVisible(); renderMenubar(); connPaint();
   renderTop(r);
   return r;
 }
@@ -116,17 +281,33 @@ async function openPath(path) {
 }
 /* 프로젝트 내용이 바뀌었을 때(열기·편집 적용·코드 배우기) 모든 화면을 다시 그린다 — 지금 화면은 그대로 */
 function refreshProject(project) {
-  P.proj = project;
-  $("#fileLabel").textContent = P.proj.title.split("/")[0].trim();
+  P.proj = project; P.cur = null;
+  const name = P.proj.title.split("/")[0].trim();
+  $("#fileLabel").textContent = name;
   $("#fileChip").title = `${P.proj.path}\n(Ctrl+O 다른 파일 열기)`;
-  $("#cpuLabel").textContent = [P.proj.cpu, `${P.proj.instructions.length} STEPS`].filter(Boolean).join(" · ");
+  $("#cpuLabel").textContent = P.proj.cpu || "";
   const ps = $("#progSel");
   ps.hidden = (P.proj.programs || []).length < 2;
   ps.innerHTML = (P.proj.programs || []).map((n) => `<option ${n === P.proj.program ? "selected" : ""}>${esc(n)}</option>`).join("");
   $("#editedTag").hidden = !P.proj.edited;
   $("#editedTag").textContent = P.proj.edited ? (P.proj.edit_saved ? "편집본" : "편집됨 · 저장 안 함") : "";
+  const n = P.proj.unknown?.length || 0;
+  $("#suggestBtn").hidden = !n; $("#suggestCount").textContent = n ? String(n) : "";
   $("#devList").dataset.sig = "";
-  drawLadder(); renderIL(); renderMap();
+  tabTitles();
+  $("#projInfoHead").hidden = $("#projInfo").hidden = false;
+  $("#projInfo").innerHTML = [["파일", P.proj.path], ["CPU", P.proj.cpu || "-"], ["프로그램", (P.proj.programs || []).join(", ")],
+    ["지금 프로그램", `${P.proj.program} · ${P.proj.instructions.length}스텝 · 회로 ${P.proj.rungs.length}개`],
+    ["모르는 명령 코드", n ? `${n}종 — 도구 → 모르는 명령 코드 검토` : "없음"], ["편집", P.proj.edited ? (P.proj.edit_saved ? "편집본(저장됨)" : "편집됨 · 저장 안 함") : "원본"]]
+    .map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
+  api("set_title", `GXW Ladder - ${P.proj.path} - [[PRG]${P.proj.program} ${P.proj.instructions.length}스텝]`);
+  renderNav(); drawLadder(); renderIL(); renderMap();
+}
+function tabTitles() {
+  if (!P.proj) return;
+  const mon = P.state?.running ? "모니터 " : "";
+  $("#tabLadder").textContent = `[PRG]${mon}${P.proj.program} ${P.proj.instructions.length}스텝`;
+  $("#tabIl").textContent = `[PRG]명령 목록 ${P.proj.program}`;
 }
 function loadedProject(r) {
   P.sel = null; P.mapDraft = null; P.mapDirty = false;
@@ -134,12 +315,13 @@ function loadedProject(r) {
   refreshProject(r.project);
   closeEditor(true);
   renderRecent(); fillFio();
-  if (P.proj.unknown?.length) toast(`해석하지 못한 명령 ${P.proj.unknown.length}종: ${P.proj.unknown.join(", ")} — 실행 때 건너뜁니다`, true, 7000);
-  else toast(`열었습니다: ${P.proj.title} (${P.proj.instructions.length}스텝)`);
+  if (P.proj.unknown?.length) toast(`모르는 명령 코드 ${P.proj.unknown.length}종 — 실행 때 건너뜁니다. 도구 모음의 전구(도구 → 모르는 명령 코드 검토)에서 추정을 확인하세요`, true, 8000);
+  else toast(`열었습니다: ${P.proj.title} (${P.proj.instructions.length}스텝)${r.auto?.run ? " · RUN" : ""}${r.auto?.modbus === true ? " · Factory IO 연결" : ""}${r.auto?.opc === true ? " · OPC UA 켜짐" : ""}`);
+  for (const k of ["modbus", "opc"]) if (typeof r.auto?.[k] === "string") toast(r.auto[k], true, 7000);
   show("ladder");
 }
 $("#fileChip").addEventListener("click", openFile);
-document.addEventListener("click", (e) => { if (e.target.closest("button[data-open='file']") && !e.target.closest(".card")) openFile(); });
+document.addEventListener("click", (e) => { if (e.target.closest("[data-open='file']")) openFile(); });
 
 function renderRecent() {
   const ul = $("#recent"), rec = S.settings.recent || [];
@@ -152,11 +334,11 @@ $("#recent").addEventListener("click", async (e) => {
   if (f) { const r = await api("forget_recent", f.dataset.forget); if (r?.settings) { S.settings = r.settings; renderRecent(); } }
 });
 
-/* ================================================================ 래더 그리기 ================================================================
-   파이썬(ladder.layout_rung)이 격자 좌표를 준다: contact(x,y,i) · hline(x,y,w) · vline(x,y1,y2) · coil(x,y,i).
-   출력(코일)은 모든 회로에서 오른쪽 끝에 맞춰 그린다(GX Works처럼). */
-const CW = 118, RH = 64, LEFT = 70, COILW = 220, TOPPAD = 14;
-const CMPS = ["<>", ">=", "<=", "=", ">", "<"];
+/* ================================================================ 래더 그리기 (GX Works2 모양) ================================================================
+   파이썬(ladder.layout_rung)이 격자 좌표를 준다: contact(x,y,i,w) · hline(x,y,w) · vline(x,y1,y2) · coil(x,y,i).
+   GX Works2처럼: 흰 바탕·가는 선, 왼쪽 여백에 스텝 번호, 장치 이름은 접점 위, 출력은 오른쪽 레일에 붙은 ( Y0 ) / [SET  M3 ],
+   비교 접점은 [= D4 K4] 3칸, 회로 설명문은 초록 글, 클릭 = 파란 커서, 더블클릭 = 비트 ON/OFF(장치 테스트). */
+const CW = 78, RH = 50, LEFT = 54, TOPPAD = 8, OUTC = 3, MINCOLS = 9, STMT_H = 20;
 const CMP_RE = /^(LD|AND|OR)(D|E|ED|\$)?(=|<>|>=|<=|>|<)$/;
 const isCmp = (op) => CMP_RE.test(op);
 const svgEl = (tag, attrs, text) => {
@@ -166,142 +348,179 @@ const svgEl = (tag, attrs, text) => {
   return el;
 };
 const devName = (d) => P.proj?.mapping?.names?.[d] || "";
+const WORD_RE = /^(D|W|R|ZR|SD|SW|Z)[0-9A-F]+$|^(T|ST|C)\d+$/i;
+const bracket = (x, y, right) => svgEl("path", { class: "brk", d: right ? `M${x - 4} ${y - 9} L${x} ${y - 9} L${x} ${y + 9} L${x - 4} ${y + 9}` : `M${x + 4} ${y - 9} L${x} ${y - 9} L${x} ${y + 9} L${x + 4} ${y + 9}` });
+function mval(dev, x, y, anchor = "middle") {   // 모니터: 워드 장치 현재값(GX Works2처럼 장치 아래)
+  if (!WORD_RE.test(dev)) return null;
+  return svgEl("text", { class: "mval", x, y, "text-anchor": anchor, "data-mdev": dev.toUpperCase() }, "");
+}
 
 function drawLadder() {
   const svg = $("#ladder"), pr = P.proj;
   $("#ladderEmpty").hidden = !!pr; svg.toggleAttribute("hidden", !pr);
   svg.innerHTML = "";
   if (!pr) return;
-  const maxCols = Math.max(2, ...pr.rungs.map((r) => r.cols));
-  const railR = LEFT + maxCols * CW + COILW;
-  let y0 = TOPPAD;
-  const midY = (top, y) => top + y * RH + RH * 0.62;
+  const cols = Math.max(MINCOLS, ...pr.rungs.map((r) => r.cols));
+  const outX = LEFT + cols * CW, railR = outX + OUTC * CW, W = railR + 24;
   const X = (x) => LEFT + x * CW;
-  P.rungTops = [];
+  let y0 = TOPPAD;
   for (const r of pr.rungs) {
-    const g = svgEl("g", { class: "rung", "data-first": r.first });
-    const h = r.rows * RH;
     const first = pr.instructions[r.first];
-    g.append(svgEl("rect", { class: "rung-bg", x: 2, y: y0 + 2, width: railR + 12, height: h - 4, rx: 10 }));
-    g.append(svgEl("rect", { class: "step-bg", x: 8, y: midY(y0, 0) - 10, width: LEFT - 20, height: 20, rx: 10 }));
-    g.append(svgEl("text", { class: "step", x: 8 + (LEFT - 20) / 2, y: midY(y0, 0) + 4, "text-anchor": "middle" }, r.first));
-    if (first.kind === "label") {
-      const lb = first.op.replace(/:$/, "");
-      g.append(svgEl("rect", { class: "label-bg", x: LEFT - 30, y: midY(y0, 0) - 12, width: 56, height: 24, rx: 6 }));
-      g.append(svgEl("text", { class: "label-txt", x: LEFT - 2, y: midY(y0, 0) + 4, "text-anchor": "middle" }, lb));
-      svg.append(g); P.rungTops.push([r.first, y0]); y0 += h; continue;
+    const g = svgEl("g", { class: "rung", "data-first": r.first });
+    if (first.kind === "note") {                         // 회로 설명문(초록)
+      g.append(svgEl("text", { class: "stmt", x: LEFT + 8, y: y0 + 14 }, (first.args[0] || "").replace(/^"|"$/g, "")));
+      svg.append(g); y0 += STMT_H; continue;
     }
+    if (first.kind === "label") {                        // 포인터 P10
+      g.append(svgEl("text", { class: "label-txt", x: LEFT - 8, y: y0 + 16, "text-anchor": "end" }, first.op.replace(/:$/, "")));
+      svg.append(g); y0 += 24; continue;
+    }
+    const h = r.rows * RH;
+    const midY = (y) => y0 + y * RH + RH * 0.62;
+    g.append(svgEl("rect", { class: "rung-hit", x: LEFT, y: y0, width: railR - LEFT, height: h }));
+    g.append(svgEl("text", { class: "step", x: LEFT - 8, y: midY(0) + 4, "text-anchor": "end" }, r.first));
     if (first.kind === "end") {
-      g.append(svgEl("line", { class: "wire", x1: LEFT, y1: midY(y0, 0), x2: railR - COILW + 40, y2: midY(y0, 0) }));
-      g.append(svgEl("rect", { class: "fbox", x: railR - COILW + 40, y: midY(y0, 0) - 13, width: COILW - 56, height: 26, rx: 3 }));
-      g.append(svgEl("text", { class: "ftxt", x: railR - COILW / 2 + 12, y: midY(y0, 0) + 4, "text-anchor": "middle" }, "END"));
-      svg.append(g); P.rungTops.push([r.first, y0]); y0 += h; continue;
+      g.append(svgEl("line", { class: "wire", x1: LEFT, y1: midY(0), x2: outX, y2: midY(0) }));
+      g.append(drawOutput(first, r.first, outX, railR, midY(0)));
+      svg.append(g); y0 += h; continue;
     }
     for (const it of r.items) {
-      if (it.t === "hline") g.append(svgEl("line", { class: "wire", x1: X(it.x), y1: midY(y0, it.y), x2: X(it.x + it.w), y2: midY(y0, it.y) }));
-      else if (it.t === "vline") g.append(svgEl("line", { class: "wire", x1: X(it.x), y1: midY(y0, it.y1), x2: X(it.x), y2: midY(y0, it.y2) }));
-      else if (it.t === "contact") g.append(drawContact(pr.instructions[it.i], it.i, X(it.x), midY(y0, it.y)));
+      if (it.t === "hline") g.append(svgEl("line", { class: "wire", x1: X(it.x), y1: midY(it.y), x2: X(it.x + it.w), y2: midY(it.y) }));
+      else if (it.t === "vline") g.append(svgEl("line", { class: "wire", x1: X(it.x), y1: midY(it.y1), x2: X(it.x), y2: midY(it.y2) }));
+      else if (it.t === "contact") g.append(drawContact(pr.instructions[it.i], it.i, X(it.x), midY(it.y), it.w || 1));
       else if (it.t === "coil") {
-        const yy = midY(y0, it.y);
-        if (it.x === 0 || it.x < maxCols) g.append(svgEl("line", { class: "wire feed", "data-coil": it.i, x1: X(Math.min(it.x, r.cols)), y1: yy, x2: X(maxCols), y2: yy }));
-        g.append(drawCoil(pr.instructions[it.i], it.i, X(maxCols), yy, railR));
+        const yy = midY(it.y);
+        g.append(svgEl("line", { class: "wire feed", "data-coil": it.i, x1: X(Math.min(it.x, r.cols)), y1: yy, x2: outX, y2: yy }));
+        g.append(drawOutput(pr.instructions[it.i], it.i, outX, railR, yy));
       }
     }
     for (const e of r.errors || []) g.append(svgEl("text", { class: "bad-txt", x: LEFT + 6, y: y0 + h - 4 }, "⚠ " + e));
     svg.append(g);
-    P.rungTops.push([r.first, y0]);
     y0 += h;
   }
   svg.prepend(svgEl("line", { class: "rail", x1: LEFT, y1: 0, x2: LEFT, y2: y0 + TOPPAD }));
   svg.append(svgEl("line", { class: "rail", x1: railR, y1: 0, x2: railR, y2: y0 + TOPPAD }));
-  svg.setAttribute("viewBox", `0 0 ${railR + 16} ${y0 + TOPPAD * 2}`);
-  applyZoom(railR + 16, y0 + TOPPAD * 2);
+  svg.setAttribute("viewBox", `0 0 ${W} ${y0 + TOPPAD * 2}`);
+  applyZoom(W, y0 + TOPPAD * 2);
   markSelected();
 }
 function applyZoom(w, h) {
   const svg = $("#ladder");
   w = w ?? +svg.dataset.w; h = h ?? +svg.dataset.h;
+  if (!w) return;
   svg.dataset.w = w; svg.dataset.h = h;
   svg.setAttribute("width", w * P.zoom); svg.setAttribute("height", h * P.zoom);
   $("#zoomPct").textContent = Math.round(P.zoom * 100) + "%";
 }
-function drawContact(ins, i, x, y) {
-  const g = svgEl("g", { class: "el contact", "data-i": i });
-  const cx = x + CW / 2;
-  if (isCmp(ins.op)) {
+function setZoom(z) { P.zoom = Math.min(2.5, Math.max(0.4, Math.round(z * 10) / 10)); applyZoom(); }
+
+function drawContact(ins, i, x, y, w) {
+  const g = svgEl("g", { class: "el contact" + (ins.known === false ? " unknown" : ""), "data-i": i });
+  const W = w * CW;
+  g.append(svgEl("rect", { class: "hit", x, y: y - 24, width: W, height: 40 }));
+  if (isCmp(ins.op)) {                                   // [= D4 K4]
     const [, , typ = "", c] = ins.op.match(CMP_RE);
-    g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: x + 10, y2: y }), svgEl("line", { class: "wire", x1: x + CW - 10, y1: y, x2: x + CW, y2: y }));
-    g.append(svgEl("rect", { class: "cbox", x: x + 10, y: y - 13, width: CW - 20, height: 26, rx: 3 }));
-    const label = `${typ}${c} ${ins.args.join(" ")}`;
-    const ta = { class: "ctxt", x: cx, y: y + 4, "text-anchor": "middle" };
-    if (label.length > 13) Object.assign(ta, { textLength: CW - 28, lengthAdjust: "spacingAndGlyphs" });
-    g.append(svgEl("text", ta, label));
     g.dataset.dev = "";
+    g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: x + 6, y2: y }), svgEl("line", { class: "wire", x1: x + W - 6, y1: y, x2: x + W, y2: y }));
+    g.append(svgEl("rect", { class: "mon", x: x + 6, y: y - 9, width: W - 12, height: 18, opacity: 0 }));
+    g.append(bracket(x + 6, y, false), bracket(x + W - 6, y, true));
+    g.append(svgEl("text", { class: "mn", x: x + 12, y: y + 4 }, typ + c));
+    ins.args.forEach((a, k) => {
+      const cx = x + W * (0.45 + 0.33 * k);
+      g.append(svgEl("text", { class: "op", x: cx, y: y + 4, "text-anchor": "middle" }, a));
+      const m = mval(a, cx, y + 19); if (m) g.append(m);
+    });
+    return g;
+  }
+  const cx = x + CW / 2, op = ins.op;
+  if (["INV", "MEP", "MEF", "EGP", "EGF"].includes(op)) {
+    g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: x + CW, y2: y }));
+    if (op === "INV") g.append(svgEl("line", { class: "pin", x1: cx - 6, y1: y + 7, x2: cx + 6, y2: y - 7 }));
+    else g.append(svgEl("text", { class: "edge", x: cx, y: y - 4, "text-anchor": "middle" }, /P$/.test(op) ? "↑" : "↓"));
+    if (ins.args[0]) g.append(svgEl("text", { class: "dev", x: cx, y: y - 14, "text-anchor": "middle" }, ins.args[0]));
     return g;
   }
   const dev = ins.args[0] || "";
   g.dataset.dev = dev;
-  g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: cx - 9, y2: y }), svgEl("line", { class: "wire", x1: cx + 9, y1: y, x2: x + CW, y2: y }));
-  g.append(svgEl("rect", { class: "hit", x: cx - 9, y: y - 14, width: 18, height: 28 }));
-  g.append(svgEl("line", { class: "pin", x1: cx - 9, y1: y - 14, x2: cx - 9, y2: y + 14 }), svgEl("line", { class: "pin", x1: cx + 9, y1: y - 14, x2: cx + 9, y2: y + 14 }));
-  const op = ins.op;
-  if (/^(LDI|ANI|ORI)$|I$/.test(op) && op !== "INV") g.append(svgEl("line", { class: "pin", x1: cx - 9, y1: y + 14, x2: cx + 9, y2: y - 14 }));
-  if (/P(I)?$/.test(op) && !/^(MEP)$/.test(op)) g.append(svgEl("text", { class: "edge", x: cx, y: y + 5, "text-anchor": "middle" }, "↑"));
-  if (/F(I)?$/.test(op)) g.append(svgEl("text", { class: "edge", x: cx, y: y + 5, "text-anchor": "middle" }, "↓"));
-  if (["INV", "MEP", "MEF", "EGP", "EGF"].includes(op)) { g.innerHTML = ""; g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: x + CW, y2: y }), svgEl("text", { class: "edge", x: cx, y: y - 6, "text-anchor": "middle" }, op === "INV" ? "／" : /P$/.test(op) ? "↑" : "↓")); return g; }
-  g.append(svgEl("text", { class: "dev", x: cx, y: y - 22, "text-anchor": "middle" }, dev));
+  g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: cx - 6, y2: y }), svgEl("line", { class: "wire", x1: cx + 6, y1: y, x2: x + CW, y2: y }));
+  g.append(svgEl("rect", { class: "mon", x: cx - 6, y: y - 8, width: 12, height: 16 }));
+  g.append(svgEl("line", { class: "pin", x1: cx - 6, y1: y - 8, x2: cx - 6, y2: y + 8 }), svgEl("line", { class: "pin", x1: cx + 6, y1: y - 8, x2: cx + 6, y2: y + 8 }));
+  if (/^(LDI|ANI|ORI)$|PI$|FI$/.test(op)) g.append(svgEl("line", { class: "pin", x1: cx - 6, y1: y + 8, x2: cx + 6, y2: y - 8 }));
+  if (/^(LD|AND|OR)PI?$/.test(op)) g.append(svgEl("text", { class: "edge", x: cx, y: y + 4, "text-anchor": "middle" }, "↑"));
+  if (/^(LD|AND|OR)FI?$/.test(op)) g.append(svgEl("text", { class: "edge", x: cx, y: y + 4, "text-anchor": "middle" }, "↓"));
+  g.append(svgEl("text", { class: "dev", x: cx, y: y - 13, "text-anchor": "middle" }, dev));
   const nm = devName(dev);
-  if (nm) g.append(svgEl("text", { class: "cmt", x: cx, y: y + 28, "text-anchor": "middle" }, nm.length > 14 ? nm.slice(0, 13) + "…" : nm));
+  if (nm) g.append(svgEl("text", { class: "cmt", x: cx, y: y - 25, "text-anchor": "middle" }, nm.length > 12 ? nm.slice(0, 11) + "…" : nm));
+  if (/^(T|ST|C)\d+$/i.test(dev)) { const m = mval(dev, cx, y + 19); if (m) g.append(m); }
   return g;
 }
-function drawCoil(ins, i, x, y, railR) {
+function drawOutput(ins, i, x, railR, y) {
   const g = svgEl("g", { class: "el coil" + (ins.known === false ? " unknown" : ""), "data-i": i });
-  const w = railR - x;
-  if (ins.op === "OUT") {
-    const dev = ins.args[0] || "", cx = x + w / 2;
-    g.dataset.dev = /^[TC]\d/.test(dev) ? "" : dev;
-    g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: cx - 14, y2: y }), svgEl("line", { class: "wire", x1: cx + 14, y1: y, x2: railR, y2: y }));
-    g.append(svgEl("path", { class: "cbar", d: `M${cx - 8} ${y - 14} Q${cx - 16} ${y} ${cx - 8} ${y + 14} M${cx + 8} ${y - 14} Q${cx + 16} ${y} ${cx + 8} ${y + 14}` }));
-    g.append(svgEl("rect", { class: "hit", x: cx - 16, y: y - 14, width: 32, height: 28 }));
-    g.append(svgEl("text", { class: "dev", x: cx, y: y - 22, "text-anchor": "middle" }, dev + (ins.args[1] ? "  " + ins.args.slice(1).join(" ") : "")));
+  g.append(svgEl("rect", { class: "hit", x, y: y - 22, width: railR - x, height: 38 }));
+  if (ins.op === "OUT") {                                 // ( Y22 ) — 레일에 붙음, 설정값(K8)은 위 오른쪽
+    const dev = ins.args[0] || "", lx = railR - CW * 1.05;
+    g.dataset.dev = /^(T|ST|C)\d/i.test(dev) ? "" : dev;
+    g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: lx, y2: y }));
+    g.append(svgEl("path", { class: "cbar", d: `M${lx + 4} ${y - 9} Q${lx - 3} ${y} ${lx + 4} ${y + 9} M${railR - 9} ${y - 9} Q${railR - 2} ${y} ${railR - 9} ${y + 9}` }));
+    g.append(svgEl("text", { class: "dev", x: lx + 8, y: y + 4 }, dev));
+    if (ins.args[1]) g.append(svgEl("text", { class: "kval", x: railR - 4, y: y - 13, "text-anchor": "end" }, ins.args.slice(1).join(" ")));
     const nm = devName(dev);
-    if (nm) g.append(svgEl("text", { class: "cmt", x: cx, y: y + 28, "text-anchor": "middle" }, nm));
+    if (nm) g.append(svgEl("text", { class: "cmt", x: lx + 8, y: y - 13 }, nm.length > 14 ? nm.slice(0, 13) + "…" : nm));
+    if (/^(T|ST|C)\d+$/i.test(dev)) { const m = mval(dev, lx + 8, y + 18, "start"); if (m) g.append(m); }
     return g;
   }
-  g.dataset.dev = "";
-  g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: x + 12, y2: y }), svgEl("line", { class: "wire", x1: railR - 12, y1: y, x2: railR, y2: y }));
-  g.append(svgEl("rect", { class: "fbox", x: x + 12, y: y - 13, width: w - 24, height: 26, rx: 3 }));
-  g.append(svgEl("text", { class: "ftxt", x: x + w / 2, y: y + 4, "text-anchor": "middle" }, [ins.op, ...ins.args].join("  ")));
+  g.dataset.dev = "";                                     // [SET  M3 ] / [MOV K1 D100 ] / [END ]
+  const bx = x + 4, ex = railR - 3;
+  g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: bx, y2: y }));
+  g.append(bracket(bx, y, false), bracket(ex, y, true));
+  g.append(svgEl("text", { class: "mn", x: bx + 7, y: y + 4 }, ins.op));
+  const args = ins.args, s0 = bx + Math.max(CW * 0.85, 9 + ins.op.length * 7.5), step = (ex - 6 - s0) / Math.max(args.length, 1);
+  args.forEach((a, k) => {
+    const cx = s0 + step * (k + 0.5);
+    g.append(svgEl("text", { class: "op", x: cx, y: y + 4, "text-anchor": "middle" }, a.length > 14 ? a.slice(0, 13) + "…" : a));
+    const m = mval(a, cx, y + 19); if (m) g.append(m);
+  });
   return g;
 }
-function markSelected() { $$("#ladder .rung").forEach((g) => g.classList.toggle("sel", +g.dataset.first === P.sel)); $("#askRung").disabled = P.sel == null; }
+function markSelected() {
+  $$("#ladder .rung").forEach((g) => g.classList.toggle("sel", +g.dataset.first === P.sel));
+  $("#askRung").disabled = P.sel == null;
+  $("#ladder .cursor")?.remove();
+  if (P.cur == null) return;
+  const el = $(`#ladder .el[data-i="${P.cur}"]`);
+  if (!el) return;
+  const b = el.querySelector(".hit")?.getBBox?.();
+  if (b) $("#ladder").append(svgEl("rect", { class: "cursor", x: b.x + 1, y: b.y + 1, width: b.width - 2, height: b.height - 2 }));
+}
 
-/* 누르기: 회로 번호 → 회로 고르기, 접점/코일 → 비트 ON/OFF */
-$("#ladder").addEventListener("click", async (e) => {
+/* 클릭 = 커서(그 회로도 고름) · 더블클릭 = 비트 ON/OFF(GX Works2의 장치 테스트) */
+$("#ladder").addEventListener("click", (e) => {
   const el = e.target.closest(".el"), rung = e.target.closest(".rung");
-  if (el?.dataset.dev && /^(X|Y|M|L|B|F|SM|V)[0-9A-F]+$/i.test(el.dataset.dev)) {
-    const dev = el.dataset.dev, cur = !!P.state?.bits?.[dev];
-    await api("plc_write", dev, !cur);
-    pollState(true);
-    return;
-  }
-  if (rung) { P.sel = +rung.dataset.first === P.sel ? null : +rung.dataset.first; markSelected(); }
+  P.cur = el ? +el.dataset.i : null;
+  if (rung) P.sel = +rung.dataset.first;
+  markSelected();
 });
-$("#zoomIn").onclick = () => { P.zoom = Math.min(2, P.zoom + 0.1); applyZoom(); };
-$("#zoomOut").onclick = () => { P.zoom = Math.max(0.5, P.zoom - 0.1); applyZoom(); };
-$("#ladderWrap").addEventListener("wheel", (e) => { if (!e.ctrlKey || !P.proj) return; e.preventDefault(); e.stopPropagation(); P.zoom = Math.min(2, Math.max(0.5, P.zoom - Math.sign(e.deltaY) * 0.1)); applyZoom(); }, { passive: false, capture: true });
+$("#ladder").addEventListener("dblclick", async (e) => {
+  const el = e.target.closest(".el");
+  const dev = el?.dataset.dev;
+  if (!dev || !/^(X|Y|M|L|B|F|SM|V|S)[0-9A-F]+$/i.test(dev)) return;
+  await api("plc_write", dev, !P.state?.bits?.[dev]);
+  pollState(true);
+});
+$("#zoomIn").onclick = () => setZoom(P.zoom + 0.1);
+$("#zoomOut").onclick = () => setZoom(P.zoom - 0.1);
+$("#ladderWrap").addEventListener("wheel", (e) => { if (!e.ctrlKey || !P.proj) return; e.preventDefault(); e.stopPropagation(); setZoom(P.zoom - Math.sign(e.deltaY) * 0.1); }, { passive: false, capture: true });
 $("#ldFind").addEventListener("input", (e) => {
   const q = e.target.value.trim().toUpperCase();
   $$("#ladder .el").forEach((el) => el.classList.remove("found"));
   if (!q || !P.proj) return;
-  const hits = [];
-  P.proj.instructions.forEach((ins, i) => { if (ins.args.some((a) => a === q || a.startsWith(q))) hits.push(i); });
-  hits.forEach((i) => $$(`#ladder .el[data-i="${i}"]`).forEach((el) => el.classList.add("found")));
+  if (document.body.dataset.view !== "ladder") show("ladder");
+  P.proj.instructions.forEach((ins, i) => { if (ins.args.some((a) => a === q || a.startsWith(q))) $$(`#ladder .el[data-i="${i}"]`).forEach((el) => el.classList.add("found")); });
   const first = $("#ladder .el.found");
-  if (first) first.scrollIntoView({ block: "center", behavior: "smooth" });
+  if (first) { P.cur = +first.dataset.i; markSelected(); first.scrollIntoView({ block: "center" }); }
 });
 async function askRung() {
-  if (P.sel == null) { toast("회로 왼쪽 번호를 눌러 회로를 먼저 고르세요"); return; }
+  if (P.sel == null) { toast("회로를 먼저 눌러 고르세요"); return; }
   const r = await api("rung_text", P.sel);
   if (r?.ok) AskBox.open({ context: r.text });
 }
@@ -326,19 +545,21 @@ function paintState() {
   const st = P.state;
   const running = !!st?.running;
   $("#plcDot").className = "dot " + (running ? "on" : "off");
-  $("#plcLabel").textContent = !st ? "PLC" : running ? "실행 중" : "정지";
+  $("#plcLabel").textContent = !st ? "STOP" : st.stopped ? "STOP (명령)" : running ? "RUN" : "STOP";
   $("#runIcon").textContent = running ? "■" : "▶";
-  $("#runText").textContent = running ? "정지" : "실행";
+  $("#runText").textContent = running ? "STOP" : "RUN";
   $("#runBtn").classList.toggle("running", running);
   $("#plcChip").classList.toggle("live", running);
+  tabTitles(); connPaint();
+  const fc = st?.forced?.length || 0;
+  $("#forcedChip").hidden = !fc; $("#forcedChip").textContent = fc ? `강제 ${fc}개` : "";
 
   const link = st?.link;
-  $("#fioChip").classList.toggle("live", !!link?.connected);
   $("#fioDot").className = "dot " + (!link ? "off" : link.connected ? "on" : "warn");
   const opc = st?.opc;
-  const parts = [link && (link.connected ? "Modbus" : "Modbus…"), opc?.running && "OPC UA"].filter(Boolean);
-  $("#fioLabel").textContent = parts.length ? parts.join(" + ") + " 연결" : "연결 없음";
-  if (opc?.running) { $("#fioDot").className = "dot on"; $("#fioChip").classList.add("live"); }
+  const parts = [link && (link.connected ? "Modbus 연결" : "Modbus 다시 연결 중"), opc?.running && "OPC UA 서버"].filter(Boolean);
+  $("#fioLabel").textContent = parts.length ? parts.join(" + ") : "연결 없음";
+  if (opc?.running) $("#fioDot").className = "dot on";
   const os = $("#oStatus");
   os.innerHTML = `<span class="dot ${opc?.running ? "on" : "off"}"></span> ${opc?.running ? `켜짐 · 태그 ${opc.tags}개` : "꺼짐"}`;
   $("#oEndpoint").hidden = !opc?.running; $("#oUrl").textContent = opc?.endpoint || "";
@@ -349,50 +570,83 @@ function paintState() {
   if (fe) { fe.hidden = !link?.error; fe.textContent = link?.error ? `연결 오류: ${link.error} — 2초마다 다시 시도합니다` : ""; }
   if (!st) return;
   $("#scanInfo").textContent = `스캔 ${st.scan.toLocaleString()} · ${st.scan_ms} ms`;
-  // 래더 칠하기
+  // 래더 모니터
   $$("#ladder .contact").forEach((g) => {
     const i = g.dataset.i, v = st.contacts[i];
-    g.classList.toggle("on", v === true);
-    if (v === undefined && g.dataset.dev) {        // 아직 한 번도 안 돈 접점은 장치 값으로
+    let on = v === true;
+    if (v === undefined && g.dataset.dev) {               // 아직 한 번도 안 돈 접점은 장치 값으로
       const ins = P.proj.instructions[i]; const b = !!st.bits[g.dataset.dev];
-      g.classList.toggle("on", /^(LDI|ANI|ORI)$/.test(ins.op) ? !b : b);
+      on = /^(LDI|ANI|ORI)$/.test(ins.op) ? !b : b;
     }
+    g.classList.toggle("on", on);
   });
   $$("#ladder .coil").forEach((g) => {
     const dev = g.dataset.dev;
     g.classList.toggle("on", dev ? !!st.bits[dev] : st.power[g.dataset.i] === true);
   });
   $$("#ladder .feed").forEach((w) => w.classList.toggle("on", st.power[w.dataset.coil] === true));
+  $$("#ladder [data-mdev]").forEach((t) => {
+    const d = t.dataset.mdev, m = d.match(/^(T|ST|C)(\d+)$/);
+    const key = m ? ({ T: "TN", ST: "SN", C: "CN" })[m[1]] + m[2] : d;
+    const v = st.words[key];
+    t.textContent = v === undefined ? "" : String(v);
+  });
   paintDevices(st);
   paintMapValues(st);
 }
+/* 워치 창: 프로그램이 쓰는 장치 표 (GX Works2 워치처럼 — 장치 · 현재값 · 형식 · 코멘트) */
 function paintDevices(st) {
   const box = $("#devList");
-  const bits = Object.keys(st.bits).filter((k) => !/^SM40[0-2]$/.test(k)).sort(devSort);
-  const words = Object.keys(st.words).sort(devSort);
+  const bits = Object.keys(st.bits).filter((k) => !/^SM(40[0-3]|409|41[0-3])$/.test(k)).sort(devSort);
+  const words = Object.keys(st.words).filter((k) => !/^SD(21[0-6]|520)$/.test(k)).sort(devSort);
   const sig = bits.join() + "|" + words.join();
   if (box.dataset.sig !== sig) {
     box.dataset.sig = sig;
-    const grp = {};
-    for (const b of bits) (grp[b.match(/^[A-Z]+/)[0]] ||= []).push(b);
-    box.innerHTML = Object.entries(grp).map(([d, list]) => `<div class="dgrp"><h4>${d}</h4><div class="bits">${list.map((b) => `<button class="bit" data-bit="${b}" title="${esc(devName(b) || b)}">${b}</button>`).join("")}</div></div>`).join("")
-      + (words.length ? `<div class="dgrp"><h4>워드</h4>${words.map((w) => `<label class="word"><span>${w}${devName(w) ? ` <small>${esc(devName(w))}</small>` : ""}</span><input type="number" data-word="${w}"></label>`).join("")}</div>` : "");
+    box.innerHTML = `<table class="wt"><thead><tr><th>장치</th><th>현재값</th><th>강제</th><th>형식</th><th>코멘트</th></tr></thead><tbody>`
+      + bits.map((b) => `<tr class="bit" data-bit="${b}"><td class="dev">${b}</td><td class="val" title="더블클릭: ON/OFF">OFF</td>
+          <td class="frc"><button data-force="${b}" data-v="1" title="ON으로 고정">ON</button> <button data-force="${b}" data-v="0" title="OFF로 고정">OFF</button> <button data-unforce="${b}" title="강제 풀기">풀기</button></td>
+          <td class="typ">비트</td><td class="cmt">${esc(devName(b))}</td></tr>`).join("")
+      + words.map((w) => `<tr class="word" data-wdev="${w}"><td class="dev">${w}</td><td class="val"><input type="number" data-word="${w}" title="값을 넣고 Enter"></td>
+          <td class="frc"><button data-forcew="${w}" title="지금 칸의 값으로 고정">이 값 고정</button> <button data-unforce="${w}" title="강제 풀기">풀기</button></td>
+          <td class="typ">워드(10진)</td><td class="cmt">${esc(devName(w))}</td></tr>`).join("")
+      + `</tbody></table>`;
   }
-  $$(".bit", box).forEach((b) => b.classList.toggle("on", !!st.bits[b.dataset.bit]));
+  const F = new Set(st.forced || []);
+  $$("tr.bit", box).forEach((tr) => {
+    const d = tr.dataset.bit, on = !!st.bits[d], f = F.has(d);
+    tr.classList.toggle("on", on); tr.classList.toggle("forced", f); tr.cells[1].textContent = on ? "ON" : "OFF";
+    tr.querySelector('[data-v="1"]').classList.toggle("on", f && on); tr.querySelector('[data-v="0"]').classList.toggle("on", f && !on);
+  });
+  $$("tr.word", box).forEach((tr) => { const f = F.has(tr.dataset.wdev); tr.classList.toggle("forced", f); tr.querySelector("[data-forcew]").classList.toggle("on", f); });
+  $$("#ladder .el").forEach((g) => g.classList.toggle("forced", !!g.dataset.dev && F.has(g.dataset.dev)));
   $$("input[data-word]", box).forEach((inp) => { if (document.activeElement !== inp) inp.value = st.words[inp.dataset.word] ?? 0; });
   $("#warnList").innerHTML = st.warnings?.length ? `<h4>알림</h4>` + st.warnings.map((w) => `<p class="note bad-note">${esc(w)}</p>`).join("") : "";
 }
 const devSort = (a, b) => {
   const [, da, na] = a.match(/^([A-Z]+)([0-9A-F]+)$/) || [, a, "0"], [, db, nb] = b.match(/^([A-Z]+)([0-9A-F]+)$/) || [, b, "0"];
-  const order = ["X", "Y", "M", "L", "B", "F", "SM", "TS", "CS", "D", "W", "R", "TN", "CN", "SD"];
+  const order = ["X", "Y", "M", "L", "B", "F", "S", "SM", "TS", "SS", "CS", "D", "W", "R", "ZR", "Z", "TN", "SN", "CN", "SD"];
   const oa = order.indexOf(da), ob = order.indexOf(db);
   if (da !== db) return (oa < 0 ? 99 : oa) - (ob < 0 ? 99 : ob) || da.localeCompare(db);
   const hex = ["X", "Y", "B", "W"].includes(da);
   return parseInt(na, hex ? 16 : 10) - parseInt(nb, hex ? 16 : 10);
 };
 $("#devList").addEventListener("click", async (e) => {
-  const b = e.target.closest("[data-bit]");
-  if (b) { await api("plc_write", b.dataset.bit, !b.classList.contains("on")); pollState(true); }
+  const fb = e.target.closest("[data-force]"), fw = e.target.closest("[data-forcew]"), uf = e.target.closest("[data-unforce]");
+  if (fb) await api("plc_force", fb.dataset.force, fb.dataset.v === "1", true);
+  else if (fw) { const inp = $(`input[data-word="${fw.dataset.forcew}"]`); await api("plc_force", fw.dataset.forcew, Math.trunc(+inp.value || 0), true); }
+  else if (uf) await api("plc_force", uf.dataset.unforce, null, false);
+  else return;
+  pollState(true);
+});
+async function unforceAll() {
+  if (!P.state?.forced?.length) return;
+  await api("plc_force", null, null, false); toast("강제를 모두 풀었습니다"); pollState(true);
+}
+$("#unforceAll").addEventListener("click", unforceAll);
+$("#forcedChip").addEventListener("click", unforceAll);
+$("#devList").addEventListener("dblclick", async (e) => {
+  const tr = e.target.closest("tr.bit");
+  if (tr) { await api("plc_write", tr.dataset.bit, !tr.classList.contains("on")); pollState(true); }
 });
 $("#devList").addEventListener("keydown", async (e) => {
   const inp = e.target.closest("input[data-word]");
@@ -626,6 +880,38 @@ $("#edRevert").addEventListener("click", async () => {
   edDirty = false; checkEditor(); toast("원래 프로그램으로 되돌렸습니다");
 });
 
+/* ---------------- 모르는 명령 코드 — 추정 검토 ---------------- */
+async function openSuggest() {
+  const r = await api("suggest_opcodes");
+  if (!r?.ok) return;
+  $("#sgCpu").textContent = r.cpu ? `— ${r.cpu}` : "";
+  const CONF = { high: "확실", medium: "아마", low: "모름", none: "추정 없음" };
+  $("#sgTable").innerHTML = `<tr><th></th><th>코드</th><th>처음 나온 곳</th><th>명령</th><th>확신</th><th>근거</th></tr>` + r.items.map((s, k) =>
+    `<tr data-k="${k}"><td><input type="checkbox" ${s.confidence === "high" ? "checked" : ""} ${s.op ? "" : "disabled"}></td>
+     <td class="code">${esc(s.code)}</td><td class="code">스텝 ${s.step}${s.count > 1 ? ` 외 ${s.count - 1}곳` : ""}<br><small>${esc(s.example || "(장치 없음)")}</small></td>
+     <td><input type="text" value="${esc(s.op)}" placeholder="명령" list="mnList"></td>
+     <td><span class="conf ${s.confidence}">${CONF[s.confidence] || ""}</span></td><td class="why">${esc(s.reason)}</td></tr>`).join("");
+  $("#sgTable").dataset.items = JSON.stringify(r.items);
+  $("#suggestDlg").showModal();
+}
+$("#sgTable").addEventListener("input", (e) => {           // 명령을 직접 쓰면 그 줄을 체크
+  const tr = e.target.closest("tr[data-k]");
+  if (tr && e.target.type === "text") { const cb = tr.querySelector("input[type=checkbox]"); cb.disabled = !e.target.value.trim(); cb.checked = !!e.target.value.trim(); }
+});
+$("#sgApply").addEventListener("click", async () => {
+  const items = JSON.parse($("#sgTable").dataset.items || "[]");
+  const pick = $$("#sgTable tr[data-k]").filter((tr) => tr.querySelector("input[type=checkbox]").checked)
+    .map((tr) => ({ code: items[+tr.dataset.k].code, op: tr.querySelector("input[type=text]").value.trim() })).filter((x) => x.op);
+  if (!pick.length) { toast("체크한 줄이 없습니다"); return; }
+  const r = await api("apply_opcodes", pick);
+  if (!r?.ok) return;
+  $("#suggestDlg").close();
+  refreshProject(r.project);
+  toast(`기억했습니다: ${Object.entries(r.learned).map(([k, v]) => `${k}=${v}`).join(", ")}${r.project.unknown?.length ? ` · 남은 코드 ${r.project.unknown.length}종` : " · 모든 코드를 압니다"}`, false, 6000);
+});
+$("#sgCsv").addEventListener("click", () => { $("#suggestDlg").close(); $("#learnCsv").click(); });
+$("#suggestBtn").addEventListener("click", openSuggest);
+
 /* ---------------- .gxw로 저장 ---------------- */
 async function gxwPlanShow() {
   const r = await api("gxw_plan");
@@ -733,7 +1019,7 @@ window.addEventListener("focus", updOnReturn);
 document.addEventListener("visibilitychange", updOnReturn);
 
 /* ---------------- 단축키 ---------------- */
-Keys.on("*", "`", () => AskBox.open());
+Keys.on("*", "`", () => S.settings.ai_enabled && AskBox.open());
 Keys.on("*", "alt+1", () => show("home"));
 Keys.on("*", "alt+2", () => show("ladder"));
 Keys.on("*", "alt+3", () => show("io"));
@@ -746,6 +1032,7 @@ Keys.on("*", "alt+i", () => (AskBox.isOpen() ? AskBox.focusInput() : Keys.mode()
 Keys.on("ladder", "alt+q", askRung);
 Keys.on("ladder", "ctrl+f", () => $("#ldFind").focus());
 Keys.on("il", "ctrl+f", () => $("#ilFind").focus());
+Keys.on("*", "ctrl+e", () => { if (P.proj) { show("il"); openEditor(); } });
 Keys.on("il", "ctrl+e", () => ($("#editor").hidden ? openEditor() : $("#edText").focus()));
 for (const [k, d] of [["num8", -1], ["num2", 1]]) Keys.on("*", k, () => { const el = mainScroller(); if (el) el.scrollBy({ top: d * el.clientHeight * 0.4, behavior: "smooth" }); });
 
@@ -760,6 +1047,7 @@ onReady(async () => {
   renderTop(r);
   initClearables();
   renderRecent(); renderMap(); fillFio();
+  applyAiVisible(); renderMenubar(); renderNav();
   if (r.project) refreshProject(r.project);
   show(S.settings.start_view === "last" ? S.settings.last_view : r.project ? "ladder" : "home");
   pollState();

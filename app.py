@@ -20,7 +20,9 @@
 """
 import collections
 import json
+import os
 import re
+import sys
 import threading
 import time
 import uuid
@@ -81,6 +83,9 @@ DEFAULTS = {
     "fio_port": 502,
     "fio_unit": 1,
     "scan_ms": 20,
+    "ai_enabled": False,                        # AI 도우미(질문 창) — 이 앱은 조작·제어 도구라 기본은 숨김
+    "open_autorun": False,                      # 파일을 열면 바로 RUN
+    "open_autoconnect": "none",                 # 파일을 열면 연결: none | modbus | opc | both
     "opc_host": "127.0.0.1",                    # 다른 PC의 Factory IO·SCADA가 붙으려면 0.0.0.0
     "opc_port": 4840,
     # 업데이트 (GitHub inpusanstation-code/gxw-projector main)
@@ -130,6 +135,7 @@ class Api:
         self._loaded = None      # gxw_ladder.Loaded
         self._rt_lock = threading.Lock()
         self._opc = None         # OpcUaBridge
+        self._auto = {}          # 열 때 자동으로 한 것(RUN·연결)
         self._upd = updater.Updater(BASE, DATA, lambda: keystore.get("github_token")[0])
         self._upd_info = None    # 마지막 확인 결과
         self._upd_ready = None   # 받아 둔 업데이트(다시 시작 대기)
@@ -296,10 +302,21 @@ class Api:
             self._rt.running = False                    # 처음엔 정지 상태로 연다
             self._rt.start()
         s = self._settings.get()
+        auto = {}
+        if s.get("open_autoconnect") in ("modbus", "both"):
+            r = self.fio_connect()
+            auto["modbus"] = r.get("ok", False) or r.get("error", "")
+        if s.get("open_autoconnect") in ("opc", "both"):
+            r = self.opc_start()
+            auto["opc"] = r.get("ok", False) or r.get("error", "")
+        if s.get("open_autorun"):
+            self._rt.running = True
+            auto["run"] = True
+        self._auto = auto
         rec = [r for r in s["recent"] if r.get("path") != str(path)]
         rec.insert(0, {"path": str(path), "title": loaded.title, "at": time.strftime("%Y-%m-%d %H:%M")})
         self._settings.update(recent=rec[:10])
-        return {"ok": True, "project": self._project_json(), "settings": self._settings.get()}
+        return {"ok": True, "project": self._project_json(), "settings": self._settings.get(), "auto": self._auto}
 
     def _drop_recent(self, path):
         s = self._settings.get()
@@ -424,10 +441,38 @@ class Api:
         try:
             n_ops = next((len(i.operands) for i in self._loaded.instructions
                           if not i.known and i.op.lstrip("?") == norm_code(code)), None) if self._loaded else None
-            save_opcode(OPCODE_FILE, code, mnemonic, n_ops)
+            from gxw_ladder.decoder import family_of
+            save_opcode(OPCODE_FILE, code, mnemonic, n_ops, family_of(self._loaded.cpu if self._loaded else ""))
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         return self._reopen() | {"learned": {norm_code(code): mnemonic}}
+
+    def suggest_opcodes(self):
+        """모르는 명령 코드마다 추정(근거·확신) — 화면에서 보고 고른다"""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        from gxw_ladder.suggest import suggest
+        return {"ok": True, "cpu": self._loaded.cpu, "items": suggest(self._original or self._loaded.instructions, self._loaded.cpu)}
+
+    def apply_opcodes(self, items):
+        """[{code, op}] — 사용자가 확인한 것만 배운다(이 CPU 계열로)"""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        from gxw_ladder.decoder import family_of
+        fam = family_of(self._loaded.cpu)
+        done = {}
+        for it in items or []:
+            code, op = str(it.get("code", "")), str(it.get("op", "")).strip().upper()
+            if not code or not op or " " in op:
+                continue
+            try:
+                n_ops = next((len(i.operands) for i in (self._original or [])
+                              if not i.known and i.op.lstrip("?") == norm_code(code)), None)
+                save_opcode(OPCODE_FILE, code, op, n_ops, fam)
+                done[norm_code(code)] = op
+            except ValueError as e:
+                return {"ok": False, "error": str(e)}
+        return self._reopen() | {"learned": done}
 
     def learn_from_csv(self):
         """GX Works2에서 같은 프로그램을 CSV로 내보낸 파일과 맞춰 모르는 코드를 한꺼번에 배운다"""
@@ -451,9 +496,10 @@ class Api:
         learned, problems = learn_from_listing(fresh.instructions, listing)
         for code, mn in learned.items():
             save_opcode(OPCODE_FILE, code, mn)
+        from gxw_ladder.decoder import family_of
         for key, code in LAST_FORMS.items():
             mn, n = key.rsplit("/", 1)
-            save_opcode(OPCODE_FILE, code, mn, int(n))
+            save_opcode(OPCODE_FILE, code, mn, int(n), family_of(self._loaded.cpu))
         res = self._reopen()
         res.update({"learned": learned, "problems": problems})
         return res
@@ -570,6 +616,19 @@ class Api:
         self._rt.running = bool(run)
         return {"ok": True}
 
+    def plc_force(self, dev, value=None, on=True):
+        """강제 ON/OFF·강제 값 (on=False면 풀기, dev=None이면 모두 풀기)"""
+        if not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        try:
+            if not on:
+                self._rt.plc.unforce(dev)
+            else:
+                self._rt.plc.force(dev, value)
+        except ValueError as e:
+            return {"ok": False, "error": f"장치 이름이 잘못됐습니다: {e}"}
+        return {"ok": True, "forced": sorted(self._rt.plc.forced)}
+
     def plc_write(self, dev, value):
         if not self._rt:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
@@ -646,8 +705,9 @@ class Api:
         if not self._loaded:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
         from gxw_ladder.gxwwrite import plan
-        r = plan(self._loaded.instructions)
         tmpl = self._loaded.path if self._loaded.path.lower().endswith(".gxw") else self._last_gxw()
+        from gxw_ladder.gxwwrite import template_cpu
+        r = plan(self._loaded.instructions, template_cpu(tmpl) if tmpl else self._loaded.cpu)
         return {"ok": True, "plan": r, "template": tmpl, "program": self._program_name()}
 
     def _program_name(self):
@@ -787,13 +847,43 @@ class Api:
                     pass
             time.sleep(max(int(s.get("update_interval_min", 30)), 5) * 60)
 
+    def set_title(self, text):
+        """창 제목 (GX Works2처럼 파일 경로·프로그램)"""
+        try:
+            if self._window:
+                self._window.set_title(str(text)[:300])
+        except Exception:
+            pass
+        return {"ok": True}
+
     def shutdown(self):
         self.opc_stop()
         if self._rt:
             self._rt.stop()
 
 
+def _detach_console():
+    """Windows: 붙어 있는 콘솔 창을 떼어 낸다.
+    uv 가상환경의 pythonw.exe(실행 중계 파일)가 콘솔 프로그램처럼 떠서 검은 창이 남는 일이 있었다(사용자 스크린샷 — 창 제목이
+    '.venv\\Scripts\\pythonw.exe'). 어떻게 켜든 앱이 스스로 콘솔을 놓으면 그 창은 닫힌다. 출력·오류는 data/app.log로."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    if not k32.GetConsoleWindow():
+        return
+    try:
+        DATA.mkdir(exist_ok=True)
+        log = open(DATA / "app.log", "a", encoding="utf-8", buffering=1)
+        log.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} 시작 ---\n")
+        sys.stdout = sys.stderr = log
+    except OSError:
+        sys.stdout = sys.stderr = open(os.devnull, "w")
+    k32.FreeConsole()
+
+
 def main():
+    _detach_console()
     require_webview2(APP_NAME)
     api = Api()
     win = webview.create_window(APP_NAME, str(BASE / "web" / "index.html"), js_api=api,
