@@ -171,15 +171,17 @@ async function toggleAtCursor(quiet = false) {
 }
 
 /* ---------------- 찾기 (Ctrl+F) ----------------
-   장치(X0 → X0·X0A…처럼 앞부분), 명령(INCP), 디바이스 코멘트 이름(글 일부). 찾기 칸에서 Enter = 다음, Shift+Enter = 이전(끝에서 처음으로).
+   장치(이름이 정확히 같은 것), 명령(INCP 앞부분), 디바이스 코멘트 이름(글 일부). 찾기 칸에서 Enter = 다음, Shift+Enter = 이전(끝에서 처음으로).
    F3은 GX Works2처럼 모니터 모드라 쓰지 않는다. 찾은 곳 = 빨간 글, 지금 곳 = 커서, 칸 오른쪽에 n/m */
 const FIND = { q: "", hits: [], k: -1 };
+/* 장치는 이름이 정확히 같을 때만(X1은 X10·X1A를 찾지 않음). 앞의 0은 무시: X01 = X1 */
+const devKey = (a) => a.toUpperCase().replace(/^([A-Z]+)0*([0-9A-F]+)$/, "$1$2");
 function findHits(q) {
   if (!q || !P.proj) return [];
-  const hits = [];
+  const hits = [], dq = devKey(q);
   P.proj.instructions.forEach((ins, i) => {
     if (ins.kind === "note" || !$(`#ladder .el[data-i="${i}"]`)) return;
-    if (ins.args.some((a) => a.toUpperCase().startsWith(q) || devName(a).toUpperCase().includes(q)) || ins.op.toUpperCase().startsWith(q)) hits.push(i);
+    if (ins.args.some((a) => devKey(a) === dq || devName(a).toUpperCase().includes(q)) || ins.op.toUpperCase().startsWith(q)) hits.push(i);
   });
   return hits;
 }
