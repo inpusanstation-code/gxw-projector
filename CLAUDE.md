@@ -48,7 +48,9 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   **K 상수는 2의 보수(16/32비트)를 부호 없는 수로 보고 앞쪽 0 바이트를 뗀 것**: K128 = e8-80, K-1 = e8-ff-ff (예전엔 e8-80을 -128로 잘못 읽었다). 장치 번호도 같은 식(D300 = a8-2c-01).
   **스텝 수 바이트는 피연산자 모양에 따라 달라진다**(`signature`·`sig_steps`·`adjust_code`): 인덱스 +1, 자리 지정 +1(K4·32비트 명령의 K8은 +0), 32비트 상수 +1(회전 횟수는 16비트 — `const32`),
   실수 상수 +1, OUT F +1, 비트 지정 +0, 한 바이트 코드는 스텝 바이트가 붙는다(LD X0Z0 = 00-02). 표의 `SIGS` = 그 코드를 본 모양. make_opcodes가 파일 전체로 이 규칙을 검사한다.
-  이 규칙은 Q03UDV로만 확인 — Q02용 2차·3차 .gxw는 아직 없다. **다른 계열 표에만 있는 여러 바이트 코드는 쓰지 않는다**(스텝 수 바이트가 계열마다 다름) — 본 파일에 있으면 RawBook으로.
+  **Q02/Q02H도 2차·3차 완료**(`opcodes_q02_2.py`·`opcodes_q02_3.py`, `examples/train_Q2_2.gxw`·`train_Q2_3.gxw`). **스텝 수 규칙은 계열마다 다르다**(`_EXTRA`):
+  Q03UDV는 인덱스·32비트 상수·실수 상수·자리 지정·OUT F가 +1, Q02/Q02H는 자리 지정·OUT F·Z 레지스터 피연산자(MOV K1 Z0)만 +1이고 인덱스·32비트 상수·실수 상수는 +0.
+  사용자가 CSV 머리말만 Q02이고 프로젝트는 Q03UDV인 파일을 두 번 보냈었다 — **파일 안의 CPU(.pji)를 먼저 확인**할 것(GX Works2는 CSV 머리말이 아니라 프로젝트의 CPU로 저장한다). **다른 계열 표에만 있는 여러 바이트 코드는 쓰지 않는다**(스텝 수 바이트가 계열마다 다름) — 본 파일에 있으면 RawBook으로.
   표는 `python tools/make_opcodes.py <학습용.gxw> <CSV> gxw_ladder/opcodes_<계열>.py`로 만든다(손으로 고치지 않는다).
   계열 표 `FAMILY_OPCODES[계열]`을 전체 표 `OPCODES`보다 먼저 본다. **25-02는 PLS다**(OUT은 20) — 예전에 mqttrobotplc.gxw의 `PLS M10`을 `OUT M10`으로 잘못 읽고 있었다.
   피연산자 E9 = 32비트 명령의 상수(LDD=·DMOV, 글자로는 K). **코드의 둘째 바이트 = 스텝 수**(`code_steps`, 한 바이트 코드는 1) → `ladder.step_size`가 이것으로 센다.

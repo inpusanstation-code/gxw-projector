@@ -89,8 +89,8 @@ FORMS = FAMILY_FORMS["*"]            # 예전 이름
 
 def _load_tables() -> None:
     """학습용 파일로 만든 표들(tools/make_opcodes.py) — 계열마다 여러 개(1차 기본 · 2차 형식 · 3차 흐름 제어)"""
-    from . import opcodes_q02, opcodes_q03udv, opcodes_q03udv_2, opcodes_q03udv_3
-    for family, mods in (("Q02/Q02H", [opcodes_q02]), ("Q03UDV", [opcodes_q03udv, opcodes_q03udv_3, opcodes_q03udv_2])):
+    from . import opcodes_q02, opcodes_q02_2, opcodes_q02_3, opcodes_q03udv, opcodes_q03udv_2, opcodes_q03udv_3
+    for family, mods in (("Q02/Q02H", [opcodes_q02, opcodes_q02_3, opcodes_q02_2]), ("Q03UDV", [opcodes_q03udv, opcodes_q03udv_3, opcodes_q03udv_2])):
         for m in mods:
             FAMILY_OPCODES.setdefault(family, {}).update(m.CODES)
             for key, code in m.FORMS.items():
@@ -344,7 +344,13 @@ def encode_operand(text: str, family: str = "*", k32: bool = False) -> tuple[byt
 _DWORD_BASE = {"MOV", "+", "-", "*", "/", "INC", "DEC", "BCD", "BIN", "FLT", "INT", "NEG", "CML", "XCH", "SUM", "AND", "OR", "XOR", "XNR",
                "ROR", "ROL", "RCR", "RCL", "B+", "B-", "B*", "B/"}
 _DCMP_RE = __import__("re").compile(r"^(LD|AND|OR)D(=|<>|>=|<=|>|<)$")
-_EXTRA = {"d": 0, "b": 0, "G": 0, "g": 1, "k32": 1, "e": 1, "f": 1}
+# 계열마다 다르다 — 2차 학습용 파일 둘(Q03UDV · Q02/Q02H)을 make_opcodes가 통째로 검사한 규칙:
+#   Q03UDV(유니버설): 인덱스 +1 · 32비트 상수 +1 · 실수 상수 +1 · 자리 지정 +1 · OUT F +1
+#   Q02/Q02H(하이 퍼포먼스): 인덱스·32비트 상수·실수 상수는 +0 · 자리 지정 +1 · OUT F +1 · Z 레지스터가 피연산자면 +1(MOV K1 Z0 = 4c-03-00)
+_EXTRA = {
+    "Q03UDV": {"g": 1, "x": 1, "k32": 1, "e": 1, "f": 1},
+    "Q02/Q02H": {"g": 1, "f": 1, "z": 1},
+}
 
 
 def is_dword(op: str) -> bool:
@@ -379,7 +385,7 @@ def operand_class(op: str, text: str) -> str:
     elif k == "bitw":
         cls, z = "b", r[4]
     elif k in ("bit", "word", "tc"):
-        cls, z = ("f" if op == "OUT" and r[1] == "F" else "d"), (r[3] if len(r) > 3 else None)
+        cls, z = ("f" if op == "OUT" and r[1] == "F" else "z" if r[1] == "Z" else "d"), (r[3] if len(r) > 3 else None)
     else:
         return "d"
     return ("x" + (cls if cls != "d" else "")) if z is not None else cls
@@ -389,16 +395,17 @@ def signature(op: str, texts: list[str]) -> str:
     return ",".join(operand_class(op, t) for t in texts)
 
 
-def sig_steps(sig: str | None) -> int:
-    """그 모양이 '모두 보통 장치'일 때보다 더 차지하는 스텝 수"""
+def sig_steps(sig: str | None, family: str = "Q03UDV") -> int:
+    """그 모양이 '모두 보통 장치'일 때보다 더 차지하는 스텝 수 (계열별 규칙 — 모르는 계열은 Q03UDV 규칙)"""
+    extra = _EXTRA.get(family, _EXTRA["Q03UDV"])
     n = 0
     for c in (sig or "").split(","):
         if c.startswith("s") and c[1:].isdigit():
             n += 1 + (int(c[1:]) + 2) // 2
             continue
         if c.startswith("x"):
-            n, c = n + 1, c[1:] or "d"
-        n += _EXTRA.get(c, 0)
+            n, c = n + extra.get("x", 0), c[1:] or "d"
+        n += extra.get(c, 0)
     return n
 
 
@@ -411,9 +418,9 @@ def with_steps(code: str, steps: int) -> str:
     return "-".join(parts)
 
 
-def adjust_code(code: str, example_sig: str | None, sig: str) -> str:
+def adjust_code(code: str, example_sig: str | None, sig: str, family: str = "Q03UDV") -> str:
     """표의 코드(example_sig 모양으로 본 것)를 지금 피연산자 모양(sig)에 맞게"""
-    delta = sig_steps(sig) - sig_steps(example_sig)
+    delta = sig_steps(sig, family) - sig_steps(example_sig, family)
     return with_steps(code, code_steps(code) + delta) if delta else code
 
 
@@ -461,9 +468,9 @@ def instance_code(ins: "Instruction", family: str, book: "RawBook | None" = None
     if code is None:
         return None, notes
     sig = signature(ins.op, [o.text for o in ins.operands])
-    new = adjust_code(code, ex, sig)
-    if new != code and family != "Q03UDV":
-        notes.append(f"{ins.op}: 피연산자 모양에 따른 스텝 수 규칙은 Q03UDV에서만 확인됨")
+    new = adjust_code(code, ex, sig, family)
+    if family not in _EXTRA and set(sig.split(",")) - {"d", "b", "G", ""}:
+        notes.append(f"{ins.op}: 피연산자 모양에 따른 스텝 수 규칙은 Q03UDV·Q02/Q02H에서만 확인됨 — 이 CPU에서는 다를 수 있음")
     if any(c.startswith("s") and c != "s3" for c in sig.split(",")):
         notes.append(f"{ins.op}: 문자열 상수의 스텝 수는 3글자에서만 확인됨")
     return new, notes

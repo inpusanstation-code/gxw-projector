@@ -1,3 +1,4 @@
+import pytest
 import time
 from pathlib import Path
 
@@ -534,9 +535,42 @@ def test_constants_and_step_rules():
     assert bytes.fromhex("04000204") in code and bytes.fromhex("054c040005") in code and bytes.fromhex("054c020005") in code
     assert signature("MOV", ["D3Z0", "D7Z1"]) == "x,x" and bytes.fromhex("064003031106") in code
     # 다른 CPU 계열의 표에만 있는 명령(스텝 수 바이트가 다를 수 있다)은 쓰지 않는다 — 한 바이트 코드(접점 등)와 본 파일에 있던 것만
-    code, errors, _ = encode_program(parse_il_text("LD X0\nFIFW D0 D100\nEND"), "Q02/Q02H")
-    assert len(errors) == 1 and "다른 CPU 계열" in errors[0]
+    code, errors, _ = encode_program(parse_il_text("LD X0\nFIFW D0 D100\nEND"), "Q06UDH")
+    assert errors and all("다른 CPU 계열" in e for e in errors) and any("FIFW" in e for e in errors)      # END도 계열마다 달라(34 / 34-02) 같이 막힌다
     from gxw_ladder.decoder import Instruction, Operand, RawBook
-    book = RawBook().add([Instruction("FIFW", [Operand("D0", bytes.fromhex("a800")), Operand("D100", bytes.fromhex("a864"))], bytes.fromhex("550400"))])
-    code, errors, _ = encode_program(parse_il_text("LD X0\nFIFW D7 D100\nEND"), "Q02/Q02H", book)
+    book = RawBook().add([Instruction("FIFW", [Operand("D0", bytes.fromhex("a800")), Operand("D100", bytes.fromhex("a864"))], bytes.fromhex("550400")),
+                          Instruction("END", [], bytes.fromhex("3402"))])
+    code, errors, _ = encode_program(parse_il_text("LD X0\nFIFW D7 D100\nEND"), "Q06UDH", book)
     assert not errors and bytes.fromhex("0555040005") in code            # 본 파일에서 본 코드(스텝 4)를 쓴다
+
+
+@pytest.mark.parametrize("name, end", [("train_Q2_2.gxw", None), ("train_Q2_3.gxw", None)])
+def test_q02_second_and_third_training_files(name, end):
+    """Q02/Q02H의 2차(명령·피연산자 형식)·3차(흐름 제어) 학습용 파일: 학습용 목록과 같게 읽히고, 글자로 다시 쓰면 코드가 같다.
+    스텝 수 규칙이 Q03UDV와 다르다 — 인덱스·32비트 상수·실수 상수는 스텝이 안 늘고, Z 레지스터가 피연산자면 +1."""
+    from gxw_ladder.decoder import encode_program, find_code_span
+    from gxw_ladder.gxw import load_gxw
+    from gxw_ladder.ilcsv import load_il
+    from gxw_ladder.ladder import step_numbers
+    path = SAMPLE.parent / name
+    L = load_any(path)
+    il = [str(i) for i in L.instructions]
+    assert L.cpu == "Q02/Q02H" and not L.unknown and not any(i.common for i in L.instructions)
+    assert il == [str(i) for i in load_il(path.with_suffix(".csv"))]
+    prog = load_gxw(path).program(None)
+    a, b = find_code_span(prog.raw)
+    text = parse_il_text("\n".join(il))
+    code, errors, notes = encode_program(text, "Q02/Q02H")
+    assert not errors and code == prog.raw[a:b]
+    assert step_numbers(text, "Q02/Q02H") == step_numbers(L.instructions, L.cpu)
+
+
+def test_step_rules_differ_between_cpu_families():
+    from gxw_ladder.decoder import encode_program
+    prog = parse_il_text("LD X0Z0\nMOV D0Z0 D1\nDMOV K100000 D2\nMOV K1 Z0\nEND")
+    q03, e1, _ = encode_program(prog, "Q03UDV")
+    q02, e2, _ = encode_program(prog, "Q02/Q02H")
+    assert not e1 and not e2
+    assert bytes.fromhex("04000204") in q03 and bytes.fromhex("054c030005") in q03 and bytes.fromhex("054c020005") in q03   # 인덱스 +1, MOV K1 Z0는 2스텝
+    assert bytes.fromhex("030003") in q02 and bytes.fromhex("04000204") not in q02                                       # Q02: 인덱스가 붙어도 LD는 1스텝
+    assert q02.count(bytes.fromhex("054c020005")) == 1 and q02.count(bytes.fromhex("054c030005")) == 1                   # MOV D0Z0 D1 = 2스텝, MOV K1 Z0 = 3스텝

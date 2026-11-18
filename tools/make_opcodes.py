@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from gxw_ladder import load_any  # noqa: E402
-from gxw_ladder.decoder import adjust_code, common_key, signature  # noqa: E402
+from gxw_ladder.decoder import adjust_code, family_of, signature  # noqa: E402
 from gxw_ladder.ilcsv import load_il  # noqa: E402
 
 
@@ -22,6 +22,7 @@ def main():
     if len(L.instructions) != len(C):
         sys.exit(f"명령 수가 다릅니다: .gxw {len(L.instructions)} / CSV {len(C)}")
     codes, forms, sigs, bad = {}, {}, {}, []
+    fam = family_of(L.cpu)
     for n, (d, c) in enumerate(zip(L.instructions, C)):
         if [o.text for o in d.operands] != [o.text for o in c.operands]:
             bad.append(f"{n}: 장치가 다름 {d} / {c}")
@@ -39,9 +40,9 @@ def main():
             forms[key] = code
             if set(sig.split(",")) - {"d", ""}:
                 sigs[key] = sig                          # 이 코드를 본 피연산자 모양(스텝 수가 여기에 달려 있다)
-        elif adjust_code(forms[key], sigs.get(key), sig) != code:        # 같은 명령의 다른 모양: 스텝 수 규칙으로 설명돼야 한다
+        elif adjust_code(forms[key], sigs.get(key), sig, fam) != code:        # 같은 명령의 다른 모양: 스텝 수 규칙으로 설명돼야 한다
             bad.append(f"{n}: {c} — {key}의 코드 {forms[key]}({sigs.get(key, '보통')})에서 규칙으로는 "
-                       f"{adjust_code(forms[key], sigs.get(key), sig)}인데 파일에는 {code} ({sig})")
+                       f"{adjust_code(forms[key], sigs.get(key), sig, fam)}인데 파일에는 {code} ({sig})")
     if bad:
         sys.exit("\n".join(bad))
     lines = [f'"""{L.cpu} 명령 코드 — 학습용 CSV(training.py)를 GX Works2({L.cpu}, 심플 프로젝트)가 읽어 저장한 .gxw와 한 줄씩 맞춘 것.',
