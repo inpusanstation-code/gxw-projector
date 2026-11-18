@@ -556,7 +556,7 @@ async function openTutor(topic) {
     const r = await api("tutor_topics");
     if (!r?.ok) return;
     Tutor.topics = r.topics; $("#tutorAi").textContent = `— ${r.ai_label || "AI 연결 없음"}`;
-    $("#tutorTopics").innerHTML = r.topics.map((t) => `<button data-topic="${t.id}" data-needs="${t.needs}">${esc(t.title)}</button>`).join("");
+    $("#tutorTopics").innerHTML = r.topics.filter((t) => t.needs !== "question").map((t) => `<button data-topic="${t.id}" data-needs="${t.needs}">${esc(t.title)}</button>`).join("");
     tutorNotes(r);
   }
   $("#tutorLevel").textContent = LEVELS[S.settings.level] || "초급";
@@ -572,7 +572,7 @@ function tutorButtons() {
     b.disabled = !P.proj || !!Tutor.busy || (n === "rung" && P.sel == null) || (n === "device" && !dev);
     b.title = !P.proj ? "먼저 프로젝트를 여세요" : n === "rung" && P.sel == null ? "래더에서 회로를 먼저 누르세요" : n === "device" ? (dev ? `커서의 장치 ${dev}` : "래더에서 접점·코일을 먼저 누르세요") : "";
   });
-  $("#tutorSend").hidden = !!Tutor.busy; $("#tutorStop").hidden = !Tutor.busy || Tutor.busy === "fix"; $("#fixSend").disabled = !!Tutor.busy || !P.proj;
+  $("#tutorSend").hidden = $("#tutorNew").hidden = !!Tutor.busy; $("#tutorStop").hidden = !Tutor.busy || Tutor.busy === "fix"; $("#fixSend").disabled = !!Tutor.busy || !P.proj;
 }
 function tutorCard(title, sub, who) {
   $(".tutor-empty", $("#tutorList"))?.remove();
@@ -608,6 +608,7 @@ async function tutorAsk(topic, question = "") {
   const sub = t.needs === "rung" ? (blk?.step != null ? `스텝 ${blk.step}` : "") : t.needs === "device" ? dev : "";
   const card = { el: tutorCard(t.title, sub), topic, turns: [], first: null };
   Tutor.cards.unshift(card);
+  if (question) { const qe = document.createElement("div"); qe.className = "tutor-q first"; qe.textContent = question; card.el.append(qe); }
   const rec = { q: "", a: "" }; card.turns.push(rec);
   await tutorRunFirst(card, { topic, rung: P.sel, device: dev, question }, rec);   // 첫 user 글(상황 포함)은 파이썬이 돌려준다 → 이어 물을 때 history로
 }
@@ -631,11 +632,18 @@ async function tutorRunFirst(card, req, rec) {
     },
   };
 }
-async function tutorFollow() {
+/* 주제 단추 없이 바로 묻기: 카드가 없거나(또는 [새 질문]) 마지막 카드가 문제 고치기·밖에서 온 해설이면 새 '질문' 카드 —
+   상황(프로그램·이 파일과 이어진 Factory IO 장면·지금 값·최근 기록)은 파이썬이 모아 붙인다 */
+async function tutorFollow(fresh = false) {
   const input = $("#tutorInput"), q = input.value.trim();
   if (!q || Tutor.busy) return;
+  if (!P.proj) { toast("먼저 프로젝트를 여세요", true); return; }
   const card = Tutor.cards[0];
-  if (!card || !card.turns.length) { toast(card?.fix ? "문제를 더 적으려면 [문제 고치기]를 누르세요" : "먼저 위에서 주제를 고르세요"); return; }
+  if (fresh || !card || !card.turns.length || card.fix || card.note) {
+    input.value = ""; syncClear(input);
+    await tutorAsk("ask", q);
+    return;
+  }
   const history = card.turns.flatMap((t) => [{ role: "user", content: t.q }, { role: "assistant", content: t.a }]);
   const qe = document.createElement("div"); qe.className = "tutor-q"; qe.textContent = q; card.el.append(qe);
   input.value = ""; syncClear(input);
@@ -644,7 +652,7 @@ async function tutorFollow() {
 }
 function tutorNotes(r) {
   (r.notes || []).slice(Tutor.shown || 0).forEach((n) => {
-    const card = { el: tutorCard(n.title, n.at, n.who), topic: "process", turns: [{ q: `[${n.who}가 보낸 해설: ${n.title}]`, a: n.text }], first: null };
+    const card = { el: tutorCard(n.title, n.at, n.who), topic: "process", turns: [{ q: `[${n.who}가 보낸 해설: ${n.title}]`, a: n.text }], first: null, note: true };
     const a = document.createElement("div"); a.className = "tutor-a"; a.textContent = n.text; card.el.append(a); tutorLinkify(a);
     Tutor.cards.unshift(card);
   });
@@ -748,9 +756,25 @@ $("#fixRecord").addEventListener("click", async () => {
 $("#tutorBtn").addEventListener("click", () => ($("#tutorPane").hidden ? openTutor() : ($("#tutorPane").hidden = true)));
 $("#tutorClose").addEventListener("click", () => ($("#tutorPane").hidden = true));
 $("#tutorTopics").addEventListener("click", (e) => { const b = e.target.closest("[data-topic]"); if (b && !b.disabled) tutorAsk(b.dataset.topic); });
-$("#tutorSend").addEventListener("click", tutorFollow);
+$("#tutorSend").addEventListener("click", () => tutorFollow());
+$("#tutorNew").addEventListener("click", () => tutorFollow(true));
+/* 해설 패널 크기: 왼쪽 가장자리를 끌어 폭, 가−/가+로 글자 크기, [넓게]로 화면 절반 — 이 PC에 기억 */
+function tutorSize(w, fs) {
+  const pane = $("#tutorPane");
+  if (w != null) { w = Math.round(Math.min(innerWidth * 0.8, Math.max(260, w))); document.body.style.setProperty("--tutor-w", w + "px"); lsSet("gx_tutor_w", w); }
+  if (fs != null) { fs = Math.round(Math.min(1.8, Math.max(0.8, fs)) * 10) / 10; pane.style.setProperty("--tutor-fs", fs); lsSet("gx_tutor_fs", fs); }
+  $("#tutorWide").textContent = $("#tutorPane").offsetWidth > innerWidth * 0.45 ? "기본 폭" : "넓게";
+}
+const tutorFs = () => +getComputedStyle($("#tutorPane")).getPropertyValue("--tutor-fs") || 1;
+dragSize($("#tutorGrip"), (m) => { $("#tutorGrip").classList.add("drag"); tutorSize(innerWidth - m.clientX); });
+addEventListener("mouseup", () => $("#tutorGrip").classList.remove("drag"));
+$("#tutorGrip").addEventListener("dblclick", () => tutorSize(380));
+$("#tutorFontUp").addEventListener("click", () => tutorSize(null, tutorFs() + 0.1));
+$("#tutorFontDown").addEventListener("click", () => tutorSize(null, tutorFs() - 0.1));
+$("#tutorWide").addEventListener("click", () => tutorSize($("#tutorPane").offsetWidth > innerWidth * 0.45 ? 380 : innerWidth * 0.5));
+(() => { const w = lsGet("gx_tutor_w"), fs = lsGet("gx_tutor_fs"); if (w) document.body.style.setProperty("--tutor-w", w + "px"); if (fs) $("#tutorPane").style.setProperty("--tutor-fs", fs); })();
 $("#tutorStop").addEventListener("click", () => { if (Tutor.busy && Tutor.busy !== "pending") api("ask_stop", Tutor.busy); });
-$("#tutorInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (e.ctrlKey) $("#fixSend").click(); else tutorFollow(); } });
+$("#tutorInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (e.ctrlKey) $("#fixSend").click(); else tutorFollow(e.altKey); } });
 $("#tutorList").addEventListener("click", (e) => { const s = e.target.closest(".steplink"); if (s) tutorGoStep(+s.dataset.step); });
 $("#tutorLevel").addEventListener("click", () => $("#levelChip").click());
 

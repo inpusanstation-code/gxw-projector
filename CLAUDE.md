@@ -22,6 +22,10 @@
   `TOPICS`(process·rung·why·device·modbus·opc·factoryio·quiz) → `context(api, topic, rung, device)`가 **실제 값만** 글로 모은다(스텝 번호 붙은 프로그램, 장치 이름, 지금 값, 연결 상태, 매핑, 장면 태그 — 없는 것은 "없음").
   프롬프트는 `prompts.tutor_system`·`TUTOR_TASKS`(지어내지 말 것, 자리는 '스텝 N', 끝에 '해 보기:'). API `tutor_start`(질문 창과 같은 onChunk/onDone, 돌려주는 `first` = 상황이 든 첫 user 글 → 이어 묻기의 history)·`tutor_topics`·`tutor_note`.
   화면: `main` 오른쪽 `#tutorPane`(도구 모음 `#tutorBtn`, 메뉴 해설(L), Shift+F1 · Alt+E 회로 · Alt+W 왜), 답 속 "스텝 N"을 누르면 그 회로로(`tutorGoStep`). `ai_enabled`와 상관없이 열린다.
+  **주제 단추 없이 바로 묻기**: 주제 `ask`(단추로는 안 보임, needs "question") — 카드가 없거나 [새 질문](Alt+Enter)·마지막 카드가 문제 고치기/밖에서 온 해설이면 새 카드(`tutorFollow(fresh)`), 아니면 이어 묻기.
+  **이 파일과 이어진 Factory IO 장면**: 매핑 파일의 `scene`(장면 경로 — 자동 세팅 적용·`new_project` 때 기록, `save_mapping`은 안 주면 그대로 둠) → `_factoryio`가 그 장면을 survey에 넘긴다(없으면 추정이라고 적음).
+  modbus·opc 말고 모든 주제에 장면 태그·PLC 장치·지금 값·앱 연결 상태(`_link_line`)를 붙이고, why·ask·process·rung에는 `_rec` 최근 기록 40초도.
+  크기: 왼쪽 가장자리 `#tutorGrip`을 끌어 폭(`--tutor-w`, 최대 80vw, 두 번 누르면 380), 가−/가+ 글자(`--tutor-fs` 0.8~1.8), [넓게](화면 절반) — localStorage `gx_tutor_w`·`gx_tutor_fs`.
   **구독 AI(MCP)**: `gxw_explain_context`(같은 상황 글 + 할 일) · `gxw_show_explanation`(해설을 패널에 띄움 — `_tutor_rev`를 화면이 `plc_state`에서 본다). 둘 다 '보기' 수준. tests/test_tutor.py는 가짜 AI.
 - `fixer.py` — **문제 고치기**(사용자: "factory io를 보면서 문제가 생기는 부분을 프롬프트로 설명하면 실시간으로 ai가 수정" → **확인 후 적용 + 자동 적용 스위치**):
   AI는 화면을 못 본다 → `Recorder`(Api._rec, 50ms마다 매핑된 장치·프로그램의 X/Y/M/L/B/S/D를 읽어 **바뀐 순간**만 적음 — T·C 현재값은 뺀다)가 눈.

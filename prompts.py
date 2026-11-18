@@ -76,6 +76,10 @@ TUTOR_TASKS = {
                  "(conveyor, sensor types such as diffuse/retro-reflective/capacitive, pusher, emitter/remover, stop/start buttons with NO/NC contacts, elevators, tanks, valves ...) "
                  "explain the physical behaviour, what its tag means when 1/0 (or the analog range), and which PLC device and rung drives or reads it. "
                  "Point out normally-closed sensors/buttons that are ON at rest. Only talk about parts that are in the tag list or mapping.",
+    "ask": "Answer the student's question directly and concretely for THIS project. Tie the answer to the real Factory IO scene connected to this file: "
+           "name the physical parts by their tag names (e.g. 'Entry conveyor', 'At exit' sensor), the PLC device each one is wired to and its address, "
+           "and the rungs (by step number) that read or drive them. Use the current values and the recent record to say what is happening now or what just happened. "
+           "If the question is about something not in the sections, say what is missing instead of guessing.",
     "quiz": "Write 4 short questions that check whether the student understands THIS program (mix: read a rung, predict an output for given inputs, "
             "find the interlock, what a timer/counter does). Number them. Do NOT give the answers yet; end by telling the student to type their answers "
             "and you will check them. When the student answers in a later turn, grade each answer and explain the right one.",
@@ -92,6 +96,10 @@ def tutor_system(level):
             "- Base everything on the given sections. Never invent devices, addresses, tag names or values. If something is not given, say that it is not known.\n"
             "- Devices without a name: infer the role only from how the program uses them and say it is an inference ('~로 보입니다').\n"
             "- Refer to places as '스텝 N' and devices by name plus their label, e.g. X0(시작 버튼).\n"
+            "- When a Factory IO scene section is given, explain in terms of that scene: which real part (tag name) a device is, what it physically does, "
+            "and when it turns on/off — e.g. 'X3(At entry, 입구 반사형 센서 — 상자가 가리면 OFF)'. Say whether the app is actually linked to Factory IO right now. "
+            "If the scene is marked as a guess, mention that once.\n"
+            "- When a recent record is given and not empty, use it as evidence of what actually happened (cite the devices and seconds).\n"
             "- Use short paragraphs and '-' lists, plain text, no HTML, no markdown tables. Headings as a line ending with ':' are fine.\n"
             "- End with one line starting with '해 보기:' that suggests one thing to try in the app (toggle a bit, watch a device, RUN/STOP), unless it is a quiz.\n"
             "If the student asks a follow-up, answer it in the context of the same sections.")

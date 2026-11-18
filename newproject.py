@@ -42,6 +42,8 @@ def write_files(data: Path, name: str, il_text: str, mapping: dict | None) -> Pa
         mf.parent.mkdir(parents=True, exist_ok=True)
         clean = {t: {str(k).upper(): int(v) for k, v in (mapping.get(t) or {}).items()} for t in TABLES}
         clean["names"] = {str(k).upper(): str(v) for k, v in (mapping.get("names") or {}).items() if str(v).strip()}
+        if mapping.get("scene"):                        # 이 프로젝트와 이어진 Factory IO 장면 — 해설이 이 장면을 바탕으로 답한다
+            clean["scene"] = str(mapping["scene"])
         mf.write_text(json.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
     elif mf.exists():
         mf.unlink()

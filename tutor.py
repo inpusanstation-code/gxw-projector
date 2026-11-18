@@ -23,6 +23,7 @@ TOPICS = [
     ("opc", "OPC UA 연결 원리", ""),
     ("factoryio", "Factory IO 부품이 움직이는 원리·조건", ""),
     ("quiz", "이해 확인 문제", ""),
+    ("ask", "질문", "question"),          # 주제 단추 없이 바로 묻기 — 상황을 다 모아 준다(화면에 단추로는 안 나온다)
 ]
 TOPIC_IDS = [t[0] for t in TOPICS]
 MAX_PROGRAM = 16000          # 프로그램 글이 이보다 길면 가운데를 줄인다(글자 수)
@@ -134,18 +135,40 @@ def _opc(api) -> str:
               "클라이언트가 쓴 값은 PLC 장치로, PLC 값은 태그로 간다.\n태그가 되는 장치(일부): " + ", ".join(tags))
 
 
+def _link_line(api) -> str:
+    """앱 ↔ Factory IO 연결이 지금 어떤지 한 줄"""
+    st = api.plc_state()["state"] or {}
+    link, srv, opc = st.get("link"), st.get("mbserver"), st.get("opc")
+    parts = []
+    if link:
+        parts.append(f"Modbus {ROLE_KO.get(link['role'], link['role'])} → {link['host']}:{link['port']} "
+                     + ("연결됨" if link["connected"] else "연결 안 됨") + (f" (오류: {link['error']})" if link.get("error") else ""))
+    if srv:
+        parts.append(f"{ROLE_KO.get(srv['role'], srv['role'])} 켜짐, 받은 요청 {srv.get('requests')}건")
+    if opc:
+        parts.append(f"OPC UA 서버: {opc}")
+    return "앱의 연결: " + ("; ".join(parts) if parts else "꺼짐 — 지금은 Factory IO와 값을 주고받지 않는다(값은 앱 안의 시뮬레이터 값)")
+
+
 def _factoryio(api) -> str:
+    """이 파일에 이어 둔 Factory IO 장면(자동 세팅·새 프로젝트 때 기록) — 없으면 지금 값으로 추정한 장면. 태그마다 PLC 장치와 지금 값"""
     from gxw_ladder import factoryio
+    saved = (api._rt.mapping.get("scene") or "") if api._rt else ""
     try:
-        sv = factoryio.survey(api._settings.get())
+        sv = factoryio.survey(api._settings.get(), saved or None)
     except Exception as e:  # noqa: BLE001 — 조사가 안 돼도 해설은 한다
-        return f"(Factory IO 조사 실패: {type(e).__name__}: {e})"
+        return f"(Factory IO 조사 실패: {type(e).__name__}: {e})\n{_link_line(api)}"
     out = ["Factory IO 프로세스: " + ("켜져 있음" if sv["process"].get("running") else "안 보임"),
-           "응답하는 Modbus 서버: " + (f"{sv['server']['host']}:{sv['server']['port']}" if sv.get("server") else "없음")]
+           "응답하는 Modbus 서버: " + (f"{sv['server']['host']}:{sv['server']['port']}" if sv.get("server") else "없음"),
+           _link_line(api)]
     sc = sv.get("scene")
     if not sc:
         return "\n".join(out) + "\n장면 파일: 찾지 못함 — 부품 이름은 아래 I/O 매핑의 이름만 안다.\n\n" + _mapping(api)
-    out.append(f"장면 파일: {sc.get('name') or sc.get('path')}" + (" (추정 — 어느 장면이 열려 있는지 Factory IO는 알려 주지 않는다)" if sv.get("scene_guess") else ""))
+    how = ("이 파일에 이어 둔 장면" if saved and not sv.get("scene_guess")
+           else "추정 — 어느 장면이 열려 있는지 Factory IO는 알려 주지 않는다. 자동 세팅에서 장면을 고르면 이 파일에 기록된다")
+    out.append(f"장면 파일: {sc.get('name') or sc.get('path')} ({how})")
+    if sc.get("description"):
+        out.append(f"장면 설명: {sc['description'][:300]}")
     kind = {"inputs": "센서(Discrete Input)", "outputs": "액추에이터(Coil)", "input_registers": "아날로그 센서(Input Register)", "holding_registers": "아날로그 출력(Holding Register)"}
     back = {t: {a: d for d, a in (api._rt.mapping.get(t) or {}).items()} for t in kind}
     for t, label in kind.items():
@@ -168,6 +191,7 @@ def context(api, topic: str, rung=None, device: str = "") -> str:
     ins = L.instructions
     steps = step_numbers(ins, L.cpu)
     parts = [("프로젝트", f"{getattr(L, 'path', '') or ''} · CPU {L.cpu or '모름'} · {steps[-1]}스텝 · {_plc_state(api)}")]
+    fio = topic not in ("modbus", "opc")                     # 이 파일과 이어진 Factory IO 장면을 바탕으로 답하게 — 원리 주제 말고는 다 붙인다
     if topic in ("rung", "why"):
         span = _span_of(ins, rung) if rung is not None else None
         if not span:
@@ -201,8 +225,14 @@ def context(api, topic: str, rung=None, device: str = "") -> str:
         parts.append(("Factory IO (이 PC에서 조사한 것)", _factoryio(api)))
         parts.append(("프로그램", _program(api)))
         parts.append(("장치 이름", _name_table(api)))
-    else:                                                    # process · quiz
+        fio = False
+    else:                                                    # process · quiz · ask
         parts.append(("프로그램", _program(api)))
         parts.append(("장치 이름", _name_table(api)))
         parts.append(("I/O 매핑", _mapping(api)))
+    if fio:
+        parts.append(("Factory IO — 이 파일과 이어진 장면 (태그 · PLC 장치 · 지금 값)", _factoryio(api)))
+    rec = getattr(api, "_rec", None)
+    if rec is not None and topic in ("why", "ask", "process", "rung"):    # 실제로 일어난 일 — 공장이 돌고 있으면 그 흐름을 짚어 설명할 수 있다
+        parts.append(("최근 기록 — 장치가 바뀐 순간 (40초)", rec.text(seconds=40, limit=120)))
     return "\n\n".join(f"[{k}]\n{v}" for k, v in parts)

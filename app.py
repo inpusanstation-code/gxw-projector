@@ -253,6 +253,8 @@ class Api:
         s = autosetup.survey(self._mcp.control, chosen)
         source = (plan or {}).get("source")
         plan = autosetup.clean(plan or {}, s, autosetup.rule_plan(s, chosen))  # 화면을 거쳐 온 것도 한 번 더 검사
+        if (s.get("factoryio") or {}).get("scene"):                            # 고른(또는 추정한) 장면을 이 파일에 기록
+            plan["mapping"] = {**plan["mapping"], "scene": s["factoryio"]["scene"]["path"]}
         if plan["settings"]:
             self._settings.update(**plan["settings"])
         r = self.save_mapping(plan["mapping"])
@@ -580,7 +582,7 @@ class Api:
         if scene_path:
             from gxw_ladder import factoryio
             try:
-                mapping = factoryio.scene_mapping(factoryio.read_scene(scene_path))
+                mapping = {**factoryio.scene_mapping(factoryio.read_scene(scene_path)), "scene": str(scene_path)}
             except Exception as e:  # noqa: BLE001 — 장면 파일이 없거나 깨졌으면 이유를 그대로
                 return {"ok": False, "error": f"장면 파일을 읽지 못했습니다 ({type(e).__name__}: {e})"}
         if names:
@@ -899,6 +901,9 @@ class Api:
                     return {"ok": False, "error": f"주소는 0~65535: {dev} → {addr}"}
                 clean[sect][dev] = addr
         clean["names"] = {str(k).upper(): str(v) for k, v in (mapping.get("names") or {}).items() if str(v).strip()}
+        scene = mapping.get("scene", (self._rt.mapping.get("scene") if self._rt else "") or "")   # 이 파일에 이어 둔 Factory IO 장면(해설·AI가 본다)
+        if scene:
+            clean["scene"] = str(scene)
         MAPS.mkdir(parents=True, exist_ok=True)
         f = self._map_file(self._loaded)
         f.write_text(json.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
