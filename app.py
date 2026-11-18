@@ -1099,18 +1099,38 @@ class Api:
             link.close()
         return {"ok": True}
 
+    # ---------- 래더 → pymodbus 코드 (gxw_ladder/pycode.py) ----------
+    def _pycode(self):
+        from gxw_ladder.pycode import generate
+        s, L = self._settings.get(), self._loaded
+        stem = Path(L.path).stem
+        r = generate(L.instructions, L.cpu, self._rt.mapping if self._rt else {}, title=stem, program=self._program_name(),
+                     host=s.get("fio_host") or "127.0.0.1", port=int(s.get("fio_port") or 502), unit=int(s.get("fio_unit") or 1),
+                     scan_ms=int(s.get("scan_ms") or 20), file=f"{stem}_pymodbus.py")
+        r["name"] = f"{stem}_pymodbus.py"
+        return r
+
+    def pycode(self):
+        """래더 옆 코드 창: 지금 래더와 똑같이 동작하는 pymodbus 파이썬 코드 + 회로·명령 ↔ 줄 대응"""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        try:
+            return {"ok": True, **self._pycode()}
+        except Exception as e:  # noqa: BLE001 — 코드 창이 앱을 멈추게 하지 않게
+            return {"ok": False, "error": f"코드로 옮기지 못했습니다: {type(e).__name__}: {e}"}
+
     # ---------- 내보내기 ----------
     def export_file(self, fmt):
-        """fmt: 'csv'(GX Works2 '파일에서 읽기'용) | 'txt'(명령어 목록) | 'ladder'(글자 래더)"""
+        """fmt: 'csv'(GX Works2 '파일에서 읽기'용) | 'txt'(명령어 목록) | 'ladder'(글자 래더) | 'py'(pymodbus 코드)"""
         if not self._loaded:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
         ins = self._loaded.instructions
         stem = Path(self._loaded.path).stem
         prog, cpu = self._program_name(), self._loaded.cpu
         body, ext = {"csv": (lambda: gxw2_csv_bytes(ins, prog, cpu), "csv"), "txt": (lambda: to_il_text(ins), "txt"),
-                     "ladder": (lambda: render_ascii(ins), "ladder.txt")}[fmt]
+                     "ladder": (lambda: render_ascii(ins), "ladder.txt"), "py": (lambda: self._pycode()["code"], "py")}[fmt]
         try:
-            r = self._window.create_file_dialog(SAVE_DLG, save_filename=f"{stem}.{ext}")
+            r = self._window.create_file_dialog(SAVE_DLG, save_filename=f"{stem}_pymodbus.py" if fmt == "py" else f"{stem}.{ext}")
         except Exception as e:
             return {"ok": False, "error": f"저장 창을 열지 못했습니다: {e}"}
         if not r:

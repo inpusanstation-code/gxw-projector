@@ -312,7 +312,29 @@ dialog h3:not(:first-child) { margin-top: 16px; }
 main { overflow: hidden; }
 #view-ladder { display: flex; flex-direction: column; min-height: 0; }
 #view-ladder[hidden] { display: none; }
-.find-area { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+.find-area { flex: 1; min-height: 0; min-width: 0; position: relative; display: flex; flex-direction: column; }
+.ld-split { flex: 1; min-height: 0; display: flex; }
+/* pymodbus 코드 창 — VS Code Dark+ 색 */
+.code-pane { flex: none; width: var(--code-w, 46%); min-width: 280px; max-width: 75%; display: flex; flex-direction: column; background: #1E1E1E; color: #D4D4D4; border-left: 1px solid #3C3C3C; }
+.code-pane[hidden], .code-split[hidden] { display: none; }
+.code-head { display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 6px 0 0; background: #252526; border-bottom: 1px solid #1B1B1B; font-size: 12px; color: #CCCCCC; flex: none; }
+.code-tab { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 12px; background: #1E1E1E; border-top: 1px solid #0078D4; color: #FFFFFF; }
+.py-ic { font: 700 10px var(--mono); color: #3B8EEA; }
+.code-warn { color: #CCA700; font-size: 11.5px; cursor: help; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.code-head button { height: 22px; padding: 0 8px; border: 1px solid #3C3C3C; border-radius: 2px; background: #333333; color: #CCCCCC; font-size: 12px; cursor: pointer; }
+.code-head button:hover { background: #45494E; }
+.code-follow { display: flex; align-items: center; gap: 3px; margin-right: 4px; cursor: pointer; }
+.code-body { position: relative; flex: 1; min-height: 0; overflow: auto; font: 12.5px/1.55 Consolas, 'Cascadia Mono', 'D2Coding', var(--mono); padding: 4px 0 40px; }
+.code-body .cl { display: flex; white-space: pre; cursor: pointer; border-left: 2px solid transparent; }
+.code-body .cl:hover { background: #2A2D2E; }
+.code-body .cl.rung { background: #264F7855; border-left-color: #0078D4; }
+.code-body .cl.cur { background: #264F78; }
+.code-body .ln { flex: none; width: 4.2em; padding-right: 1.4em; text-align: right; color: #6E7681; user-select: none; }
+.code-body .cl.rung .ln, .code-body .cl.cur .ln { color: #C6C6C6; }
+.code-body .tx { flex: none; padding-right: 2em; }
+.py-kw { color: #569CD6; } .py-ctl { color: #C586C0; } .py-str { color: #CE9178; } .py-com { color: #6A9955; }
+.py-num { color: #B5CEA8; } .py-fn { color: #DCDCAA; } .py-var { color: #9CDCFE; } .py-const { color: #4FC1FF; } .py-cls { color: #4EC9B0; }
+.py-com.warn { color: #CCA700; } .py-com.rh { color: #6A9955; font-weight: 700; }
 .find-box { position: absolute; top: 6px; right: 22px; z-index: 5; display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: #fff;
   border: 1px solid #A8B3C2; border-radius: 3px; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18); color: var(--muted); }
 .find-box[hidden], .find-area[hidden] { display: none; }
@@ -352,7 +374,7 @@ body.no-ai #aiChip, body.no-ai #askRung, body.no-ai [data-ask], body.no-ai .ai-o
 .ld-tools button kbd { border: 0; background: none; padding: 0; font-size: 9px; color: #1D2FD8; }
 .ld-tools button:hover { border-color: #7DA2CE; background: linear-gradient(#EAF3FD, #D5E6FA); }
 .ld-tools button.on { border-color: #5C8FD6; background: #CFE2FA; font-weight: 700; }
-body:not([data-lmode="write"]) .ld-tools button:not([data-lk="f2"]):not([data-lk="f3"]):not([data-lk="f4"]):not([data-lk="shift+enter"]):not([data-lk="f5"]) { opacity: 0.45; }
+body:not([data-lmode="write"]) .ld-tools button:not(.keep):not([data-lk="f2"]):not([data-lk="f3"]):not([data-lk="f4"]):not([data-lk="shift+enter"]):not([data-lk="f5"]) { opacity: 0.45; }
 .ladder .rung.dirty .rung-hit { fill: #E3E4E6; }            /* 변환 안 된 회로는 회색(GX Works2처럼) */
 .ladder .rung.dirty .step { fill: #B5450B; font-weight: 700; }
 body[data-lmode="write"] .ladder .cursor { stroke: #1D2FD8; stroke-width: 2.4; fill: rgba(29, 47, 216, 0.07); }
@@ -423,6 +445,10 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .tutor-a { white-space: pre-wrap; line-height: 1.6; font-size: calc(0.93rem * var(--tutor-fs)); overflow-wrap: anywhere; }
 .tutor-a.err { color: var(--bad); }
 .tutor-a .steplink { color: var(--accent); cursor: pointer; text-decoration: underline dotted; }
+.tutor-a .devlink { color: #0B7A50; cursor: pointer; text-decoration: underline dotted; font-family: var(--mono); }
+.tutor-a .devlink:hover, .tutor-a .steplink:hover { text-decoration-style: solid; }
+@keyframes gxflash { 0%, 100% { opacity: 1; } 25%, 75% { opacity: 0.15; } }
+.ladder .el.flash .dev, .ladder .el.flash .op, .ladder .el.flash .mn { fill: #D93025; font-weight: 700; animation: gxflash 0.8s 2; }
 .tutor-foot { display: flex; gap: 4px; align-items: flex-end; padding: 6px; border-top: 1px solid var(--line); }
 .tutor-foot textarea { flex: 1; min-height: 2.4rem; max-height: 7rem; resize: none; font: inherit; font-size: calc(0.9rem * var(--tutor-fs)); }
 .tutor-btns { display: flex; flex-direction: column; gap: 3px; }

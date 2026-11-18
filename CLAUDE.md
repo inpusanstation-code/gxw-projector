@@ -25,6 +25,9 @@
   **주제 단추 없이 바로 묻기**: 주제 `ask`(단추로는 안 보임, needs "question") — 카드가 없거나 [새 질문](Alt+Enter)·마지막 카드가 문제 고치기/밖에서 온 해설이면 새 카드(`tutorFollow(fresh)`), 아니면 이어 묻기.
   **이 파일과 이어진 Factory IO 장면**: 매핑 파일의 `scene`(장면 경로 — 자동 세팅 적용·`new_project` 때 기록, `save_mapping`은 안 주면 그대로 둠) → `_factoryio`가 그 장면을 survey에 넘긴다(없으면 추정이라고 적음).
   modbus·opc 말고 모든 주제에 장면 태그·PLC 장치·지금 값·앱 연결 상태(`_link_line`)를 붙이고, why·ask·process·rung에는 `_rec` 최근 기록 40초도.
+  **답 속 링크**(`tutorLinkify`): "스텝 N" → 그 회로, 장치 이름(X22·D125·T41, TN/CN은 T/C로) → **해설이 말하는 그 명령**(`tutorPickInstr`):
+  같은 줄에 그 장치가 든 명령이 통째로 있으면 그 명령 → 아니면 문맥 스텝(같은 줄의 스텝 → 이 답에서 앞서 말한 스텝 → 카드 `ctxStep`)의 회로 안 → 가장 가까운 곳 → 문맥이 없으면 그 장치를 쓰는 곳.
+  누르면 `tutorGoInstr`(커서 + 깜빡임 `.flash`). 프로그램에 없는 장치는 링크 안 함.
   크기: 왼쪽 가장자리 `#tutorGrip`을 끌어 폭(`--tutor-w`, 최대 80vw, 두 번 누르면 380), 가−/가+ 글자(`--tutor-fs` 0.8~1.8), [넓게](화면 절반) — localStorage `gx_tutor_w`·`gx_tutor_fs`.
   **구독 AI(MCP)**: `gxw_explain_context`(같은 상황 글 + 할 일) · `gxw_show_explanation`(해설을 패널에 띄움 — `_tutor_rev`를 화면이 `plc_state`에서 본다). 둘 다 '보기' 수준. tests/test_tutor.py는 가짜 AI.
 - `fixer.py` — **문제 고치기**(사용자: "factory io를 보면서 문제가 생기는 부분을 프롬프트로 설명하면 실시간으로 ai가 수정" → **확인 후 적용 + 자동 적용 스위치**):
@@ -125,6 +128,14 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   RTU 틀(주소+PDU+CRC16)은 read/write만 있는 줄 위에서 돌아 포트 없이 시험한다(tests/test_modbus_roles.py의 Pipe). `process_pdu`는 TCP 서버·RTU 슬레이브 공통.
 - `opcua_server.py` — asyncua 서버를 전용 스레드·이벤트 루프로. 태그 = 장치, 클라이언트가 쓴 값→PLC, PLC 값→태그.
 - `ilcsv.py` — GX Works2 CSV(탭, UTF-16) 읽기·쓰기, 한 줄 텍스트 명령 목록.
+- `pycode.py` — **래더 → pymodbus 파이썬 코드**(사용자: "레더 보기 옆에 pymodbus에서 작성된 코드도 동시에 볼 수 있도록, vscode처럼 색깔"): 지금 래더와 **똑같이 동작하는** 독립 실행 파일
+  (`scan()` 안에 회로마다 한 덩어리 + I/O 매핑 + `main()`이 pymodbus로 Factory IO와 주고받음, 3.10 `device_id`/`slave` 둘 다). 시뮬레이터와 같은 규칙: 출력 앞에서 조건을 `cN`에 담고,
+  펄스 접점은 그 자리에서 `eN = rise(i, …)`(단락 평가로 이전 값이 안 바뀌는 일 없게), 펄스·카운터 열쇠 = 명령 번호, 타이머 100 ms(OUTH 10)·ST 유지.
+  회로 안의 LD는 늘 앞 값을 쌓는다(MPP 뒤 LD…ANB) — **시뮬레이터(plc.py)는 출력 뒤 LD에서 스택을 비워 이 모양에서 경고가 난다**(따로 고칠 일).
+  옮기지 못하는 것(흐름 제어·특수 모듈·인덱스 Z·32비트 대부분)은 `# ⚠` 주석 + `unsupported`. `generate()`가 회로 ↔ 줄(`rungs` line0~line1, `lines` 줄 → 명령)도 준다.
+  tests/test_pycode.py: 예제 파일마다 시뮬레이터와 생성 코드를 같은 무작위 입력으로 400스캔 돌려 모든 비트·워드가 같은지.
+  화면: 래더 도구 모음 `{ }` 단추(`#codeBtn`, Ctrl+Shift+P, 보기 메뉴) → `#codePane`(래더 오른쪽, `#codeSplit` 끌어 폭 `--code-w`), API `pycode` · 저장은 `export_file("py")`.
+  색은 `pyHighlight`(VS Code Dark+ 색, 여러 줄 문자열 이어짐). 래더 커서 → 그 회로 줄 파랑(`codeSync`, ladedit `markSelected`가 부름, [따라가기]), 줄 클릭 → 그 명령으로.
 
 ### 업데이트 (`updater.py`, Hearth Mobile UpdateManager의 데스크톱판)
 - 저장소 `inpusanstation-code/gxw-projector` main. 확인 = `/commits/main` sha ≠ 지금 판(git이면 HEAD, 아니면 `data/update.json`의 sha) → `/compare`로 바뀐 파일·커밋 목록.

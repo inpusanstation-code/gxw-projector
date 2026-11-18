@@ -99,7 +99,10 @@
       <button data-lk="ctrl+alt+f10" title="연산 결과 반전 (INV)"><b>─/─</b><kbd>caF10</kbd></button>
       <span class="tsep"></span>
       <button data-lk="shift+enter" title="커서의 비트 ON/OFF (장치 테스트)">ON/OFF<kbd>Shift+Enter</kbd></button>
+      <span class="tsep"></span>
+      <button class="keep" id="codeBtn" title="이 래더와 똑같이 동작하는 pymodbus 파이썬 코드를 옆에 (Ctrl+Shift+P)"><b>{ }</b><kbd>pymodbus</kbd></button>
     </div>
+    <div class="ld-split" id="ldSplit">
     <div class="find-area">
       <div class="find-box" id="ldFindBox" role="search" hidden>
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
@@ -111,6 +114,18 @@
         <div class="empty-big" id="ladderEmpty">프로젝트를 열면 여기에 래더가 나옵니다. <button class="btn" data-open="file">열기 (Ctrl+O)</button></div>
         <svg id="ladder" class="ladder" hidden></svg>
       </div>
+    </div>
+    <div class="split-v code-split" id="codeSplit" hidden title="끌어서 폭 조절"></div>
+    <section class="code-pane" id="codePane" hidden aria-label="pymodbus 코드">
+      <div class="code-head">
+        <span class="code-tab"><span class="py-ic">py</span><span id="codeFile">ladder_pymodbus.py</span></span>
+        <span class="code-warn" id="codeWarn" hidden></span>
+        <span class="grow"></span>
+        <label class="code-follow" title="래더 커서를 옮기면 그 회로의 코드로"><input type="checkbox" id="codeFollow" checked> 따라가기</label>
+        <button id="codeCopy" title="코드 전체 복사">복사</button><button id="codeSave" title="파일로 저장 — pip install pymodbus 뒤 python 파일이름.py">저장…</button><button id="codeClose" title="닫기">✕</button>
+      </div>
+      <div class="code-body" id="codeBody"></div>
+    </section>
     </div>
   </section>
 

@@ -59,6 +59,8 @@ const MENUS = () => [
     ["축소", "Ctrl+휠↓", () => setZoom(P.zoom - 0.1)],
     ["100%", "", () => setZoom(1)],
     "-",
+    ["pymodbus 코드 (래더 옆)", "Ctrl+Shift+P", () => codeToggle(), !P.proj, !$("#codePane").hidden],
+    "-",
     ["내비게이션", "", () => togglePane("nav"), false, !$("#navPane").hidden],
     ["워치", "", () => togglePane("watch"), false, !$("#devPanel").hidden],
   ]],
@@ -139,9 +141,119 @@ async function exportAs(fmt) {
   if (r?.ok && r.path) toast(`저장했습니다: ${r.path}`);
 }
 
-/* 내비게이션·워치 창: 닫기/보이기, 끌어서 크기 조절(폭·높이는 이 PC 브라우저 저장소에 기억) */
+/* 이 PC 브라우저 저장소 (창 크기·열림 기억) */
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* 저장 못 해도 동작엔 지장 없음 */ } };
+
+/* ---------------- pymodbus 코드 창 (래더 옆) ----------------
+   파이썬(gxw_ladder/pycode.py)이 지금 래더와 똑같이 동작하는 pymodbus 코드를 만들고, 회로 ↔ 줄 대응을 준다.
+   래더 커서를 옮기면 그 회로의 줄이 파랗게(따라가기), 줄을 누르면 래더의 그 명령으로. 색은 VS Code Dark+. */
+const CODE = { proj: null, data: null, lines: [] };
+const PY_KW = new Set(["def", "class", "lambda", "global", "nonlocal", "and", "or", "not", "in", "is", "None", "True", "False", "pass", "del", "assert", "async", "await"]);
+const PY_CTL = new Set(["if", "elif", "else", "for", "while", "return", "import", "from", "as", "try", "except", "finally", "raise", "with", "break", "continue", "yield"]);
+const PY_BUILTIN = new Set(["print", "int", "bool", "len", "range", "max", "min", "sum", "abs", "divmod", "enumerate", "sorted", "str", "round", "isinstance", "SystemExit", "KeyboardInterrupt"]);
+/* 한 줄씩 색을 입힌다 — 여러 줄 문자열(""" … """)은 줄을 넘어 이어진다 */
+function pyHighlight(lines) {
+  let inDoc = false;
+  const span = (cls, t) => `<span class="${cls}">${esc(t)}</span>`;
+  return lines.map((line) => {
+    let out = "", k = 0;
+    if (inDoc) {
+      const e = line.indexOf('"""');
+      if (e < 0) return span("py-str", line);
+      out += span("py-str", line.slice(0, e + 3)); k = e + 3; inDoc = false;
+    }
+    const re = /("""|'{3}|[rbfRBF]{0,2}"(?:[^"\\]|\\.)*"|[rbfRBF]{0,2}'(?:[^'\\]|\\.)*'|#.*$|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+    re.lastIndex = k;
+    let m, prevWord = "";
+    while ((m = re.exec(line))) {
+      out += esc(line.slice(k, m.index));
+      const t = m[0];
+      if (t === '"""' || t === "'".repeat(3)) {
+        const e = line.indexOf(t, m.index + 3);
+        if (e < 0) { out += span("py-str", line.slice(m.index)); inDoc = true; k = line.length; break; }
+        out += span("py-str", line.slice(m.index, e + 3)); k = e + 3; re.lastIndex = k; continue;
+      }
+      let cls;
+      if (t[0] === "#") cls = t.startsWith("# ⚠") ? "py-com warn" : t.startsWith("# ──") ? "py-com rh" : "py-com";
+      else if (/^[rbfRBF]{0,2}["']/.test(t)) cls = "py-str";
+      else if (/^\d/.test(t)) cls = "py-num";
+      else if (PY_CTL.has(t)) cls = "py-ctl";
+      else if (PY_KW.has(t)) cls = "py-kw";
+      else if (prevWord === "def") cls = "py-fn";
+      else if (prevWord === "class") cls = "py-cls";
+      else if (line[re.lastIndex] === "(") cls = PY_BUILTIN.has(t) || /^[a-z_]/.test(t) ? "py-fn" : "py-cls";
+      else if (/^[A-Z][A-Z0-9_]*$/.test(t)) cls = "py-const";
+      else cls = "py-var";
+      out += span(cls, t); k = m.index + t.length;
+      if (!/^\s*$/.test(t)) prevWord = t;
+    }
+    return out + esc(line.slice(k));
+  });
+}
+async function codeLoad() {
+  if (!P.proj) return;
+  const r = await api("pycode");
+  const body = $("#codeBody");
+  if (!r?.ok) { body.innerHTML = `<div class="cl"><span class="ln"></span><span class="tx py-com warn">${esc(r?.error || "코드를 만들지 못했습니다")}</span></div>`; return; }
+  CODE.proj = P.proj; CODE.data = r;
+  CODE.lines = r.code.replace(/\n$/, "").split("\n");
+  const html = pyHighlight(CODE.lines);
+  body.innerHTML = html.map((h, n) => `<div class="cl" data-ln="${n + 1}"><span class="ln">${n + 1}</span><span class="tx">${h || " "}</span></div>`).join("");
+  $("#codeFile").textContent = r.name;
+  const bad = r.unsupported || [];
+  $("#codeWarn").hidden = !bad.length;
+  $("#codeWarn").textContent = bad.length ? `⚠ 옮기지 못한 명령 ${bad.length}개` : "";
+  $("#codeWarn").title = bad.map((u) => `스텝 ${u.step} ${u.ins} — ${u.why}`).join("\n");
+  codeSync(true);
+}
+function codeRungOf(i) { return CODE.data?.rungs.find((r) => r.first <= i && i < r.end) || null; }
+function codeSync(force = false) {
+  if ($("#codePane").hidden || !CODE.data || !L.doc) return;
+  if (!force && !$("#codeFollow").checked) return;
+  const blk = curBlock(), el = elemAtCursor();
+  const i = el?.i ?? blk?.first;
+  $$("#codeBody .cl.rung, #codeBody .cl.cur").forEach((c) => c.classList.remove("rung", "cur"));
+  if (i == null) return;
+  const r = codeRungOf(i);
+  if (!r) return;
+  const rows = $$("#codeBody .cl").slice(r.line0 - 1, r.line1);
+  rows.forEach((c) => c.classList.add("rung"));
+  Object.entries(CODE.data.lines).forEach(([ln, k]) => { if (k === el?.i) $(`#codeBody .cl[data-ln="${ln}"]`)?.classList.add("cur"); });
+  const box = $("#codeBody"), first = rows[0];
+  if (first && (first.offsetTop < box.scrollTop || first.offsetTop > box.scrollTop + box.clientHeight - 60)) box.scrollTop = Math.max(0, first.offsetTop - 60);
+}
+function codeToggle(on) {
+  const pane = $("#codePane"), show_ = on ?? pane.hidden;
+  if (show_ && !P.proj) { toast("먼저 프로젝트를 여세요", true); return; }
+  pane.hidden = $("#codeSplit").hidden = !show_;
+  $("#codeBtn").classList.toggle("on", show_);
+  lsSet("gx_code_open", show_ ? "1" : "0");
+  if (show_) { show("ladder"); if (CODE.proj !== P.proj) codeLoad(); else codeSync(true); }
+}
+$("#codeBtn").addEventListener("click", () => codeToggle());
+$("#codeClose").addEventListener("click", () => codeToggle(false));
+$("#codeSave").addEventListener("click", () => exportAs("py"));
+$("#codeCopy").addEventListener("click", async () => {
+  if (!CODE.data) return;
+  try { await navigator.clipboard.writeText(CODE.data.code); toast("코드를 복사했습니다"); } catch (e) { toast("복사하지 못했습니다 — [저장…]으로 파일로 받으세요", true); }
+});
+$("#codeBody").addEventListener("click", (e) => {
+  const row = e.target.closest(".cl[data-ln]");
+  if (!row || !CODE.data || getSelection().toString()) return;
+  const ln = +row.dataset.ln, i = CODE.data.lines[ln];
+  if (i != null) { show("ladder"); curToInstr(i); $(`#ladder .el[data-i="${i}"]`)?.scrollIntoView({ block: "center", inline: "nearest" }); codeSync(true); return; }
+  const r = CODE.data.rungs.find((x) => x.line0 <= ln && ln <= x.line1);
+  if (r) { tutorGoStep(r.step); codeSync(true); }
+});
+dragSize($("#codeSplit"), (m) => {
+  const box = $("#ldSplit").getBoundingClientRect();
+  const wpx = Math.min(box.width * 0.75, Math.max(280, box.right - m.clientX));
+  document.body.style.setProperty("--code-w", wpx + "px"); lsSet("gx_code_w", wpx);
+});
+(() => { const w = lsGet("gx_code_w"); if (w) document.body.style.setProperty("--code-w", w + "px"); })();
+
+/* 내비게이션·워치 창: 닫기/보이기, 끌어서 크기 조절(폭·높이는 이 PC 브라우저 저장소에 기억) */
 function togglePane(which, on) {
   const el = which === "nav" ? $("#navPane") : $("#devPanel");
   el.hidden = on === undefined ? !el.hidden : !on;
@@ -400,6 +512,8 @@ function refreshProject(project) {
     .map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
   api("set_title", `GXW Ladder - ${P.proj.path} - [[PRG]${P.proj.program} ${P.proj.step_total}스텝]`);
   renderNav(); drawLadder(); renderIL(); renderMap();
+  if (!$("#codePane").hidden) codeLoad();                 // 프로그램이 바뀌었다 → 코드도 다시
+  else if (lsGet("gx_code_open") === "1") codeToggle(true);
 }
 function tabTitles() {
   if (!P.proj) return;
@@ -584,15 +698,79 @@ function tutorCard(title, sub, who) {
   return el;
 }
 /* 답이 끝나면 "스텝 12"를 누를 수 있게 */
-function tutorLinkify(a) {
-  const text = a.textContent; a.textContent = "";
-  let last = 0;
-  for (const m of text.matchAll(/스텝\s*(\d+)/g)) {
-    a.append(text.slice(last, m.index));
-    const s = document.createElement("span"); s.className = "steplink"; s.dataset.step = m[1]; s.textContent = m[0]; s.title = "이 회로로 가기";
-    a.append(s); last = m.index + m[0].length;
+/* 해설 속 "스텝 N"과 장치 이름(X22·D125·M108·T41…)에 링크를 붙인다.
+   장치 링크는 이름만 같은 아무 곳이 아니라 **해설이 말하는 그 자리**로 간다:
+   ① 같은 줄에 그 장치가 든 명령이 통째로 적혀 있으면(예: "MOV K1 D125", "LD= D145 K0") 그 명령
+   ② 아니면 해설의 문맥 스텝 — 같은 줄의 "스텝 N"(앞 우선) → 이 답에서 앞서 말한 스텝 → 카드의 회로(ctxStep) — 의 회로 안, 없으면 그 스텝에 가장 가까운 곳
+   ③ 문맥이 전혀 없으면 그 장치를 쓰는(OUT·SET·MOV …의 대상) 곳, 그것도 없으면 처음 나오는 곳.
+   돌려주는 값 = 이 답에서 마지막으로 말한 스텝(이어 묻기의 다음 답에 문맥으로) */
+const DEV_HEX = new Set(["X", "Y", "B", "W", "SB", "SW"]);
+const DEV_ALIAS = { TN: "T", TS: "T", CN: "C", CS: "C", SN: "ST", SS: "ST" };
+const LINK_RE = /스텝\s*(\d+)|(?<![A-Za-z0-9_])(SM|SD|SB|SW|ZR|TN|TS|CN|CS|SN|SS|ST|X|Y|M|L|B|F|S|D|W|R|T|C|V|Z)(\d[0-9A-F]*)(?![A-Za-z0-9_])/g;
+const WRITE_OPS = /^(OUT|SET|RST|PLS|PLF|FF|MOVP?|DMOVP?|BMOVP?|FMOVP?|INCP?|DECP?|[+\-*/]P?|BKRST)$/;
+function tutorIndex() {                                      // 장치 → 명령 번호들 (프로그램이 바뀌면 다시)
+  if (Tutor.idx?.proj === P.proj) return Tutor.idx;
+  const byDev = new Map(), pr = P.proj;
+  pr.instructions.forEach((ins, i) => ins.args.forEach((a) => { const k = devKey(a); if (!byDev.has(k)) byDev.set(k, []); if (!byDev.get(k).includes(i)) byDev.get(k).push(i); }));
+  const starts = pr.rungs.map((r) => pr.steps[r.first]).sort((x, y) => x - y);
+  return (Tutor.idx = { proj: pr, byDev, starts });
+}
+const insText = (ins) => [ins.op, ...ins.args].join(" ").toUpperCase();
+function tutorPickInstr(tok, line, ctx, cur = false) {
+  const pr = P.proj, ix = tutorIndex();
+  let cands = ix.byDev.get(devKey(tok)) || [];
+  if (!cands.length) return null;
+  const up = line.toUpperCase().replace(/\s+/g, " ");
+  const verbatim = cands.filter((i) => { const t = insText(pr.instructions[i]), k = up.indexOf(t); return k >= 0 && !/[A-Z0-9]/.test(up[k + t.length] || ""); });
+  if (verbatim.length) cands = verbatim;                     // ① 줄에 적힌 바로 그 명령
+  else if (cur) { const coil = cands.filter((i) => pr.instructions[i].op === "OUT"); if (coil.length) cands = coil; }   // TN1·CN1(현재값) → 타이머·카운터 코일
+  if (ctx != null) {                                         // ② 문맥 스텝의 회로 안 → 가장 가까운 곳
+    const lo = [...ix.starts].reverse().find((s) => s <= ctx) ?? 0, hi = ix.starts.find((s) => s > ctx) ?? Infinity;
+    const inRung = cands.filter((i) => pr.steps[i] >= lo && pr.steps[i] < hi);
+    if (inRung.length) return inRung[0];
+    return cands.reduce((b, i) => (Math.abs(pr.steps[i] - ctx) < Math.abs(pr.steps[b] - ctx) ? i : b), cands[0]);
   }
-  a.append(text.slice(last));
+  const k = devKey(tok);                                      // ③ 문맥 없음: 그 장치를 바꾸는 곳 → 처음
+  return cands.find((i) => { const ins = pr.instructions[i]; return WRITE_OPS.test(ins.op) && devKey(ins.args[ins.args.length - 1] || "") === k; }) ?? cands[0];
+}
+function tutorLinkify(a, ctxStep = null) {
+  const text = a.textContent; a.textContent = "";
+  let lastStep = ctxStep;
+  for (const [n, line] of text.split("\n").entries()) {
+    if (n) a.append("\n");
+    const ms = [...line.matchAll(LINK_RE)];
+    const lineSteps = ms.filter((m) => m[1]).map((m) => [m.index, +m[1]]);
+    let last = 0;
+    for (const m of ms) {
+      let el = null;
+      if (m[1]) {
+        el = document.createElement("span"); el.className = "steplink"; el.dataset.step = m[1]; el.title = "이 회로로 가기";
+      } else if (P.proj && (DEV_HEX.has(m[2]) || /^\d+$/.test(m[3]))) {
+        const dev = (DEV_ALIAS[m[2]] || m[2]) + m[3];
+        const ctx = (lineSteps.filter(([k]) => k < m.index).pop() || lineSteps[0] || [0, lastStep])[1];
+        const i = tutorPickInstr(dev, line, ctx, /^(TN|CN|SN)$/.test(m[2]));
+        if (i != null) {
+          const ins = P.proj.instructions[i];
+          el = document.createElement("span"); el.className = "devlink"; el.dataset.i = i;
+          el.title = `스텝 ${P.proj.steps[i]}의 ${[ins.op, ...ins.args].join(" ")}(으)로 가기`;
+        }
+      }
+      if (!el) continue;
+      a.append(line.slice(last, m.index)); el.textContent = m[0]; a.append(el); last = m.index + m[0].length;
+    }
+    a.append(line.slice(last));
+    if (lineSteps.length) lastStep = lineSteps[lineSteps.length - 1][1];
+  }
+  return lastStep;
+}
+function tutorGoInstr(i) {                                    // 장치 링크: 그 명령의 칸으로 커서 + 잠깐 반짝
+  if (!L.doc) return;
+  show("ladder"); curToInstr(i);
+  const el = $(`#ladder .el[data-i="${i}"]`);
+  if (!el) { toast("고친 뒤 변환하지 않은 회로라 그 자리를 찾지 못했습니다"); return; }
+  el.scrollIntoView({ block: "center", inline: "center" });
+  el.classList.remove("flash"); void el.getBBox(); el.classList.add("flash");
+  setTimeout(() => el.classList.remove("flash"), 1600);
 }
 function tutorGoStep(step) {
   if (!L.doc) return;
@@ -606,7 +784,7 @@ async function tutorAsk(topic, question = "") {
   const t = Tutor.topics?.find((x) => x.id === topic); if (!t) return;
   const dev = tutorDevice(), blk = L.doc ? curBlock() : null;
   const sub = t.needs === "rung" ? (blk?.step != null ? `스텝 ${blk.step}` : "") : t.needs === "device" ? dev : "";
-  const card = { el: tutorCard(t.title, sub), topic, turns: [], first: null };
+  const card = { el: tutorCard(t.title, sub), topic, turns: [], first: null, ctxStep: t.needs === "rung" ? blk?.step ?? null : null };
   Tutor.cards.unshift(card);
   if (question) { const qe = document.createElement("div"); qe.className = "tutor-q first"; qe.textContent = question; card.el.append(qe); }
   const rec = { q: "", a: "" }; card.turns.push(rec);
@@ -628,7 +806,7 @@ async function tutorRunFirst(card, req, rec) {
       Tutor.busy = null; tutorButtons();
       if (!res.ok) { a.classList.add("err"); a.textContent = (res.error || "실패했습니다") + "\n→ 상태 막대의 AI 칩(또는 설정)에서 AI 연결을 확인하세요."; card.turns.pop(); }
       else if (first) a.textContent = "(빈 답변)";
-      else tutorLinkify(a);
+      else card.ctxStep = tutorLinkify(a, card.ctxStep);       // 이 답이 말한 스텝을 다음 답의 문맥으로
     },
   };
 }
@@ -775,7 +953,10 @@ $("#tutorWide").addEventListener("click", () => tutorSize($("#tutorPane").offset
 (() => { const w = lsGet("gx_tutor_w"), fs = lsGet("gx_tutor_fs"); if (w) document.body.style.setProperty("--tutor-w", w + "px"); if (fs) $("#tutorPane").style.setProperty("--tutor-fs", fs); })();
 $("#tutorStop").addEventListener("click", () => { if (Tutor.busy && Tutor.busy !== "pending") api("ask_stop", Tutor.busy); });
 $("#tutorInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (e.ctrlKey) $("#fixSend").click(); else tutorFollow(e.altKey); } });
-$("#tutorList").addEventListener("click", (e) => { const s = e.target.closest(".steplink"); if (s) tutorGoStep(+s.dataset.step); });
+$("#tutorList").addEventListener("click", (e) => {
+  const s = e.target.closest(".steplink"), d = e.target.closest(".devlink");
+  if (s) tutorGoStep(+s.dataset.step); else if (d) tutorGoInstr(+d.dataset.i);
+});
 $("#tutorLevel").addEventListener("click", () => $("#levelChip").click());
 
 /* ================================================================ PLC 실행 · 상태 ================================================================ */
@@ -1549,6 +1730,7 @@ Keys.on("*", "f5", () => P.proj && setRun(!P.state?.running));
 Keys.on("*", "alt+i", () => (AskBox.isOpen() ? AskBox.focusInput() : Keys.mode() === "ladder" ? findFocus() : AskBox.open()));
 Keys.on("ladder", "alt+q", askRung);
 Keys.on("*", "ctrl+f", () => ctrlF());
+Keys.on("*", "ctrl+shift+p", () => codeToggle());
 Keys.on("ladder", "ctrl+f", () => ctrlF("ladder"));
 Keys.on("il", "ctrl+f", () => ctrlF("il"));
 Keys.on("*", "ctrl+e", () => { if (P.proj) { show("il"); openEditor(); } });
