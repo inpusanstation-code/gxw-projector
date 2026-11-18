@@ -176,4 +176,5 @@ def write_gxw(template: str | Path, out: str | Path, instrs, program: str = "MAI
         raise GxwWriteError(f"다시 읽은 결과가 다릅니다 — {diff}번째 명령: 쓰려던 것 [{a}] / 읽힌 것 [{b}]"
                             f"{'' if len(got) == len(want) else f' (명령 수 {len(want)} → {len(got)})'}. 저장하지 않았습니다")
     tmp.replace(out)
-    return {"path": str(out), "steps": len(back), "notes": notes}
+    from .ladder import step_numbers
+    return {"path": str(out), "steps": step_numbers(back, cpu)[-1], "count": len(back), "notes": notes}   # steps = GX Works2 제목의 스텝 수
