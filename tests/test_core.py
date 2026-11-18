@@ -257,7 +257,8 @@ def test_q02_file_matches_gx_works2_screen():
     j = il.index('NOTE "종료 및 리셋"')                 # 두 번째로 보낸 화면: [+ D1 D2 D3] … [FMOV K0 D1 K20]
     assert il[j - 3: j] == ["LD SM400", "+ D1 D2 D3", "+ D3 D4 D5"]
     assert il[j + 1: j + 5] == ["LD X1", "RST T1", "BKRST M1 K50", "FMOV K0 D1 K20"]
-    assert sorted(L.unknown) == ["?06"]
+    assert il[:4] == ["LD X0", "OR M0", "ANI X1", "OUT M0"]      # 세 번째 화면: 0스텝 자기유지
+    assert not L.unknown
 
 
 def test_q02_timer_contact_is_timer_not_current_value():
@@ -292,4 +293,4 @@ def test_suggestions_for_q02_unknowns():
     from gxw_ladder.suggest import suggest
     L = load_any(FIO5)
     s = {x["code"]: x["op"] for x in suggest(L.instructions, L.cpu)}
-    assert s == {"06": "OR"}
+    assert s == {}                       # 이 파일의 코드는 모두 확인됐다

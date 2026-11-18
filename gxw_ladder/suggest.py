@@ -9,8 +9,7 @@ from .decoder import Instruction, family_of, norm_code
 
 # (계열, 코드) → (명령, 확신, 근거)
 SUGGESTIONS: dict[tuple[str, str], tuple[str, str, str]] = {
-    ("Q02/Q02H", "06"): ("OR", "high", "LD X0 · ?06 M0 · ANI X1 · OUT M0 — 시작 버튼 + 자기유지(M0) + 정지 버튼(X1)의 전형적인 모양"),
-    # 24-04(RST 타이머) · 4c-04-07(FMOV) · 52-03-04(BKRST) · 49-04-01(+)은 사용자의 GX Works2 화면으로 확인돼 decoder.OPCODES로 옮겼다
+    # 06(OR) · 24-04(RST 타이머) · 4c-04-07(FMOV) · 52-03-04(BKRST) · 49-04-01(+)은 사용자의 GX Works2 화면으로 확인돼 decoder.OPCODES로 옮겼다
 }
 
 
