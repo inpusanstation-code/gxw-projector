@@ -89,5 +89,5 @@ def load_gxw(path: str | Path) -> GxwProject:
     for fname, data in sorted(proj.files.items()):
         if fname.endswith(".Program.pou"):
             pname = fname[: -len(".Program.pou")]
-            proj.programs.append(Program(pname, decode_program(data), data))
+            proj.programs.append(Program(pname, decode_program(data, proj.cpu), data))
     return proj

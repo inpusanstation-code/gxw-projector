@@ -333,7 +333,7 @@ class Api:
         ins = L.instructions
         rungs = [layout_rung(r) for r in build_ladder(ins)]
         cols = max([GRID_COLS] + [r["cols"] for r in rungs])
-        steps = step_numbers(ins)
+        steps = step_numbers(ins, L.cpu)
         blocks = [self._block(ins, a, b, lay, cols) for (a, b), lay in zip(split_rungs(ins), rungs)]
         note_at = None                                  # 회로 번호 = 그 회로 설명문의 스텝(GX Works2처럼 설명문이 회로에 딸려 있다)
         for blk in blocks:
@@ -415,7 +415,7 @@ class Api:
             errs.append("마지막에 END가 없습니다 (없어도 돌지만 GX Works2에서는 필요)")
         from gxw_ladder.plc import valid_operand
         labels = {i.op.rstrip(":") for i in ins if kind(i.op) == "label"}
-        steps = step_numbers(ins)
+        steps = step_numbers(ins, self._loaded.cpu if self._loaded else "")
         for n, i in enumerate(ins):
             for o in i.operands:
                 if not valid_operand(o.text):
@@ -502,7 +502,7 @@ class Api:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
         from gxw_ladder.suggest import suggest
         src = self._original or self._loaded.instructions
-        steps = step_numbers(src)
+        steps = step_numbers(src, self._loaded.cpu)
         items = suggest(src, self._loaded.cpu)
         for it in items:
             it["step"] = steps[it["step"]]              # 화면에는 GX Works2 스텝 번호로

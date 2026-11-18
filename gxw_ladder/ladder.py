@@ -320,31 +320,43 @@ def render_ascii(instrs: list[Instruction], rungs: list[Rung] | None = None) -> 
 _TIMER_RE = re.compile(r"^(T|ST|C)\d+$")
 
 
-def step_size(ins: Instruction) -> int:
-    """명령 하나가 차지하는 스텝 수 (Q 계열).
-    factoryIO5.gxw를 GX Works2에서 인쇄한 래더의 회로 번호(0 4 12 27 32 37 39 47 50 … 141 162 175)와 모두 맞는 규칙:
-    접점·코일·SET·RST(비트)·스택 명령 1, 비교 접점 3, OUT/RST 타이머·카운터 4, 그 밖의 명령 1 + 피연산자 수,
-    회로 설명문 2 + ⌈(CP949 바이트 수 + 1) / 2⌉. 인쇄물에 없던 명령(펄스 접점·32비트 등)은 이 규칙의 짐작값이다."""
+def step_size(ins: Instruction, family: str = "*") -> int:
+    """명령 하나가 차지하는 스텝 수.
+    .gxw 코드의 둘째 바이트가 스텝 수다(decoder.code_steps — Q02 인쇄물 두 장의 회로 번호와 모두 맞음).
+    파일에서 읽은 명령은 제 코드로, 화면에서 고친 명령은 그 CPU 계열의 쓰기 코드로 센다. 코드를 모르는 명령만 아래 짐작 규칙:
+    접점·코일·SET·RST·스택 1, 비교 접점 3, OUT/RST 타이머·카운터 4, 그 밖 1 + 피연산자 수.
+    회로 설명문은 2 + ⌈(CP949 바이트 수 + 1) / 2⌉."""
+    from .decoder import FAMILY_FORMS, code_steps
     op, n = ins.op, len(ins.operands)
     k = kind(op)
     if k == "note":
         text = ins.operands[0].text.strip('"') if ins.operands else ""
         return 2 + (len(text.encode("cp949", "replace")) + 2) // 2
-    if k in ("load", "and", "or"):
-        return 3 if _cw(ins) == 3 else 1 if op in ("LD", "LDI", "AND", "ANI", "OR", "ORI") else 2      # 펄스 접점(P·F)은 2
-    if k in ("anb", "orb", "mps", "mrd", "mpp", "inline", "end", "label"):
+    if k == "label":
         return 1
-    if op in ("OUT", "RST") and n and _TIMER_RE.match(ins.operands[0].text):
+    timer = n and op in ("OUT", "RST") and _TIMER_RE.match(ins.operands[0].text)
+    if ins.raw:
+        return code_steps(ins.raw.hex())
+    key = f"{'RST.T' if timer and op == 'RST' else op}/{n}"
+    code = next((FAMILY_FORMS[f][key] for f in (family, "*", "Q02/Q02H") if key in FAMILY_FORMS.get(f, {})), None)   # 계열을 모르면 가장 많이 확인된 Q02 표로
+    if code:
+        return code_steps(code)
+    if k in ("load", "and", "or"):
+        return 3 if _cw(ins) == 3 else 1
+    if k in ("anb", "orb", "mps", "mrd", "mpp", "inline", "end"):
+        return 1
+    if timer:
         return 4
     if op in ("OUT", "SET", "RST"):
         return 1
     return 1 + n
 
 
-def step_numbers(instrs: list[Instruction]) -> list[int]:
+def step_numbers(instrs: list[Instruction], cpu: str = "") -> list[int]:
     """명령마다 시작 스텝. 길이는 명령 수 + 1 — 마지막 값이 프로그램 전체 스텝 수."""
-    out, s = [], 0
+    from .decoder import family_of
+    out, s, fam = [], 0, family_of(cpu)
     for ins in instrs:
         out.append(s)
-        s += step_size(ins)
+        s += step_size(ins, fam)
     return out + [s]

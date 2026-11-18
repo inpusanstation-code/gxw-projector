@@ -32,6 +32,7 @@ DEVICES: dict[int, tuple[str, int]] = {
     0xC6: ("SC", 10), 0xC7: ("SS", 10), 0xC8: ("ST", 10),
 }
 CONST_K = 0xE8
+CONST_K32 = 0xE9        # 32비트 명령의 상수(LDD= D0 K1, DMOV K1 D2 — Q02 학습용 파일로 확인). 글자로는 똑같이 K
 
 STATEMENT = 0x80        # 회로 설명문(GX Works2의 초록 글): [80][종류?][CP949 글자…]
 
@@ -64,6 +65,7 @@ OPCODES: dict[str, str] = {
     "01": "LDI",             # 사용자가 보낸 다른 파일의 GX Works2 인쇄물: 8스텝 X5 b접점(회로 첫 접점) — LD(00) 바로 다음 코드
     "06": "OR",              # 0스텝: X0과 병렬인 M0 a접점(자기유지) — GX Works2 화면으로 확인
 }
+FAMILY_OPCODES: dict[str, dict[str, str]] = {}     # CPU 계열 → {코드: 명령} — 전체 표(OPCODES)보다 먼저 본다
 END_CODES = {bytes.fromhex("3402"), bytes.fromhex("34")}
 
 
@@ -80,6 +82,16 @@ FAMILY_FORMS: dict[str, dict[str, str]] = {
     "*": {"LDI/1": "01"},            # 인쇄물로 확인했지만 그 파일의 CPU는 모른다
 }
 FORMS = FAMILY_FORMS["*"]            # 예전 이름
+
+from .opcodes_q02 import CODES as _Q02_CODES, FORMS as _Q02_FORMS   # noqa: E402 — 학습용 파일로 확인한 Q02 표(약 90종)
+FAMILY_OPCODES["Q02/Q02H"] = dict(_Q02_CODES)
+FAMILY_FORMS["Q02/Q02H"].update(_Q02_FORMS)
+
+
+def code_steps(code: str) -> int:
+    """코드가 차지하는 스텝 수: 두 바이트 이상이면 둘째 바이트, 한 바이트면 1 (Q02 인쇄물 두 장의 스텝 번호와 모두 맞음)"""
+    b = bytes.fromhex(code.replace("-", ""))
+    return b[1] if len(b) >= 2 and b[1] else 1
 
 
 def norm_code(code: str) -> str:
@@ -174,7 +186,7 @@ class Instruction:
 def _operand(payload: bytes) -> Operand | None:
     code = payload[0]
     num = int.from_bytes(payload[1:], "little") if len(payload) > 1 else 0
-    if code == CONST_K:
+    if code in (CONST_K, CONST_K32):
         if len(payload) > 1 and payload[-1] & 0x80:      # signed constant
             num -= 1 << (8 * (len(payload) - 1))
         return Operand(f"K{num}", payload)
@@ -224,7 +236,7 @@ def _num_bytes(v: int, signed: bool) -> bytes:
             n += 1
 
 
-def encode_operand(text: str, family: str = "*") -> tuple[bytes, list[str]]:
+def encode_operand(text: str, family: str = "*", k32: bool = False) -> tuple[bytes, list[str]]:
     """피연산자 → 레코드 내용. (내용, 확인 안 된 점들). 못 하면 ValueError"""
     from .plc import parse_operand, TC_BIT
     r = parse_operand(text)
@@ -233,7 +245,7 @@ def encode_operand(text: str, family: str = "*") -> tuple[bytes, list[str]]:
         v = r[1]
         if not 0 <= v <= 127:
             notes.append(f"{text}: 0~127 밖의 상수 인코딩은 확인 안 됨")
-        return bytes([CONST_K]) + _num_bytes(v, True), notes
+        return bytes([CONST_K32 if k32 else CONST_K]) + _num_bytes(v, True), notes
     if r[0] in ("bit", "word", "tc") and (len(r) < 4 or r[3] is None):
         d = r[1]
         if r[0] == "tc":                                # T·C·ST는 접점·코일·RST 모두 같은 코드(C2·C5·C8, Q02에서 확인)
@@ -251,6 +263,9 @@ def encode_operand(text: str, family: str = "*") -> tuple[bytes, list[str]]:
 
 def family_of(cpu: str) -> str:
     return (cpu or "").strip() or "*"
+
+
+_K32_RE = __import__("re").compile(r"^(DMOVP?|(LD|AND|OR)D(=|<>|>=|<=|>|<))$")     # 상수를 E9(32비트)로 쓰는 명령 — 확인된 것만
 
 
 def _form(op: str, n: int, family: str) -> tuple[str | None, str]:
@@ -288,8 +303,8 @@ def encode_program(instrs: list["Instruction"], cpu: str = "") -> tuple[bytes, l
             continue
         code, note = _form(ins.op, len(ins.operands), family)
         dev = ins.operands[0].text if ins.op == "RST" and len(ins.operands) == 1 else ""
-        if dev[:1] in ("T", "C") or dev[:2] == "ST":      # 타이머 리셋은 코드가 다르다(Q02: 24-04). 카운터·적산 타이머는 아직 확인 못 함
-            tcode, tnote = _form("RST.T", 1, family) if dev[:1] == "T" else (None, "")
+        if dev[:1] in ("T", "C") or dev[:2] == "ST":      # 타이머·카운터 리셋은 코드가 다르다(Q02: 24-04). 적산 타이머는 아직 확인 못 함
+            tcode, tnote = _form("RST.T", 1, family) if dev[:2] != "ST" else (None, "")
             if tcode:
                 code, note = tcode, tnote
             else:
@@ -304,7 +319,10 @@ def encode_program(instrs: list["Instruction"], cpu: str = "") -> tuple[bytes, l
         rec(bytes.fromhex(code.replace("-", "")))
         for o in ins.operands:
             try:
-                pl, nt = encode_operand(o.text, family)
+                k32 = bool(_K32_RE.match(ins.op))
+                if not k32 and o.text[:1] == "K" and ins.op[:1] == "D" and ins.op not in ("DEC", "DECP", "DECO", "DECOP", "DIS", "DISP"):
+                    notes.append(f"스텝 {n}: {ins.op}의 상수 {o.text} — 32비트 상수 코드는 LDD=·DMOV에서만 확인됨")
+                pl, nt = encode_operand(o.text, family, k32)
                 notes += nt
             except ValueError as e:
                 errors.append(f"스텝 {n}: {e}")
@@ -336,7 +354,8 @@ def find_code(data: bytes) -> list[bytes]:
     raise ValueError("no MELSEC intermediate code found in stream")
 
 
-def decode_records(recs: list[bytes]) -> list[Instruction]:
+def decode_records(recs: list[bytes], family: str = "*") -> list[Instruction]:
+    fam = FAMILY_OPCODES.get(family, {})
     out: list[Instruction] = []
     for payload in recs:
         if payload[0] == STATEMENT and len(payload) >= 2:      # 회로 설명문 → NOTE "글"
@@ -348,10 +367,10 @@ def decode_records(recs: list[bytes]) -> list[Instruction]:
             out[-1].operands.append(opnd)
             continue
         key = payload.hex("-")
-        mnem = OPCODES.get(key)
+        mnem = fam.get(key) or OPCODES.get(key)
         out.append(Instruction(mnem or f"?{key}", [], payload, known=mnem is not None))
     return out
 
 
-def decode_program(data: bytes) -> list[Instruction]:
-    return decode_records(find_code(data))
+def decode_program(data: bytes, cpu: str = "") -> list[Instruction]:
+    return decode_records(find_code(data), family_of(cpu))

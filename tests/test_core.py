@@ -325,3 +325,37 @@ def test_ldi_code_and_steps_match_second_print():
     steps = step_numbers(ins)
     assert [steps[a] for a, _ in split_rungs(ins)] == [0, 4, 8, 17]
     assert steps[ins.index(next(i for i in ins if str(i) == "OUT T1 K30"))] == 13
+
+
+TRAIN = SAMPLE.parent / "train_Q2.gxw"
+
+
+def test_q02_training_file_reads_like_its_csv():
+    """학습용 CSV를 GX Works2(Q02)가 읽어 저장한 .gxw — 약 90종이 모두 CSV와 같은 명령으로 읽혀야 한다(32비트 상수 포함)"""
+    from gxw_ladder.ilcsv import load_il
+    L = load_any(TRAIN)
+    assert L.cpu == "Q02/Q02H" and not L.unknown
+    il = [str(i) for i in L.instructions]
+    assert il == [str(i) for i in load_il(TRAIN.with_suffix(".csv"))]
+    assert "LDD= D0 K1" in il and "DMOV K1 D2" in il and "PLS M21" in il and "RST C0" in il
+
+
+def test_q02_training_steps_match_print():
+    """같은 파일의 GX Works2 인쇄물: 회로 번호 0 2 4 6 8 11 … 348 354, END 357. 글자만으로 세어도 같아야 한다(편집한 회로)"""
+    from gxw_ladder.ladder import split_rungs, step_numbers
+    L = load_any(TRAIN)
+    st = step_numbers(L.instructions, L.cpu)
+    starts = [st[a] for a, _ in split_rungs(L.instructions)]
+    assert starts[:27] == [0, 2, 4, 6, 8, 11, 14, 17, 20, 23, 26, 29, 32, 37, 43, 52, 55, 58, 61, 63, 65, 68, 71, 74, 79, 84, 89]
+    assert starts[-8:] == [324, 329, 334, 338, 343, 348, 354, 357] and 138 in starts and 150 in starts
+    assert step_numbers(parse_il_text("\n".join(str(i) for i in L.instructions)), L.cpu) == st
+
+
+def test_q02_training_export_byte_identical(tmp_path):
+    """읽은 것을 그대로 다시 쓰면 코드가 같아야 한다 — 쓰기 표(FORMS)와 32비트 상수(E9) 확인"""
+    from gxw_ladder.decoder import encode_program, find_code_span
+    from gxw_ladder.gxw import load_gxw
+    prog = load_gxw(TRAIN).program(None)
+    a, b = find_code_span(prog.raw)
+    code, errors, _ = encode_program(parse_il_text("\n".join(str(i) for i in prog.instructions)), "Q02/Q02H")
+    assert not errors and code == prog.raw[a:b]
