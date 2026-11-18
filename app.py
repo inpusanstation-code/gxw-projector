@@ -925,8 +925,24 @@ class Api:
         from gxw_ladder.gxwwrite import plan
         tmpl = self._loaded.path if self._loaded.path.lower().endswith(".gxw") else self._last_gxw()
         from gxw_ladder.gxwwrite import template_cpu
-        r = plan(self._loaded.instructions, template_cpu(tmpl) if tmpl else self._loaded.cpu)
+        r = plan(self._loaded.instructions, template_cpu(tmpl) if tmpl else self._loaded.cpu, tmpl, self._raw_source())
         return {"ok": True, "plan": r, "template": tmpl, "program": self._program_name()}
+
+    def gxw_plan_for(self, template):
+        """본 파일을 바꿔 골랐을 때 다시 검사 (그 파일에 있는 명령·피연산자는 그 바이트를 그대로 쓴다)"""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        if not template or not Path(template).exists():
+            return self.gxw_plan()
+        from gxw_ladder.gxwwrite import plan, template_cpu
+        r = plan(self._loaded.instructions, template_cpu(template), template, self._raw_source())
+        return {"ok": True, "plan": r, "template": template, "program": self._program_name()}
+
+    def _raw_source(self):
+        """지금 연 파일에서 읽은 그대로의 명령(바이트가 붙어 있음)과 그 CPU — .gxw를 쓸 때 그대로 옮길 것"""
+        if self._loaded and self._loaded.path.lower().endswith(".gxw") and self._original:
+            return (self._original, self._loaded.cpu)
+        return None
 
     def _program_name(self):
         if self._loaded and self._loaded.path.lower().endswith(".gxw"):
@@ -968,7 +984,7 @@ class Api:
         if not str(out).lower().endswith(".gxw"):
             out = str(out) + ".gxw"
         try:
-            res = write_gxw(template, out, self._loaded.instructions, program or "MAIN")
+            res = write_gxw(template, out, self._loaded.instructions, program or "MAIN", self._raw_source())
         except GxwWriteError as e:
             return {"ok": False, "error": str(e)}
         except Exception as e:

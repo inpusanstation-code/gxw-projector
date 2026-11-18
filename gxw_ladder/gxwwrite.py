@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .cfb import read_cfb, write_cfb
-from .decoder import encode_program, find_code_span
+from .decoder import RawBook, encode_program, family_of, find_code_span
 from .ladder import build_ladder
 
 
@@ -71,18 +71,34 @@ def template_cpu(template: str | Path) -> str:
         return ""
 
 
-def plan(instrs, cpu: str = "") -> dict:
+def raw_book(template: str | Path | None, cpu: str, source=None) -> RawBook:
+    """본 파일의 모든 프로그램 + (같은 CPU 계열이면) 지금 연 파일에서 본 바이트.
+    source = (명령 목록, 그 파일의 CPU) — 파일에서 읽은 그대로의 명령(raw가 붙어 있는 것)."""
+    book = RawBook()
+    if source and source[0] and family_of(source[1]) == family_of(cpu):
+        book.add(source[0])
+    if template:
+        try:
+            from .gxw import load_gxw
+            for prog in load_gxw(template).programs:
+                book.add(prog.instructions)
+        except Exception:  # noqa: BLE001 — 본 파일을 못 읽으면 표만으로
+            pass
+    return book
+
+
+def plan(instrs, cpu: str = "", template: str | Path | None = None, source=None) -> dict:
     """쓰기 전에 검사만: 인코딩 가능 여부와 확인 안 된 점 (cpu = 본 파일의 CPU — 계열마다 코드가 다르다)"""
-    code, errors, notes = encode_program(instrs, cpu)
+    code, errors, notes = encode_program(instrs, cpu, raw_book(template, cpu, source))
     return {"ok": not errors, "errors": errors[:40], "notes": notes[:40], "bytes": len(code)}
 
 
-def write_gxw(template: str | Path, out: str | Path, instrs, program: str = "MAIN") -> dict:
+def write_gxw(template: str | Path, out: str | Path, instrs, program: str = "MAIN", source=None) -> dict:
     template, out = Path(template), Path(out)
     if out.resolve() == template.resolve():
         raise GxwWriteError("본 파일에 덮어쓸 수 없습니다 — 다른 이름으로 저장하세요")
     cpu = template_cpu(template)
-    code, errors, notes = encode_program(instrs, cpu)
+    code, errors, notes = encode_program(instrs, cpu, raw_book(template, cpu, source))
     if errors:
         raise GxwWriteError("이 명령은 아직 .gxw로 쓸 수 없습니다:\n" + "\n".join(errors[:15]))
     from .ladder import kind

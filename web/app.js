@@ -999,8 +999,8 @@ $("#sgCsv").addEventListener("click", () => { $("#suggestDlg").close(); $("#lear
 $("#suggestBtn").addEventListener("click", openSuggest);
 
 /* ---------------- .gxw로 저장 ---------------- */
-async function gxwPlanShow() {
-  const r = await api("gxw_plan");
+async function gxwPlanShow(template) {
+  const r = template ? await api("gxw_plan_for", template) : await api("gxw_plan");
   if (!r?.ok) return null;
   const pl = r.plan, box = $("#gxwPlan");
   const items = [...pl.errors.map((e) => `<li class="bad">${esc(e)}</li>`), ...pl.notes.map((e) => `<li class="warn">${esc(e)}</li>`)];
@@ -1010,13 +1010,13 @@ async function gxwPlanShow() {
 }
 $("#gxwExport").addEventListener("click", async () => {
   if (!P.proj) { toast("먼저 프로젝트를 여세요", true); return; }
-  const r = await gxwPlanShow();
+  const r = await gxwPlanShow($("#gxwTemplate").value);          // 전에 고른 본 파일이 있으면 그것으로 검사
   if (!r) return;
   if (!$("#gxwTemplate").value) $("#gxwTemplate").value = r.template || "";
   $("#gxwProgram").value = r.program || "MAIN";
   $("#gxwDlg").showModal();
 });
-$("#gxwPick").addEventListener("click", async () => { const r = await api("pick_template"); if (r?.template) $("#gxwTemplate").value = r.template; });
+$("#gxwPick").addEventListener("click", async () => { const r = await api("pick_template"); if (r?.template) { $("#gxwTemplate").value = r.template; gxwPlanShow(r.template); } });   // 본 파일이 바뀌면 다시 검사
 $("#gxwGo").addEventListener("click", async () => {
   const b = $("#gxwGo"); b.disabled = true; b.innerHTML = `<span class="spin"></span> 저장하는 중…`;
   const r = await api("export_gxw", $("#gxwTemplate").value, $("#gxwProgram").value.trim() || "MAIN");

@@ -305,9 +305,43 @@ def _form(op: str, n: int, family: str) -> tuple[str | None, str]:
     return None, ""
 
 
-def encode_program(instrs: list["Instruction"], cpu: str = "") -> tuple[bytes, list[str], list[str]]:
-    """명령 목록 → 중간 코드. (코드, 못 하는 것, 확인 안 된 점). cpu = 본 파일의 CPU(계열별 코드표)"""
+def _form_key(ins: "Instruction") -> str:
+    dev = ins.operands[0].text if ins.op == "RST" and len(ins.operands) == 1 else ""
+    timer = dev[:1] in ("T", "C") and dev[:2] != "ST" and dev[1:].isdigit()
+    return f"{'RST.T' if timer else ins.op}/{len(ins.operands)}"
+
+
+class RawBook:
+    """실제 파일에서 본 바이트 모음 — .gxw를 쓸 때 표보다 먼저 쓴다.
+    같은 CPU의 파일(본 파일, 지금 연 파일)에 똑같은 명령·피연산자가 있으면 그 바이트를 그대로 옮기므로,
+    표에 없는 명령(AND>= …)이나 확인 안 된 인코딩(D300, K1500 …)도 파일에 있던 것은 틀릴 일이 없다."""
+
+    def __init__(self):
+        self.ins: dict[str, tuple[bytes, list[bytes]]] = {}      # "MOV K1 D0" → (명령 바이트, [피연산자 바이트])
+        self.forms: dict[str, str] = {}                           # "AND>=/2" → 코드
+        self.ops: dict[tuple[str, bool], bytes] = {}              # ("D300", 32비트 상수인가) → 바이트
+
+    def add(self, instrs: list["Instruction"]) -> "RawBook":
+        for i in instrs:
+            if i.op == "NOTE" and i.raw:                       # 설명문은 레코드 하나가 통째로(종류 바이트까지)
+                self.ins.setdefault(str(i), (i.raw, []))
+                continue
+            if not i.raw or not i.known or i.op.startswith("?"):
+                continue
+            if all(o.raw for o in i.operands):
+                self.ins.setdefault(str(i), (i.raw, [o.raw for o in i.operands]))
+            self.forms.setdefault(_form_key(i), i.raw.hex("-"))
+            for o in i.operands:
+                if o.raw:
+                    self.ops.setdefault((o.text, o.raw[0] == CONST_K32), o.raw)
+        return self
+
+
+def encode_program(instrs: list["Instruction"], cpu: str = "", book: RawBook | None = None) -> tuple[bytes, list[str], list[str]]:
+    """명령 목록 → 중간 코드. (코드, 못 하는 것, 확인 안 된 점). cpu = 본 파일의 CPU(계열별 코드표).
+    book = 같은 CPU의 실제 파일에서 본 바이트(RawBook) — 있으면 표보다 먼저 쓴다."""
     family = family_of(cpu)
+    book = book or RawBook()
     out = bytearray()
     errors: list[str] = []
     notes: list[str] = []
@@ -316,6 +350,9 @@ def encode_program(instrs: list["Instruction"], cpu: str = "") -> tuple[bytes, l
         out.extend(bytes([len(payload) + 2]) + payload + bytes([len(payload) + 2]))
 
     for n, ins in enumerate(instrs):
+        if ins.op == "NOTE" and not (ins.raw and ins.raw[:1] == bytes([STATEMENT])) and str(ins) in book.ins:
+            rec(book.ins[str(ins)][0])                     # 본 파일에 있던 설명문 → 그 레코드 그대로
+            continue
         if ins.op == "NOTE":
             if ins.raw and ins.raw[:1] == bytes([STATEMENT]):
                 rec(ins.raw)
@@ -324,9 +361,17 @@ def encode_program(instrs: list["Instruction"], cpu: str = "") -> tuple[bytes, l
                 notes.append(f"스텝 {n}: 새 설명문은 종류 바이트를 몰라 '06'으로 씀 (기존 설명문은 그대로)")
                 rec(bytes([STATEMENT, 0x06]) + text.encode("cp949", "replace"))
             continue
+        seen = book.ins.get(str(ins))
+        if seen:                                          # 파일에 똑같은 명령이 있었다 → 그 바이트 그대로
+            rec(seen[0])
+            for pl in seen[1]:
+                rec(pl)
+            continue
         code, note = _form(ins.op, len(ins.operands), family)
+        if _form_key(ins) in book.forms:
+            code, note = book.forms[_form_key(ins)], ""
         dev = ins.operands[0].text if ins.op == "RST" and len(ins.operands) == 1 else ""
-        if dev[:1] in ("T", "C") or dev[:2] == "ST":      # 타이머·카운터 리셋은 코드가 다르다(Q02: 24-04). 적산 타이머는 아직 확인 못 함
+        if _form_key(ins) not in book.forms and (dev[:1] in ("T", "C") or dev[:2] == "ST"):      # 타이머·카운터 리셋은 코드가 다르다(Q02: 24-04). 적산 타이머는 아직 확인 못 함
             tcode, tnote = _form("RST.T", 1, family) if dev[:2] != "ST" else (None, "")
             if tcode:
                 code, note = tcode, tnote
@@ -341,8 +386,11 @@ def encode_program(instrs: list["Instruction"], cpu: str = "") -> tuple[bytes, l
             continue
         rec(bytes.fromhex(code.replace("-", "")))
         for o in ins.operands:
+            k32 = bool(_K32_RE.match(ins.op))
+            if (o.text, k32) in book.ops:                 # 파일에 있던 피연산자 → 그 바이트 그대로
+                rec(book.ops[(o.text, k32)])
+                continue
             try:
-                k32 = bool(_K32_RE.match(ins.op))
                 if not k32 and o.text[:1] == "K" and ins.op[:1] == "D" and ins.op not in ("DEC", "DECP", "DECO", "DECOP", "DIS", "DISP"):
                     notes.append(f"스텝 {n}: {ins.op}의 상수 {o.text} — 32비트 상수 코드는 LDD=·DMOV에서만 확인됨")
                 pl, nt = encode_operand(o.text, family, k32)

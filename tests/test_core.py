@@ -408,3 +408,30 @@ def test_unknown_cpu_reads_with_common_table():
     known = load_gxw(TRAIN3).program(None).instructions
     assert not any(i.common for i in known)              # 제 표가 있는 CPU는 공통 표를 쓰지 않는다
     assert any(i.common for i in decode_program(load_gxw(TRAIN3).program(None).raw, "Q99XYZ"))
+
+
+def test_gxw_write_reuses_bytes_seen_in_real_files(tmp_path):
+    """.gxw 쓰기: 본 파일·연 파일에 있던 명령·피연산자는 그 바이트를 그대로 — 표에 없는 명령·확인 안 된 인코딩도 쓸 수 있다"""
+    from gxw_ladder.decoder import Instruction, Operand, RawBook, encode_program
+    from gxw_ladder.gxw import load_gxw
+    from gxw_ladder.gxwwrite import plan, write_gxw
+    # 1) 표에 없는 명령(가짜 코드)과 큰 번호·큰 상수: 책에 있으면 오류·'확인 안 됨' 없이 그 바이트로
+    seen = [Instruction("XYZ>=", [Operand("D300", bytes.fromhex("a82c01")), Operand("K1500", bytes.fromhex("e8dc05"))], bytes.fromhex("7f030311"))]
+    prog = parse_il_text("LD X0\nXYZ>= D300 K1500\nMOV K1500 D300\nXYZ>= D300 K7\nEND")
+    code, errors, notes = encode_program(prog, "Q02/Q02H")
+    assert any("XYZ>=" in e for e in errors) and any("D300" in x for x in notes)
+    code, errors, notes = encode_program(prog, "Q02/Q02H", RawBook().add(seen))
+    assert not errors and not notes
+    assert bytes.fromhex("7f030311") in code and bytes.fromhex("05a82c0105") in code and code.count(bytes.fromhex("05e8dc0505")) == 2
+    # 2) 실제 파일: 글자로만 된 같은 프로그램(CSV·편집본처럼 바이트가 없는 것)을 그 파일을 본으로 쓰면 원본과 코드가 같다(설명문 포함)
+    ins = load_any(FIO5).instructions
+    text = parse_il_text("\n".join(str(i) for i in ins))
+    assert not any(i.raw for i in text)
+    pl = plan(text, "Q02/Q02H", FIO5)
+    assert pl["ok"] and not pl["notes"]
+    out = tmp_path / "again.gxw"
+    write_gxw(FIO5, out, text)
+    a, b = load_gxw(FIO5).program(None), load_gxw(out).program(None)
+    from gxw_ladder.decoder import find_code_span
+    sa, sb = find_code_span(a.raw), find_code_span(b.raw)
+    assert a.raw[sa[0]:sa[1]] == b.raw[sb[0]:sb[1]]

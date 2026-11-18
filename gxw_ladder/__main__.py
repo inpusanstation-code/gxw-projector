@@ -146,7 +146,7 @@ def cmd_gxw(a):
     from .gxwwrite import GxwWriteError, plan, write_gxw
     L = load_any(a.file, a.program)
     from .gxwwrite import template_cpu
-    pl = plan(L.instructions, template_cpu(a.template))
+    pl = plan(L.instructions, template_cpu(a.template), a.template)
     for n in pl["notes"]:
         print("확인 안 됨:", n)
     try:
