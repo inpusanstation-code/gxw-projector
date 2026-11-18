@@ -98,7 +98,199 @@ LD X0|NEG D0
 """.strip()
 
 
-def training_program() -> str:
-    """명령어 목록 텍스트 (회로 사이 빈 줄)"""
-    rungs = [line.split("|") for line in _LINES.splitlines() if line.strip()]
+# ---------------------------------------------------------------- 2차: 1차에 없던 명령과 피연산자 형식
+# 사용자의 실제 프로그램(.gxw로 저장 창)에서 막힌 것들 — AND>= · OUTH · FIFW · FIFR · D205.0 · D300 · K1500 — 과 같은 종류를 모았다.
+# {M}은 겹치지 않는 출력 M 번호로 바뀐다(M100부터).
+_LINES2 = """
+LD X0|AND= D0 K1|OUT {M}
+LD X0|AND>= D0 K1|OUT {M}
+LD X0|AND<= D0 K1|OUT {M}
+LD X0|OR<> D0 K1|OUT {M}
+LD X0|OR> D0 K1|OUT {M}
+LD X0|OR< D0 K1|OUT {M}
+LD X0|OR>= D0 K1|OUT {M}
+LD X0|OR<= D0 K1|OUT {M}
+LDD<> D0 K1|OUT {M}
+LDD> D0 K1|OUT {M}
+LDD< D0 K1|OUT {M}
+LDD>= D0 K1|OUT {M}
+LDD<= D0 K1|OUT {M}
+LD X0|ANDD= D0 K1|OUT {M}
+LD X0|ANDD<> D0 K1|OUT {M}
+LD X0|ANDD> D0 K1|OUT {M}
+LD X0|ANDD< D0 K1|OUT {M}
+LD X0|ANDD>= D0 K1|OUT {M}
+LD X0|ANDD<= D0 K1|OUT {M}
+LD X0|ORD= D0 K1|OUT {M}
+LD X0|ORD<> D0 K1|OUT {M}
+LD X0|ORD> D0 K1|OUT {M}
+LD X0|ORD< D0 K1|OUT {M}
+LD X0|ORD>= D0 K1|OUT {M}
+LD X0|ORD<= D0 K1|OUT {M}
+LDE= D0 D2|OUT {M}
+LDE<> D0 D2|OUT {M}
+LDE> D0 D2|OUT {M}
+LDE< D0 D2|OUT {M}
+LDE>= D0 D2|OUT {M}
+LDE<= D0 D2|OUT {M}
+LD X0|ANDE= D0 D2|OUT {M}
+LD X0|ORE= D0 D2|OUT {M}
+LD X0|OUTH T2 K10
+LD X0|OUT T3 D0
+LD X0|OUT C1 D0
+LD T0|OUT {M}
+LDI T0|OUT {M}
+LD X0|AND T0|OUT {M}
+LD X0|ANI T0|OUT {M}
+LD X0|OR T0|OUT {M}
+LD C0|OUT {M}
+LD X0|FIFW D0 D100
+LD X0|FIFWP D0 D100
+LD X0|FIFR D0 D100
+LD X0|FIFRP D0 D100
+LD X0|FPOP D0 D100
+LD X0|FINS D0 D100 K1
+LD X0|FDEL D0 D100 K1
+LD X0|BKRST M0 K10
+LD X0|BKRSTP M0 K10
+LD X0|+P D0 D1 D2
+LD X0|-P D0 D1 D2
+LD X0|*P D0 D1 D2
+LD X0|/P D0 D1 D2
+LD X0|+P K1 D0
+LD X0|-P K1 D0
+LD X0|DMOVP K1 D2
+LD X0|BMOVP D0 D10 K5
+LD X0|FMOVP K0 D10 K5
+LD X0|CMLP D0 D1
+LD X0|XCHP D0 D1
+LD X0|DINCP D0
+LD X0|DDECP D0
+LD X0|BCDP D0 D1
+LD X0|BINP D0 D1
+LD X0|NEGP D0
+LD X0|WANDP D0 D1 D2
+LD X0|WORP D0 D1 D2
+LD X0|SUMP D0 D1
+LD X0|SFT M51
+LD X0|SFTP M51
+LD X0|BSFR M0 K8
+LD X0|BSFL M0 K8
+LD X0|DSFR D0 K5
+LD X0|DSFL D0 K5
+LD X0|RCR D0 K1
+LD X0|RCL D0 K1
+LD X0|DROR D0 K1
+LD X0|DROL D0 K1
+LD X0|WXNR D0 D1 D2
+LD X0|DAND D0 D2 D4
+LD X0|DOR D0 D2 D4
+LD X0|DXOR D0 D2 D4
+LD X0|DXNR D0 D2 D4
+LD X0|DBCD D0 D2
+LD X0|DBIN D0 D2
+LD X0|DFLT D0 D2
+LD X0|DINT D2 D0
+LD X0|DNEG D0
+LD X0|ENEG D0
+LD X0|EMOV D0 D2
+LD X0|DXCH D0 D2
+LD X0|DCML D0 D2
+LD X0|DSUM D0 D2
+LD X0|SQR D0 D2
+LD X0|SER D0 D10 D20 K5
+LD X0|DIS D0 D10 K4
+LD X0|UNI D0 D10 K4
+LD D0.0|OUT {M}
+LD D205.A|OUT {M}
+LD X0|ANI D0.1|OUT {M}
+LD X0|OR D0.2|OUT {M}
+LD X0|OUT D0.5
+LD X0|SET D1.F
+LD X0|RST D1.F
+LD X0|MOV K4M0 D0
+LD X0|MOV K2X0 D1
+LD X0|MOV K1M0 D1
+LD X0|MOV D0 K4Y20
+LD X0|DMOV K8M0 D2
+LD X0|MOV D0Z0 D1
+LD X0|MOV K1 D10Z1
+LD X0Z0|OUT {M}
+LD X0|MOV H10 D0
+LD X0|MOV HFFFF D0
+LD X0|DMOV H12345678 D2
+LD X0|MOV K127 D0
+LD X0|MOV K128 D0
+LD X0|MOV K255 D0
+LD X0|MOV K256 D0
+LD X0|MOV K1500 D0
+LD X0|MOV K32767 D0
+LD X0|MOV K-1 D0
+LD X0|MOV K-128 D0
+LD X0|MOV K-129 D0
+LD X0|MOV K-32768 D0
+LD X0|DMOV K100000 D2
+LD X0|DMOV K-100000 D2
+LD X0|DMOV K2147483647 D2
+LD X0|MOV K1 D255
+LD X0|MOV K1 D256
+LD X0|MOV K1 D300
+LD X0|MOV K1 D1000
+LD X0|MOV K1 D5000
+LD M255|OUT M256
+LD M1000|OUT M8000
+LD X100|OUT Y1FF
+LD X1A0|OUT Y100
+LD X0|OUT T100 K5
+LD X0|OUT C100 K5
+LD L0|OUT L1
+LD B0|OUT B1F
+LD F0|OUT F1
+LD V0|OUT {M}
+LD SM400|OUT {M}
+LD SB0|OUT {M}
+LD X0|MOV SD0 D0
+LD X0|MOV W0 D0
+LD X0|MOV K1 W1F
+LD X0|MOV SW0 D0
+LD X0|MOV K1 Z0
+LD X0|MOV Z0 D0
+LD X0|MOV T0 D0
+LD X0|MOV C0 D0
+LD X0|MOV R0 D0
+LD X0|EMOV E1.5 D2
+LD X0|$MOV "ABC" D0
+""".strip()
+
+# ---------------------------------------------------------------- 3차: 흐름 제어·포인터 (GX Works2가 줄을 거절할 수 있다 — 포인터 줄의 CSV 모양을 아직 본 적이 없다)
+_LINES3 = """
+LD X0|CJ P1
+LD X1|OUT M300
+P1
+LD X0|CALL P2
+LD X0|MC N0 M301
+LD X1|OUT M302
+MCR N0
+FOR K3
+LD X0|INC D50
+NEXT
+LD X0|WDT
+FEND
+P2
+LD X0|OUT M303
+RET
+""".strip()
+
+
+def training_program(part: int = 1) -> str:
+    """명령어 목록 텍스트 (회로 사이 빈 줄). part: 1 = 기본 명령 약 90종, 2 = 1차에 없던 명령·피연산자 형식, 3 = 흐름 제어·포인터"""
+    lines = {1: _LINES, 2: _LINES2, 3: _LINES3}[part]
+    rungs, m = [], 100
+    for line in lines.splitlines():
+        if not line.strip():
+            continue
+        while "{M}" in line:
+            line = line.replace("{M}", f"M{m}", 1)
+            m += 1
+        rungs.append(line.split("|"))
     return "\n\n".join("\n".join(r) for r in rungs) + "\n\nEND\n"
