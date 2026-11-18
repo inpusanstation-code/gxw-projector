@@ -36,6 +36,8 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   표는 `python tools/make_opcodes.py <학습용.gxw> <CSV> gxw_ladder/opcodes_<계열>.py`로 만든다(손으로 고치지 않는다).
   계열 표 `FAMILY_OPCODES[계열]`을 전체 표 `OPCODES`보다 먼저 본다. **25-02는 PLS다**(OUT은 20) — 예전에 mqttrobotplc.gxw의 `PLS M10`을 `OUT M10`으로 잘못 읽고 있었다.
   피연산자 E9 = 32비트 명령의 상수(LDD=·DMOV, 글자로는 K). **코드의 둘째 바이트 = 스텝 수**(`code_steps`, 한 바이트 코드는 1) → `ladder.step_size`가 이것으로 센다.
+  **처음 보는 CPU는 공통 표로 읽는다**(`common_key` = 둘째 바이트를 뺀 코드, `common_table`): 두 표가 이 키로는 89개 모두 같다는 것이 근거. 그렇게 읽은 명령은 `Instruction.common`,
+  화면에는 CPU 옆 "공통 표로 읽음"(project `common_codes`). .gxw 쓰기는 여전히 그 CPU의 표가 필요하다(스텝 수 바이트).
   다른 CPU 계열은 같은 방법(도구 → 학습용 CSV 만들기 → GX Works2에서 읽어 저장 → 그 .gxw와 CSV)으로 표를 만든다. 모르는 계열의 추정에는 다른 계열 표를 '아마'로 보여 준다(`suggest.py`).
   추측으로 코드를 더하지 않는다 — 사용자가 가르친 것(`data/opcodes.json`), CSV 맞추기(`learn_from_listing`), [모르는 명령 코드 검토](`suggest.py`의 근거 있는 추정을 사용자가 체크)로만.
   쓰기용 `FAMILY_FORMS[계열][명령/피연산자 수]`(계열 = CPU 문자열). `80` 레코드 = 회로 설명문(CP949) → `NOTE "글"`(kind note, 실행 안 함, 쓰기는 원래 바이트 그대로).

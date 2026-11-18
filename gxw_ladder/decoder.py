@@ -91,6 +91,25 @@ FAMILY_OPCODES["Q03UDV"] = dict(_Q03_CODES)
 FAMILY_FORMS["Q03UDV"].update(_Q03_FORMS)
 
 
+def common_key(code: str) -> str:
+    """스텝 수 바이트(둘째 바이트)를 뺀 코드: '49-04-01' → '49-01', '02-02' → '02', '20' → '20'.
+    Q02/Q02H와 Q03UDV 표는 이 키로 보면 89개 명령이 모두 같다 — 명령을 가르는 것은 나머지 바이트이고 둘째 바이트는 CPU마다 다른 스텝 수."""
+    p = code.split("-")
+    return p[0] if len(p) < 2 else "-".join([p[0]] + p[2:])
+
+
+def common_table() -> dict[str, str]:
+    """확인된 모든 표(계열 표 + 전체 표)를 공통 키로 모은 것. 표끼리 어긋나는 키는 뺀다."""
+    out: dict[str, str] = {}
+    clash: set[str] = set()
+    for table in [*FAMILY_OPCODES.values(), OPCODES]:
+        for code, op in table.items():
+            k = common_key(code)
+            if out.setdefault(k, op) != op:
+                clash.add(k)
+    return {k: v for k, v in out.items() if k not in clash}
+
+
 def code_steps(code: str) -> int:
     """코드가 차지하는 스텝 수: 두 바이트 이상이면 둘째 바이트, 한 바이트면 1 (Q02 인쇄물 두 장의 스텝 번호와 모두 맞음)"""
     b = bytes.fromhex(code.replace("-", ""))
@@ -181,6 +200,7 @@ class Instruction:
     operands: list[Operand] = field(default_factory=list)
     raw: bytes = b""
     known: bool = True
+    common: bool = False        # 이 CPU 계열의 표가 아니라 공통 표(스텝 수 바이트를 뺀 코드)로 읽었다
 
     def __str__(self) -> str:
         return " ".join([self.op] + [o.text for o in self.operands])
@@ -359,6 +379,7 @@ def find_code(data: bytes) -> list[bytes]:
 
 def decode_records(recs: list[bytes], family: str = "*") -> list[Instruction]:
     fam = FAMILY_OPCODES.get(family, {})
+    common = common_table()                           # 처음 보는 CPU·표에 없는 코드: 스텝 수 바이트를 빼고 찾는다
     out: list[Instruction] = []
     for payload in recs:
         if payload[0] == STATEMENT and len(payload) >= 2:      # 회로 설명문 → NOTE "글"
@@ -371,7 +392,8 @@ def decode_records(recs: list[bytes], family: str = "*") -> list[Instruction]:
             continue
         key = payload.hex("-")
         mnem = fam.get(key) or OPCODES.get(key)
-        out.append(Instruction(mnem or f"?{key}", [], payload, known=mnem is not None))
+        via = None if mnem else common.get(common_key(key))
+        out.append(Instruction(mnem or via or f"?{key}", [], payload, known=bool(mnem or via), common=bool(via)))
     return out
 
 

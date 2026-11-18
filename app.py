@@ -347,6 +347,7 @@ class Api:
             "program": L.title.split("/")[-1].strip(), "edited": self._edited,
             "edit_saved": self._edit_file(L).exists(),
             "unknown": sorted({i.op for i in ins if not i.known}),
+            "common_codes": sum(1 for i in ins if getattr(i, "common", False)),      # 공통 표로 읽은 명령 수(이 CPU의 표가 없거나 표에 없는 코드)
             "unsupported": [{"i": i, "op": op} for i, op in unsupported(ins)],
             "instructions": [{"op": i.op, "args": [o.text for o in i.operands], "kind": kind(i.op), "known": i.known}
                              for i in ins],

@@ -305,7 +305,8 @@ function refreshProject(project) {
   const name = P.proj.title.split("/")[0].trim();
   $("#fileLabel").textContent = name;
   $("#fileChip").title = `${P.proj.path}\n(Ctrl+O 다른 파일 열기)`;
-  $("#cpuLabel").textContent = P.proj.cpu || "";
+  $("#cpuLabel").textContent = (P.proj.cpu || "") + (P.proj.common_codes ? " · 공통 표로 읽음" : "");
+  $("#cpuLabel").title = P.proj.common_codes ? `이 CPU의 코드표가 없거나 표에 없는 코드 ${P.proj.common_codes}개를 공통 표(Q02·Q03UDV에서 확인, 스텝 수 바이트 제외)로 읽었습니다. GX Works2와 다른 곳이 있으면 학습용 CSV로 이 CPU의 표를 만드세요.` : "";
   const ps = $("#progSel");
   ps.hidden = (P.proj.programs || []).length < 2;
   ps.innerHTML = (P.proj.programs || []).map((n) => `<option ${n === P.proj.program ? "selected" : ""}>${esc(n)}</option>`).join("");
@@ -316,7 +317,7 @@ function refreshProject(project) {
   $("#devList").dataset.sig = "";
   tabTitles();
   $("#projInfoHead").hidden = $("#projInfo").hidden = false;
-  $("#projInfo").innerHTML = [["파일", P.proj.path], ["CPU", P.proj.cpu || "-"], ["프로그램", (P.proj.programs || []).join(", ")],
+  $("#projInfo").innerHTML = [["파일", P.proj.path], ["CPU", (P.proj.cpu || "-") + (P.proj.common_codes ? ` — 명령 ${P.proj.common_codes}개를 공통 표로 읽음(이 CPU에서 직접 확인한 코드가 아님)` : "")], ["프로그램", (P.proj.programs || []).join(", ")],
     ["지금 프로그램", `${P.proj.program} · ${P.proj.step_total}스텝 · 회로 ${P.proj.rungs.length}개`],
     ["모르는 명령 코드", n ? `${n}종 — 도구 → 모르는 명령 코드 검토` : "없음"], ["편집", P.proj.edited ? (P.proj.edit_saved ? "편집본(저장됨)" : "편집됨 · 저장 안 함") : "원본"]]
     .map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
@@ -337,6 +338,7 @@ function loadedProject(r) {
   renderRecent(); fillFio();
   if (P.proj.unknown?.length) toast(`모르는 명령 코드 ${P.proj.unknown.length}종 — 실행 때 건너뜁니다. 도구 모음의 전구(도구 → 모르는 명령 코드 검토)에서 추정을 확인하세요`, true, 8000);
   else toast(`열었습니다: ${P.proj.title} (${P.proj.step_total}스텝)${r.auto?.run ? " · RUN" : ""}${r.auto?.modbus === true ? " · Factory IO 연결" : ""}${r.auto?.opc === true ? " · OPC UA 켜짐" : ""}`);
+  if (P.proj.common_codes && !P.proj.unknown?.length) toast(`열었습니다: ${P.proj.title} — 이 CPU(${P.proj.cpu || "모름"})는 공통 표로 읽었습니다. GX Works2와 다른 곳이 있으면 알려 주세요`, false, 7000);
   for (const k of ["modbus", "opc"]) if (typeof r.auto?.[k] === "string") toast(r.auto[k], true, 7000);
   show("ladder");
 }

@@ -387,3 +387,24 @@ def test_q03udv_training_steps_match_print():
     starts = [st[a] for a, _ in split_rungs(L.instructions)]
     assert starts[:12] == [0, 2, 4, 7, 10, 13, 16, 20, 24, 27, 30, 34] and starts[-1] == 345
     assert step_numbers(parse_il_text("\n".join(str(i) for i in L.instructions)), L.cpu) == st
+
+
+def test_unknown_cpu_reads_with_common_table():
+    """처음 보는 CPU: 스텝 수 바이트를 뺀 공통 표로 읽는다 — 두 학습용 파일을 '모르는 CPU'로 풀어도 CSV와 같아야 하고 스텝도 같다"""
+    from gxw_ladder.decoder import common_key, common_table, decode_program
+    from gxw_ladder.gxw import load_gxw
+    from gxw_ladder.ilcsv import load_il
+    from gxw_ladder.ladder import step_numbers
+    from gxw_ladder.opcodes_q02 import CODES as q02
+    from gxw_ladder.opcodes_q03udv import CODES as q03
+    assert {common_key(c): op for c, op in q02.items()} == {common_key(c): op for c, op in q03.items()}
+    assert common_key("49-04-01") == common_key("49-03-01") == "49-01" and common_table()["49-01"] == "+"
+    for path in (TRAIN, TRAIN3):
+        prog = load_gxw(path).program(None)
+        ins = decode_program(prog.raw, "Q99XYZ")
+        assert [str(i) for i in ins] == [str(i) for i in load_il(path.with_suffix(".csv"))]
+        assert all(i.known for i in ins)
+        assert step_numbers(ins, "Q99XYZ") == step_numbers(prog.instructions, load_gxw(path).cpu)
+    known = load_gxw(TRAIN3).program(None).instructions
+    assert not any(i.common for i in known)              # 제 표가 있는 CPU는 공통 표를 쓰지 않는다
+    assert any(i.common for i in decode_program(load_gxw(TRAIN3).program(None).raw, "Q99XYZ"))
