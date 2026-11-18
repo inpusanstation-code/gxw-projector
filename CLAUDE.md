@@ -43,7 +43,12 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   **Q03UDV는 `opcodes_q03udv.py`** — 같은 방법(`examples/train_Q03UDV.gxw`). 명령 종류 바이트는 Q02와 같고 스텝 수 바이트만 다르다(LDP 02 ↔ 02-02, + 49-04-01 ↔ 49-03-01).
   **3차(흐름 제어) `opcodes_q03udv_3.py`** — `examples/train_Q03UDV_3.gxw`: CJ 4d-02-00 · CALL 54-02-01 · MC 2c-02 · MCR 30 · FOR 6a-02-00 · NEXT 6a-01-01 · WDT 61-01-00 · FEND 33 · RET 6a-01-02.
   피연산자 D0 = 포인터 P, D2 = 네스팅 N. **라벨 P1 = 레코드 [3c] + 포인터** → 피연산자 없는 명령 "P1"(1스텝)로 읽고 그렇게 쓴다. 인터럽트 포인터 I는 아직 못 봄.
-  2차(`training.py`의 part 2 — 비교 접점 전 종류, 비트·자리 지정, 인덱스, 큰 상수 …)는 사용자가 .gxw를 보내면 같은 방법으로.
+  **2차 `opcodes_q03udv_2.py`** — `examples/train_Q03UDV_2.gxw`(비교 접점 전 종류·OUTH·FIFW/FIFR·펄스형·32비트 논리 … 약 100종)와 **피연산자 형식**:
+  수식 레코드가 장치 앞에 붙는다 — `f0 n` 인덱스(D0Z1) · `f1 n` 자리 지정(K4M0) · `f2 n` 비트 지정(D205.A) → `Operand.pre`. 상수 `ea` H · `eb` H 32비트 · `ec` E(float32) · `ee` 문자열.
+  **K 상수는 2의 보수(16/32비트)를 부호 없는 수로 보고 앞쪽 0 바이트를 뗀 것**: K128 = e8-80, K-1 = e8-ff-ff (예전엔 e8-80을 -128로 잘못 읽었다). 장치 번호도 같은 식(D300 = a8-2c-01).
+  **스텝 수 바이트는 피연산자 모양에 따라 달라진다**(`signature`·`sig_steps`·`adjust_code`): 인덱스 +1, 자리 지정 +1(K4·32비트 명령의 K8은 +0), 32비트 상수 +1(회전 횟수는 16비트 — `const32`),
+  실수 상수 +1, OUT F +1, 비트 지정 +0, 한 바이트 코드는 스텝 바이트가 붙는다(LD X0Z0 = 00-02). 표의 `SIGS` = 그 코드를 본 모양. make_opcodes가 파일 전체로 이 규칙을 검사한다.
+  이 규칙은 Q03UDV로만 확인 — Q02용 2차·3차 .gxw는 아직 없다. **다른 계열 표에만 있는 여러 바이트 코드는 쓰지 않는다**(스텝 수 바이트가 계열마다 다름) — 본 파일에 있으면 RawBook으로.
   표는 `python tools/make_opcodes.py <학습용.gxw> <CSV> gxw_ladder/opcodes_<계열>.py`로 만든다(손으로 고치지 않는다).
   계열 표 `FAMILY_OPCODES[계열]`을 전체 표 `OPCODES`보다 먼저 본다. **25-02는 PLS다**(OUT은 20) — 예전에 mqttrobotplc.gxw의 `PLS M10`을 `OUT M10`으로 잘못 읽고 있었다.
   피연산자 E9 = 32비트 명령의 상수(LDD=·DMOV, 글자로는 K). **코드의 둘째 바이트 = 스텝 수**(`code_steps`, 한 바이트 코드는 1) → `ladder.step_size`가 이것으로 센다.
@@ -67,7 +72,7 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   `.res`([길이][코드]×2) 코드만 바꿈. 명령 코드는 `FORMS`(명령/피연산자 수 → 코드)에서만 — 추측 금지. `training.py` = 학습용 프로그램.
   **표보다 먼저 `RawBook`**(decoder): 본 파일의 모든 프로그램과 (같은 CPU 계열이면) 지금 연 파일에서 본 바이트 — 똑같은 명령은 통째로, 같은 "명령/피연산자 수"는 그 코드로,
   같은 피연산자(D300·K1500)는 그 바이트로, 설명문은 그 레코드로 옮긴다. 그래서 CSV·편집본(바이트가 없는 글자)도 본 파일에 있던 것은 그대로 써진다(`gxwwrite.raw_book`, API `gxw_plan_for`).
-  아직 못 쓰는 것: 어느 파일에도 없고 표에도 없는 명령, 비트 지정(D205.0)·자리 지정·인덱스·실수·문자열 피연산자(해석도 아직 — 실제 파일이 있어야 한다).
+  아직 못 쓰는 것: 어느 파일에도 없고 그 CPU 표에도 없는 명령, 인덱스와 자리·비트 지정을 함께 쓴 피연산자, 인터럽트 포인터 I.
 - `runtime.py` — 스캔 스레드 + `FactoryIOLink`(마스터 쪽: TCP 클라이언트 / RTU 마스터 — DI→X, 코일←Y/M, IR→D, HR←D), `auto_mapping`,
   `ServerLink`(슬레이브 쪽: PLC가 TCP 서버 / RTU 슬레이브 — 같은 표를 거울로: inputs=코일(마스터가 쓰면 X로), outputs=Discrete Input, input_registers=Holding, holding_registers=Input Register.
   마스터가 **쓴 주소만** PLC로 넘겨서 아무도 안 쓰는 동안은 화면에서 X를 눌러 볼 수 있다). `Runtime.link`와 `Runtime.server`는 같이 켤 수 있고, 프로그램을 바꿔도(`_swap_program`) 그대로 넘긴다.

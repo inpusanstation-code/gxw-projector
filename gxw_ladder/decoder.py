@@ -69,6 +69,7 @@ OPCODES: dict[str, str] = {
     "06": "OR",              # 0스텝: X0과 병렬인 M0 a접점(자기유지) — GX Works2 화면으로 확인
 }
 FAMILY_OPCODES: dict[str, dict[str, str]] = {}     # CPU 계열 → {코드: 명령} — 전체 표(OPCODES)보다 먼저 본다
+FAMILY_SIGS: dict[str, dict[str, str]] = {}        # CPU 계열 → {"명령/피연산자 수": 그 코드를 본 피연산자 모양} (모두 보통이면 없음)
 END_CODES = {bytes.fromhex("3402"), bytes.fromhex("34")}
 
 
@@ -77,7 +78,7 @@ LAST_FORMS: dict[str, str] = {}            # 마지막 learn_from_listing이 본
 # 쓰기(인코딩)용: CPU 계열 → {(명령/피연산자 수): 코드}. CPU 계열마다 코드가 다르다(OUT: Q03UDV 25-02, Q02 20).
 # "*" = 계열을 모르는 것(사용자가 가르친 것 중 계열 정보가 없는 것).
 FAMILY_FORMS: dict[str, dict[str, str]] = {
-    "Q03UDV": {"AND=/2": "40-03-00-11"},      # 나머지는 아래 opcodes_q03udv 표
+    "Q03UDV": {},                              # 아래 _load_tables()가 채운다
     "Q02/Q02H": {"LD/1": "00", "OUT/1": "20", "OUT/2": "21-04", "ANI/1": "0d", "SET/1": "23", "RST/1": "24",
                  "MPS/0": "1a", "MPP/0": "1c", "LD=/2": "40-03-00-10", "AND=/2": "40-03-00-11",
                  "INCP/1": "4a-02-00-02", "DECP/1": "4a-02-02-02", "END/0": "34",
@@ -86,15 +87,17 @@ FAMILY_FORMS: dict[str, dict[str, str]] = {
 }
 FORMS = FAMILY_FORMS["*"]            # 예전 이름
 
-from .opcodes_q02 import CODES as _Q02_CODES, FORMS as _Q02_FORMS   # noqa: E402 — 학습용 파일로 확인한 Q02 표(약 90종)
-from .opcodes_q03udv import CODES as _Q03_CODES, FORMS as _Q03_FORMS   # noqa: E402 — 같은 방법으로 만든 Q03UDV 표
-FAMILY_OPCODES["Q02/Q02H"] = dict(_Q02_CODES)
-FAMILY_FORMS["Q02/Q02H"].update(_Q02_FORMS)
-FAMILY_OPCODES["Q03UDV"] = dict(_Q03_CODES)
-FAMILY_FORMS["Q03UDV"].update(_Q03_FORMS)
-from .opcodes_q03udv_3 import CODES as _Q03_CODES3, FORMS as _Q03_FORMS3   # noqa: E402 — 3차(흐름 제어): CJ CALL MC MCR FOR NEXT WDT FEND RET
-FAMILY_OPCODES["Q03UDV"].update(_Q03_CODES3)
-FAMILY_FORMS["Q03UDV"].update(_Q03_FORMS3)
+def _load_tables() -> None:
+    """학습용 파일로 만든 표들(tools/make_opcodes.py) — 계열마다 여러 개(1차 기본 · 2차 형식 · 3차 흐름 제어)"""
+    from . import opcodes_q02, opcodes_q03udv, opcodes_q03udv_2, opcodes_q03udv_3
+    for family, mods in (("Q02/Q02H", [opcodes_q02]), ("Q03UDV", [opcodes_q03udv, opcodes_q03udv_3, opcodes_q03udv_2])):
+        for m in mods:
+            FAMILY_OPCODES.setdefault(family, {}).update(m.CODES)
+            for key, code in m.FORMS.items():
+                if key not in FAMILY_FORMS[family]:               # 먼저 본 표의 것을 둔다 — 코드와 그 모양은 짝이다
+                    FAMILY_FORMS[family][key] = code
+                    if key in m.SIGS:
+                        FAMILY_SIGS.setdefault(family, {})[key] = m.SIGS[key]
 
 
 def common_key(code: str) -> str:
@@ -195,6 +198,7 @@ def learn_from_listing(decoded: list["Instruction"], listing: list["Instruction"
 class Operand:
     text: str            # e.g. "X0", "D100", "K5"
     raw: bytes = b""
+    pre: tuple = ()      # 앞에 붙는 수식 레코드들(인덱스 f0 · 자리 지정 f1 · 비트 지정 f2) — 쓸 때 raw 앞에 그대로
 
     def __str__(self) -> str:
         return self.text
@@ -212,13 +216,26 @@ class Instruction:
         return " ".join([self.op] + [o.text for o in self.operands])
 
 
+# 2차 학습용 파일(examples/train_Q03UDV_2.gxw)로 확인한 피연산자 형식
+MOD_INDEX, MOD_DIGIT, MOD_BIT = 0xF0, 0xF1, 0xF2      # 수식 레코드: [f0 Z번호] D0Z1 · [f1 자리수] K4M0 · [f2 비트] D0.A — 다음 장치 레코드에 붙는다
+CONST_H, CONST_H32, CONST_E, CONST_STR = 0xEA, 0xEB, 0xEC, 0xEE   # H10 · H12345678(32비트) · E1.5(float32) · "ABC"
+
+
 def _operand(payload: bytes) -> Operand | None:
     code = payload[0]
     num = int.from_bytes(payload[1:], "little") if len(payload) > 1 else 0
     if code in (CONST_K, CONST_K32):
-        if len(payload) > 1 and payload[-1] & 0x80:      # signed constant
-            num -= 1 << (8 * (len(payload) - 1))
+        # 값은 2의 보수(16비트 / 32비트)를 부호 없는 수로 보고 앞쪽 0 바이트를 뗀 것: K128 = e8-80, K-1 = e8-ff-ff, K-128 = e8-80-ff
+        bits = 32 if code == CONST_K32 else 16
+        if num >= 1 << (bits - 1):
+            num -= 1 << bits
         return Operand(f"K{num}", payload)
+    if code in (CONST_H, CONST_H32):
+        return Operand(f"H{num:X}", payload)
+    if code == CONST_E and len(payload) == 5:
+        return Operand("E" + format(__import__("struct").unpack("<f", payload[1:])[0], "g"), payload)
+    if code == CONST_STR:
+        return Operand('"' + payload[1:].decode("cp949", "replace") + '"', payload)
     if code in DEVICES:
         name, base = DEVICES[code]
         return Operand(f"{name}{num:X}" if base == 16 else f"{name}{num}", payload)
@@ -253,7 +270,7 @@ def find_code_span(data: bytes) -> tuple[int, int]:
 
 # ---------------------------------------------------------------- 인코딩 (.gxw 쓰기용)
 DEV_CODES = {name: code for code, (name, _) in DEVICES.items()}
-VERIFIED_DEVICES = {"X", "Y", "M", "D", "SM", "T"}   # 실제 파일에서 확인한 장치 코드 (나머지는 MC 프로토콜 값과 같다고 가정)
+VERIFIED_DEVICES = {"X", "Y", "M", "D", "SM", "T", "C", "L", "B", "F", "SB", "SD", "W", "SW", "Z", "R", "P", "N"}   # 실제 파일에서 확인한 장치 코드 (나머지는 MC 프로토콜 값과 같다고 가정)
 
 
 def _num_bytes(v: int, signed: bool) -> bytes:
@@ -268,32 +285,136 @@ def _num_bytes(v: int, signed: bool) -> bytes:
 _PN_RE = __import__("re").compile(r"^([PN])(\d+)$")
 
 
+def _const_bytes(v: int, bits: int) -> bytes:
+    """상수 값 바이트: 2의 보수(16/32비트)를 부호 없는 수로 보고 앞쪽 0 바이트를 뗀 것 (K128 = 80, K-1 = ff-ff, K0 = 00)"""
+    if not -(1 << (bits - 1)) <= v < (1 << bits):
+        raise ValueError(f"{bits}비트에 들어가지 않는 상수: {v}")
+    return _num_bytes(v & ((1 << bits) - 1), False)
+
+
+def encode_operand_recs(text: str, family: str = "*", k32: bool = False) -> tuple[list[bytes], list[str]]:
+    """피연산자 → 레코드들(수식 레코드가 있으면 그것 먼저). (레코드 목록, 확인 안 된 점들). 못 하면 ValueError.
+    형식은 Q03UDV 2차·3차 학습용 파일로 확인: 인덱스 [f0 n] · 자리 지정 [f1 n] · 비트 지정 [f2 n] + 장치, H = ea/eb, E = ec(float32), 문자열 = ee."""
+    import struct
+    from .plc import parse_operand
+    t = text.strip()
+    m = _PN_RE.match(t.upper())
+    if m:                                             # 포인터 P·네스팅 N
+        return [bytes([DEV_CODES[m.group(1)]]) + _num_bytes(int(m.group(2)), False)], []
+    r = parse_operand(t)
+    notes: list[str] = []
+    kind = r[0]
+    if kind == "k":
+        hexa = t.upper().startswith("H")
+        code = (CONST_H32 if k32 else CONST_H) if hexa else (CONST_K32 if k32 else CONST_K)
+        return [bytes([code]) + _const_bytes(r[1], 32 if k32 else 16)], notes
+    if kind == "e":
+        return [bytes([CONST_E]) + struct.pack("<f", r[1])], notes
+    if kind == "s":
+        return [bytes([CONST_STR]) + r[1].encode("cp949")], notes
+    if kind == "digit":
+        mods, d, num, z = [bytes([MOD_DIGIT, r[1]])], r[2], r[3], r[4]
+    elif kind == "bitw":
+        mods, d, num, z = [bytes([MOD_BIT, r[3]])], r[1], r[2], r[4]
+    elif kind in ("bit", "word", "tc"):
+        mods, d, num, z = [], r[1], r[2], (r[3] if len(r) > 3 else None)
+    else:
+        raise ValueError(f"{text}: 이 형식은 .gxw 코드가 아직 확인 안 됨")
+    if z is not None:
+        if mods:
+            raise ValueError(f"{text}: 인덱스와 자리·비트 지정을 함께 쓴 형식은 아직 확인 안 됨")
+        mods = [bytes([MOD_INDEX, z])]
+    if d not in DEV_CODES:
+        raise ValueError(f"{text}: 장치 코드를 모릅니다")
+    if d not in VERIFIED_DEVICES:
+        notes.append(f"{text}: {d} 장치 코드(0x{DEV_CODES[d]:02X})는 MC 프로토콜 값으로 가정")
+    return mods + [bytes([DEV_CODES[d]]) + _num_bytes(num, False)], notes
+
+
 def encode_operand(text: str, family: str = "*", k32: bool = False) -> tuple[bytes, list[str]]:
-    """피연산자 → 레코드 내용. (내용, 확인 안 된 점들). 못 하면 ValueError"""
-    from .plc import parse_operand, TC_BIT
-    m = _PN_RE.match(text.strip().upper())
-    if m:                                             # 포인터 P·네스팅 N (Q03UDV 3차 학습용 파일로 확인)
-        return bytes([DEV_CODES[m.group(1)]]) + _num_bytes(int(m.group(2)), False), []
-    r = parse_operand(text)
-    notes = []
-    if r[0] == "k":
-        v = r[1]
-        if not 0 <= v <= 127:
-            notes.append(f"{text}: 0~127 밖의 상수 인코딩은 확인 안 됨")
-        return bytes([CONST_K32 if k32 else CONST_K]) + _num_bytes(v, True), notes
-    if r[0] in ("bit", "word", "tc") and (len(r) < 4 or r[3] is None):
-        d = r[1]
-        if r[0] == "tc":                                # T·C·ST는 접점·코일·RST 모두 같은 코드(C2·C5·C8, Q02에서 확인)
-            if family != "Q02/Q02H" or d != "T":
-                notes.append(f"{text}: {d} 장치 코드(0x{DEV_CODES[d]:02X})는 Q02 타이머에서만 확인됨")
-        if d not in DEV_CODES:
-            raise ValueError(f"{text}: 장치 코드를 모릅니다")
-        if d not in VERIFIED_DEVICES and r[0] != "tc":
-            notes.append(f"{text}: {d} 장치 코드(0x{DEV_CODES[d]:02X})는 MC 프로토콜 값으로 가정")
-        if r[2] > 255:
-            notes.append(f"{text}: 255 넘는 장치 번호 인코딩은 확인 안 됨")
-        return bytes([DEV_CODES[d]]) + _num_bytes(r[2], False), notes
-    raise ValueError(f"{text}: 이 형식(자리 지정·비트 지정·인덱스·실수·문자열·포인터)은 .gxw 코드가 아직 확인 안 됨")
+    """수식 없는 피연산자 하나의 레코드 (예전 이름 — 수식이 있을 수 있으면 encode_operand_recs)"""
+    recs, notes = encode_operand_recs(text, family, k32)
+    return recs[-1], notes
+
+
+# ---- 스텝 수: 피연산자 모양에 따라 명령 코드의 스텝 수 바이트가 달라진다 (Q03UDV 2차 학습용 파일로 확인)
+#   MOV K1 D0 = 4c-02-00 · MOV D0Z0 D1 = 4c-03-00(인덱스 +1) · MOV K2X0 D1 = 4c-03-00(자리 지정 +1, 단 K4 / 32비트 명령의 K8은 +0)
+#   DMOV K8M0 D2 = 4c-02-01 · DMOV K1 D2 = 4c-03-01(32비트 상수 +1) · EMOV E1.5 D2 = 4c-03-02(실수 상수 +1) · LD X0Z0 = 00-02 · OUT F1 = 20-02
+#   비트 지정(D0.5)은 +0. 문자열은 "ABC"(3글자)에서 +3인 것만 보았다.
+_DWORD_BASE = {"MOV", "+", "-", "*", "/", "INC", "DEC", "BCD", "BIN", "FLT", "INT", "NEG", "CML", "XCH", "SUM", "AND", "OR", "XOR", "XNR",
+               "ROR", "ROL", "RCR", "RCL", "B+", "B-", "B*", "B/"}
+_DCMP_RE = __import__("re").compile(r"^(LD|AND|OR)D(=|<>|>=|<=|>|<)$")
+_EXTRA = {"d": 0, "b": 0, "G": 0, "g": 1, "k32": 1, "e": 1, "f": 1}
+
+
+def is_dword(op: str) -> bool:
+    """32비트(더블 워드) 명령인가: DMOV · D+ · LDD= … (DEC · DECO · DSFR 같은 것은 아니다)"""
+    if _DCMP_RE.match(op):
+        return True
+    b = op[:-1] if op.endswith("P") and op[:-1] and op[1:-1] in _DWORD_BASE else op
+    return b[:1] == "D" and b[1:] in _DWORD_BASE
+
+
+def const32(op: str) -> bool:
+    """이 명령의 상수(K·H)가 32비트 상수(e9·eb)로 저장되는가. 32비트 명령이라도 회전 횟수(DROR D0 K1)는 16비트 상수다(2차 학습용 파일)."""
+    return is_dword(op) and op.rstrip("P")[1:] not in ("ROR", "ROL", "RCR", "RCL")
+
+
+def operand_class(op: str, text: str) -> str:
+    """스텝 수를 가르는 피연산자 모양: d(보통) · x(인덱스) · g(자리 지정) · G(꽉 찬 자리 지정 K4/K8) · b(비트 지정) · k32 · e · s<바이트 수> · f(OUT F)"""
+    from .plc import parse_operand
+    try:
+        r = parse_operand(text)
+    except ValueError:
+        return "d"
+    k = r[0]
+    if k == "s":
+        return f"s{len(r[1].encode('cp949'))}"
+    if k == "e":
+        return "e"
+    if k == "k":
+        return "k32" if const32(op) else "d"
+    if k == "digit":
+        cls, z = ("G" if r[1] == (8 if is_dword(op) else 4) else "g"), r[4]
+    elif k == "bitw":
+        cls, z = "b", r[4]
+    elif k in ("bit", "word", "tc"):
+        cls, z = ("f" if op == "OUT" and r[1] == "F" else "d"), (r[3] if len(r) > 3 else None)
+    else:
+        return "d"
+    return ("x" + (cls if cls != "d" else "")) if z is not None else cls
+
+
+def signature(op: str, texts: list[str]) -> str:
+    return ",".join(operand_class(op, t) for t in texts)
+
+
+def sig_steps(sig: str | None) -> int:
+    """그 모양이 '모두 보통 장치'일 때보다 더 차지하는 스텝 수"""
+    n = 0
+    for c in (sig or "").split(","):
+        if c.startswith("s") and c[1:].isdigit():
+            n += 1 + (int(c[1:]) + 2) // 2
+            continue
+        if c.startswith("x"):
+            n, c = n + 1, c[1:] or "d"
+        n += _EXTRA.get(c, 0)
+    return n
+
+
+def with_steps(code: str, steps: int) -> str:
+    """코드의 스텝 수 바이트를 바꾼다. 한 바이트 코드는 1스텝이면 그대로, 늘면 스텝 바이트를 붙인다(LD X0Z0 = 00-02)"""
+    parts = code.split("-")
+    if len(parts) == 1:
+        return parts[0] if steps == 1 else f"{parts[0]}-{steps:02x}"
+    parts[1] = f"{steps:02x}"
+    return "-".join(parts)
+
+
+def adjust_code(code: str, example_sig: str | None, sig: str) -> str:
+    """표의 코드(example_sig 모양으로 본 것)를 지금 피연산자 모양(sig)에 맞게"""
+    delta = sig_steps(sig) - sig_steps(example_sig)
+    return with_steps(code, code_steps(code) + delta) if delta else code
 
 
 def family_of(cpu: str) -> str:
@@ -303,18 +424,49 @@ def family_of(cpu: str) -> str:
 _K32_RE = __import__("re").compile(r"^(DMOVP?|(LD|AND|OR)D(=|<>|>=|<=|>|<))$")     # 상수를 E9(32비트)로 쓰는 명령 — 확인된 것만
 
 
-def _form(op: str, n: int, family: str) -> tuple[str | None, str]:
-    """(코드, 확인 정도 메모). 같은 CPU 계열에서 확인된 형태 → 계열 모르는 것 → 다른 계열 순"""
-    key = f"{op}/{n}"
-    fam = FAMILY_FORMS.get(family, {})
-    if key in fam:
-        return fam[key], ""
+def _form3(key: str, family: str) -> tuple[str | None, str, str | None]:
+    """(코드, 확인 정도 메모, 그 코드를 본 피연산자 모양). 같은 CPU 계열에서 확인된 형태 → 계열 모르는 것 → 다른 계열 순"""
+    op = key.split("/")[0]
+    if key in FAMILY_FORMS.get(family, {}):
+        return FAMILY_FORMS[family][key], "", FAMILY_SIGS.get(family, {}).get(key)
     if key in FAMILY_FORMS["*"]:
-        return FAMILY_FORMS["*"][key], f"{op}: CPU 계열을 모르는 코드(가르친 것)를 씀"
+        return FAMILY_FORMS["*"][key], f"{op}: CPU 계열을 모르는 코드(가르친 것)를 씀", None
     for f, forms in FAMILY_FORMS.items():
         if key in forms:
-            return forms[key], f"{op}: {f}에서 확인된 코드를 씀 — {family} 계열에서는 다를 수 있음"
-    return None, ""
+            return forms[key], f"{op}: {f}에서 확인된 코드를 씀 — {family} 계열에서는 다를 수 있음", FAMILY_SIGS.get(f, {}).get(key)
+    return None, "", None
+
+
+def _form(op: str, n: int, family: str) -> tuple[str | None, str]:
+    return _form3(f"{op}/{n}", family)[:2]
+
+
+def instance_code(ins: "Instruction", family: str, book: "RawBook | None" = None) -> tuple[str | None, list[str]]:
+    """이 명령(이 피연산자 모양)의 코드. (코드 또는 None, 확인 안 된 점)"""
+    key = _form_key(ins)
+    notes: list[str] = []
+    if book and key in book.forms:
+        code, ex = book.forms[key]
+    else:
+        code, note, ex = _form3(key, family)
+        if code is None and key.startswith("RST.T/"):
+            code, note, ex = _form3(f"RST/{len(ins.operands)}", family)
+            note = f"RST {ins.operands[0].text}: 타이머·카운터 리셋 코드가 확인되지 않아 비트용 코드를 씀"
+        if code and "-" in code and "에서 확인된 코드를 씀" in note:
+            # 다른 CPU 계열의 표에만 있는 코드: 명령 종류는 같아도 스텝 수 바이트가 계열마다 다르다(+ : Q02 49-04-01, Q03UDV 49-03-01) → 틀린 프로그램을 쓰느니 멈춘다
+            return None, [f"{ins.op}: 다른 CPU 계열에서만 확인된 명령입니다 — 이 CPU({family})에서는 스텝 수가 다를 수 있어 쓰지 않습니다. "
+                          f"본 파일에 같은 명령이 있으면 그대로 옮기고, 없으면 이 CPU로 만든 학습용 .gxw가 필요합니다"]
+        if note:
+            notes.append(note)
+    if code is None:
+        return None, notes
+    sig = signature(ins.op, [o.text for o in ins.operands])
+    new = adjust_code(code, ex, sig)
+    if new != code and family != "Q03UDV":
+        notes.append(f"{ins.op}: 피연산자 모양에 따른 스텝 수 규칙은 Q03UDV에서만 확인됨")
+    if any(c.startswith("s") and c != "s3" for c in sig.split(",")):
+        notes.append(f"{ins.op}: 문자열 상수의 스텝 수는 3글자에서만 확인됨")
+    return new, notes
 
 
 def _form_key(ins: "Instruction") -> str:
@@ -330,8 +482,8 @@ class RawBook:
 
     def __init__(self):
         self.ins: dict[str, tuple[bytes, list[bytes]]] = {}      # "MOV K1 D0" → (명령 바이트, [피연산자 바이트])
-        self.forms: dict[str, str] = {}                           # "AND>=/2" → 코드
-        self.ops: dict[tuple[str, bool], bytes] = {}              # ("D300", 32비트 상수인가) → 바이트
+        self.forms: dict[str, tuple[str, str]] = {}               # "AND>=/2" → (코드, 그 코드를 본 피연산자 모양)
+        self.ops: dict[tuple[str, bool], list[bytes]] = {}        # ("D300", 32비트 상수인가) → 레코드들(수식 + 장치)
 
     def add(self, instrs: list["Instruction"]) -> "RawBook":
         for i in instrs:
@@ -341,11 +493,11 @@ class RawBook:
             if not i.raw or not i.known or i.op.startswith("?") or i.raw == bytes([LABEL]):
                 continue
             if all(o.raw for o in i.operands):
-                self.ins.setdefault(str(i), (i.raw, [o.raw for o in i.operands]))
-            self.forms.setdefault(_form_key(i), i.raw.hex("-"))
+                self.ins.setdefault(str(i), (i.raw, [r for o in i.operands for r in (*o.pre, o.raw)]))
+            self.forms.setdefault(_form_key(i), (i.raw.hex("-"), signature(i.op, [o.text for o in i.operands])))
             for o in i.operands:
                 if o.raw:
-                    self.ops.setdefault((o.text, o.raw[0] == CONST_K32), o.raw)
+                    self.ops.setdefault((o.text, o.raw[0] in (CONST_K32, CONST_H32)), [*o.pre, o.raw])
         return self
 
 
@@ -384,38 +536,30 @@ def encode_program(instrs: list["Instruction"], cpu: str = "", book: RawBook | N
             for pl in seen[1]:
                 rec(pl)
             continue
-        code, note = _form(ins.op, len(ins.operands), family)
-        if _form_key(ins) in book.forms:
-            code, note = book.forms[_form_key(ins)], ""
-        dev = ins.operands[0].text if ins.op == "RST" and len(ins.operands) == 1 else ""
-        if _form_key(ins) not in book.forms and (dev[:1] in ("T", "C") or dev[:2] == "ST"):      # 타이머·카운터 리셋은 코드가 다르다(Q02: 24-04). 적산 타이머는 아직 확인 못 함
-            tcode, tnote = _form("RST.T", 1, family) if dev[:2] != "ST" else (None, "")
-            if tcode:
-                code, note = tcode, tnote
-            else:
-                note = f"RST {dev}: 타이머·카운터 리셋 코드가 확인되지 않아 비트용 코드를 씀"
-        if note:
-            notes.append(note)
+        code, nts = instance_code(ins, family, book)
         if code is None and ins.op.startswith("?"):
-            code = ins.op[1:]
+            code, nts = ins.op[1:], []
         if code is None:
-            errors.append(f"스텝 {n}: {ins.op} (피연산자 {len(ins.operands)}개) — 이 명령의 .gxw 코드를 아직 모릅니다")
+            errors.append(f"스텝 {n}: " + (nts[0] if nts else f"{ins.op} (피연산자 {len(ins.operands)}개) — 이 명령의 .gxw 코드를 아직 모릅니다"))
             continue
+        notes += nts
         rec(bytes.fromhex(code.replace("-", "")))
+        k32 = const32(ins.op)
         for o in ins.operands:
-            k32 = bool(_K32_RE.match(ins.op))
             if (o.text, k32) in book.ops:                 # 파일에 있던 피연산자 → 그 바이트 그대로
-                rec(book.ops[(o.text, k32)])
+                for pl in book.ops[(o.text, k32)]:
+                    rec(pl)
                 continue
             try:
-                if not k32 and o.text[:1] == "K" and ins.op[:1] == "D" and ins.op not in ("DEC", "DECP", "DECO", "DECOP", "DIS", "DISP"):
-                    notes.append(f"스텝 {n}: {ins.op}의 상수 {o.text} — 32비트 상수 코드는 LDD=·DMOV에서만 확인됨")
-                pl, nt = encode_operand(o.text, family, k32)
+                if k32 and o.text[:1] in "KH" and not _K32_RE.match(ins.op):
+                    notes.append(f"스텝 {n}: {ins.op}의 상수 {o.text} — 32비트 상수 코드는 비교 접점·DMOV에서만 확인됨")
+                pls, nt = encode_operand_recs(o.text, family, k32)
                 notes += nt
             except ValueError as e:
                 errors.append(f"스텝 {n}: {e}")
                 continue
-            rec(pl)
+            for pl in pls:
+                rec(pl)
     if not instrs or instrs[-1].op != "END":
         code, _ = _form("END", 0, family)
         rec(bytes.fromhex((code or "34-02").replace("-", "")))
@@ -444,14 +588,29 @@ def find_code(data: bytes) -> list[bytes]:
 
 def decode_records(recs: list[bytes], family: str = "*") -> list[Instruction]:
     fam = FAMILY_OPCODES.get(family, {})
+    fam_keys = {common_key(c): op for c, op in fam.items()}
     common = common_table()                           # 처음 보는 CPU·표에 없는 코드: 스텝 수 바이트를 빼고 찾는다
     out: list[Instruction] = []
+    pending: list[bytes] = []
     for payload in recs:
         if payload[0] == STATEMENT and len(payload) >= 2:      # 회로 설명문 → NOTE "글"
             text = payload[2:].decode("cp949", "replace").strip()
             out.append(Instruction("NOTE", [Operand('"' + text.replace('"', "'") + '"', payload)], payload))
             continue
+        if payload[0] in (MOD_INDEX, MOD_DIGIT, MOD_BIT) and len(payload) == 2 and out:
+            pending.append(payload)                           # 다음 장치에 붙는 수식
+            continue
         opnd = _operand(payload) if len(payload) >= 2 else None
+        if opnd is not None and pending:
+            mods = {m[0]: m[1] for m in pending}
+            text = opnd.text
+            if MOD_INDEX in mods:
+                text += f"Z{mods[MOD_INDEX]}"
+            if MOD_DIGIT in mods:
+                text = f"K{mods[MOD_DIGIT]}{text}"
+            if MOD_BIT in mods:
+                text += f".{mods[MOD_BIT]:X}"
+            opnd, pending = Operand(text, payload, tuple(pending)), []
         if opnd is not None and out and out[-1].raw == bytes([LABEL]) and not out[-1].known and opnd.text.startswith("P"):
             out[-1] = Instruction(opnd.text, [], bytes([LABEL]))       # 라벨 P1 — 피연산자 없는 명령 하나로
             continue
@@ -459,7 +618,7 @@ def decode_records(recs: list[bytes], family: str = "*") -> list[Instruction]:
             out[-1].operands.append(opnd)
             continue
         key = payload.hex("-")
-        mnem = fam.get(key) or OPCODES.get(key)
+        mnem = fam.get(key) or OPCODES.get(key) or fam_keys.get(common_key(key))
         via = None if mnem else common.get(common_key(key))
         out.append(Instruction(mnem or via or f"?{key}", [], payload, known=bool(mnem or via), common=bool(via)))
     return out
@@ -467,3 +626,6 @@ def decode_records(recs: list[bytes], family: str = "*") -> list[Instruction]:
 
 def decode_program(data: bytes, cpu: str = "") -> list[Instruction]:
     return decode_records(find_code(data), family_of(cpu))
+
+
+_load_tables()

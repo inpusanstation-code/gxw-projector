@@ -419,7 +419,7 @@ def test_gxw_write_reuses_bytes_seen_in_real_files(tmp_path):
     seen = [Instruction("XYZ>=", [Operand("D300", bytes.fromhex("a82c01")), Operand("K1500", bytes.fromhex("e8dc05"))], bytes.fromhex("7f030311"))]
     prog = parse_il_text("LD X0\nXYZ>= D300 K1500\nMOV K1500 D300\nXYZ>= D300 K7\nEND")
     code, errors, notes = encode_program(prog, "Q02/Q02H")
-    assert any("XYZ>=" in e for e in errors) and any("D300" in x for x in notes)
+    assert any("XYZ>=" in e for e in errors)
     code, errors, notes = encode_program(prog, "Q02/Q02H", RawBook().add(seen))
     assert not errors and not notes
     assert bytes.fromhex("7f030311") in code and bytes.fromhex("05a82c0105") in code and code.count(bytes.fromhex("05e8dc0505")) == 2
@@ -487,3 +487,56 @@ def test_q03udv_flow_control_file_reads_writes_and_steps(tmp_path):
     out = tmp_path / "flow.gxw"
     assert write_gxw(TRAIN33, out, text)["steps"] == len(il)          # 라벨이 있어도 저장된다
     assert common_table()["4d-00"] == "CJ" and common_table()["6a-02"] == "RET"      # 다른 CPU에서도 공통 표로 읽힌다
+
+
+TRAIN22 = SAMPLE.parent / "train_Q03UDV_2.gxw"
+
+
+def test_q03udv_second_training_file_formats():
+    """2차 학습용 파일(Q03UDV): 비교 접점 전 종류 · OUTH · FIFW/FIFR · 비트 지정 · 자리 지정 · 인덱스 · 16진 · 큰 상수·음수 · 큰 장치 번호 · 실수 · 문자열.
+    CSV와 같게 읽히고(GX Works2가 뺀 'LD V0' 한 줄은 CSV에서도 뺐다), 스텝이 인쇄물과 같고(END 626), 글자로 다시 쓰면 코드가 같다."""
+    from gxw_ladder.decoder import encode_program, find_code_span
+    from gxw_ladder.gxw import load_gxw
+    from gxw_ladder.ilcsv import load_il
+    from gxw_ladder.ladder import split_rungs, step_numbers
+    L = load_any(TRAIN22)
+    il = [str(i) for i in L.instructions]
+    assert L.cpu == "Q03UDV" and not L.unknown
+    assert il == [str(i) for i in load_il(TRAIN22.with_suffix(".csv"))]
+    for want in ("AND>= D0 K1", "OUTH T2 K10", "FIFW D0 D100", "FIFR D0 D100", "LD D205.A", "SET D1.F", "MOV K4M0 D0", "MOV D0 K4Y20", "MOV D0Z0 D1",
+                 "LD X0Z0", "MOV HFFFF D0", "DMOV H12345678 D2", "MOV K128 D0", "MOV K255 D0", "MOV K1500 D0", "MOV K-1 D0", "MOV K-32768 D0",
+                 "DMOV K-100000 D2", "MOV K1 D5000", "OUT M8000", "OUT Y1FF", "EMOV E1.5 D2", '$MOV "ABC" D0', "MOV R0 D0", "OUT F1"):
+        assert want in il, want
+    st = step_numbers(L.instructions, L.cpu)
+    starts = [st[a] for a, _ in split_rungs(L.instructions)]
+    assert starts[-6:] == [607, 610, 613, 616, 620, 626] and st[-1] == 628
+    prog = load_gxw(TRAIN22).program(None)
+    a, b = find_code_span(prog.raw)
+    text = parse_il_text("\n".join(il))
+    code, errors, notes = encode_program(text, "Q03UDV")
+    assert not errors and code == prog.raw[a:b]
+    assert step_numbers(text, "Q03UDV") == st                       # 글자뿐인 명령도 같은 스텝
+
+
+def test_constants_and_step_rules():
+    from gxw_ladder.decoder import _operand, encode_operand_recs, encode_program, signature
+    # 상수: 2의 보수를 부호 없는 수로, 앞쪽 0 바이트는 뗀다 — 예전에는 e8-80(K128)을 -128로 읽었다
+    for raw, text in (("e880", "K128"), ("e8ff", "K255"), ("e8ffff", "K-1"), ("e880ff", "K-128"), ("e80080", "K-32768"), ("e8dc05", "K1500"),
+                      ("e9a08601", "K100000"), ("e96079feff", "K-100000"), ("ea10", "H10"), ("eb78563412", "H12345678"), ("ec0000c03f", "E1.5")):
+        assert _operand(bytes.fromhex(raw)).text == text
+        assert encode_operand_recs(text, "Q03UDV", raw[:2] in ("e9", "eb"))[0] == [bytes.fromhex(raw)]
+    assert encode_operand_recs("D205.A")[0] == [bytes.fromhex("f20a"), bytes.fromhex("a8cd")]
+    assert encode_operand_recs("K2X0")[0] == [bytes.fromhex("f102"), bytes.fromhex("9c00")]
+    assert encode_operand_recs("D10Z1")[0] == [bytes.fromhex("f001"), bytes.fromhex("a80a")]
+    # 파일에 없던 조합도 규칙으로: 인덱스 둘 = +2, 꽉 찬 자리 지정 = +0, 접점의 인덱스 = 00-02
+    code, errors, _ = encode_program(parse_il_text("LD M5Z1\nMOV D3Z0 D7Z1\nMOV K4X20 D9\nAND>= D300 K1500\nOUT Y30\nEND"), "Q03UDV")
+    assert not errors
+    assert bytes.fromhex("04000204") in code and bytes.fromhex("054c040005") in code and bytes.fromhex("054c020005") in code
+    assert signature("MOV", ["D3Z0", "D7Z1"]) == "x,x" and bytes.fromhex("064003031106") in code
+    # 다른 CPU 계열의 표에만 있는 명령(스텝 수 바이트가 다를 수 있다)은 쓰지 않는다 — 한 바이트 코드(접점 등)와 본 파일에 있던 것만
+    code, errors, _ = encode_program(parse_il_text("LD X0\nFIFW D0 D100\nEND"), "Q02/Q02H")
+    assert len(errors) == 1 and "다른 CPU 계열" in errors[0]
+    from gxw_ladder.decoder import Instruction, Operand, RawBook
+    book = RawBook().add([Instruction("FIFW", [Operand("D0", bytes.fromhex("a800")), Operand("D100", bytes.fromhex("a864"))], bytes.fromhex("550400"))])
+    code, errors, _ = encode_program(parse_il_text("LD X0\nFIFW D7 D100\nEND"), "Q02/Q02H", book)
+    assert not errors and bytes.fromhex("0555040005") in code            # 본 파일에서 본 코드(스텝 4)를 쓴다

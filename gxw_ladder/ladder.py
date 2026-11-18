@@ -326,7 +326,7 @@ def step_size(ins: Instruction, family: str = "*") -> int:
     파일에서 읽은 명령은 제 코드로, 화면에서 고친 명령은 그 CPU 계열의 쓰기 코드로 센다. 코드를 모르는 명령만 아래 짐작 규칙:
     접점·코일·SET·RST·스택 1, 비교 접점 3, OUT/RST 타이머·카운터 4, 그 밖 1 + 피연산자 수.
     회로 설명문은 2 + ⌈(CP949 바이트 수 + 1) / 2⌉."""
-    from .decoder import FAMILY_FORMS, code_steps
+    from .decoder import FAMILY_FORMS, code_steps, instance_code
     op, n = ins.op, len(ins.operands)
     k = kind(op)
     if k == "note":
@@ -337,8 +337,7 @@ def step_size(ins: Instruction, family: str = "*") -> int:
     timer = n and op in ("OUT", "RST") and _TIMER_RE.match(ins.operands[0].text)
     if ins.raw:
         return code_steps(ins.raw.hex())
-    key = f"{'RST.T' if timer and op == 'RST' else op}/{n}"
-    code = next((FAMILY_FORMS[f][key] for f in (family, "*", "Q02/Q02H") if key in FAMILY_FORMS.get(f, {})), None)   # 계열을 모르면 가장 많이 확인된 Q02 표로
+    code = next((c for c in (instance_code(ins, f)[0] for f in (family, "Q02/Q02H") if f in FAMILY_FORMS) if c), None)   # 계열을 모르면 가장 많이 확인된 Q02 표로
     if code:
         return code_steps(code)
     if k in ("load", "and", "or"):

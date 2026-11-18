@@ -100,7 +100,7 @@ LD X0|NEG D0
 
 # ---------------------------------------------------------------- 2차: 1차에 없던 명령과 피연산자 형식
 # 사용자의 실제 프로그램(.gxw로 저장 창)에서 막힌 것들 — AND>= · OUTH · FIFW · FIFR · D205.0 · D300 · K1500 — 과 같은 종류를 모았다.
-# {M}은 겹치지 않는 출력 M 번호로 바뀐다(M100부터).
+# {M}은 겹치지 않는 출력 M 번호로 바뀐다(M100부터). `LD V0`는 GX Works2가 읽을 때 말없이 빼서 목록에서 지웠다.
 _LINES2 = """
 LD X0|AND= D0 K1|OUT {M}
 LD X0|AND>= D0 K1|OUT {M}
@@ -246,7 +246,6 @@ LD X0|OUT C100 K5
 LD L0|OUT L1
 LD B0|OUT B1F
 LD F0|OUT F1
-LD V0|OUT {M}
 LD SM400|OUT {M}
 LD SB0|OUT {M}
 LD X0|MOV SD0 D0
