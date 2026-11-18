@@ -181,7 +181,7 @@ class Control:
         m = self.api._rt.mapping
         keys = ("inputs", "outputs", "input_registers", "holding_registers", "names")
         auto = self.api._project_json()["auto_mapping"]
-        return {**{k: m.get(k, {}) for k in keys}, "saved": self.api._map_file(self.api._loaded).exists(),
+        return {**{k: m.get(k, {}) for k in keys}, "scene": m.get("scene", ""), "saved": self.api._map_file(self.api._loaded).exists(),
                 "auto": {k: auto.get(k, {}) for k in keys[:4]}}
 
     def gxw_get_settings(self, a):

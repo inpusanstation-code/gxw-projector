@@ -232,6 +232,18 @@
 :root[data-theme="dark"] .sg .conf.medium { color: var(--warn); background: var(--warn-soft); }
 :root[data-theme="dark"] .sg .conf.none { color: var(--muted); background: var(--surface-2); }
 :root[data-theme="dark"] .sg td.why { color: #BCBCBC; }
+:root[data-theme="dark"] .py-ic { color: var(--c-mark); }
+:root[data-theme="dark"] .py-kw { color: var(--c-kw); }
+:root[data-theme="dark"] .py-ctl { color: var(--c-ctl); }
+:root[data-theme="dark"] .py-str { color: var(--c-str); }
+:root[data-theme="dark"] .py-com { color: var(--c-com); }
+:root[data-theme="dark"] .py-num { color: var(--c-num); }
+:root[data-theme="dark"] .py-fn { color: var(--c-fn); }
+:root[data-theme="dark"] .py-var { color: var(--c-var); }
+:root[data-theme="dark"] .py-const { color: var(--c-const); }
+:root[data-theme="dark"] .py-cls { color: var(--c-cls); }
+:root[data-theme="dark"] .py-com.warn { color: var(--c-warn); }
+:root[data-theme="dark"] .py-com.rh { color: var(--c-rh); }
 :root[data-theme="dark"] .find-box { background: #1C1C1C; border: 1px solid #59697F; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18); color: var(--muted); }
 :root[data-theme="dark"] .find-box input { border: 1px solid #5B626F; color: var(--ink); }
 :root[data-theme="dark"] .find-box input:focus { outline: none; border-color: var(--accent); }
@@ -274,6 +286,7 @@
 :root[data-theme="dark"] .mb-roles button:hover { border-color: var(--accent); }
 :root[data-theme="dark"] .mb-roles button.on { border-color: #6CA1EB; background: #133360; box-shadow: inset 0 0 0 1px #6CA1EB; }
 :root[data-theme="dark"] .mcp-box { border: 1px solid var(--line); background: var(--surface-2); }
+:root[data-theme="dark"] .cli-box { border: 1px solid var(--line); background: var(--surface-2); }
 :root[data-theme="dark"] .mcp-line code, :root[data-theme="dark"] .mcp-line pre { background: #1C1C1C; border: 1px solid var(--line); }
 :root[data-theme="dark"] .mcp-log li { border-bottom: 1px solid var(--line); }
 :root[data-theme="dark"] .mcp-log li.bad { color: var(--bad); }
@@ -285,6 +298,7 @@
 :root[data-theme="dark"] .as-t th, :root[data-theme="dark"] .as-t td { border: 1px solid var(--line); background: #1C1C1C; }
 :root[data-theme="dark"] .as-t th { background: var(--chrome); }
 :root[data-theme="dark"] #tutorPane { border-left: 1px solid #44648C; background: #1C1C1C; }
+:root[data-theme="dark"] .tutor-grip:hover, :root[data-theme="dark"] .tutor-grip.drag { background: #224978; }
 :root[data-theme="dark"] .tutor-topics { border-bottom: 1px solid var(--line); background: #1A283B; }
 :root[data-theme="dark"] .tutor-topics button { border: 1px solid #455871; background: #1C1C1C; }
 :root[data-theme="dark"] .tutor-topics button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
@@ -296,6 +310,8 @@
 :root[data-theme="dark"] .tutor-q { border-top: 1px dashed var(--line); }
 :root[data-theme="dark"] .tutor-a.err { color: var(--bad); }
 :root[data-theme="dark"] .tutor-a .steplink { color: var(--accent); }
+:root[data-theme="dark"] .tutor-a .devlink { color: #8EECC8; }
+:root[data-theme="dark"] .ladder .el.flash .dev, :root[data-theme="dark"] .ladder .el.flash .op, :root[data-theme="dark"] .ladder .el.flash .mn { fill: #D55C54; }
 :root[data-theme="dark"] .tutor-foot { border-top: 1px solid var(--line); }
 :root[data-theme="dark"] .tutor-btns .fix { border-color: #DAA55F; color: #F5C081; }
 :root[data-theme="dark"] .tutor-opts { color: var(--muted); }

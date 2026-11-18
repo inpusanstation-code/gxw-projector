@@ -39,6 +39,7 @@ from gxw_ladder.ladder import build_ladder, kind, layout_rung, render_ascii, spl
 from gxw_ladder.ladedit import ConvertError, compile_segments, grid_from_layout
 from gxw_ladder.runtime import FactoryIOLink, Runtime, ServerLink, auto_mapping, load_mapping
 
+import aicli
 import keystore
 import mcp_server
 import updater
@@ -46,7 +47,6 @@ import llm
 import prompts
 import tutor
 import fixer
-import pycode
 from webview2 import require_webview2
 
 APP_NAME = "GXW Ladder"
@@ -63,7 +63,9 @@ GRID_COLS = 9                                   # 래더 격자의 접점 칸 �
 
 DEFAULTS = {
     # AI
-    "provider": "gemini",                       # gemini | ollama | anthropic | openrouter | openai
+    "provider": "gemini",                       # gemini | ollama | anthropic | openrouter | openai | cli(구독 플랜)
+    "cli_tool": "claude",                       # 구독 플랜 도구: claude(Claude Code) | codex(ChatGPT) | gemini(Gemini CLI)
+    "cli_model": "",                            # 비우면 도구의 기본 모델
     "gemini_model": "gemini-2.5-flash",
     "ollama_url": "http://127.0.0.1:11434",
     "ollama_urls": [],                          # 저장한 다른 주소들 [{"name", "url"}] — 연결이 안 되면 차례로 시도
@@ -252,6 +254,8 @@ class Api:
         s = autosetup.survey(self._mcp.control, chosen)
         source = (plan or {}).get("source")
         plan = autosetup.clean(plan or {}, s, autosetup.rule_plan(s, chosen))  # 화면을 거쳐 온 것도 한 번 더 검사
+        if (s.get("factoryio") or {}).get("scene"):                            # 고른(또는 추정한) 장면을 이 파일에 기록
+            plan["mapping"] = {**plan["mapping"], "scene": s["factoryio"]["scene"]["path"]}
         if plan["settings"]:
             self._settings.update(**plan["settings"])
         r = self.save_mapping(plan["mapping"])
@@ -318,14 +322,30 @@ class Api:
             models = llm.openai_models(s["openai_url"], keys["openai_key"])
         elif provider == "openrouter":
             models = llm.openrouter_models()
+        elif provider == "anthropic":
+            models = llm.anthropic_models(keys["anthropic_key"])
         else:
             models = []
         return {"ok": True, "models": models}
 
+    def cli_status(self):
+        """구독 플랜 도구들이 이 PC에 있는지 (설정 창)"""
+        return {"ok": True, "tools": aicli.status()}
+
+    def cli_login(self, tool):
+        """그 도구의 로그인 창을 연다 — 사용자가 브라우저로 구독 계정에 로그인"""
+        try:
+            return {"ok": True, "note": aicli.open_login(tool)}
+        except aicli.CliError as e:
+            return {"ok": False, "error": str(e)}
+        except OSError as e:
+            return {"ok": False, "error": f"창을 열지 못했습니다: {e}"}
+
     def ai_test(self):
         """지금 고른 공급자로만 짧게 시험한다(다른 공급자의 설정은 보지 않는다)"""
         try:
-            out = self._llm().chat("Reply with exactly: OK", "ping", max_tokens=20, temperature=0, timeout=30)
+            out = self._llm().chat("Reply with exactly: OK", "ping", max_tokens=20, temperature=0,
+                                   timeout=180 if self._settings.get().get("provider") == "cli" else 30)
         except llm.LLMError as e:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "reply": out.strip()[:80]}
@@ -404,29 +424,6 @@ class Api:
         del self._tutor_notes[:-20]
         self._tutor_rev += 1
         return {"ok": True, "rev": self._tutor_rev}
-
-    # ---------- pymodbus 코드 보기 (pycode.py) ----------
-    def pymodbus_code(self):
-        """지금 연결 설정·I/O 매핑으로 Factory IO를 직접 읽고 쓰는 pymodbus 스크립트(글)"""
-        if not self._loaded or not self._rt:
-            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
-        title = Path(str(self._project_json()["title"])).stem
-        return {"ok": True, "code": pycode.pymodbus_script(self._settings.get(), self._rt.mapping, title), "name": f"{title}_pymodbus.py"}
-
-    def pymodbus_save(self):
-        r = self.pymodbus_code()
-        if not r["ok"]:
-            return r
-        name = r["name"] if r["name"].isascii() else "factoryio_pymodbus.py"
-        try:
-            out = self._window.create_file_dialog(SAVE_DLG, save_filename=name)
-        except Exception as e:
-            return {"ok": False, "error": f"저장 창을 열지 못했습니다: {e}"}
-        if not out:
-            return {"ok": True, "cancel": True}
-        out = Path(out[0] if isinstance(out, (list, tuple)) else out)
-        out.write_text(r["code"], encoding="utf-8")
-        return {"ok": True, "path": str(out)}
 
     # ---------- 문제 고치기 (fixer.py) ----------
     def fix_start(self, req):
@@ -586,7 +583,7 @@ class Api:
         if scene_path:
             from gxw_ladder import factoryio
             try:
-                mapping = factoryio.scene_mapping(factoryio.read_scene(scene_path))
+                mapping = {**factoryio.scene_mapping(factoryio.read_scene(scene_path)), "scene": str(scene_path)}
             except Exception as e:  # noqa: BLE001 — 장면 파일이 없거나 깨졌으면 이유를 그대로
                 return {"ok": False, "error": f"장면 파일을 읽지 못했습니다 ({type(e).__name__}: {e})"}
         if names:
@@ -905,6 +902,9 @@ class Api:
                     return {"ok": False, "error": f"주소는 0~65535: {dev} → {addr}"}
                 clean[sect][dev] = addr
         clean["names"] = {str(k).upper(): str(v) for k, v in (mapping.get("names") or {}).items() if str(v).strip()}
+        scene = mapping.get("scene", (self._rt.mapping.get("scene") if self._rt else "") or "")   # 이 파일에 이어 둔 Factory IO 장면(해설·AI가 본다)
+        if scene:
+            clean["scene"] = str(scene)
         MAPS.mkdir(parents=True, exist_ok=True)
         f = self._map_file(self._loaded)
         f.write_text(json.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1100,18 +1100,38 @@ class Api:
             link.close()
         return {"ok": True}
 
+    # ---------- 래더 → pymodbus 코드 (gxw_ladder/pycode.py) ----------
+    def _pycode(self):
+        from gxw_ladder.pycode import generate
+        s, L = self._settings.get(), self._loaded
+        stem = Path(L.path).stem
+        r = generate(L.instructions, L.cpu, self._rt.mapping if self._rt else {}, title=stem, program=self._program_name(),
+                     host=s.get("fio_host") or "127.0.0.1", port=int(s.get("fio_port") or 502), unit=int(s.get("fio_unit") or 1),
+                     scan_ms=int(s.get("scan_ms") or 20), file=f"{stem}_pymodbus.py")
+        r["name"] = f"{stem}_pymodbus.py"
+        return r
+
+    def pycode(self):
+        """래더 옆 코드 창: 지금 래더와 똑같이 동작하는 pymodbus 파이썬 코드 + 회로·명령 ↔ 줄 대응"""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        try:
+            return {"ok": True, **self._pycode()}
+        except Exception as e:  # noqa: BLE001 — 코드 창이 앱을 멈추게 하지 않게
+            return {"ok": False, "error": f"코드로 옮기지 못했습니다: {type(e).__name__}: {e}"}
+
     # ---------- 내보내기 ----------
     def export_file(self, fmt):
-        """fmt: 'csv'(GX Works2 '파일에서 읽기'용) | 'txt'(명령어 목록) | 'ladder'(글자 래더)"""
+        """fmt: 'csv'(GX Works2 '파일에서 읽기'용) | 'txt'(명령어 목록) | 'ladder'(글자 래더) | 'py'(pymodbus 코드)"""
         if not self._loaded:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
         ins = self._loaded.instructions
         stem = Path(self._loaded.path).stem
         prog, cpu = self._program_name(), self._loaded.cpu
         body, ext = {"csv": (lambda: gxw2_csv_bytes(ins, prog, cpu), "csv"), "txt": (lambda: to_il_text(ins), "txt"),
-                     "ladder": (lambda: render_ascii(ins), "ladder.txt")}[fmt]
+                     "ladder": (lambda: render_ascii(ins), "ladder.txt"), "py": (lambda: self._pycode()["code"], "py")}[fmt]
         try:
-            r = self._window.create_file_dialog(SAVE_DLG, save_filename=f"{stem}.{ext}")
+            r = self._window.create_file_dialog(SAVE_DLG, save_filename=f"{stem}_pymodbus.py" if fmt == "py" else f"{stem}.{ext}")
         except Exception as e:
             return {"ok": False, "error": f"저장 창을 열지 못했습니다: {e}"}
         if not r:

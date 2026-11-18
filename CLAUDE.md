@@ -7,6 +7,12 @@
 - `llm.py` — AI 연결(Gemini / Ollama / Claude / OpenRouter / OpenAI 호환), 붐빔 재시도, JSON 수리, 스트리밍, 이어 묻기 history.
 - `prompts.py` — 프롬프트와 `VERSION`(고치면 올리고, 캐시 키에 넣는다).
 - `keystore.py` — API 키는 자격 증명 관리자(서비스 `gxw-ladder`). 설정 파일에 키를 쓰지 않는다.
+- `aicli.py` — **구독 플랜으로 AI**(공급자 `cli`, 설정 `cli_tool` claude|codex|gemini · `cli_model`): 사용자가 로그인해 둔 공식 CLI를 부른다 — API 키 없음.
+  `claude -p --output-format text --tools "" --no-session-persistence --system-prompt …` · `codex exec --skip-git-repo-check --sandbox read-only --color never -o 파일 -` · `gemini -p "…"`(표준 입력 글 뒤에 붙음).
+  옵션은 각 CLI의 도움말·설명서에서 확인한 것만. 인자에는 고정된 짧은 글만, 질문·지시·이전 대화는 모두 표준 입력(.cmd 중계 파일 따옴표 문제). 빈 임시 폴더에서 CREATE_NO_WINDOW로 실행.
+  스트리밍 없음(다 받은 뒤 한 번에). 설정 창 `#cliState`(API `cli_status`), [로그인 창 열기](API `cli_login` → 새 콘솔 창에서 `claude /login`·`codex login`·`gemini`).
+  Claude API(`_anthropic_req`)는 **temperature를 보내지 않는다**(Sonnet 5.5·Opus 5.5가 400) · max_tokens는 최소 8000(늘 켜진 생각이 한도를 먹음) · 모델 목록 `anthropic_models`(GET /v1/models).
+  설정의 **AI 연결 칸은 AI 도우미를 숨겨도 늘 보인다**(예전엔 `ai-only`라 기본 설정에서 안 보였다). 도구 메뉴 → AI 연결….
 - `autosetup.py` — **자동 세팅**(I/O 화면 [자동 세팅…] · 도구 메뉴): `survey`(조사 — mcp_server.Control의 status·mapping·probe + `factoryio.survey`) → `rule_plan`(AI 없이: 응답하는 Modbus 서버가 있으면 TCP 클라이언트, 장면의 태그로 이름·매핑)
   → `ai_plan`(앱의 AI 연결로 다듬기, 프롬프트 `prompts.AUTOSETUP_SYSTEM`) → `clean`(허용된 설정 키·읽히는 장치만) → 화면에서 바뀌는 것(`diff`)을 보고 [적용] → `Api.auto_setup_apply`.
   AI가 안 되면 규칙 안으로 계속한다. **AI가 Factory IO 태그 번호를 지어내지 않게** 한다 — 태그는 장면 파일에서 읽은 것(`FACTORYIO_TAGS`)만 주고, 장면에 없는 주소로 이은 칸은 `clean`이 questions에 적는다.
@@ -16,6 +22,13 @@
   `TOPICS`(process·rung·why·device·modbus·opc·factoryio·quiz) → `context(api, topic, rung, device)`가 **실제 값만** 글로 모은다(스텝 번호 붙은 프로그램, 장치 이름, 지금 값, 연결 상태, 매핑, 장면 태그 — 없는 것은 "없음").
   프롬프트는 `prompts.tutor_system`·`TUTOR_TASKS`(지어내지 말 것, 자리는 '스텝 N', 끝에 '해 보기:'). API `tutor_start`(질문 창과 같은 onChunk/onDone, 돌려주는 `first` = 상황이 든 첫 user 글 → 이어 묻기의 history)·`tutor_topics`·`tutor_note`.
   화면: `main` 오른쪽 `#tutorPane`(도구 모음 `#tutorBtn`, 메뉴 해설(L), Shift+F1 · Alt+E 회로 · Alt+W 왜), 답 속 "스텝 N"을 누르면 그 회로로(`tutorGoStep`). `ai_enabled`와 상관없이 열린다.
+  **주제 단추 없이 바로 묻기**: 주제 `ask`(단추로는 안 보임, needs "question") — 카드가 없거나 [새 질문](Alt+Enter)·마지막 카드가 문제 고치기/밖에서 온 해설이면 새 카드(`tutorFollow(fresh)`), 아니면 이어 묻기.
+  **이 파일과 이어진 Factory IO 장면**: 매핑 파일의 `scene`(장면 경로 — 자동 세팅 적용·`new_project` 때 기록, `save_mapping`은 안 주면 그대로 둠) → `_factoryio`가 그 장면을 survey에 넘긴다(없으면 추정이라고 적음).
+  modbus·opc 말고 모든 주제에 장면 태그·PLC 장치·지금 값·앱 연결 상태(`_link_line`)를 붙이고, why·ask·process·rung에는 `_rec` 최근 기록 40초도.
+  **답 속 링크**(`tutorLinkify`): "스텝 N" → 그 회로, 장치 이름(X22·D125·T41, TN/CN은 T/C로) → **해설이 말하는 그 명령**(`tutorPickInstr`):
+  같은 줄에 그 장치가 든 명령이 통째로 있으면 그 명령 → 아니면 문맥 스텝(같은 줄의 스텝 → 이 답에서 앞서 말한 스텝 → 카드 `ctxStep`)의 회로 안 → 가장 가까운 곳 → 문맥이 없으면 그 장치를 쓰는 곳.
+  누르면 `tutorGoInstr`(커서 + 깜빡임 `.flash`). 프로그램에 없는 장치는 링크 안 함.
+  크기: 왼쪽 가장자리 `#tutorGrip`을 끌어 폭(`--tutor-w`, 최대 80vw, 두 번 누르면 380), 가−/가+ 글자(`--tutor-fs` 0.8~1.8), [넓게](화면 절반) — localStorage `gx_tutor_w`·`gx_tutor_fs`.
   **구독 AI(MCP)**: `gxw_explain_context`(같은 상황 글 + 할 일) · `gxw_show_explanation`(해설을 패널에 띄움 — `_tutor_rev`를 화면이 `plc_state`에서 본다). 둘 다 '보기' 수준. tests/test_tutor.py는 가짜 AI.
 - `fixer.py` — **문제 고치기**(사용자: "factory io를 보면서 문제가 생기는 부분을 프롬프트로 설명하면 실시간으로 ai가 수정" → **확인 후 적용 + 자동 적용 스위치**):
   AI는 화면을 못 본다 → `Recorder`(Api._rec, 50ms마다 매핑된 장치·프로그램의 X/Y/M/L/B/S/D를 읽어 **바뀐 순간**만 적음 — T·C 현재값은 뺀다)가 눈.
@@ -115,6 +128,14 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   RTU 틀(주소+PDU+CRC16)은 read/write만 있는 줄 위에서 돌아 포트 없이 시험한다(tests/test_modbus_roles.py의 Pipe). `process_pdu`는 TCP 서버·RTU 슬레이브 공통.
 - `opcua_server.py` — asyncua 서버를 전용 스레드·이벤트 루프로. 태그 = 장치, 클라이언트가 쓴 값→PLC, PLC 값→태그.
 - `ilcsv.py` — GX Works2 CSV(탭, UTF-16) 읽기·쓰기, 한 줄 텍스트 명령 목록.
+- `pycode.py` — **래더 → pymodbus 파이썬 코드**(사용자: "레더 보기 옆에 pymodbus에서 작성된 코드도 동시에 볼 수 있도록, vscode처럼 색깔"): 지금 래더와 **똑같이 동작하는** 독립 실행 파일
+  (`scan()` 안에 회로마다 한 덩어리 + I/O 매핑 + `main()`이 pymodbus로 Factory IO와 주고받음, 3.10 `device_id`/`slave` 둘 다). 시뮬레이터와 같은 규칙: 출력 앞에서 조건을 `cN`에 담고,
+  펄스 접점은 그 자리에서 `eN = rise(i, …)`(단락 평가로 이전 값이 안 바뀌는 일 없게), 펄스·카운터 열쇠 = 명령 번호, 타이머 100 ms(OUTH 10)·ST 유지.
+  회로 안의 LD는 늘 앞 값을 쌓는다(MPP 뒤 LD…ANB) — **시뮬레이터(plc.py)는 출력 뒤 LD에서 스택을 비워 이 모양에서 경고가 난다**(따로 고칠 일).
+  옮기지 못하는 것(흐름 제어·특수 모듈·인덱스 Z·32비트 대부분)은 `# ⚠` 주석 + `unsupported`. `generate()`가 회로 ↔ 줄(`rungs` line0~line1, `lines` 줄 → 명령)도 준다.
+  tests/test_pycode.py: 예제 파일마다 시뮬레이터와 생성 코드를 같은 무작위 입력으로 400스캔 돌려 모든 비트·워드가 같은지.
+  화면: 래더 도구 모음 `{ }` 단추(`#codeBtn`, Ctrl+Shift+P, 보기 메뉴) → `#codePane`(래더 오른쪽, `#codeSplit` 끌어 폭 `--code-w`), API `pycode` · 저장은 `export_file("py")`.
+  색은 `pyHighlight`(토큰 종류만 나눔) + CSS 변수 `--c-*`: 기본 **따뜻한 어둠**(갈색빛 숯색 바탕·크림색 글 — 사용자: "다크모드가 칙칙, 부드럽고 따뜻하게"), [밝게]로 미색 종이 톤(`#codeTheme`, `data-ctheme`, localStorage `gx_code_theme`). 래더 커서 → 그 회로 줄 파랑(`codeSync`, ladedit `markSelected`가 부름, [따라가기]), 줄 클릭 → 그 명령으로.
 
 ### 업데이트 (`updater.py`, Hearth Mobile UpdateManager의 데스크톱판)
 - 저장소 `inpusanstation-code/gxw-projector` main. 확인 = `/commits/main` sha ≠ 지금 판(git이면 HEAD, 아니면 `data/update.json`의 sha) → `/compare`로 바뀐 파일·커밋 목록.
@@ -145,8 +166,7 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   **`python tools/make_dark.py`가 common.css·app.css에서 만든다**(색 든 선언을 `:root[data-theme="dark"]` 아래에 다시 쓰고 색상은 두고 밝기만 뒤집음, 반투명 검정 그림자는 그대로, `KEEP`의 선택자는 건너뜀).
   CSS에서 색을 고치면 다시 돌릴 것(tests/test_dark.py가 어긋나면 걸린다). 색은 JS·HTML에 직접 쓰지 않는다(다크 모드에서 안 바뀐다). 보기 메뉴 [다크 모드]·설정 → 화면 → 화면 색.
 - 설정 창은 넓게 두 단(`.set-cols` — `section.set-sec` 단위로 나뉜다. 사용자: "세로로 너무 기니 가로를 늘려").
-- `pycode.py` — **pymodbus 코드 보기**(도구 모음 `#pyBtn`, 해설 메뉴 → `#pyDlg`: 복사·.py로 저장·AI 해설로): 지금 설정·매핑 그대로 Factory IO를 읽고 쓰는 스크립트(센서 읽기 → `control()` → 출력 쓰기, 래더는 안 옮김).
-  유닛 인자 이름이 pymodbus 판마다 달라 `call()`이 device_id/slave/unit을 차례로 쓴다 — 실제 pymodbus 3.6.9·3.16.2로 앱의 ModbusServer에 붙여 확인. AI 해설 단추 `#tutorBtn`도 도구 모음 오른쪽(패널 바로 위).
+- 도구 모음 오른쪽(해설 패널 바로 위): `#pyBtn`(래더 옆 pymodbus 코드 창 `codeToggle` — `gxw_ladder/pycode.py`) · `#tutorBtn`(AI 해설). 코드 창(`.code-*`)은 제 색을 따로 가져 make_dark의 `KEEP`으로 건너뛴다.
 - 강제: `PLC.force/unforce`(이름은 `PLC.forced`, wbit·ww가 건너뜀 → 프로그램·Factory IO·OPC 모두 못 바꿈, reset이 풂), API `plc_force`, 워치 [ON]/[OFF]/[이 값 고정]/[풀기].
 - 열 때 자동: `open_autorun`, `open_autoconnect`(none|modbus|opc|both — 도구 모음 `#connBtn`도 이 방식).
 

@@ -86,13 +86,36 @@ def test_outside_ai_gets_context_and_can_show_a_note(api):
     assert {t[0]: t[1] for t in mcp_server.TOOLS}["gxw_show_explanation"] == "read"
 
 
-def test_pymodbus_code_uses_the_real_settings_and_mapping(api):
-    api._settings.update(fio_host="10.0.0.7", fio_port=504)
-    api._rt.mapping["names"] = {"X0": "시작 버튼"}
-    r = api.pymodbus_code()
-    code = r["code"]
-    compile(code, "gen", "exec")                           # 문법이 맞는 파이썬
-    assert 'HOST, PORT, UNIT = "10.0.0.7", 504, 1' in code and r["name"].endswith("_pymodbus.py")
-    for dev, addr in api._rt.mapping["inputs"].items():
-        assert f'"{dev}": {addr},' in code
-    assert '"X0": 0,   # 시작 버튼' in code and "read_discrete_inputs" in code and "write_coils" in code
+def test_ask_without_topic_uses_the_scene_linked_to_this_file(api, tmp_path, monkeypatch):
+    """주제 단추 없이 묻기(ask): 질문 + 프로그램 + 이 파일에 기록된 Factory IO 장면 + 최근 기록. 장면은 매핑을 다시 저장해도 남는다."""
+    import tutor
+    from gxw_ladder import factoryio
+    seen = {}
+
+    def fake_survey(settings, scene_path=None, folder=None):
+        seen["scene_path"] = scene_path
+        scene = {"path": scene_path, "name": "Sorting", "description": "", "tags": {
+            "inputs": [{"addr": 0, "name": "At entry", "part": "Diffuse Sensor", "value": True}],
+            "outputs": [{"addr": 0, "name": "Entry conveyor", "part": "Belt Conveyor", "value": False}],
+            "input_registers": [], "holding_registers": []}}
+        return {"process": {"running": True}, "server": {"host": "127.0.0.1", "port": 504}, "scene": scene, "scene_guess": False}
+
+    monkeypatch.setattr(factoryio, "survey", fake_survey)
+    m = dict(api._rt.mapping, scene=str(tmp_path / "Sorting.factoryio"))
+    assert api.save_mapping(m)["ok"]
+    assert api.save_mapping({k: m[k] for k in ("inputs", "outputs", "input_registers", "holding_registers", "names")})["ok"]
+    assert api._rt.mapping["scene"].endswith("Sorting.factoryio")            # 장면 없이 다시 저장해도 그대로
+
+    ctx = tutor.context(api, "ask")
+    assert seen["scene_path"].endswith("Sorting.factoryio")
+    assert "이 파일에 이어 둔 장면" in ctx and "At entry" in ctx and "Entry conveyor" in ctx
+    assert "[프로그램]" in ctx and "최근 기록" in ctx and "앱의 연결" in ctx
+    assert "Factory IO" in tutor.context(api, "rung", rung=0)                 # 회로 해설에도 장면이 붙는다
+    assert "이 파일과 이어진 장면" not in tutor.context(api, "modbus")        # 원리 주제에는 안 붙인다
+
+    fake, sent = FakeLLM(), []
+    monkeypatch.setattr(api, "_llm", lambda: fake)
+    monkeypatch.setattr(api, "_js", lambda fn, *a: sent.append((fn, a)))
+    r = api.tutor_start({"topic": "ask", "question": "입구 센서가 왜 켜져 있어?"})
+    assert r["ok"] and "입구 센서가 왜 켜져 있어?" in r["first"] and "At entry" in r["first"]
+    assert "ask" in [t["id"] for t in api.tutor_topics()["topics"]]

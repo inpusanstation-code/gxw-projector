@@ -29,7 +29,7 @@
   <button class="tb" id="askRung" title="고른 회로를 AI에게 질문 (Alt+Q)" disabled><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg></button>
   <button class="tb warn-tb" id="suggestBtn" title="모르는 명령 코드 — 추정 검토" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-4 10.5c.7.6 1 1.4 1 2.5h6c0-1.1.3-1.9 1-2.5A6 6 0 0 0 12 3z"/></svg><span id="suggestCount"></span></button>
   <span class="grow"></span>
-  <button class="tb tutor-tb" id="pyBtn" title="pymodbus 코드 보기 — 지금 연결·매핑으로 Factory IO를 직접 읽고 쓰는 파이썬 코드"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/></svg><span>pymodbus 코드</span></button>
+  <button class="tb tutor-tb" id="pyBtn" title="pymodbus 코드 — 이 래더와 똑같이 동작하는 파이썬 코드를 래더 옆에 (Ctrl+Shift+P)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/></svg><span>pymodbus 코드</span></button>
   <button class="tb tutor-tb" id="tutorBtn" title="AI 해설 — 공정·회로·연결 원리를 설명 (Shift+F1)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4L2 9l10 5 8-4v6M6 11.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-4.5"/></svg><span>AI 해설</span></button>
   <button class="tb upd-btn" id="updBtn" title="업데이트 확인"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="upd-dot" id="updDot" hidden></span></button>
   <button class="tb" id="guideBtn" title="사용법 (F1)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17.5v.01"/></svg></button>
@@ -101,7 +101,10 @@
       <button data-lk="ctrl+alt+f10" title="연산 결과 반전 (INV)"><b>─/─</b><kbd>caF10</kbd></button>
       <span class="tsep"></span>
       <button data-lk="shift+enter" title="커서의 비트 ON/OFF (장치 테스트)">ON/OFF<kbd>Shift+Enter</kbd></button>
+      <span class="tsep"></span>
+      <button class="keep" id="codeBtn" title="이 래더와 똑같이 동작하는 pymodbus 파이썬 코드를 옆에 (Ctrl+Shift+P)"><b>{ }</b><kbd>pymodbus</kbd></button>
     </div>
+    <div class="ld-split" id="ldSplit">
     <div class="find-area">
       <div class="find-box" id="ldFindBox" role="search" hidden>
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
@@ -113,6 +116,18 @@
         <div class="empty-big" id="ladderEmpty">프로젝트를 열면 여기에 래더가 나옵니다. <button class="btn" data-open="file">열기 (Ctrl+O)</button></div>
         <svg id="ladder" class="ladder" hidden></svg>
       </div>
+    </div>
+    <div class="split-v code-split" id="codeSplit" hidden title="끌어서 폭 조절"></div>
+    <section class="code-pane" id="codePane" hidden aria-label="pymodbus 코드">
+      <div class="code-head">
+        <span class="code-tab"><span class="py-ic">py</span><span id="codeFile">ladder_pymodbus.py</span></span>
+        <span class="code-warn" id="codeWarn" hidden></span>
+        <span class="grow"></span>
+        <label class="code-follow" title="래더 커서를 옮기면 그 회로의 코드로"><input type="checkbox" id="codeFollow" checked> 따라가기</label>
+        <button id="codeTheme" title="코드 창 색: 따뜻한 어둠 ↔ 따뜻한 밝음">밝게</button><button id="codeCopy" title="코드 전체 복사">복사</button><button id="codeSave" title="파일로 저장 — pip install pymodbus 뒤 python 파일이름.py">저장…</button><button id="codeClose" title="닫기">✕</button>
+      </div>
+      <div class="code-body" id="codeBody"></div>
+    </section>
     </div>
   </section>
 
@@ -247,11 +262,12 @@
   </section>
   <!-- AI 해설 (학습) — 래더 옆에 붙어 있어 보면서 읽는다 -->
   <aside id="tutorPane" hidden aria-label="AI 해설">
-    <div class="pane-title"><span>AI 해설 <small id="tutorAi"></small></span><button class="pane-btn" id="tutorLevel" title="설명 수준">초급</button><button class="pane-x" id="tutorClose" title="닫기 (F1 옆 해설 메뉴에서 다시)">×</button></div>
+    <div class="tutor-grip" id="tutorGrip" title="끌어서 폭 조절 · 두 번 누르면 기본 폭"></div>
+    <div class="pane-title"><span>AI 해설 <small id="tutorAi"></small></span><button class="pane-btn" id="tutorFontDown" title="글자 작게">가−</button><button class="pane-btn" id="tutorFontUp" title="글자 크게">가+</button><button class="pane-btn" id="tutorWide" title="넓게 / 기본 폭">넓게</button><button class="pane-btn" id="tutorLevel" title="설명 수준">초급</button><button class="pane-x" id="tutorClose" title="닫기 (F1 옆 해설 메뉴에서 다시)">×</button></div>
     <div class="tutor-topics" id="tutorTopics"></div>
-    <div class="tutor-list view-scroll" id="tutorList"><p class="tutor-empty">위에서 알고 싶은 것을 고르세요.<br>회로·장치 해설은 래더에서 먼저 그 자리를 누릅니다.</p></div>
-    <div class="tutor-foot"><textarea id="tutorInput" class="clearable" rows="2" placeholder="이어서 묻기 (Enter) · Factory IO에서 본 문제를 적고 [문제 고치기]"></textarea>
-      <div class="tutor-btns"><button class="btn primary small" id="tutorSend">보내기</button><button class="btn small" id="tutorStop" hidden>멈춤</button><button class="btn small fix" id="fixSend" title="적은 문제를 AI가 기록과 래더에서 찾아 고칠 안을 낸다 (Ctrl+Enter)">문제 고치기</button></div></div>
+    <div class="tutor-list view-scroll" id="tutorList"><p class="tutor-empty">아래 칸에 바로 물어보세요 — 이 파일과 이어진 Factory IO 장면·지금 값을 바탕으로 답합니다.<br>위 단추는 자주 묻는 주제입니다. 회로·장치 해설은 래더에서 먼저 그 자리를 누릅니다.</p></div>
+    <div class="tutor-foot"><textarea id="tutorInput" class="clearable" rows="2" placeholder="무엇이든 바로 물어보기 (Enter) · 앞 대화와 상관없이 새로 묻기 Alt+Enter · Factory IO에서 본 문제를 적고 [문제 고치기]"></textarea>
+      <div class="tutor-btns"><button class="btn primary small" id="tutorSend" title="지금 카드에 이어서 묻기 (Enter) — 카드가 없으면 새 질문">보내기</button><button class="btn small" id="tutorNew" title="앞 대화와 상관없이 새로 묻기 (Alt+Enter)">새 질문</button><button class="btn small" id="tutorStop" hidden>멈춤</button><button class="btn small fix" id="fixSend" title="적은 문제를 AI가 기록과 래더에서 찾아 고칠 안을 낸다 (Ctrl+Enter)">문제 고치기</button></div></div>
     <div class="tutor-opts"><label title="켜면 AI의 수정안을 확인 없이 바로 넣고, 몇 초 뒤 고쳐졌는지 보고 안 됐으면 다시 고친다(최대 3번)"><input type="checkbox" id="fixAuto"> 자동 적용</label><button class="pane-btn" id="fixUndo" disabled title="마지막으로 적용한 수정을 되돌린다">되돌리기</button><button class="pane-btn" id="fixRecord" title="AI가 보는 기록: 장치가 바뀐 순간">기록 보기</button></div>
   </aside>
 </main>
@@ -309,18 +325,36 @@
     </div>
     <p class="note">이 PC 안(127.0.0.1)에서만 열리고 토큰이 있어야 붙습니다. '조작까지'는 AI가 PLC를 돌리고 출력을 바꿀 수 있으니 장비가 붙어 있을 때는 주의하세요.</p>
     </section>
-    <section class="set-sec ai-only">
-    <h3 class="ai-only">AI 연결</h3>
-    <div class="form ai-only">
+    <section class="set-sec">
+    <h3 id="aiConnHead">AI 연결</h3>
+    <div class="form">
       <label>공급자
         <select id="sProvider">
+          <option value="cli">구독 플랜 (Claude · ChatGPT · Google 계정 — API 키 없이)</option>
           <option value="gemini">Gemini (클라우드, 무료 키 가능)</option>
           <option value="ollama">Ollama (내 PC·로컬)</option>
-          <option value="anthropic">Claude (Anthropic)</option>
+          <option value="anthropic">Claude API (Anthropic, API 키)</option>
           <option value="openrouter">OpenRouter (키 하나로 여러 회사 모델)</option>
-          <option value="openai">OpenAI 호환</option>
+          <option value="openai">OpenAI API (ChatGPT, API 키) · 호환 서버</option>
         </select>
       </label>
+      <div class="pv" data-pv="cli">
+        <label>도구
+          <select data-set="cli_tool">
+            <option value="claude">Claude Code — Claude Pro · Max 구독</option>
+            <option value="codex">OpenAI Codex — ChatGPT Plus · Pro 구독</option>
+            <option value="gemini">Gemini CLI — Google 계정</option>
+          </select>
+        </label>
+        <div class="cli-box">
+          <p class="note" id="cliState">확인하는 중…</p>
+          <div class="row gap" id="cliInstall" hidden><code id="cliInstallCmd"></code><button class="btn small" type="button" data-copy="cliInstallCmd">복사</button></div>
+          <div class="row gap"><button class="btn small" type="button" id="cliLogin">로그인 창 열기</button><button class="btn small" type="button" id="cliRecheck">다시 확인</button></div>
+        </div>
+        <label>모델 <input type="text" class="clearable" data-set="cli_model" placeholder="비우면 도구의 기본 모델"></label>
+        <p class="note">API 키 대신 이 PC에 설치한 공식 명령줄 도구에 <b>구독 계정으로 로그인</b>해 두고 앱이 그 도구를 불러 씁니다. 쓴 만큼 그 플랜의 사용 한도에서 빠집니다.
+          처음 한 번: ① Node.js 설치 → ② 위 설치 명령을 명령 프롬프트에 붙여 넣기 → ③ [로그인 창 열기] → ④ [연결 시험]. 답은 조각이 아니라 다 끝난 뒤 한 번에 나옵니다.</p>
+      </div>
       <div class="pv" data-pv="gemini">
         <label>API 키 <span class="keyst" data-key="gemini_key"></span><input type="password" data-keyin="gemini_key" placeholder="새 키를 넣으면 바뀝니다 (aistudio.google.com)"></label>
         <label>모델 <span class="row"><select data-model="gemini_model"></select><button class="btn small" data-refresh="gemini">목록</button></span></label>
@@ -331,8 +365,9 @@
         <label>문맥 크기(토큰) <input type="number" data-set="ollama_ctx" min="2048" step="1024"></label>
       </div>
       <div class="pv" data-pv="anthropic">
-        <label>API 키 <span class="keyst" data-key="anthropic_key"></span><input type="password" data-keyin="anthropic_key" placeholder="새 키를 넣으면 바뀝니다"></label>
-        <label>모델 <input type="text" class="clearable" data-set="anthropic_model"></label>
+        <label>API 키 <span class="keyst" data-key="anthropic_key"></span><input type="password" data-keyin="anthropic_key" placeholder="sk-ant-… 새 키를 넣으면 바뀝니다"></label>
+        <label>모델 <span class="row"><select data-model="anthropic_model"></select><button class="btn small" data-refresh="anthropic">목록</button></span></label>
+        <p class="note">키는 Claude Console(platform.claude.com) → API Keys에서 만듭니다. 쓴 만큼 크레딧에서 빠집니다 — Claude Pro·Max 구독으로 쓰려면 공급자 <b>구독 플랜</b>을 고르세요.</p>
       </div>
       <div class="pv" data-pv="openrouter">
         <label>API 키 <span class="keyst" data-key="openrouter_key"></span><input type="password" data-keyin="openrouter_key" placeholder="새 키를 넣으면 바뀝니다 (openrouter.ai/keys)"></label>
@@ -341,8 +376,9 @@
       </div>
       <div class="pv" data-pv="openai">
         <label>주소 <input type="text" class="clearable" data-set="openai_url"></label>
-        <label>API 키 <span class="keyst" data-key="openai_key"></span><input type="password" data-keyin="openai_key" placeholder="새 키를 넣으면 바뀝니다"></label>
+        <label>API 키 <span class="keyst" data-key="openai_key"></span><input type="password" data-keyin="openai_key" placeholder="sk-… 새 키를 넣으면 바뀝니다 (platform.openai.com/api-keys)"></label>
         <label>모델 <span class="row"><select data-model="openai_model"></select><button class="btn small" data-refresh="openai">목록</button></span></label>
+        <p class="note">OpenAI는 주소를 그대로(https://api.openai.com/v1) 두고 키만 넣으면 됩니다. LM Studio·vLLM 같은 호환 서버는 주소를 바꾸세요. ChatGPT Plus·Pro 구독으로 쓰려면 공급자 <b>구독 플랜</b>.</p>
       </div>
       <p class="note">API 키는 설정 파일이 아니라 Windows 자격 증명 관리자에 저장됩니다.</p>
       <div class="row"><button class="btn" id="aiTest">연결 시험</button><span id="aiTestOut" class="note"></span></div>
@@ -489,17 +525,6 @@
     </div>
   </div>
   <div class="dlg-foot"><button class="btn" data-close>닫기</button><button class="btn primary" id="asApply" disabled>적용</button></div>
-</dialog>
-
-<!-- pymodbus 코드 보기 -->
-<dialog id="pyDlg" class="py-dlg">
-  <div class="dlg-head"><h2>pymodbus 코드 <small>지금 연결 설정 · I/O 매핑 그대로</small></h2><button class="btn ghost small" data-close aria-label="닫기">✕</button></div>
-  <div class="dlg-body">
-    <p class="note">앱이 스캔마다 Factory IO와 주고받는 일(센서 읽기 → 제어 → 출력 쓰기)을 pymodbus로 옮긴 코드입니다. 래더는 들어 있지 않습니다 — <code>control()</code>에 직접 써 봅니다.
-      실행: <code>uv run --with pymodbus python 파일.py</code> · 앱이 같은 Factory IO에 붙어 RUN 중이면 앱은 STOP 하고 돌리세요.</p>
-    <pre class="py-code" id="pyCode" tabindex="0"></pre>
-  </div>
-  <div class="dlg-foot"><button class="btn" id="pyExplain">AI 해설로 설명 듣기</button><span class="grow"></span><button class="btn" id="pyCopy">복사</button><button class="btn primary" id="pySave">.py로 저장…</button><button class="btn" data-close>닫기</button></div>
 </dialog>
 
 <dialog id="gxwDlg">

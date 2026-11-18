@@ -17,7 +17,7 @@ DARK = ':root[data-theme="dark"]'
 COLOR_PROPS = {"background", "background-color", "color", "border", "border-color", "border-top", "border-right", "border-bottom", "border-left",
                "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "outline", "outline-color",
                "fill", "stroke", "box-shadow", "column-rule", "text-decoration-color", "caret-color"}
-KEEP = (".py-code",)          # 이미 어두운 것(코드 상자)은 그대로
+KEEP = (".code-pane", ".code-", "#codePane")          # 코드 창은 제 색(따뜻한 어둠·밝음)을 따로 가진다 — 그대로
 LO, HI = 0.11, 0.90            # 뒤집은 밝기의 범위: 흰색 → LO(바탕), 검정 → HI(글)
 HEX = re.compile(r"#([0-9A-Fa-f]{8}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{3,4})\b")
 RGB = re.compile(r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(,\s*[\d.]+\s*)?\)")

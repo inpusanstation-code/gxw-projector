@@ -60,6 +60,7 @@ const MENUS = () => [
     ["100%", "", () => setZoom(1)],
     "-",
     ["다크 모드", "", () => saveSettings({ theme: document.documentElement.dataset.theme === "dark" ? "light" : "dark" }), false, document.documentElement.dataset.theme === "dark"],
+    ["pymodbus 코드 (래더 옆)", "Ctrl+Shift+P", () => codeToggle(), !P.proj, !$("#codePane").hidden],
     "-",
     ["내비게이션", "", () => togglePane("nav"), false, !$("#navPane").hidden],
     ["워치", "", () => togglePane("watch"), false, !$("#devPanel").hidden],
@@ -84,6 +85,7 @@ const MENUS = () => [
     ["CSV로 코드 배우기…", "", () => $("#learnCsv").click(), !P.proj],
     ["학습용 CSV 만들기…", "", () => $("#trainCsv").click()],
     "-",
+    ["AI 연결…", "", () => openSettings("aiConnHead")],
     ["업데이트 확인…", "", () => openUpdate()],
     ["설정…", "", () => openSettings()],
   ]],
@@ -96,7 +98,6 @@ const MENUS = () => [
     ["커서의 장치는 어디에 쓰이나", "", () => openTutor("device"), !P.proj],
     "-",
     ["Modbus 연결 원리", "", () => openTutor("modbus"), !P.proj],
-    ["pymodbus 코드 보기…", "", () => openPyCode(), !P.proj],
     ["OPC UA 연결 원리", "", () => openTutor("opc"), !P.proj],
     ["Factory IO 부품이 움직이는 원리·조건", "", () => openTutor("factoryio"), !P.proj],
     "-",
@@ -141,9 +142,127 @@ async function exportAs(fmt) {
   if (r?.ok && r.path) toast(`저장했습니다: ${r.path}`);
 }
 
-/* 내비게이션·워치 창: 닫기/보이기, 끌어서 크기 조절(폭·높이는 이 PC 브라우저 저장소에 기억) */
+/* 이 PC 브라우저 저장소 (창 크기·열림 기억) */
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* 저장 못 해도 동작엔 지장 없음 */ } };
+
+/* ---------------- pymodbus 코드 창 (래더 옆) ----------------
+   파이썬(gxw_ladder/pycode.py)이 지금 래더와 똑같이 동작하는 pymodbus 코드를 만들고, 회로 ↔ 줄 대응을 준다.
+   래더 커서를 옮기면 그 회로의 줄이 파랗게(따라가기), 줄을 누르면 래더의 그 명령으로. 색은 VS Code Dark+. */
+const CODE = { proj: null, data: null, lines: [] };
+const PY_KW = new Set(["def", "class", "lambda", "global", "nonlocal", "and", "or", "not", "in", "is", "None", "True", "False", "pass", "del", "assert", "async", "await"]);
+const PY_CTL = new Set(["if", "elif", "else", "for", "while", "return", "import", "from", "as", "try", "except", "finally", "raise", "with", "break", "continue", "yield"]);
+const PY_BUILTIN = new Set(["print", "int", "bool", "len", "range", "max", "min", "sum", "abs", "divmod", "enumerate", "sorted", "str", "round", "isinstance", "SystemExit", "KeyboardInterrupt"]);
+/* 한 줄씩 색을 입힌다 — 여러 줄 문자열(""" … """)은 줄을 넘어 이어진다 */
+function pyHighlight(lines) {
+  let inDoc = false;
+  const span = (cls, t) => `<span class="${cls}">${esc(t)}</span>`;
+  return lines.map((line) => {
+    let out = "", k = 0;
+    if (inDoc) {
+      const e = line.indexOf('"""');
+      if (e < 0) return span("py-str", line);
+      out += span("py-str", line.slice(0, e + 3)); k = e + 3; inDoc = false;
+    }
+    const re = /("""|'{3}|[rbfRBF]{0,2}"(?:[^"\\]|\\.)*"|[rbfRBF]{0,2}'(?:[^'\\]|\\.)*'|#.*$|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+    re.lastIndex = k;
+    let m, prevWord = "";
+    while ((m = re.exec(line))) {
+      out += esc(line.slice(k, m.index));
+      const t = m[0];
+      if (t === '"""' || t === "'".repeat(3)) {
+        const e = line.indexOf(t, m.index + 3);
+        if (e < 0) { out += span("py-str", line.slice(m.index)); inDoc = true; k = line.length; break; }
+        out += span("py-str", line.slice(m.index, e + 3)); k = e + 3; re.lastIndex = k; continue;
+      }
+      let cls;
+      if (t[0] === "#") cls = t.startsWith("# ⚠") ? "py-com warn" : t.startsWith("# ──") ? "py-com rh" : "py-com";
+      else if (/^[rbfRBF]{0,2}["']/.test(t)) cls = "py-str";
+      else if (/^\d/.test(t)) cls = "py-num";
+      else if (PY_CTL.has(t)) cls = "py-ctl";
+      else if (PY_KW.has(t)) cls = "py-kw";
+      else if (prevWord === "def") cls = "py-fn";
+      else if (prevWord === "class") cls = "py-cls";
+      else if (line[re.lastIndex] === "(") cls = PY_BUILTIN.has(t) || /^[a-z_]/.test(t) ? "py-fn" : "py-cls";
+      else if (/^[A-Z][A-Z0-9_]*$/.test(t)) cls = "py-const";
+      else cls = "py-var";
+      out += span(cls, t); k = m.index + t.length;
+      if (!/^\s*$/.test(t)) prevWord = t;
+    }
+    return out + esc(line.slice(k));
+  });
+}
+async function codeLoad() {
+  if (!P.proj) return;
+  const r = await api("pycode");
+  const body = $("#codeBody");
+  if (!r?.ok) { body.innerHTML = `<div class="cl"><span class="ln"></span><span class="tx py-com warn">${esc(r?.error || "코드를 만들지 못했습니다")}</span></div>`; return; }
+  CODE.proj = P.proj; CODE.data = r;
+  CODE.lines = r.code.replace(/\n$/, "").split("\n");
+  const html = pyHighlight(CODE.lines);
+  body.innerHTML = html.map((h, n) => `<div class="cl" data-ln="${n + 1}"><span class="ln">${n + 1}</span><span class="tx">${h || " "}</span></div>`).join("");
+  $("#codeFile").textContent = r.name;
+  const bad = r.unsupported || [];
+  $("#codeWarn").hidden = !bad.length;
+  $("#codeWarn").textContent = bad.length ? `⚠ 옮기지 못한 명령 ${bad.length}개` : "";
+  $("#codeWarn").title = bad.map((u) => `스텝 ${u.step} ${u.ins} — ${u.why}`).join("\n");
+  codeSync(true);
+}
+function codeRungOf(i) { return CODE.data?.rungs.find((r) => r.first <= i && i < r.end) || null; }
+function codeSync(force = false) {
+  if ($("#codePane").hidden || !CODE.data || !L.doc) return;
+  if (!force && !$("#codeFollow").checked) return;
+  const blk = curBlock(), el = elemAtCursor();
+  const i = el?.i ?? blk?.first;
+  $$("#codeBody .cl.rung, #codeBody .cl.cur").forEach((c) => c.classList.remove("rung", "cur"));
+  if (i == null) return;
+  const r = codeRungOf(i);
+  if (!r) return;
+  const rows = $$("#codeBody .cl").slice(r.line0 - 1, r.line1);
+  rows.forEach((c) => c.classList.add("rung"));
+  Object.entries(CODE.data.lines).forEach(([ln, k]) => { if (k === el?.i) $(`#codeBody .cl[data-ln="${ln}"]`)?.classList.add("cur"); });
+  const box = $("#codeBody"), first = rows[0];
+  if (first && (first.offsetTop < box.scrollTop || first.offsetTop > box.scrollTop + box.clientHeight - 60)) box.scrollTop = Math.max(0, first.offsetTop - 60);
+}
+function codeToggle(on) {
+  const pane = $("#codePane"), show_ = on ?? pane.hidden;
+  if (show_ && !P.proj) { toast("먼저 프로젝트를 여세요", true); return; }
+  pane.hidden = $("#codeSplit").hidden = !show_;
+  $("#codeBtn").classList.toggle("on", show_);
+  lsSet("gx_code_open", show_ ? "1" : "0");
+  if (show_) { show("ladder"); if (CODE.proj !== P.proj) codeLoad(); else codeSync(true); }
+}
+$("#codeBtn").addEventListener("click", () => codeToggle());
+function codeTheme(t) {                                      // 따뜻한 어둠(warm-dark) ↔ 따뜻한 밝음(warm-light)
+  t = t === "warm-light" ? "warm-light" : "warm-dark";
+  $("#codePane").dataset.ctheme = t;
+  $("#codeTheme").textContent = t === "warm-dark" ? "밝게" : "어둡게";
+  lsSet("gx_code_theme", t);
+}
+$("#codeTheme").addEventListener("click", () => codeTheme($("#codePane").dataset.ctheme === "warm-dark" ? "warm-light" : "warm-dark"));
+codeTheme(lsGet("gx_code_theme"));
+$("#codeClose").addEventListener("click", () => codeToggle(false));
+$("#codeSave").addEventListener("click", () => exportAs("py"));
+$("#codeCopy").addEventListener("click", async () => {
+  if (!CODE.data) return;
+  try { await navigator.clipboard.writeText(CODE.data.code); toast("코드를 복사했습니다"); } catch (e) { toast("복사하지 못했습니다 — [저장…]으로 파일로 받으세요", true); }
+});
+$("#codeBody").addEventListener("click", (e) => {
+  const row = e.target.closest(".cl[data-ln]");
+  if (!row || !CODE.data || getSelection().toString()) return;
+  const ln = +row.dataset.ln, i = CODE.data.lines[ln];
+  if (i != null) { show("ladder"); curToInstr(i); $(`#ladder .el[data-i="${i}"]`)?.scrollIntoView({ block: "center", inline: "nearest" }); codeSync(true); return; }
+  const r = CODE.data.rungs.find((x) => x.line0 <= ln && ln <= x.line1);
+  if (r) { tutorGoStep(r.step); codeSync(true); }
+});
+dragSize($("#codeSplit"), (m) => {
+  const box = $("#ldSplit").getBoundingClientRect();
+  const wpx = Math.min(box.width * 0.75, Math.max(280, box.right - m.clientX));
+  document.body.style.setProperty("--code-w", wpx + "px"); lsSet("gx_code_w", wpx);
+});
+(() => { const w = lsGet("gx_code_w"); if (w) document.body.style.setProperty("--code-w", w + "px"); })();
+
+/* 내비게이션·워치 창: 닫기/보이기, 끌어서 크기 조절(폭·높이는 이 PC 브라우저 저장소에 기억) */
 function togglePane(which, on) {
   const el = which === "nav" ? $("#navPane") : $("#devPanel");
   el.hidden = on === undefined ? !el.hidden : !on;
@@ -266,6 +385,7 @@ function fillSettings() {
   const s = S.settings;
   $("#sProvider").value = s.provider;
   $$("#settingsDlg .pv").forEach((el) => (el.hidden = el.dataset.pv !== s.provider));
+  cliPaint();
   $$("#settingsDlg [data-set]").forEach((el) => { el.value = String(s[el.dataset.set] ?? ""); });
   $$("#settingsDlg [data-model]").forEach((sel) => {
     const cur = s[sel.dataset.model] || "";
@@ -306,7 +426,29 @@ async function aiChanged() {
   if ($("#settingsDlg").open) { fillSettings(); mcpPaint(); }
   toast("AI가 설정을 바꿨습니다 — 설정 → AI 조작에서 한 일을 볼 수 있습니다", false, 3500);
 }
-function openSettings() { mcpPaint(); fillSettings(); $("#aiTestOut").textContent = ""; $("#settingsDlg").showModal(); }
+function openSettings(section) {
+  mcpPaint(); fillSettings(); $("#aiTestOut").textContent = ""; $("#settingsDlg").showModal();
+  if (section) $("#" + section)?.scrollIntoView({ block: "start" });
+}
+/* 구독 플랜(CLI): 고른 도구가 이 PC에 있는지 · 설치 명령 · 로그인 창 */
+let CLI = null;
+async function cliPaint(recheck = false) {
+  if (S.settings.provider !== "cli") return;
+  if (!CLI || recheck) { $("#cliState").textContent = "확인하는 중…"; const r = await api("cli_status"); CLI = r?.tools || {}; }
+  const t = CLI[S.settings.cli_tool || "claude"];
+  if (!t) return;
+  $("#cliState").innerHTML = t.path
+    ? `<span class="dot on"></span> ${esc(t.name)} 설치됨 <small>${esc(t.path)}</small><br>로그인한 적이 없으면 [로그인 창 열기] → ${esc(t.plan)} 계정으로 로그인 → [연결 시험]`
+    : `<span class="dot warn"></span> ${esc(t.name)}이(가) 이 PC에 없습니다 — Node.js(nodejs.org)를 설치한 뒤 명령 프롬프트에서 아래 명령을 실행하고 [다시 확인]`;
+  $("#cliInstall").hidden = !!t.path;
+  $("#cliInstallCmd").textContent = t.install;
+  $("#cliLogin").disabled = !t.path;
+}
+$("#cliRecheck").addEventListener("click", () => cliPaint(true));
+$("#cliLogin").addEventListener("click", async () => {
+  const r = await api("cli_login", S.settings.cli_tool || "claude");
+  if (r?.ok) toast(r.note, false, 9000); else toast(r?.error || "로그인 창을 열지 못했습니다", true, 7000);
+});
 $("#sProvider").addEventListener("change", async (e) => { await saveSettings({ provider: e.target.value }); fillSettings(); });
 $("#settingsDlg").addEventListener("change", async (e) => {
   const el = e.target;
@@ -314,6 +456,7 @@ $("#settingsDlg").addEventListener("change", async (e) => {
     const v = el.type === "number" ? +el.value : el.value === "true" ? true : el.value === "false" ? false : el.value;
     await saveSettings({ [el.dataset.set]: v });
     if (el.dataset.set === "theme") applyTheme(v);
+    if (el.dataset.set === "cli_tool") cliPaint();
   } else if (el.dataset.model) {
     await saveSettings({ [el.dataset.model]: el.value });
   } else if (el.dataset.keyin) {
@@ -378,6 +521,8 @@ function refreshProject(project) {
     .map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
   api("set_title", `GXW Ladder - ${P.proj.path} - [[PRG]${P.proj.program} ${P.proj.step_total}스텝]`);
   renderNav(); drawLadder(); renderIL(); renderMap();
+  if (!$("#codePane").hidden) codeLoad();                 // 프로그램이 바뀌었다 → 코드도 다시
+  else if (lsGet("gx_code_open") === "1") codeToggle(true);
 }
 function tabTitles() {
   if (!P.proj) return;
@@ -535,7 +680,7 @@ async function openTutor(topic) {
     const r = await api("tutor_topics");
     if (!r?.ok) return;
     Tutor.topics = r.topics; $("#tutorAi").textContent = `— ${r.ai_label || "AI 연결 없음"}`;
-    $("#tutorTopics").innerHTML = r.topics.map((t) => `<button data-topic="${t.id}" data-needs="${t.needs}">${esc(t.title)}</button>`).join("");
+    $("#tutorTopics").innerHTML = r.topics.filter((t) => t.needs !== "question").map((t) => `<button data-topic="${t.id}" data-needs="${t.needs}">${esc(t.title)}</button>`).join("");
     tutorNotes(r);
   }
   $("#tutorLevel").textContent = LEVELS[S.settings.level] || "초급";
@@ -551,7 +696,7 @@ function tutorButtons() {
     b.disabled = !P.proj || !!Tutor.busy || (n === "rung" && P.sel == null) || (n === "device" && !dev);
     b.title = !P.proj ? "먼저 프로젝트를 여세요" : n === "rung" && P.sel == null ? "래더에서 회로를 먼저 누르세요" : n === "device" ? (dev ? `커서의 장치 ${dev}` : "래더에서 접점·코일을 먼저 누르세요") : "";
   });
-  $("#tutorSend").hidden = !!Tutor.busy; $("#tutorStop").hidden = !Tutor.busy || Tutor.busy === "fix"; $("#fixSend").disabled = !!Tutor.busy || !P.proj;
+  $("#tutorSend").hidden = $("#tutorNew").hidden = !!Tutor.busy; $("#tutorStop").hidden = !Tutor.busy || Tutor.busy === "fix"; $("#fixSend").disabled = !!Tutor.busy || !P.proj;
 }
 function tutorCard(title, sub, who) {
   $(".tutor-empty", $("#tutorList"))?.remove();
@@ -563,15 +708,79 @@ function tutorCard(title, sub, who) {
   return el;
 }
 /* 답이 끝나면 "스텝 12"를 누를 수 있게 */
-function tutorLinkify(a) {
-  const text = a.textContent; a.textContent = "";
-  let last = 0;
-  for (const m of text.matchAll(/스텝\s*(\d+)/g)) {
-    a.append(text.slice(last, m.index));
-    const s = document.createElement("span"); s.className = "steplink"; s.dataset.step = m[1]; s.textContent = m[0]; s.title = "이 회로로 가기";
-    a.append(s); last = m.index + m[0].length;
+/* 해설 속 "스텝 N"과 장치 이름(X22·D125·M108·T41…)에 링크를 붙인다.
+   장치 링크는 이름만 같은 아무 곳이 아니라 **해설이 말하는 그 자리**로 간다:
+   ① 같은 줄에 그 장치가 든 명령이 통째로 적혀 있으면(예: "MOV K1 D125", "LD= D145 K0") 그 명령
+   ② 아니면 해설의 문맥 스텝 — 같은 줄의 "스텝 N"(앞 우선) → 이 답에서 앞서 말한 스텝 → 카드의 회로(ctxStep) — 의 회로 안, 없으면 그 스텝에 가장 가까운 곳
+   ③ 문맥이 전혀 없으면 그 장치를 쓰는(OUT·SET·MOV …의 대상) 곳, 그것도 없으면 처음 나오는 곳.
+   돌려주는 값 = 이 답에서 마지막으로 말한 스텝(이어 묻기의 다음 답에 문맥으로) */
+const DEV_HEX = new Set(["X", "Y", "B", "W", "SB", "SW"]);
+const DEV_ALIAS = { TN: "T", TS: "T", CN: "C", CS: "C", SN: "ST", SS: "ST" };
+const LINK_RE = /스텝\s*(\d+)|(?<![A-Za-z0-9_])(SM|SD|SB|SW|ZR|TN|TS|CN|CS|SN|SS|ST|X|Y|M|L|B|F|S|D|W|R|T|C|V|Z)(\d[0-9A-F]*)(?![A-Za-z0-9_])/g;
+const WRITE_OPS = /^(OUT|SET|RST|PLS|PLF|FF|MOVP?|DMOVP?|BMOVP?|FMOVP?|INCP?|DECP?|[+\-*/]P?|BKRST)$/;
+function tutorIndex() {                                      // 장치 → 명령 번호들 (프로그램이 바뀌면 다시)
+  if (Tutor.idx?.proj === P.proj) return Tutor.idx;
+  const byDev = new Map(), pr = P.proj;
+  pr.instructions.forEach((ins, i) => ins.args.forEach((a) => { const k = devKey(a); if (!byDev.has(k)) byDev.set(k, []); if (!byDev.get(k).includes(i)) byDev.get(k).push(i); }));
+  const starts = pr.rungs.map((r) => pr.steps[r.first]).sort((x, y) => x - y);
+  return (Tutor.idx = { proj: pr, byDev, starts });
+}
+const insText = (ins) => [ins.op, ...ins.args].join(" ").toUpperCase();
+function tutorPickInstr(tok, line, ctx, cur = false) {
+  const pr = P.proj, ix = tutorIndex();
+  let cands = ix.byDev.get(devKey(tok)) || [];
+  if (!cands.length) return null;
+  const up = line.toUpperCase().replace(/\s+/g, " ");
+  const verbatim = cands.filter((i) => { const t = insText(pr.instructions[i]), k = up.indexOf(t); return k >= 0 && !/[A-Z0-9]/.test(up[k + t.length] || ""); });
+  if (verbatim.length) cands = verbatim;                     // ① 줄에 적힌 바로 그 명령
+  else if (cur) { const coil = cands.filter((i) => pr.instructions[i].op === "OUT"); if (coil.length) cands = coil; }   // TN1·CN1(현재값) → 타이머·카운터 코일
+  if (ctx != null) {                                         // ② 문맥 스텝의 회로 안 → 가장 가까운 곳
+    const lo = [...ix.starts].reverse().find((s) => s <= ctx) ?? 0, hi = ix.starts.find((s) => s > ctx) ?? Infinity;
+    const inRung = cands.filter((i) => pr.steps[i] >= lo && pr.steps[i] < hi);
+    if (inRung.length) return inRung[0];
+    return cands.reduce((b, i) => (Math.abs(pr.steps[i] - ctx) < Math.abs(pr.steps[b] - ctx) ? i : b), cands[0]);
   }
-  a.append(text.slice(last));
+  const k = devKey(tok);                                      // ③ 문맥 없음: 그 장치를 바꾸는 곳 → 처음
+  return cands.find((i) => { const ins = pr.instructions[i]; return WRITE_OPS.test(ins.op) && devKey(ins.args[ins.args.length - 1] || "") === k; }) ?? cands[0];
+}
+function tutorLinkify(a, ctxStep = null) {
+  const text = a.textContent; a.textContent = "";
+  let lastStep = ctxStep;
+  for (const [n, line] of text.split("\n").entries()) {
+    if (n) a.append("\n");
+    const ms = [...line.matchAll(LINK_RE)];
+    const lineSteps = ms.filter((m) => m[1]).map((m) => [m.index, +m[1]]);
+    let last = 0;
+    for (const m of ms) {
+      let el = null;
+      if (m[1]) {
+        el = document.createElement("span"); el.className = "steplink"; el.dataset.step = m[1]; el.title = "이 회로로 가기";
+      } else if (P.proj && (DEV_HEX.has(m[2]) || /^\d+$/.test(m[3]))) {
+        const dev = (DEV_ALIAS[m[2]] || m[2]) + m[3];
+        const ctx = (lineSteps.filter(([k]) => k < m.index).pop() || lineSteps[0] || [0, lastStep])[1];
+        const i = tutorPickInstr(dev, line, ctx, /^(TN|CN|SN)$/.test(m[2]));
+        if (i != null) {
+          const ins = P.proj.instructions[i];
+          el = document.createElement("span"); el.className = "devlink"; el.dataset.i = i;
+          el.title = `스텝 ${P.proj.steps[i]}의 ${[ins.op, ...ins.args].join(" ")}(으)로 가기`;
+        }
+      }
+      if (!el) continue;
+      a.append(line.slice(last, m.index)); el.textContent = m[0]; a.append(el); last = m.index + m[0].length;
+    }
+    a.append(line.slice(last));
+    if (lineSteps.length) lastStep = lineSteps[lineSteps.length - 1][1];
+  }
+  return lastStep;
+}
+function tutorGoInstr(i) {                                    // 장치 링크: 그 명령의 칸으로 커서 + 잠깐 반짝
+  if (!L.doc) return;
+  show("ladder"); curToInstr(i);
+  const el = $(`#ladder .el[data-i="${i}"]`);
+  if (!el) { toast("고친 뒤 변환하지 않은 회로라 그 자리를 찾지 못했습니다"); return; }
+  el.scrollIntoView({ block: "center", inline: "center" });
+  el.classList.remove("flash"); void el.getBBox(); el.classList.add("flash");
+  setTimeout(() => el.classList.remove("flash"), 1600);
 }
 function tutorGoStep(step) {
   if (!L.doc) return;
@@ -585,8 +794,9 @@ async function tutorAsk(topic, question = "") {
   const t = Tutor.topics?.find((x) => x.id === topic); if (!t) return;
   const dev = tutorDevice(), blk = L.doc ? curBlock() : null;
   const sub = t.needs === "rung" ? (blk?.step != null ? `스텝 ${blk.step}` : "") : t.needs === "device" ? dev : "";
-  const card = { el: tutorCard(t.title, sub), topic, turns: [], first: null };
+  const card = { el: tutorCard(t.title, sub), topic, turns: [], first: null, ctxStep: t.needs === "rung" ? blk?.step ?? null : null };
   Tutor.cards.unshift(card);
+  if (question) { const qe = document.createElement("div"); qe.className = "tutor-q first"; qe.textContent = question; card.el.append(qe); }
   const rec = { q: "", a: "" }; card.turns.push(rec);
   await tutorRunFirst(card, { topic, rung: P.sel, device: dev, question }, rec);   // 첫 user 글(상황 포함)은 파이썬이 돌려준다 → 이어 물을 때 history로
 }
@@ -606,15 +816,22 @@ async function tutorRunFirst(card, req, rec) {
       Tutor.busy = null; tutorButtons();
       if (!res.ok) { a.classList.add("err"); a.textContent = (res.error || "실패했습니다") + "\n→ 상태 막대의 AI 칩(또는 설정)에서 AI 연결을 확인하세요."; card.turns.pop(); }
       else if (first) a.textContent = "(빈 답변)";
-      else tutorLinkify(a);
+      else card.ctxStep = tutorLinkify(a, card.ctxStep);       // 이 답이 말한 스텝을 다음 답의 문맥으로
     },
   };
 }
-async function tutorFollow() {
+/* 주제 단추 없이 바로 묻기: 카드가 없거나(또는 [새 질문]) 마지막 카드가 문제 고치기·밖에서 온 해설이면 새 '질문' 카드 —
+   상황(프로그램·이 파일과 이어진 Factory IO 장면·지금 값·최근 기록)은 파이썬이 모아 붙인다 */
+async function tutorFollow(fresh = false) {
   const input = $("#tutorInput"), q = input.value.trim();
   if (!q || Tutor.busy) return;
+  if (!P.proj) { toast("먼저 프로젝트를 여세요", true); return; }
   const card = Tutor.cards[0];
-  if (!card || !card.turns.length) { toast(card?.fix ? "문제를 더 적으려면 [문제 고치기]를 누르세요" : "먼저 위에서 주제를 고르세요"); return; }
+  if (fresh || !card || !card.turns.length || card.fix || card.note) {
+    input.value = ""; syncClear(input);
+    await tutorAsk("ask", q);
+    return;
+  }
   const history = card.turns.flatMap((t) => [{ role: "user", content: t.q }, { role: "assistant", content: t.a }]);
   const qe = document.createElement("div"); qe.className = "tutor-q"; qe.textContent = q; card.el.append(qe);
   input.value = ""; syncClear(input);
@@ -623,7 +840,7 @@ async function tutorFollow() {
 }
 function tutorNotes(r) {
   (r.notes || []).slice(Tutor.shown || 0).forEach((n) => {
-    const card = { el: tutorCard(n.title, n.at, n.who), topic: "process", turns: [{ q: `[${n.who}가 보낸 해설: ${n.title}]`, a: n.text }], first: null };
+    const card = { el: tutorCard(n.title, n.at, n.who), topic: "process", turns: [{ q: `[${n.who}가 보낸 해설: ${n.title}]`, a: n.text }], first: null, note: true };
     const a = document.createElement("div"); a.className = "tutor-a"; a.textContent = n.text; card.el.append(a); tutorLinkify(a);
     Tutor.cards.unshift(card);
   });
@@ -724,38 +941,33 @@ $("#fixRecord").addEventListener("click", async () => {
   Tutor.cards.unshift(card);
 });
 
-/* ---------------- pymodbus 코드 보기 ---------------- */
-function pyPaint(code) {                                   // 가벼운 색칠: 주석·문자열·예약어 (한 줄씩)
-  const KW = /\b(def|return|import|from|if|else|elif|for|in|while|try|except|finally|raise|pass|not|and|or|True|False|None|continue|lambda)\b/g;
-  return code.split("\n").map((line) => {
-    const m = line.match(/^((?:[^#"']|"[^"]*"|'[^']*')*)(#.*)?$/) || [null, line, ""];
-    const body = esc(m[1]).replace(/(&quot;[^&]*?&quot;|&#39;[^&]*?&#39;)/g, '<span class="s">$1</span>').replace(KW, '<span class="k">$1</span>');
-    return body + (m[2] ? `<span class="c">${esc(m[2])}</span>` : "");
-  }).join("\n");
-}
-async function openPyCode() {
-  if (!P.proj) { toast("먼저 프로젝트를 여세요"); return; }
-  const r = await api("pymodbus_code");
-  if (!r?.ok) { toast(r?.error || "코드를 만들지 못했습니다", true); return; }
-  $("#pyCode").dataset.code = r.code; $("#pyCode").innerHTML = pyPaint(r.code);
-  if (!$("#pyDlg").open) $("#pyDlg").showModal();
-}
-$("#pyBtn").addEventListener("click", openPyCode);
-$("#pyCopy").addEventListener("click", async () => {
-  const code = $("#pyCode").dataset.code || "";
-  try { await navigator.clipboard.writeText(code); toast("복사했습니다"); }
-  catch (e) { const s = getSelection(), rg = document.createRange(); rg.selectNodeContents($("#pyCode")); s.removeAllRanges(); s.addRange(rg); document.execCommand("copy"); toast("복사했습니다"); }
-});
-$("#pySave").addEventListener("click", async () => { const r = await api("pymodbus_save"); if (r?.ok && r.path) toast(`저장했습니다: ${r.path}`); else if (r && !r.ok) toast(r.error, true); });
-$("#pyExplain").addEventListener("click", () => { $("#pyDlg").close(); openTutor("modbus"); });
-
+$("#pyBtn").addEventListener("click", () => codeToggle());
 $("#tutorBtn").addEventListener("click", () => ($("#tutorPane").hidden ? openTutor() : closeTutor()));
 $("#tutorClose").addEventListener("click", () => closeTutor());
 $("#tutorTopics").addEventListener("click", (e) => { const b = e.target.closest("[data-topic]"); if (b && !b.disabled) tutorAsk(b.dataset.topic); });
-$("#tutorSend").addEventListener("click", tutorFollow);
+$("#tutorSend").addEventListener("click", () => tutorFollow());
+$("#tutorNew").addEventListener("click", () => tutorFollow(true));
+/* 해설 패널 크기: 왼쪽 가장자리를 끌어 폭, 가−/가+로 글자 크기, [넓게]로 화면 절반 — 이 PC에 기억 */
+function tutorSize(w, fs) {
+  const pane = $("#tutorPane");
+  if (w != null) { w = Math.round(Math.min(innerWidth * 0.8, Math.max(260, w))); document.body.style.setProperty("--tutor-w", w + "px"); lsSet("gx_tutor_w", w); }
+  if (fs != null) { fs = Math.round(Math.min(1.8, Math.max(0.8, fs)) * 10) / 10; pane.style.setProperty("--tutor-fs", fs); lsSet("gx_tutor_fs", fs); }
+  $("#tutorWide").textContent = $("#tutorPane").offsetWidth > innerWidth * 0.45 ? "기본 폭" : "넓게";
+}
+const tutorFs = () => +getComputedStyle($("#tutorPane")).getPropertyValue("--tutor-fs") || 1;
+dragSize($("#tutorGrip"), (m) => { $("#tutorGrip").classList.add("drag"); tutorSize(innerWidth - m.clientX); });
+addEventListener("mouseup", () => $("#tutorGrip").classList.remove("drag"));
+$("#tutorGrip").addEventListener("dblclick", () => tutorSize(380));
+$("#tutorFontUp").addEventListener("click", () => tutorSize(null, tutorFs() + 0.1));
+$("#tutorFontDown").addEventListener("click", () => tutorSize(null, tutorFs() - 0.1));
+$("#tutorWide").addEventListener("click", () => tutorSize($("#tutorPane").offsetWidth > innerWidth * 0.45 ? 380 : innerWidth * 0.5));
+(() => { const w = lsGet("gx_tutor_w"), fs = lsGet("gx_tutor_fs"); if (w) document.body.style.setProperty("--tutor-w", w + "px"); if (fs) $("#tutorPane").style.setProperty("--tutor-fs", fs); })();
 $("#tutorStop").addEventListener("click", () => { if (Tutor.busy && Tutor.busy !== "pending") api("ask_stop", Tutor.busy); });
-$("#tutorInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (e.ctrlKey) $("#fixSend").click(); else tutorFollow(); } });
-$("#tutorList").addEventListener("click", (e) => { const s = e.target.closest(".steplink"); if (s) tutorGoStep(+s.dataset.step); });
+$("#tutorInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (e.ctrlKey) $("#fixSend").click(); else tutorFollow(e.altKey); } });
+$("#tutorList").addEventListener("click", (e) => {
+  const s = e.target.closest(".steplink"), d = e.target.closest(".devlink");
+  if (s) tutorGoStep(+s.dataset.step); else if (d) tutorGoInstr(+d.dataset.i);
+});
 $("#tutorLevel").addEventListener("click", () => $("#levelChip").click());
 
 /* ================================================================ PLC 실행 · 상태 ================================================================ */
@@ -1529,6 +1741,7 @@ Keys.on("*", "f5", () => P.proj && setRun(!P.state?.running));
 Keys.on("*", "alt+i", () => (AskBox.isOpen() ? AskBox.focusInput() : Keys.mode() === "ladder" ? findFocus() : AskBox.open()));
 Keys.on("ladder", "alt+q", askRung);
 Keys.on("*", "ctrl+f", () => ctrlF());
+Keys.on("*", "ctrl+shift+p", () => codeToggle());
 Keys.on("ladder", "ctrl+f", () => ctrlF("ladder"));
 Keys.on("il", "ctrl+f", () => ctrlF("il"));
 Keys.on("*", "ctrl+e", () => { if (P.proj) { show("il"); openEditor(); } });

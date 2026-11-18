@@ -313,7 +313,46 @@ dialog h3:not(:first-child) { margin-top: 16px; }
 main { overflow: hidden; }
 #view-ladder { display: flex; flex-direction: column; min-height: 0; }
 #view-ladder[hidden] { display: none; }
-.find-area { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+.find-area { flex: 1; min-height: 0; min-width: 0; position: relative; display: flex; flex-direction: column; }
+.ld-split { flex: 1; min-height: 0; display: flex; }
+/* pymodbus 코드 창 — VS Code Dark+ 색 */
+.code-pane { flex: none; width: var(--code-w, 46%); min-width: 280px; max-width: 75%; display: flex; flex-direction: column; background: var(--c-bg); color: var(--c-fg); border-left: 1px solid var(--c-edge); }
+/* 코드 창 색 (사용자: "다크모드가 칙칙 — 부드럽고 따뜻한 느낌으로"): 회색-검정 대신 갈색빛 숯색 바탕 + 크림색 글 + 채도를 낮춘 따뜻한 색.
+   밝게는 미색 종이 톤. [어둡게/밝게] 단추(#codeTheme)로 바꾸고 이 PC에 기억(gx_code_theme) */
+.code-pane, .code-pane[data-ctheme="warm-dark"] {
+  --c-bg: #2B2621; --c-head: #241F1B; --c-tab: #2B2621; --c-edge: #3D352D; --c-fg: #E9DDCB; --c-gut: #85796B; --c-gut-on: #E9DDCB;
+  --c-hover: #342E28; --c-rung: rgba(232, 168, 108, 0.13); --c-cur: rgba(232, 168, 108, 0.28); --c-mark: #E8A86C;
+  --c-btn: #352F29; --c-btn-h: #433A32; --c-btn-fg: #E2D5C2;
+  --c-kw: #EBA17E; --c-ctl: #D9A6C4; --c-str: #B5C98E; --c-com: #9A9180; --c-num: #EDBF73; --c-fn: #F2CF8E; --c-var: #DCCBB3;
+  --c-const: #95C9BE; --c-cls: #A8CFA0; --c-warn: #F0B356; --c-rh: #E3B277;
+}
+.code-pane[data-ctheme="warm-light"] {
+  --c-bg: #FBF6EE; --c-head: #F2EADF; --c-tab: #FBF6EE; --c-edge: #E2D6C6; --c-fg: #3D342B; --c-gut: #A89B8A; --c-gut-on: #5A4D40;
+  --c-hover: #F4ECE0; --c-rung: rgba(214, 137, 72, 0.12); --c-cur: rgba(214, 137, 72, 0.24); --c-mark: #D68948;
+  --c-btn: #FFFDF9; --c-btn-h: #F1E7DA; --c-btn-fg: #4E4337;
+  --c-kw: #B4532E; --c-ctl: #9A4C86; --c-str: #5E7D2F; --c-com: #8F8474; --c-num: #A8660F; --c-fn: #8A5A00; --c-var: #4A3F33;
+  --c-const: #2F7A72; --c-cls: #3E7D4E; --c-warn: #B06F00; --c-rh: #A8641E;
+}
+.code-pane[hidden], .code-split[hidden] { display: none; }
+.code-head { display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 6px 0 0; background: var(--c-head); border-bottom: 1px solid var(--c-edge); font-size: 12px; color: var(--c-btn-fg); flex: none; }
+.code-tab { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 12px; background: var(--c-tab); border-top: 2px solid var(--c-mark); color: var(--c-fg); }
+.py-ic { font: 700 10px var(--mono); color: var(--c-mark); }
+.code-warn { color: var(--c-warn); font-size: 11.5px; cursor: help; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.code-head button { height: 22px; padding: 0 9px; border: 1px solid var(--c-edge); border-radius: 4px; background: var(--c-btn); color: var(--c-btn-fg); font-size: 12px; cursor: pointer; }
+.code-head button:hover { background: var(--c-btn-h); }
+.code-follow { display: flex; align-items: center; gap: 3px; margin-right: 4px; cursor: pointer; }
+.code-follow input { accent-color: var(--c-mark); }
+.code-body { position: relative; flex: 1; min-height: 0; overflow: auto; font: 12.5px/1.6 Consolas, 'Cascadia Mono', 'D2Coding', var(--mono); padding: 4px 0 40px; scrollbar-color: var(--c-edge) transparent; }
+.code-body .cl { display: flex; white-space: pre; cursor: pointer; border-left: 3px solid transparent; }
+.code-body .cl:hover { background: var(--c-hover); }
+.code-body .cl.rung { background: var(--c-rung); border-left-color: var(--c-mark); }
+.code-body .cl.cur { background: var(--c-cur); }
+.code-body .ln { flex: none; width: 4.2em; padding-right: 1.4em; text-align: right; color: var(--c-gut); user-select: none; }
+.code-body .cl.rung .ln, .code-body .cl.cur .ln { color: var(--c-gut-on); }
+.code-body .tx { flex: none; padding-right: 2em; }
+.py-kw { color: var(--c-kw); } .py-ctl { color: var(--c-ctl); } .py-str { color: var(--c-str); } .py-com { color: var(--c-com); font-style: italic; }
+.py-num { color: var(--c-num); } .py-fn { color: var(--c-fn); } .py-var { color: var(--c-var); } .py-const { color: var(--c-const); } .py-cls { color: var(--c-cls); }
+.py-com.warn { color: var(--c-warn); font-style: normal; } .py-com.rh { color: var(--c-rh); font-weight: 700; font-style: normal; }
 .find-box { position: absolute; top: 6px; right: 22px; z-index: 5; display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: #fff;
   border: 1px solid #A8B3C2; border-radius: 3px; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18); color: var(--muted); }
 .find-box[hidden], .find-area[hidden] { display: none; }
@@ -353,7 +392,7 @@ body.no-ai #aiChip, body.no-ai #askRung, body.no-ai [data-ask], body.no-ai .ai-o
 .ld-tools button kbd { border: 0; background: none; padding: 0; font-size: 9px; color: #1D2FD8; }
 .ld-tools button:hover { border-color: #7DA2CE; background: linear-gradient(#EAF3FD, #D5E6FA); }
 .ld-tools button.on { border-color: #5C8FD6; background: #CFE2FA; font-weight: 700; }
-body:not([data-lmode="write"]) .ld-tools button:not([data-lk="f2"]):not([data-lk="f3"]):not([data-lk="f4"]):not([data-lk="shift+enter"]):not([data-lk="f5"]) { opacity: 0.45; }
+body:not([data-lmode="write"]) .ld-tools button:not(.keep):not([data-lk="f2"]):not([data-lk="f3"]):not([data-lk="f4"]):not([data-lk="shift+enter"]):not([data-lk="f5"]) { opacity: 0.45; }
 .ladder .rung.dirty .rung-hit { fill: #E3E4E6; }            /* 변환 안 된 회로는 회색(GX Works2처럼) */
 .ladder .rung.dirty .step { fill: #B5450B; font-weight: 700; }
 body[data-lmode="write"] .ladder .cursor { stroke: #1D2FD8; stroke-width: 2.4; fill: rgba(29, 47, 216, 0.07); }
@@ -380,6 +419,8 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 /* ---------------- AI 조작 창구 (설정 창) ---------------- */
 .mcp-box { border: 1px solid var(--line); background: var(--surface-2); padding: 8px 10px; margin: 6px 0; display: grid; gap: 6px; }
 .mcp-box[hidden] { display: none; }
+.cli-box { border: 1px solid var(--line); background: var(--surface-2); padding: 8px 10px; margin: 6px 0; display: grid; gap: 6px; }
+.cli-box code { user-select: all; }
 .mcp-line { display: grid; gap: 3px; font-size: 0.92rem; }
 .mcp-line code, .mcp-line pre { flex: 1; min-width: 0; margin: 0; padding: 3px 6px; background: #fff; border: 1px solid var(--line); font: 0.85rem var(--mono); white-space: pre-wrap; word-break: break-all; user-select: all; }
 .mcp-log { margin: 4px 0 0; padding: 0; list-style: none; max-height: 180px; overflow: auto; font: 0.85rem var(--mono); }
@@ -403,7 +444,9 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .as-t th { background: var(--chrome); font-weight: 700; }
 
 /* ---------------- AI 해설 패널 ---------------- */
-#tutorPane { flex: none; width: var(--tutor-w, 380px); max-width: 55vw; min-width: 260px; display: flex; flex-direction: column; border-left: 1px solid #9DB6D6; background: #fff; overflow: hidden; }
+#tutorPane { position: relative; flex: none; width: var(--tutor-w, 380px); max-width: 80vw; min-width: 260px; display: flex; flex-direction: column; border-left: 1px solid #9DB6D6; background: #fff; overflow: hidden; --tutor-fs: 1; }
+.tutor-grip { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 3; }
+.tutor-grip:hover, .tutor-grip.drag { background: #BFD6F2; }
 #tutorPane[hidden] { display: none; }
 .tutor-topics { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; border-bottom: 1px solid var(--line); background: #F4F7FB; }
 .tutor-topics button { font: inherit; font-size: 0.86rem; padding: 3px 8px; border: 1px solid #B9C6D8; border-radius: 3px; background: #fff; cursor: pointer; }
@@ -416,12 +459,16 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .tutor-card h4 { margin: 0 0 4px; font-size: 0.9rem; display: flex; gap: 6px; align-items: baseline; }
 .tutor-card h4 small { color: var(--muted); font-weight: 400; }
 .tutor-card .who { margin-left: auto; font-size: 0.75rem; color: #fff; background: #6B7A90; border-radius: 3px; padding: 0 5px; }
-.tutor-q { font-weight: 600; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
-.tutor-a { white-space: pre-wrap; line-height: 1.6; font-size: 0.93rem; overflow-wrap: anywhere; }
+.tutor-q { font-size: calc(0.93rem * var(--tutor-fs)); white-space: pre-wrap; font-weight: 600; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.tutor-a { white-space: pre-wrap; line-height: 1.6; font-size: calc(0.93rem * var(--tutor-fs)); overflow-wrap: anywhere; }
 .tutor-a.err { color: var(--bad); }
 .tutor-a .steplink { color: var(--accent); cursor: pointer; text-decoration: underline dotted; }
+.tutor-a .devlink { color: #0B7A50; cursor: pointer; text-decoration: underline dotted; font-family: var(--mono); }
+.tutor-a .devlink:hover, .tutor-a .steplink:hover { text-decoration-style: solid; }
+@keyframes gxflash { 0%, 100% { opacity: 1; } 25%, 75% { opacity: 0.15; } }
+.ladder .el.flash .dev, .ladder .el.flash .op, .ladder .el.flash .mn { fill: #D93025; font-weight: 700; animation: gxflash 0.8s 2; }
 .tutor-foot { display: flex; gap: 4px; align-items: flex-end; padding: 6px; border-top: 1px solid var(--line); }
-.tutor-foot textarea { flex: 1; min-height: 2.4rem; max-height: 7rem; resize: none; font: inherit; font-size: 0.9rem; }
+.tutor-foot textarea { flex: 1; min-height: 2.4rem; max-height: 7rem; resize: none; font: inherit; font-size: calc(0.9rem * var(--tutor-fs)); }
 .tutor-btns { display: flex; flex-direction: column; gap: 3px; }
 .tutor-btns .fix { border-color: #C77D1E; color: #8A4B00; }
 .tutor-opts { display: flex; align-items: center; gap: 6px; padding: 0 6px 6px; font-size: 0.84rem; color: var(--muted); }
@@ -441,9 +488,6 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .fix-state.ok { color: #14803C; font-weight: 600; } .fix-state.bad { color: var(--bad); }
 .tutor-tb { width: auto; padding: 0 8px; gap: 5px; display: inline-flex; align-items: center; font-size: 0.9rem; }
 .tutor-tb.on { background: #DCE8F8; border-color: #7FA3D6; }
-.py-dlg { width: min(980px, 94vw); }
-.py-code { margin: 0; max-height: 62vh; overflow: auto; padding: 10px 12px; background: #1E2430; color: #E6EAF2; border-radius: 4px; font: 0.86rem/1.5 var(--mono); white-space: pre; tab-size: 4; user-select: text; }
-.py-code .c { color: #8FA3BF; } .py-code .s { color: #B5E08D; } .py-code .k { color: #7FB6FF; }
 /* 설정 창: 넓게, 두 단으로 (세로로만 길던 것) */
 #settingsDlg { width: min(1120px, calc(100vw - 2rem)); }
 .set-cols { column-count: 2; column-gap: 22px; column-rule: 1px solid var(--line); }
