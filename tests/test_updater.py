@@ -1,6 +1,7 @@
 """업데이트: GitHub API는 가짜로, git 저장소·zip은 진짜로 만들어 시험한다."""
 import io
 import json
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -87,7 +88,7 @@ def git(*a, cwd):
     subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)
 
 
-@pytest.mark.skipif(subprocess.run(["git", "--version"], capture_output=True).returncode != 0, reason="git 없음")
+@pytest.mark.skipif(shutil.which("git") is None, reason="git 없음")       # git이 아예 없는 PC에서도 다른 시험은 돌게
 def test_git_update_fast_forward_and_dirty_guard(tmp_path, monkeypatch):
     remote = tmp_path / "remote"
     remote.mkdir()

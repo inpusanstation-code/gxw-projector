@@ -7,13 +7,29 @@
 - `llm.py` — AI 연결(Gemini / Ollama / Claude / OpenRouter / OpenAI 호환), 붐빔 재시도, JSON 수리, 스트리밍, 이어 묻기 history.
 - `prompts.py` — 프롬프트와 `VERSION`(고치면 올리고, 캐시 키에 넣는다).
 - `keystore.py` — API 키는 자격 증명 관리자(서비스 `gxw-ladder`). 설정 파일에 키를 쓰지 않는다.
-- `autosetup.py` — **자동 세팅**(I/O 화면 [자동 세팅…] · 도구 메뉴): `survey`(조사 — mcp_server.Control의 status·mapping·probe 재사용) → `rule_plan`(AI 없이: 응답하는 Modbus 서버가 있으면 TCP 클라이언트)
+- `autosetup.py` — **자동 세팅**(I/O 화면 [자동 세팅…] · 도구 메뉴): `survey`(조사 — mcp_server.Control의 status·mapping·probe + `factoryio.survey`) → `rule_plan`(AI 없이: 응답하는 Modbus 서버가 있으면 TCP 클라이언트, 장면의 태그로 이름·매핑)
   → `ai_plan`(앱의 AI 연결로 다듬기, 프롬프트 `prompts.AUTOSETUP_SYSTEM`) → `clean`(허용된 설정 키·읽히는 장치만) → 화면에서 바뀌는 것(`diff`)을 보고 [적용] → `Api.auto_setup_apply`.
-  AI가 안 되면 규칙 안으로 계속한다. **AI가 Factory IO 태그 번호를 지어내지 않게** 한다(Modbus로는 알 수 없음 — 사용자가 적어 준 것만, 나머지는 questions). tests/test_autosetup.py는 가짜 서버·가짜 AI.
+  AI가 안 되면 규칙 안으로 계속한다. **AI가 Factory IO 태그 번호를 지어내지 않게** 한다 — 태그는 장면 파일에서 읽은 것(`FACTORYIO_TAGS`)만 주고, 장면에 없는 주소로 이은 칸은 `clean`이 questions에 적는다.
+  **선택지**(사용자: "필요한 경우 유저에게 선택사항을 옵션으로"): 정할 수 없는 것은 `plan["choices"]`(지금은 scene = 열려 있는 장면, mapping = keep|address|order)로 내고,
+  화면(`[data-aschoice]`)에서 고르면 `chosen`으로 `auto_setup_plan(hint, use_ai, chosen)`을 다시 부른다. address = 장치 번호가 곧 Factory IO 주소. tests/test_autosetup.py는 가짜 서버·가짜 AI.
+- `gxw_ladder/factoryio.py` — **이 PC의 Factory IO 조사**(실제 PC에서 확인한 것): Modbus 서버 포트는 502가 아닐 수 있다(이 PC는 504) → `find_process`(tasklist + netstat로 프로세스가 듣는 포트).
+  태그 이름·주소는 Modbus가 아니라 **장면 파일**(문서\Factory IO\My Scenes\*.factoryio, XML)에 있다 → `read_scene`: `<Drivers CurrentDriver="32">`(32 = Modbus TCP Server — 확인된 번호만 `DRIVERS`에),
+  `<ModbusTCPServer>`의 BitInputN/BitOutputN/NumericInputN/NumericOutputN(PointIOKey) ↔ `<Object>` 안 태그의 Key·Name, Run/Running 같은 것은 Drivers의 *Key 속성(`SPECIAL`).
+  어느 장면이 열려 있는지는 Factory IO가 알려 주지 않는다 → `rank_scenes` = 추정(`scene_guess`) → 선택지로. 센서 쪽(입력)만 본다: 태그 없는 주소에 값이 있으면 탈락,
+  정지 버튼 B접점·반사형 센서(엘리베이터 입구·출구 포함)는 평소 켜져 있다는 것으로 점수, 그다음 최근 저장 순. **코일은 보지 않는다**(앞서 붙었던 제어기가 쓴 값이 남아 있어 맞는 장면을 탈락시켰었다).
+  새 래더의 장치 이름 `suggest_device`: 센서 n → X(16진 n), 액추에이터 n → Y(20+n), 아날로그 센서 n → D n, 아날로그 출력 n → D(100+n) (사용자의 IO 목록 CSV와 같은 규칙). `survey`가 한 번에.
+  Run 코일을 끄면 시뮬레이션이 멈추고 장면이 처음 상태로 돌아간다(확인). tests/conftest.py가 시험에서는 진짜 Factory IO·장면 폴더를 못 보게 막는다.
+- `newproject.py` — **AI가 만든 래더를 새 프로젝트로**: `data/projects/<이름>.txt` + 매핑 파일(`map_file_name` — `Api._map_file`과 같은 규칙). 앱 안은 `Api.new_project(name, il, scene_path, names, server)`,
+  앱 밖은 `via_mcp`(켜져 있는 앱의 창구 → 화면이 바로 바뀜) 또는 `write_project`(파일 + 설정의 최근 파일).
+- `tools/fio_trial.py` — **래더를 Factory IO에 붙여 실제로 돌려 보기**(사용자: "AI가 pymodbus를 활용해서 공장을 컨트롤 시뮬"): `uv run --with pymodbus python tools/fio_trial.py <il> --seconds N --watch D120,…`
+  (앱의 PLC 엔진 + pymodbus 클라이언트, 센서가 바뀔 때마다 이름으로 한 줄, 끝나면 센서별 횟수) → `--register 이름`으로 앱에 올린다. pymodbus는 앱 의존성이 아니다(도구만).
+  `data/gen/tank7_ladder.py`·`tank8_ladder.py`가 이 방법으로 만든 예(탱크 공장: 식 → LD/AND/OR/ANB/ORB 생성기, 구역별 스텝 D120~D126을 스캔 처음에 D140~로 복사해 한 스캔에 한 번만 넘어가게).
+  **맨 부품은 롤러 컨베이어·엘리베이터에 못 올린다**(롤러 사이로 빠짐 — 7단계에서 확인) → 8단계는 팔레트에 실은 뒤에만 엘리베이터를 탄다.
+- **업데이트가 고친 파일을 덮어쓴다**: 이 폴더가 git 클론이 아니면 앱의 [지금 업데이트]가 추적 파일을 통째로 GitHub 판으로 바꾼다(2026-11-18에 올리지 않은 수정이 사라져 다시 적용했다). 고친 뒤에는 바로 올릴 것.
 - `webview2.py` — WebView2 확인·자동 설치(main 첫 줄).
 - `mcp_server.py` — **AI 조작 창구**(사용자: "너나 다른 AI가 직접 로컬 상황에 맞춰 세팅"): 127.0.0.1에만 열리는 MCP 서버(POST /mcp, JSON-RPC, 답은 JSON — 의존성 없음).
   토큰(`data/mcp.json`, Bearer) 필수, Origin 머리말이 있으면 거절. 설정 `mcp_level` off < read < setup < control(기본 off) — 수준이 모자란 도구는 거절하며 무엇을 올려야 하는지 알려 준다.
-  도구(`TOOLS`: gxw_status·probe·program·read_devices·get/set_mapping·connect·run·write_device·apply_program …)는 `Control`이 `Api` 호출로 옮긴다. 새 도구 = TOOLS 한 줄 + Control 메서드.
+  도구(`TOOLS`: gxw_status·probe·**factoryio**(장면 태그·지금 값)·program·read_devices·get/set_mapping·**new_project**(명령 목록 → 새 프로젝트, 장면대로 매핑)·connect·run·write_device·apply_program …)는 `Control`이 `Api` 호출로 옮긴다. 새 도구 = TOOLS 한 줄 + Control 메서드.
   세팅·조작 도구가 성공하면 `Api._ui_rev`가 올라가고 화면이 `plc_state`의 rev를 보고 다시 읽는다(`aiChanged`). 부른 기록 `log`는 설정 창에 보인다.
   stdio만 되는 도구는 `tools/mcp_stdio.py`가 이어 준다. tests/test_mcp.py는 실제 HTTP로 부른다.
 - `web/common.js`·`common.css` — 공통 UI 부품(팝업 닫기, ✕, 단축키 층, 우클릭 끌기 스크롤, 질문 창, 붐빔 안내). 앱 화면은 `web/app.js`·`app.css`.

@@ -1,0 +1,183 @@
+"""Factory IO 조사(장면 파일의 태그, 프로세스가 연 포트) → 자동 세팅의 선택지 → AI가 만든 래더를 새 프로젝트로"""
+import json
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+FIO5 = ROOT / "examples" / "factoryIO5.gxw"
+
+from gxw_ladder import factoryio  # noqa: E402
+
+K = "00000000-0000-0000-0000-00000000000"            # + 한 글자 = 태그 열쇠
+
+
+def scene_xml(driver="32", extra_input=False):
+    more = f'<BitInput3 PointIOKey="{K}7" />' if extra_input else ""
+    more_obj = f'<Object><Proxy PrefabName="DiffusePhotoelectricSensor" /><BinaryInput Name="끝 감지" Key="{K}7" /></Object>' if extra_input else ""
+    return f"""<FactoryIO Type="MySavedScene" Version="2.5.10">
+  <Description Data="시험 장면" />
+  <Object><Proxy PrefabName="StartPushButton" /><BinaryInput Name="Start" Key="{K}1" /><BinaryOutput Name="Start light" Key="{K}4" /></Object>
+  <Object><Proxy PrefabName="StopPushButton" /><BinaryInput Name="Stop" Key="{K}2" /></Object>
+  <Object><Proxy PrefabName="BeltConveyor2M" /><BinaryOutput Name="컨베이어" Key="{K}5" /><BinaryOutput Name="-" Key="{K}9" /></Object>
+  <Object><Proxy PrefabName="VisionSensor" /><IntInput Name="비전" Key="{K}6" /></Object>
+  <Object><Proxy PrefabName="DigitalDisplay" /><IntOutput Name="카운터" Key="{K}8" /></Object>
+  {more_obj}
+  <Drivers CurrentDriver="{driver}" RunInputKey="{K}3" RunOutputKey="{K}a">
+    <ModbusTCPServer>
+      <PointIOCount BitInputCount="3" BitOutputCount="3" FloatInputCount="0" FloatOutputCount="0" IntInputCount="0" IntOutputCount="0" NumericInputCount="1" NumericOutputCount="1" />
+      <PointIOOffset BitInputOffset="0" BitOutputOffset="0" NumericInputOffset="0" NumericOutputOffset="0" />
+      <BitInput0 PointIOKey="{K}1" /><BitInput1 PointIOKey="{K}2" /><BitInput2 PointIOKey="{K}3" />{more}
+      <BitInput9 PointIOKey="00000000-0000-0000-0000-000000000000" />
+      <BitOutput0 PointIOKey="{K}4" /><BitOutput1 PointIOKey="{K}5" /><BitOutput2 PointIOKey="{K}a" />
+      <NumericInput0 PointIOKey="{K}6" /><NumericOutput0 PointIOKey="{K}8" />
+      <Properties ScaleFactor="100" />
+    </ModbusTCPServer>
+  </Drivers>
+</FactoryIO>"""
+
+
+@pytest.fixture
+def scenes(tmp_path, monkeypatch):
+    d = tmp_path / "My Scenes"
+    d.mkdir()
+    (d / "작은 공장.factoryio").write_text("﻿" + scene_xml(), encoding="utf-8")
+    time.sleep(0.02)
+    (d / "큰 공장.factoryio").write_text("﻿" + scene_xml(extra_input=True), encoding="utf-8")
+    (d / "다른 드라이버.factoryio").write_text(scene_xml(driver="16384"), encoding="utf-8")
+    monkeypatch.setattr(factoryio, "scene_dir", lambda: d)
+    return d
+
+
+@pytest.fixture
+def fake_fio(monkeypatch):
+    """Factory IO 흉내: 502가 아닌 포트의 Modbus 서버 — 프로세스가 연 포트로만 찾을 수 있다. Stop(1번)이 켜져 있다."""
+    from gxw_ladder.modbus import ModbusDataStore, ModbusServer
+    store = ModbusDataStore()
+    store.discrete[1] = True
+    srv = ModbusServer("127.0.0.1", 0, store)
+    srv.start()
+    port = srv.server_address[1]
+    monkeypatch.setattr(factoryio, "find_process", lambda: {"running": True, "pid": 1, "ports": [{"host": "127.0.0.1", "port": port}]})
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    app = pytest.importorskip("app")
+    for name, sub in (("DATA", ""), ("SETTINGS_FILE", "settings.json"), ("MAPS", "maps"), ("EDITS", "edits")):
+        monkeypatch.setattr(app, name, tmp_path / sub if sub else tmp_path)
+    a = app.Api()
+    a._mcp.file = tmp_path / "mcp.json"
+    yield a
+    a.shutdown()
+
+
+def test_scene_file_gives_tag_names_addresses_and_devices(scenes):
+    sc = factoryio.read_scene(scenes / "작은 공장.factoryio")
+    assert sc["modbus_server"] and sc["driver"] == "ModbusTCPServer" and sc["description"] == "시험 장면"
+    assert [(x["addr"], x["name"], x["device"]) for x in sc["tags"]["inputs"]] == [(0, "Start", "X0"), (1, "Stop", "X1"), (2, "FACTORY I/O (Running)", "X2")]
+    assert [(x["name"], x["device"], x["part"]) for x in sc["tags"]["outputs"]] == [
+        ("Start light", "Y20", "StartPushButton"), ("컨베이어", "Y21", "BeltConveyor2M"), ("FACTORY I/O (Run)", "Y22", "FactoryIO")]
+    assert sc["tags"]["input_registers"][0]["device"] == "D0" and sc["tags"]["holding_registers"][0]["device"] == "D100"
+    m = factoryio.scene_mapping(sc)
+    assert m["inputs"] == {"X0": 0, "X1": 1, "X2": 2} and m["outputs"]["Y21"] == 1 and m["names"]["Y21"] == "컨베이어" and m["names"]["D100"] == "카운터"
+    assert not factoryio.read_scene(scenes / "다른 드라이버.factoryio")["modbus_server"]
+
+
+def test_live_values_pick_the_scene_that_fits(scenes):
+    live = {"inputs": [False, True, False, True], "outputs": [False] * 4, "input_registers": [0], "holding_registers": [0]}   # 3번 센서가 켜져 있다
+    ranked = factoryio.rank_scenes(live, scenes)
+    assert [x["name"] for x in ranked] == ["큰 공장", "작은 공장", "다른 드라이버"]
+    assert ranked[0]["fits"] is True and ranked[1]["fits"] is False and "3" in ranked[1]["why"][0]
+    assert ranked[0]["score"] == 2                                   # Stop은 켜져 있고 Start는 꺼져 있다
+    assert factoryio.rank_scenes(None, scenes)[0]["name"] == "큰 공장"  # 값을 못 읽으면 최근 저장 순
+
+
+def test_survey_finds_server_on_the_port_factory_io_opened(scenes, fake_fio):
+    s = factoryio.survey({"fio_host": "127.0.0.1", "fio_port": 1})
+    assert s["server"] == {"host": "127.0.0.1", "port": fake_fio.server_address[1]}
+    assert s["scene"]["name"] == "큰 공장" and s["scene_guess"]
+    assert {x["name"]: x["value"] for x in s["scene"]["tags"]["inputs"]}["Stop"] is True
+    picked = factoryio.survey({"fio_port": 1}, str(scenes / "작은 공장.factoryio"))
+    assert picked["scene"]["name"] == "작은 공장" and not picked["scene_guess"]
+
+
+def test_auto_setup_uses_scene_tags_and_offers_choices(api, scenes, fake_fio):
+    assert api.open_project(str(FIO5))["ok"]
+    r = api.auto_setup_plan("", False)
+    p = r["plan"]
+    assert p["role"] == "tcp_client" and p["settings"]["fio_port"] == fake_fio.server_address[1]
+    assert r["found"]["factoryio"] == {"running": True, "server": {"host": "127.0.0.1", "port": fake_fio.server_address[1]}, "scene": "큰 공장", "guess": True}
+    by_id = {c["id"]: c for c in p["choices"]}
+    assert [o["label"] for o in by_id["scene"]["options"]] == ["큰 공장", "작은 공장"] and by_id["scene"]["value"].endswith("큰 공장.factoryio")
+    assert by_id["mapping"]["value"] == "order"                      # 프로그램의 장치(X5, Y28 …)가 이 장면에 없다 → 순서대로
+    assert p["mapping"]["names"]["X0"] == "Start" and p["mapping"]["names"]["X1"] == "Stop"      # 그 주소에 있는 태그 이름
+    # 사용자가 고른다: 다른 장면 + '장치 번호 = 주소'
+    r2 = api.auto_setup_plan("", False, {"scene": str(scenes / "작은 공장.factoryio"), "mapping": "address"})
+    p2 = r2["plan"]
+    assert p2["chosen"]["mapping"] == "address" and p2["mapping"]["inputs"] == {"X0": 0, "X1": 1, "X2": 2}
+    assert p2["mapping"]["outputs"] == {"Y20": 0, "Y21": 1, "Y22": 2} and p2["mapping"]["names"]["Y21"] == "컨베이어"
+    assert any("장면에 없어" in x for x in p2["reasons"])
+    done = api.auto_setup_apply(p2, True, False)
+    assert done["ok"] and done["connected"] and api._rt.mapping["outputs"] == {"Y20": 0, "Y21": 1, "Y22": 2}
+    time.sleep(0.3)
+    assert api.plc_state()["state"]["bits"]["X1"] is True            # Stop 센서가 X1로 들어온다
+
+
+def test_new_project_from_il_fills_mapping_from_scene(api, scenes, fake_fio, tmp_path):
+    il = 'NOTE "자기유지"\nLD X0\nOR M0\nAND X1\nOUT M0\nLD M0\nOUT Y21\nOUT Y20\nEND\n'
+    r = api.new_project("시험 공장", il, str(scenes / "작은 공장.factoryio"), {"M0": "운전 중"}, {"host": "127.0.0.1", "port": fake_fio.server_address[1]})
+    assert r["ok"] and r["project"]["title"] == "시험 공장" and not r["check"]["errors"]
+    assert Path(r["project"]["path"]) == tmp_path / "projects" / "시험 공장.txt"
+    m = r["project"]["mapping"]
+    assert m["outputs"] == {"Y20": 0, "Y21": 1, "Y22": 2} and m["names"]["X0"] == "Start" and m["names"]["M0"] == "운전 중"
+    assert r["settings"]["recent"][0]["path"] == r["project"]["path"] and api._settings.get()["fio_port"] == fake_fio.server_address[1]
+    assert api.fio_connect()["ok"]
+    api.plc_run(True)
+    api.plc_write("M0", True)                                        # Stop(X1)이 켜져 있으니 자기유지된다
+    time.sleep(0.4)
+    assert fake_fio.store.coils[1] is True and fake_fio.store.coils[0] is True      # 컨베이어·Start light가 Factory IO로 나갔다
+    assert not api.new_project("빈", "")["ok"]
+
+
+def test_mcp_tools_survey_and_register(api, scenes, fake_fio):
+    api.save_settings({"mcp_level": "setup", "mcp_port": 0})
+
+    def tool(tool_name, **args):
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool_name, "arguments": args}}).encode()
+        req = urllib.request.Request(api._mcp.url, data=body, method="POST",
+                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {api._mcp.token}"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            res = json.loads(resp.read())["result"]
+        return res["isError"], json.loads(res["content"][0]["text"]) if not res["isError"] else res["content"][0]["text"]
+
+    err, s = tool("gxw_factoryio")
+    assert not err and s["server"]["port"] == fake_fio.server_address[1] and s["scene"]["tags"]["outputs"][1]["device"] == "Y21"
+    rev = api._ui_rev
+    err, r = tool("gxw_new_project", name="AI 래더", il="LD X0\nOUT Y21\nEND", scene=s["scene"]["path"], host="127.0.0.1", port=s["server"]["port"])
+    assert not err and r["opened"] == "AI 래더" and r["mapped"]["inputs"] == 4 and not r["problems"]
+    assert api._ui_rev == rev + 1 and api._loaded.title == "AI 래더"   # 화면이 다시 읽는다
+    # 앱 밖의 도구(tools/fio_trial.py)가 쓰는 길도 같은 창구로
+    import newproject
+    msg = newproject.via_mcp(api._mcp.file.parent, "밖에서", "LD X1\nOUT Y20\nEND", s["scene"]["path"], {"M1": "메모"}, None)
+    assert msg.startswith("앱에 올렸습니다") and api._loaded.title == "밖에서" and api._rt.mapping["names"]["M1"] == "메모"
+    api.save_settings({"mcp_level": "read"})
+    assert newproject.via_mcp(api._mcp.file.parent, "거절", "LD X1\nOUT Y20", None, None, None).startswith("앱이 거절했습니다")
+
+
+def test_write_project_without_app(tmp_path):
+    import newproject
+    (tmp_path / "settings.json").write_text(json.dumps({"recent": [{"path": "old.gxw"}], "theme": "dark"}), encoding="utf-8")
+    p = newproject.write_project(tmp_path, 'a/b:c', "LD X0\nOUT Y20", {"inputs": {"x0": 0}, "outputs": {"Y20": 0}, "names": {"x0": "시작"}}, {"host": "127.0.0.1", "port": 504})
+    assert p.name == "a_b_c.txt" and p.read_text(encoding="utf-8").endswith("OUT Y20\n")
+    s = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert s["recent"][0]["path"] == str(p) and s["recent"][1]["path"] == "old.gxw" and s["fio_port"] == 504 and s["theme"] == "dark"
+    m = json.loads((tmp_path / "maps" / newproject.map_file_name(str(p), p.stem)).read_text(encoding="utf-8"))
+    assert m["inputs"] == {"X0": 0} and m["names"] == {"X0": "시작"}

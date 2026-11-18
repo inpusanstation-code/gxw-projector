@@ -437,9 +437,9 @@
 <dialog id="autoDlg">
   <div class="dlg-head"><h2>자동 세팅</h2><button class="btn ghost small" data-close aria-label="닫기">✕</button></div>
   <div class="dlg-body">
-    <p class="note">이 PC의 상황(Factory IO가 응답하는지, 직렬 포트, 프로그램이 쓰는 장치)을 조사해 <b>연결 방식·설정·I/O 매핑 안</b>을 만듭니다. [적용]을 누르기 전에는 아무것도 바뀌지 않습니다.</p>
+    <p class="note">이 PC의 상황(Factory IO가 연 Modbus 포트, 장면 파일의 태그 이름·주소, 직렬 포트, 프로그램이 쓰는 장치)을 조사해 <b>연결 방식·설정·I/O 매핑 안</b>을 만듭니다. 정할 수 없는 것은 고를 수 있게 보여 줍니다. [적용]을 누르기 전에는 아무것도 바뀌지 않습니다.</p>
     <div class="form">
-      <label>알려 줄 것 (없어도 됩니다) <textarea id="asHint" rows="4" class="clearable" placeholder="예: Factory IO 태그 — Inputs 0 Start Button, 1 Stop Button, 2 Sensor at entry / Coils 0 Conveyor, 1 Stopper&#10;예: COM3 9600 짝수 패리티의 RTU 장비에 붙여 줘"></textarea></label>
+      <label>알려 줄 것 (없어도 됩니다) <textarea id="asHint" rows="4" class="clearable" placeholder="예: X0은 시작 버튼, Y20은 컨베이어에 이어 줘&#10;예: COM3 9600 짝수 패리티의 RTU 장비에 붙여 줘"></textarea></label>
       <label class="row gap"><input type="checkbox" id="asUseAi" checked> AI로 다듬기 <small id="asAiLabel"></small></label>
     </div>
     <div class="row gap"><button class="btn primary" id="asGo">조사해서 안 만들기</button><span class="note" id="asBusy"></span></div>
