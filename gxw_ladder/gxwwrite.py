@@ -50,17 +50,45 @@ def _new_pou(old: bytes, code: bytes, rungs: int, stamp: bytes) -> bytes:
 
 
 def _new_res(old: bytes, old_code: bytes, code: bytes, stamp: bytes) -> bytes:
-    lenb = struct.pack("<I", len(old_code))
-    i1 = old.find(lenb + old_code)
-    i2 = old.find(lenb + old_code, i1 + 1)
-    if i1 < 0 or i2 < 0:
+    """.res: [머리 54바이트][코드 길이][코드][8바이트][둘째 길이][둘째 코드][꼬리].
+    둘째 코드는 첫째와 같은 것이 한 번 더 들어 있거나(예전에 만든 프로젝트) 길이 0으로 비어 있다(CSV로 읽어 막 만든 프로젝트).
+    이 길이를 안 고치면 GX Works2가 래더를 예전 프로그램 길이만큼만 읽어 뒤가 잘린다(사용자 화면: 2343스텝이 68스텝으로)."""
+    if len(old) < 70:
+        raise GxwWriteError("본 파일의 .res 형식이 처음 보는 형식입니다")
+    n1 = struct.unpack_from("<I", old, 54)[0]
+    p = 58 + n1
+    if old[58:p] != old_code or len(old) < p + 12:
+        raise GxwWriteError("본 파일의 .res 형식이 처음 보는 형식입니다")
+    mid, n2 = old[p:p + 8], struct.unpack_from("<I", old, p + 8)[0]
+    if n2 not in (0, n1) or (n2 and old[p + 12:p + 12 + n2] != old_code):
         raise GxwWriteError("본 파일의 .res 형식이 처음 보는 형식입니다")
     nl = struct.pack("<I", len(code))
-    mid = old[i1 + 4 + len(old_code): i2]
-    out = bytearray(old[:i1] + nl + code + mid + nl + code + old[i2 + 4 + len(old_code):])
-    if 2000 < struct.unpack_from("<H", out, 0x22)[0] < 2200:
-        out[0x22:0x32] = stamp
+    out = bytearray(old[:54] + nl + code + mid + (nl + code if n2 else struct.pack("<I", 0)) + old[p + 12 + n2:])
+    # GX Works2는 .res의 시각을 바꾸지 않는다(base23b.gxw) — 그대로 둔다
     return bytes(out)
+
+
+def _fix_history(xml: bytes, changed: dict[str, bytes]) -> bytes:
+    """바깥 history.xml에는 데이터마다 크기(iFileSize)와 MD5(szMD5val, base64)가 적혀 있다.
+
+    이걸 안 고치면 GX Works2가 예전 크기만큼만 읽거나(래더가 잘림) 파일을 열지 못한다 —
+    사용자가 GX Works2에서 고쳐 저장한 base23b.gxw와 비교해 확인. changed = {스트림 번호: 새 내용}."""
+    import base64
+    import hashlib
+    import re
+    text = xml.decode("utf-8")
+    for pid, data in changed.items():
+        hits = list(re.finditer(rf"<iProjectdataID>{pid}</iProjectdataID>.*?</D_History>", text, re.S))
+        if not hits:
+            raise GxwWriteError(f"history.xml에 데이터 {pid}의 기록이 없습니다 — 이 본 파일로는 저장하지 않습니다")
+        m = hits[-1]
+        md5 = base64.b64encode(hashlib.md5(data).digest()).decode()
+        body, n1 = re.subn(r"<iFileSize>\d+</iFileSize>", f"<iFileSize>{len(data)}</iFileSize>", m[0])
+        body, n2 = re.subn(r"<szMD5val>[^<]*</szMD5val>", f"<szMD5val>{md5}</szMD5val>", body)
+        if n1 != 1 or n2 != 1:
+            raise GxwWriteError(f"history.xml의 데이터 {pid} 기록을 고치지 못했습니다 — 이 본 파일로는 저장하지 않습니다")
+        text = text[:m.start()] + body + text[m.end():]
+    return text.encode("utf-8")
 
 
 def template_cpu(template: str | Path) -> str:
@@ -117,11 +145,15 @@ def write_gxw(template: str | Path, out: str | Path, instrs, program: str = "MAI
     rungs = len(build_ladder(instrs if instrs[-1].op == "END" else instrs + []))
     stamp = _systemtime(datetime.now())
     inner.set(ids[pou_name], _new_pou(pou_old, code, rungs, stamp))
+    if res_name not in ids:
+        raise GxwWriteError(f"본 파일에 {res_name}이(가) 없습니다 — 이 본 파일로는 저장하지 않습니다")
     if res_name in ids:
         try:
             inner.set(ids[res_name], _new_res(inner.get(ids[res_name]), old_code, code, stamp))
-        except GxwWriteError:
-            notes.append(".res(컴파일 결과)는 그대로 둠 — GX Works2에서 변환(F4) 필요")
+        except GxwWriteError as e:                     # 길이가 안 맞는 .res를 남기면 GX Works2에서 래더가 잘린다 → 쓰지 않는다
+            raise GxwWriteError(f"{e} — 이 본 파일로는 저장하지 않습니다(.res를 고치지 못하면 GX Works2에서 래더가 잘립니다)") from None
+    outer.set("history.xml", _fix_history(outer.get("history.xml"),
+                                          {ids[n]: inner.get(ids[n]) for n in (pou_name, res_name)}))
     outer.set("_hdb", write_cfb(inner))
     data = write_cfb(outer)
     tmp = out.with_suffix(out.suffix + ".tmp")
@@ -144,4 +176,5 @@ def write_gxw(template: str | Path, out: str | Path, instrs, program: str = "MAI
         raise GxwWriteError(f"다시 읽은 결과가 다릅니다 — {diff}번째 명령: 쓰려던 것 [{a}] / 읽힌 것 [{b}]"
                             f"{'' if len(got) == len(want) else f' (명령 수 {len(want)} → {len(got)})'}. 저장하지 않았습니다")
     tmp.replace(out)
-    return {"path": str(out), "steps": len(back), "notes": notes}
+    from .ladder import step_numbers
+    return {"path": str(out), "steps": step_numbers(back, cpu)[-1], "count": len(back), "notes": notes}   # steps = GX Works2 제목의 스텝 수
