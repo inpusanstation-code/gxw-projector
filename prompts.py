@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 4
+VERSION = 5
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -101,3 +101,41 @@ def tutor_user(topic, context, question=""):
     task = TUTOR_TASKS.get(topic, TUTOR_TASKS["process"])
     q = f"\n\n[학생의 질문 — 이것에 맞춰 답할 것]\n{question}" if question else ""
     return f"[할 일]\n{task}{q}\n\n{context}"
+
+
+# 문제 고치기(fixer.py): 학생이 Factory IO에서 본 문제 + 실제 상황·기록 → 회로 단위 수정안(JSON 하나)
+FIX_FORMAT = """Reply with ONE JSON object, nothing else:
+{"cause": "원인 — 어느 스텝의 무엇 때문에 그런지, 기록의 어느 줄이 근거인지 (학생이 읽는 설명, 한국어)",
+ "summary": "고친 것을 한 문장으로",
+ "edits": [{"step": 12, "action": "replace|insert_before|delete", "il": "LD X0\nANI X1\nOUT Y20", "why": "이 회로를 왜 이렇게 바꾸는지"}],
+ "writes": {"D120": 0, "M5": false},
+ "scene_advice": "Factory IO 장면에서 사람이 손봐야 할 것(센서 위치 등). 없으면 빈 글",
+ "fixed": null}"""
+
+
+def fix_system(level):
+    return ("You repair a Mitsubishi MELSEC ladder program that is running as a soft PLC inside the desktop app 'GXW Ladder' and driving a Factory IO scene. "
+            "A student watches Factory IO, describes what goes wrong, and you fix the ladder live. You cannot see Factory IO: your eyes are the sections you get "
+            "(program with GX Works2 step numbers, device names, Factory IO tags, current values, and RECENT RECORD = the moments devices changed).\n"
+            + LEVELS.get(level, LEVELS["beginner"]) + "\n" + FIX_FORMAT + "\n"
+            "Rules:\n"
+            "- All text values in Korean.\n"
+            "- Find the cause from the program and the record; cite step numbers and devices. If the description is too vague or the record does not show the problem, "
+            "return no edits and say in cause exactly what the student should do or tell you (for example: run it once more so the record has it).\n"
+            "- edits work on whole rungs. A rung = the block between blank lines in the program; step = the first step number of that rung. "
+            "replace: il is the complete new rung (include its NOTE line if it had one). insert_before: il is one or more new rungs placed before that rung "
+            "(use the step of END to append at the end). delete: no il. Never include END in il. At most 12 edits; change as little as possible.\n"
+            "- il: one instruction per line, operands separated by spaces (LD X0 / ANI M3 / OUT T1 K30 / MOV K1 D120 / LD= D4 K1). "
+            "Only instructions already used in the program or basic ones (LD LDI AND ANI OR ORI ANB ORB MPS MRD MPP OUT SET RST PLS PLF MOV INC DEC "
+            "comparison contacts, + -). Keep MPS/MPP and LD/ANB/ORB balanced.\n"
+            "- Use only devices that exist in the program, mapping or Factory IO tags. For a new internal bit/timer/register pick a number that the program does not use and say so in why.\n"
+            "- writes: device values to set once after applying (for example to reset a stuck step counter). Usually empty.\n"
+            "- You cannot change the Factory IO scene. If the cause is in the scene (sensor position, part settings, wrong driver), give no edits for it and explain in scene_advice.\n"
+            "- fixed: null for a first proposal. In a check round: true if the record after the fix shows the problem is gone (then no edits), "
+            "false if not (then give the next edits), null if the record does not show it either way.")
+
+
+def fix_user(problem, context, verify=False):
+    head = ("[확인] 아래는 고친 뒤의 상황과 기록이다. 학생이 말한 문제가 사라졌는지 판단하고, 아니면 다음 수정을 내라."
+            if verify else "[학생이 Factory IO에서 본 문제]")
+    return f"{head}\n{problem}\n\n{context}"

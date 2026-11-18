@@ -17,6 +17,12 @@
   프롬프트는 `prompts.tutor_system`·`TUTOR_TASKS`(지어내지 말 것, 자리는 '스텝 N', 끝에 '해 보기:'). API `tutor_start`(질문 창과 같은 onChunk/onDone, 돌려주는 `first` = 상황이 든 첫 user 글 → 이어 묻기의 history)·`tutor_topics`·`tutor_note`.
   화면: `main` 오른쪽 `#tutorPane`(도구 모음 `#tutorBtn`, 메뉴 해설(L), Shift+F1 · Alt+E 회로 · Alt+W 왜), 답 속 "스텝 N"을 누르면 그 회로로(`tutorGoStep`). `ai_enabled`와 상관없이 열린다.
   **구독 AI(MCP)**: `gxw_explain_context`(같은 상황 글 + 할 일) · `gxw_show_explanation`(해설을 패널에 띄움 — `_tutor_rev`를 화면이 `plc_state`에서 본다). 둘 다 '보기' 수준. tests/test_tutor.py는 가짜 AI.
+- `fixer.py` — **문제 고치기**(사용자: "factory io를 보면서 문제가 생기는 부분을 프롬프트로 설명하면 실시간으로 ai가 수정" → **확인 후 적용 + 자동 적용 스위치**):
+  AI는 화면을 못 본다 → `Recorder`(Api._rec, 50ms마다 매핑된 장치·프로그램의 X/Y/M/L/B/S/D를 읽어 **바뀐 순간**만 적음 — T·C 현재값은 뺀다)가 눈.
+  `propose`(상황 + 기록 + 문제 글 → `prompts.fix_system`의 JSON: cause·summary·edits[{step, action replace|insert_before|delete, il, why}]·writes·scene_advice·fixed)
+  → `build`(회로 단위 고침을 지금 프로그램에 입힘 — 뒤에서부터, 전후 `diff`, `check_il`로 새로 생긴 오류만 `errors`; 걸리면 AI에게 한 번 되돌려 묻는다).
+  API `fix_start`(스레드) · `fix_poll` · `fix_apply`(수정안을 만든 뒤 프로그램이 바뀌었으면 거절, 되돌리기 더미 `_fix_undo`) · `fix_undo` · `recent_events`. `fix_start({verify_of})` = 적용 뒤 기록으로 고쳐졌는지 확인(같은 대화 history).
+  화면: 해설 패널 아래 [문제 고치기](Ctrl+Enter) · [자동 적용](설정 `fix_auto`: 바로 넣고 8초 뒤 확인, 최대 3번) · [되돌리기] · [기록 보기]. **Factory IO 장면은 못 고친다**(scene_advice로 알려만). MCP에는 `gxw_recent_events`(보기). tests/test_fixer.py는 가짜 AI.
 - `gxw_ladder/factoryio.py` — **이 PC의 Factory IO 조사**(실제 PC에서 확인한 것): Modbus 서버 포트는 502가 아닐 수 있다(이 PC는 504) → `find_process`(tasklist + netstat로 프로세스가 듣는 포트).
   태그 이름·주소는 Modbus가 아니라 **장면 파일**(문서\Factory IO\My Scenes\*.factoryio, XML)에 있다 → `read_scene`: `<Drivers CurrentDriver="32">`(32 = Modbus TCP Server — 확인된 번호만 `DRIVERS`에),
   `<ModbusTCPServer>`의 BitInputN/BitOutputN/NumericInputN/NumericOutputN(PointIOKey) ↔ `<Object>` 안 태그의 Key·Name, Run/Running 같은 것은 Drivers의 *Key 속성(`SPECIAL`).

@@ -410,3 +410,20 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .tutor-a .steplink { color: var(--accent); cursor: pointer; text-decoration: underline dotted; }
 .tutor-foot { display: flex; gap: 4px; align-items: flex-end; padding: 6px; border-top: 1px solid var(--line); }
 .tutor-foot textarea { flex: 1; min-height: 2.4rem; max-height: 7rem; resize: none; font: inherit; font-size: 0.9rem; }
+.tutor-btns { display: flex; flex-direction: column; gap: 3px; }
+.tutor-btns .fix { border-color: #C77D1E; color: #8A4B00; }
+.tutor-opts { display: flex; align-items: center; gap: 6px; padding: 0 6px 6px; font-size: 0.84rem; color: var(--muted); }
+.tutor-opts label { display: flex; align-items: center; gap: 4px; margin-right: auto; cursor: pointer; }
+.fix-card { border-color: #D9A45B; }
+.fix-card .fix-problem { font-weight: 600; margin-bottom: 4px; }
+.fix-card h5 { margin: 8px 0 2px; font-size: 0.82rem; color: var(--muted); font-weight: 600; }
+.fix-diff { border: 1px solid var(--line); border-radius: 3px; margin-top: 4px; font-size: 0.84rem; }
+.fix-diff > header { padding: 2px 6px; background: #F4F7FB; border-bottom: 1px solid var(--line); display: flex; gap: 6px; }
+.fix-diff > header .steplink { color: var(--accent); cursor: pointer; text-decoration: underline dotted; }
+.fix-diff pre { margin: 0; padding: 3px 6px; font: 0.82rem/1.45 var(--mono); white-space: pre-wrap; }
+.fix-diff pre.del { background: #FDECEC; color: #8A1F1F; }
+.fix-diff pre.add { background: #E9F7EC; color: #145A2A; }
+.fix-diff .why { padding: 3px 6px; color: var(--muted); border-top: 1px dashed var(--line); }
+.fix-acts { display: flex; gap: 4px; margin-top: 8px; align-items: center; flex-wrap: wrap; }
+.fix-state { font-size: 0.84rem; color: var(--muted); }
+.fix-state.ok { color: #14803C; font-weight: 600; } .fix-state.bad { color: var(--bad); }

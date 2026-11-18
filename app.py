@@ -45,6 +45,7 @@ import updater
 import llm
 import prompts
 import tutor
+import fixer
 from webview2 import require_webview2
 
 APP_NAME = "GXW Ladder"
@@ -87,6 +88,7 @@ DEFAULTS = {
     "fio_port": 502,
     "fio_unit": 1,
     "scan_ms": 20,
+    "fix_auto": False,                          # 문제 고치기: AI의 수정안을 확인 없이 바로 적용(기본은 확인 후 적용)
     "ai_enabled": False,                        # AI 도우미(질문 창) — 이 앱은 조작·제어 도구라 기본은 숨김
     "open_autorun": False,                      # 파일을 열면 바로 RUN
     "open_autoconnect": "none",                 # 파일을 열면 연결: none | modbus | opc | both
@@ -158,6 +160,8 @@ class Api:
         self._upd = updater.Updater(BASE, DATA, lambda: keystore.get("github_token")[0])
         self._upd_info = None    # 마지막 확인 결과
         self._upd_ready = None   # 받아 둔 업데이트(다시 시작 대기)
+        self._rec = fixer.Recorder(self)             # 장치가 바뀐 순간의 기록 — 문제 고치기에서 AI의 눈
+        self._fixes, self._fix_undo = {}, []         # 수정안 id → {state, plan, …} / 되돌리기 더미
         self._tutor_notes, self._tutor_rev = [], 0   # 앱 밖 AI가 보낸 해설 (tutor_note)
         self._ui_rev = 0         # AI(조작 창구)가 뭔가 바꾸면 올린다 → 화면이 plc_state에서 보고 다시 읽는다
         self._mcp = mcp_server.McpServer(self, BASE, DATA)
@@ -398,6 +402,90 @@ class Api:
         del self._tutor_notes[:-20]
         self._tutor_rev += 1
         return {"ok": True, "rev": self._tutor_rev}
+
+    # ---------- 문제 고치기 (fixer.py) ----------
+    def fix_start(self, req):
+        """req = {problem, verify_of(앞 수정안 id — 고친 뒤 확인)}. 오래 걸리므로 스레드에서 — 화면은 fix_poll로 묻는다."""
+        req = req or {}
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        prev = self._fixes.get(req.get("verify_of") or "")
+        problem = str((prev or {}).get("problem") or req.get("problem") or "").strip()[:3000]
+        if not problem:
+            return {"ok": False, "error": "어떤 문제가 있는지 적으세요 (예: 상자가 푸셔 앞에서 안 멈추고 지나간다)"}
+        fid = uuid.uuid4().hex[:10]
+        job = self._fixes[fid] = {"state": "working", "problem": problem, "round": (prev or {}).get("round", 0) + (1 if prev else 0)}
+        for k in list(self._fixes)[:-12]:
+            self._fixes.pop(k, None)
+        history, since = (prev or {}).get("history"), (prev or {}).get("applied_at")
+
+        def run():
+            try:
+                plan, hist = fixer.propose(self, self._llm(), self._rec, problem, history, since)
+                job.update(state="ready", plan=plan, history=hist, base="\n".join(str(i) for i in self._loaded.instructions))
+            except llm.LLMError as e:
+                job.update(state="error", error=str(e))
+            except Exception as e:  # noqa: BLE001 — 화면이 기다리지 않게
+                job.update(state="error", error=f"{type(e).__name__}: {e}")
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "id": fid, "round": job["round"]}
+
+    def fix_poll(self, fid):
+        job = self._fixes.get(fid)
+        if not job:
+            return {"ok": False, "error": "그 수정안이 없습니다"}
+        plan = job.get("plan")
+        return {"ok": True, "state": job["state"], "error": job.get("error"), "round": job["round"], "applied": bool(job.get("applied_at")),
+                "plan": {k: v for k, v in plan.items() if k != "il"} if plan else None, "can_undo": bool(self._fix_undo)}
+
+    def fix_apply(self, fid):
+        """수정안을 실행 중인 프로그램에 바로 적용한다(장치 값·RUN·연결은 그대로). 되돌리기에 지금 프로그램을 쌓는다."""
+        job = self._fixes.get(fid)
+        if not job or job.get("state") != "ready":
+            return {"ok": False, "error": "적용할 수정안이 없습니다"}
+        plan = job["plan"]
+        if not plan["can_apply"]:
+            return {"ok": False, "error": "이 수정안은 적용할 수 없습니다: " + "; ".join(plan["errors"][:3] or ["고칠 것이 없음"])}
+        now = "\n".join(str(i) for i in self._loaded.instructions)
+        if now != job["base"]:
+            return {"ok": False, "error": "수정안을 만든 뒤 프로그램이 바뀌었습니다 — 다시 물어 보세요"}
+        old_vals, was_edited = {}, self._edited
+        for d in plan["writes"]:
+            try:
+                old_vals[d] = self._rt.plc.read(d)
+            except Exception:  # noqa: BLE001
+                pass
+        if plan["edits"]:
+            r = self.apply_il(plan["il"])
+            if not r.get("ok"):
+                return r
+        for d, v in plan["writes"].items():
+            self.plc_write(d, v)
+        self._fix_undo.append({"il": now, "edited": was_edited, "values": old_vals, "summary": plan["summary"]})
+        del self._fix_undo[:-10]
+        job["applied_at"] = time.time()
+        return {"ok": True, "steps": self._project_json()["step_total"], "can_undo": True}
+
+    def fix_undo(self):
+        """마지막으로 적용한 수정을 되돌린다(프로그램과, 써 넣은 값)"""
+        if not self._fix_undo or not self._loaded:
+            return {"ok": False, "error": "되돌릴 수정이 없습니다"}
+        u = self._fix_undo.pop()
+        if u["il"] != "\n".join(str(i) for i in self._loaded.instructions):
+            r = self.apply_il(u["il"])
+            if not r.get("ok"):
+                return r
+            self._edited = u["edited"]
+        for d, v in u["values"].items():
+            self.plc_write(d, v)
+        return {"ok": True, "summary": u["summary"], "can_undo": bool(self._fix_undo)}
+
+    def recent_events(self, seconds=40):
+        """장치가 바뀐 순간의 기록(글) — 화면의 [기록 보기]와 MCP gxw_recent_events"""
+        if not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        return {"ok": True, "text": self._rec.text(seconds=float(seconds or 40)), "now": self._rec.now_values()}
 
     def ask_stop(self, qid):
         ev = self._stops.get(qid)
@@ -1189,6 +1277,7 @@ class Api:
         return {"ok": True}
 
     def shutdown(self):
+        self._rec.stop()
         self._mcp.stop()
         self.opc_stop()
         self.mb_server_stop()

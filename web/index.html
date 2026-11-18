@@ -237,7 +237,9 @@
     <div class="pane-title"><span>AI 해설 <small id="tutorAi"></small></span><button class="pane-btn" id="tutorLevel" title="설명 수준">초급</button><button class="pane-x" id="tutorClose" title="닫기 (F1 옆 해설 메뉴에서 다시)">×</button></div>
     <div class="tutor-topics" id="tutorTopics"></div>
     <div class="tutor-list view-scroll" id="tutorList"><p class="tutor-empty">위에서 알고 싶은 것을 고르세요.<br>회로·장치 해설은 래더에서 먼저 그 자리를 누릅니다.</p></div>
-    <div class="tutor-foot"><textarea id="tutorInput" class="clearable" rows="2" placeholder="이어서 묻기 · 답 적기 (Enter 보내기)"></textarea><button class="btn primary small" id="tutorSend">보내기</button><button class="btn small" id="tutorStop" hidden>멈춤</button></div>
+    <div class="tutor-foot"><textarea id="tutorInput" class="clearable" rows="2" placeholder="이어서 묻기 (Enter) · Factory IO에서 본 문제를 적고 [문제 고치기]"></textarea>
+      <div class="tutor-btns"><button class="btn primary small" id="tutorSend">보내기</button><button class="btn small" id="tutorStop" hidden>멈춤</button><button class="btn small fix" id="fixSend" title="적은 문제를 AI가 기록과 래더에서 찾아 고칠 안을 낸다 (Ctrl+Enter)">문제 고치기</button></div></div>
+    <div class="tutor-opts"><label title="켜면 AI의 수정안을 확인 없이 바로 넣고, 몇 초 뒤 고쳐졌는지 보고 안 됐으면 다시 고친다(최대 3번)"><input type="checkbox" id="fixAuto"> 자동 적용</label><button class="pane-btn" id="fixUndo" disabled title="마지막으로 적용한 수정을 되돌린다">되돌리기</button><button class="pane-btn" id="fixRecord" title="AI가 보는 기록: 장치가 바뀐 순간">기록 보기</button></div>
   </aside>
 </main>
     <div class="split-h" id="watchSplit" title="끌어서 높이 조절"></div>

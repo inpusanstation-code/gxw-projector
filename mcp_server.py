@@ -63,6 +63,9 @@ TOOLS = [
      "고른 장면(scene)의 태그 — 표마다 [{addr, name, part(설비 종류), device(새 래더에서 쓸 장치 이름), value(지금 값)}]. "
      "scene을 안 주면 가장 그럴듯한 장면을 고른다(scene_guess=true면 추정 — 사용자에게 확인).",
      _obj({"scene": {"type": "string", "description": "장면 파일(.factoryio)의 절대 경로"}})),
+    ("gxw_recent_events", "read", "최근 기록: 센서·출력·프로그램의 장치가 바뀐 순간(몇 초 전에 무엇이 무엇으로). 공장이 어떻게 움직였는지 보는 눈 — "
+     "사용자가 'Factory IO에서 이게 잘못된다'고 하면 이것과 gxw_program·gxw_factoryio로 원인을 찾고, gxw_apply_program으로 고친 뒤 다시 이것으로 확인한다.",
+     _obj({"seconds": {"type": "number", "minimum": 1, "maximum": 300}})),
     ("gxw_explain_context", "read", "학생에게 해설할 때 쓸 상황 글(실제 프로그램·스텝 번호·장치 이름·지금 값·연결 상태·매핑·Factory IO 태그)과 무엇을 설명할지(task). "
      "topic: process(공정 전체) · rung(회로 하나) · why(지금 왜 켜졌나/안 켜지나) · device(장치 하나) · modbus · opc · factoryio(부품 원리·조건) · quiz. "
      "rung·why는 step(그 회로 안의 스텝 번호), device는 device가 필요하다. 이 글에 없는 장치·주소·태그를 지어내지 말 것.",
@@ -218,6 +221,11 @@ class Control:
     def gxw_factoryio(self, a):
         from gxw_ladder import factoryio
         return factoryio.survey(self.api._settings.get(), a.get("scene"))
+
+    def gxw_recent_events(self, a):
+        self._need_project()
+        r = self._ok(self.api.recent_events(a.get("seconds") or 40))
+        return {"record": r["text"], "values_now": r["now"]}
 
     def gxw_explain_context(self, a):
         import prompts

@@ -98,6 +98,9 @@ const MENUS = () => [
     ["Factory IO 부품이 움직이는 원리·조건", "", () => openTutor("factoryio"), !P.proj],
     "-",
     ["이해 확인 문제", "", () => openTutor("quiz"), !P.proj],
+    "-",
+    ["문제 고치기… (Factory IO에서 본 문제를 AI가 래더에서 고침)", "", async () => { await openTutor(); $("#tutorInput").focus(); }, !P.proj],
+    ["마지막 수정 되돌리기", "", () => $("#fixUndo").click(), $("#fixUndo").disabled],
   ]],
   ["도움말(H)", [
     ["사용법", "F1", () => $("#guideDlg").showModal()],
@@ -532,6 +535,7 @@ async function openTutor(topic) {
     tutorNotes(r);
   }
   $("#tutorLevel").textContent = LEVELS[S.settings.level] || "초급";
+  $("#fixAuto").checked = !!S.settings.fix_auto;
   tutorButtons();
   if (topic) tutorAsk(topic);
 }
@@ -543,7 +547,7 @@ function tutorButtons() {
     b.disabled = !P.proj || !!Tutor.busy || (n === "rung" && P.sel == null) || (n === "device" && !dev);
     b.title = !P.proj ? "먼저 프로젝트를 여세요" : n === "rung" && P.sel == null ? "래더에서 회로를 먼저 누르세요" : n === "device" ? (dev ? `커서의 장치 ${dev}` : "래더에서 접점·코일을 먼저 누르세요") : "";
   });
-  $("#tutorSend").hidden = !!Tutor.busy; $("#tutorStop").hidden = !Tutor.busy;
+  $("#tutorSend").hidden = !!Tutor.busy; $("#tutorStop").hidden = !Tutor.busy || Tutor.busy === "fix"; $("#fixSend").disabled = !!Tutor.busy || !P.proj;
 }
 function tutorCard(title, sub, who) {
   $(".tutor-empty", $("#tutorList"))?.remove();
@@ -606,7 +610,7 @@ async function tutorFollow() {
   const input = $("#tutorInput"), q = input.value.trim();
   if (!q || Tutor.busy) return;
   const card = Tutor.cards[0];
-  if (!card || !card.turns.length) { toast("먼저 위에서 주제를 고르세요"); return; }
+  if (!card || !card.turns.length) { toast(card?.fix ? "문제를 더 적으려면 [문제 고치기]를 누르세요" : "먼저 위에서 주제를 고르세요"); return; }
   const history = card.turns.flatMap((t) => [{ role: "user", content: t.q }, { role: "assistant", content: t.a }]);
   const qe = document.createElement("div"); qe.className = "tutor-q"; qe.textContent = q; card.el.append(qe);
   input.value = ""; syncClear(input);
@@ -627,12 +631,101 @@ async function tutorIncoming() {                         // 앱 밖의 AI가 해
   const r = await api("tutor_topics"); if (r?.ok) { if ((r.notes || []).length < (Tutor.shown || 0)) Tutor.shown = 0; tutorNotes(r); }
   tutorButtons();
 }
+/* ---------------- 문제 고치기 ----------------
+   Factory IO에서 본 문제를 적으면 AI가 기록(장치가 바뀐 순간)과 래더에서 원인을 찾아 회로 단위 수정안을 낸다(파이썬 fixer.py).
+   기본은 전/후를 보고 [적용]. [자동 적용]이 켜져 있으면 바로 넣고, 몇 초 뒤 고쳐졌는지 확인해 안 됐으면 다시(최대 FIX_ROUNDS번). */
+const FIX_ROUNDS = 3, FIX_WAIT = 8000;
+const ACT_KO = { replace: "바꿈", insert_before: "앞에 넣음", delete: "지움" };
+async function fixRefresh() { const r = await api("init"); if (r?.project) { if (L.changed) toast("변환하지 않은 편집은 사라졌습니다", true, 4000); refreshProject(r.project); } }
+async function fixPollUntil(id) {
+  for (;;) {
+    const r = await api("fix_poll", id);
+    if (!r?.ok || r.state !== "working") return r;
+    await new Promise((res) => setTimeout(res, 500));
+  }
+}
+function fixRender(body, r, id) {
+  const p = r.plan, st = (cls, t) => `<span class="fix-state ${cls}">${esc(t)}</span>`;
+  let h = "";
+  if (p.fixed === true) h += st("ok", "✔ 기록으로 보아 고쳐졌습니다");
+  if (p.fixed === false) h += st("bad", "아직 고쳐지지 않았습니다 — 다음 수정안");
+  if (p.cause) h += `<h5>원인</h5><div class="tutor-a">${esc(p.cause)}</div>`;
+  if (p.diff.length) h += `<h5>고칠 곳 — ${esc(p.summary || "")}</h5>` + p.diff.map((d) => `<div class="fix-diff"><header><span class="steplink" data-step="${d.step}">스텝 ${d.step}</span><b>${ACT_KO[d.action] || d.action}</b></header>${d.before && d.action !== "insert_before" ? `<pre class="del">${esc(d.before)}</pre>` : ""}${d.after ? `<pre class="add">${esc(d.after)}</pre>` : ""}${d.why ? `<div class="why">${esc(d.why)}</div>` : ""}</div>`).join("");
+  const w = Object.entries(p.writes || {});
+  if (w.length) h += `<h5>값 쓰기</h5><div class="tutor-a">${esc(w.map(([d, v]) => `${d} ← ${v === true ? "ON" : v === false ? "OFF" : v}`).join(", "))}</div>`;
+  if (p.scene_advice) h += `<h5>Factory IO 장면에서 직접 손볼 것</h5><div class="tutor-a">${esc(p.scene_advice)}</div>`;
+  const warn = [...(p.errors || []), ...(p.problems || [])];
+  if (warn.length) h += `<h5>걸린 것</h5><div class="tutor-a err">${esc(warn.join("\n"))}</div>`;
+  h += `<div class="fix-acts">${p.can_apply ? `<button class="btn primary small" data-fixapply="${id}">적용</button><button class="btn small" data-fixdrop>버리기</button>` : p.fixed === true ? "" : st("", p.errors?.length ? "검사에 걸려 적용할 수 없습니다" : "고칠 것을 내지 않았습니다 — 문제를 더 자세히 적거나 한 번 더 돌려 기록에 남겨 보세요")}</div>`;
+  body.innerHTML = h;
+  $$(".tutor-a", body).forEach((a) => !a.classList.contains("err") && tutorLinkify(a));
+}
+async function fixAsk(problem, verifyOf = null, card = null) {
+  if (Tutor.busy) return;
+  if (!card) {
+    card = { el: tutorCard("문제 고치기", "", ""), topic: "process", turns: [], fix: true };
+    card.el.classList.add("fix-card");
+    const q = document.createElement("div"); q.className = "fix-problem"; q.textContent = problem; card.el.append(q);
+    Tutor.cards.unshift(card);
+  }
+  const body = document.createElement("div"); body.className = "fix-body";
+  body.innerHTML = `<span class="spin"></span> ${verifyOf ? "고쳐졌는지 기록을 보는 중…" : "기록과 래더에서 원인을 찾는 중…"}`;
+  card.el.append(body);
+  Tutor.busy = "fix"; tutorButtons();
+  const s = await api("fix_start", verifyOf ? { verify_of: verifyOf } : { problem });
+  const r = s?.ok ? await fixPollUntil(s.id) : s;
+  Tutor.busy = null; tutorButtons();
+  if (!r?.ok || r.state === "error") { body.innerHTML = `<div class="tutor-a err">${esc(r?.error || "실패했습니다")}</div>`; return; }
+  fixRender(body, r, s.id);
+  card.fixId = s.id; card.round = r.round;
+  if ($("#fixAuto").checked && r.plan.can_apply) fixApply(s.id, card, body);
+}
+async function fixApply(id, card, body) {
+  const acts = $(".fix-acts", body);
+  const r = await api("fix_apply", id);
+  if (!r?.ok) { acts.innerHTML = `<span class="fix-state bad">${esc(r?.error || "적용하지 못했습니다")}</span>`; return; }
+  $("#fixUndo").disabled = false;
+  acts.innerHTML = `<span class="fix-state ok">✔ 적용했습니다 (${r.steps}스텝)</span><button class="btn small" data-fixverify="${id}">고쳐졌는지 확인</button>`;
+  fixRefresh();
+  if ($("#fixAuto").checked && (card.round || 0) < FIX_ROUNDS - 1) {
+    const note = document.createElement("span"); note.className = "fix-state"; note.textContent = ` ${FIX_WAIT / 1000}초 뒤 자동으로 확인합니다…`; acts.append(note);
+    setTimeout(() => { if ($("#fixAuto").checked && card.fixId === id) { note.remove(); fixAsk("", id, card); } }, FIX_WAIT);
+  }
+}
+$("#fixSend").addEventListener("click", () => {
+  const input = $("#tutorInput"), q = input.value.trim();
+  if (!P.proj) { toast("먼저 프로젝트를 여세요"); return; }
+  if (!q) { toast("Factory IO에서 본 문제를 적으세요 (예: 상자가 푸셔 앞에서 안 멈추고 지나간다)"); input.focus(); return; }
+  if (Tutor.busy) return;
+  input.value = ""; syncClear(input); fixAsk(q);
+});
+$("#tutorList").addEventListener("click", async (e) => {
+  const card = Tutor.cards.find((c) => c.el === e.target.closest(".tutor-card"));
+  const ap = e.target.closest("[data-fixapply]"), vf = e.target.closest("[data-fixverify]");
+  if (ap && card) fixApply(ap.dataset.fixapply, card, ap.closest(".fix-body"));
+  else if (vf && card) { vf.disabled = true; fixAsk("", vf.dataset.fixverify, card); }
+  else if (e.target.closest("[data-fixdrop]")) e.target.closest(".fix-acts").innerHTML = `<span class="fix-state">버렸습니다</span>`;
+});
+$("#fixUndo").addEventListener("click", async () => {
+  const r = await api("fix_undo");
+  if (!r?.ok) { toast(r?.error || "되돌리지 못했습니다", true); return; }
+  $("#fixUndo").disabled = !r.can_undo; fixRefresh(); toast(`되돌렸습니다: ${r.summary || "마지막 수정"}`);
+});
+$("#fixAuto").addEventListener("change", (e) => saveSettings({ fix_auto: e.target.checked }));
+$("#fixRecord").addEventListener("click", async () => {
+  const r = await api("recent_events", 60);
+  if (!r?.ok) { toast(r?.error || "기록이 없습니다"); return; }
+  const card = { el: tutorCard("기록 — 장치가 바뀐 순간", "최근 60초"), topic: "process", turns: [] };
+  const a = document.createElement("div"); a.className = "tutor-a"; a.style.fontFamily = "var(--mono)"; a.textContent = r.text; card.el.append(a);
+  Tutor.cards.unshift(card);
+});
+
 $("#tutorBtn").addEventListener("click", () => ($("#tutorPane").hidden ? openTutor() : ($("#tutorPane").hidden = true)));
 $("#tutorClose").addEventListener("click", () => ($("#tutorPane").hidden = true));
 $("#tutorTopics").addEventListener("click", (e) => { const b = e.target.closest("[data-topic]"); if (b && !b.disabled) tutorAsk(b.dataset.topic); });
 $("#tutorSend").addEventListener("click", tutorFollow);
 $("#tutorStop").addEventListener("click", () => { if (Tutor.busy && Tutor.busy !== "pending") api("ask_stop", Tutor.busy); });
-$("#tutorInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); tutorFollow(); } });
+$("#tutorInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (e.ctrlKey) $("#fixSend").click(); else tutorFollow(); } });
 $("#tutorList").addEventListener("click", (e) => { const s = e.target.closest(".steplink"); if (s) tutorGoStep(+s.dataset.step); });
 $("#tutorLevel").addEventListener("click", () => $("#levelChip").click());
 
