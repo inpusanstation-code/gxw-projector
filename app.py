@@ -35,7 +35,7 @@ from gxw_ladder.decoder import LAST_FORMS, learn_from_listing, load_opcode_file,
 from gxw_ladder.ilcsv import gxw2_csv_bytes, load_il, parse_il_text, to_il_text
 from gxw_ladder.opcua_server import OpcUaBridge
 from gxw_ladder.plc import unsupported
-from gxw_ladder.ladder import build_ladder, kind, layout_rung, render_ascii, split_rungs
+from gxw_ladder.ladder import build_ladder, kind, layout_rung, render_ascii, split_rungs, step_numbers
 from gxw_ladder.ladedit import ConvertError, compile_segments, grid_from_layout
 from gxw_ladder.runtime import FactoryIOLink, Runtime, auto_mapping, load_mapping
 
@@ -333,6 +333,15 @@ class Api:
         ins = L.instructions
         rungs = [layout_rung(r) for r in build_ladder(ins)]
         cols = max([GRID_COLS] + [r["cols"] for r in rungs])
+        steps = step_numbers(ins)
+        blocks = [self._block(ins, a, b, lay, cols) for (a, b), lay in zip(split_rungs(ins), rungs)]
+        note_at = None                                  # 회로 번호 = 그 회로 설명문의 스텝(GX Works2처럼 설명문이 회로에 딸려 있다)
+        for blk in blocks:
+            if blk["kind"] == "note":
+                note_at = steps[blk["first"]] if note_at is None else note_at
+            else:
+                blk["step"] = steps[blk["first"]] if note_at is None else note_at
+                note_at = None
         return {
             "path": L.path, "title": L.title, "cpu": L.cpu, "programs": L.programs,
             "program": L.title.split("/")[-1].strip(), "edited": self._edited,
@@ -342,7 +351,7 @@ class Api:
             "instructions": [{"op": i.op, "args": [o.text for o in i.operands], "kind": kind(i.op), "known": i.known}
                              for i in ins],
             "rungs": rungs, "grid_cols": cols,
-            "blocks": [self._block(ins, a, b, lay, cols) for (a, b), lay in zip(split_rungs(ins), rungs)],
+            "blocks": blocks, "steps": steps, "step_total": steps[-1],
             "mapping": self._rt.mapping if self._rt else {},
             "auto_mapping": auto_mapping(ins),
         }
@@ -406,15 +415,16 @@ class Api:
             errs.append("마지막에 END가 없습니다 (없어도 돌지만 GX Works2에서는 필요)")
         from gxw_ladder.plc import valid_operand
         labels = {i.op.rstrip(":") for i in ins if kind(i.op) == "label"}
+        steps = step_numbers(ins)
         for n, i in enumerate(ins):
             for o in i.operands:
                 if not valid_operand(o.text):
-                    errs.append(f"스텝 {n}: 장치 '{o.text}'를 읽을 수 없습니다")
+                    errs.append(f"스텝 {steps[n]}: 장치 '{o.text}'를 읽을 수 없습니다")
                 elif o.text.upper().startswith("P") and o.text[1:].isdigit() and o.text.upper() not in labels \
                         and i.op.rstrip("P") in ("CJ", "SCJ", "JMP", "CALL", "FCALL", "BREAK"):
-                    errs.append(f"스텝 {n}: 포인터 {o.text}가 프로그램에 없습니다")
-        return {"ok": True, "steps": len(ins), "errors": errs[:30],
-                "unsupported": [f"스텝 {n}: {op}" for n, op in unsupported(ins)][:30]}
+                    errs.append(f"스텝 {steps[n]}: 포인터 {o.text}가 프로그램에 없습니다")
+        return {"ok": True, "steps": steps[-1], "errors": errs[:30],
+                "unsupported": [f"스텝 {steps[n]}: {op}" for n, op in unsupported(ins)][:30]}
 
     def instruction_list(self):
         """시뮬레이터가 아는 명령 이름 (편집기 도움말·자동 완성용)"""
@@ -491,7 +501,12 @@ class Api:
         if not self._loaded:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
         from gxw_ladder.suggest import suggest
-        return {"ok": True, "cpu": self._loaded.cpu, "items": suggest(self._original or self._loaded.instructions, self._loaded.cpu)}
+        src = self._original or self._loaded.instructions
+        steps = step_numbers(src)
+        items = suggest(src, self._loaded.cpu)
+        for it in items:
+            it["step"] = steps[it["step"]]              # 화면에는 GX Works2 스텝 번호로
+        return {"ok": True, "cpu": self._loaded.cpu, "items": items}
 
     def apply_opcodes(self, items):
         """[{code, op}] — 사용자가 확인한 것만 배운다(이 CPU 계열로)"""

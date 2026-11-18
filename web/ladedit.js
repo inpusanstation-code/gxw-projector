@@ -54,7 +54,7 @@ function drawLadder() {
     const rows = blk.grid.rows, h = rows.length * RH;
     const midY = (y) => y0 + y * RH + RH * 0.62;
     g.append(svgEl("rect", { class: "rung-hit", x: LEFT, y: y0, width: railR - LEFT, height: h }));
-    g.append(svgEl("text", { class: "step", x: LEFT - 8, y: midY(0) + 4, "text-anchor": "end" }, blk.dirty ? "*" : blk.first));
+    g.append(svgEl("text", { class: "step", x: LEFT - 8, y: midY(0) + 4, "text-anchor": "end" }, blk.dirty ? "*" : blk.step ?? blk.first));
     rows.forEach((row, y) => {
       const yy = midY(y);
       let lastEl = 0;
@@ -566,7 +566,7 @@ async function convertLadder() {
   if (b < 0) b = L.doc.blocks.length - 1;
   setCur(b, cur.y, cur.x);
   const warn = r.check?.errors?.[0];
-  toast(`변환했습니다 — ${r.project.instructions.length}스텝${P.state?.running ? " · RUN 중 그대로 적용" : ""}${warn ? ` · 확인: ${warn}` : ""}${r.project.edit_saved ? "" : " · 저장은 Ctrl+S"}`, !!warn, warn ? 6000 : 3500);
+  toast(`변환했습니다 — ${r.project.step_total}스텝${P.state?.running ? " · RUN 중 그대로 적용" : ""}${warn ? ` · 확인: ${warn}` : ""}${r.project.edit_saved ? "" : " · 저장은 Ctrl+S"}`, !!warn, warn ? 6000 : 3500);
   return true;
 }
 async function saveLadder() {

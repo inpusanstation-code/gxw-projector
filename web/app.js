@@ -154,7 +154,7 @@ function renderNav() {
     `<li><div class="tn" ${attrs}>${kids ? `<span class="tw" data-tw="${key}">${NAV_OPEN[key] ? "−" : "+"}</span>` : `<span class="tw none"></span>`}<span class="tico ${ico}"></span><span>${esc(label)}</span>${meta}</div>${kids && NAV_OPEN[key] ? `<ul>${kids}</ul>` : ""}</li>`;
   if (!pr) { tree.innerHTML = node("open", "folder", "프로젝트 열기…", 'data-open="file"'); return; }
   const progs = (pr.programs || []).map((n) => node("p_" + n, "prg", n, `data-prog="${esc(n)}"`, null,
-    n === pr.program ? `<span class="tmeta">${pr.instructions.length}스텝</span>${pr.unknown?.length ? `<span class="tbad">모르는 코드 ${pr.unknown.length}</span>` : ""}${pr.edited ? `<span class="tbad">편집됨</span>` : ""}` : "")).join("");
+    n === pr.program ? `<span class="tmeta">${pr.step_total}스텝</span>${pr.unknown?.length ? `<span class="tbad">모르는 코드 ${pr.unknown.length}</span>` : ""}${pr.edited ? `<span class="tbad">편집됨</span>` : ""}` : "")).join("");
   tree.innerHTML =
     node("param", "param", "파라미터", 'data-view="home"', node("cpu", "param", `PLC 파라미터 (${pr.cpu || "CPU 모름"})`, 'data-view="home"')) +
     node("cmt", "cmt", "전역 디바이스 코멘트", 'data-view="io"') +
@@ -317,16 +317,16 @@ function refreshProject(project) {
   tabTitles();
   $("#projInfoHead").hidden = $("#projInfo").hidden = false;
   $("#projInfo").innerHTML = [["파일", P.proj.path], ["CPU", P.proj.cpu || "-"], ["프로그램", (P.proj.programs || []).join(", ")],
-    ["지금 프로그램", `${P.proj.program} · ${P.proj.instructions.length}스텝 · 회로 ${P.proj.rungs.length}개`],
+    ["지금 프로그램", `${P.proj.program} · ${P.proj.step_total}스텝 · 회로 ${P.proj.rungs.length}개`],
     ["모르는 명령 코드", n ? `${n}종 — 도구 → 모르는 명령 코드 검토` : "없음"], ["편집", P.proj.edited ? (P.proj.edit_saved ? "편집본(저장됨)" : "편집됨 · 저장 안 함") : "원본"]]
     .map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
-  api("set_title", `GXW Ladder - ${P.proj.path} - [[PRG]${P.proj.program} ${P.proj.instructions.length}스텝]`);
+  api("set_title", `GXW Ladder - ${P.proj.path} - [[PRG]${P.proj.program} ${P.proj.step_total}스텝]`);
   renderNav(); drawLadder(); renderIL(); renderMap();
 }
 function tabTitles() {
   if (!P.proj) return;
   const mon = L.mode === "write" ? "쓰기 " : P.state?.running ? "모니터 " : "";
-  $("#tabLadder").textContent = `[PRG]${mon}${P.proj.program} ${P.proj.instructions.length}스텝`;
+  $("#tabLadder").textContent = `[PRG]${mon}${P.proj.program} ${P.proj.step_total}스텝`;
   $("#tabIl").textContent = `[PRG]명령 목록 ${P.proj.program}`;
 }
 function loadedProject(r) {
@@ -336,7 +336,7 @@ function loadedProject(r) {
   closeEditor(true);
   renderRecent(); fillFio();
   if (P.proj.unknown?.length) toast(`모르는 명령 코드 ${P.proj.unknown.length}종 — 실행 때 건너뜁니다. 도구 모음의 전구(도구 → 모르는 명령 코드 검토)에서 추정을 확인하세요`, true, 8000);
-  else toast(`열었습니다: ${P.proj.title} (${P.proj.instructions.length}스텝)${r.auto?.run ? " · RUN" : ""}${r.auto?.modbus === true ? " · Factory IO 연결" : ""}${r.auto?.opc === true ? " · OPC UA 켜짐" : ""}`);
+  else toast(`열었습니다: ${P.proj.title} (${P.proj.step_total}스텝)${r.auto?.run ? " · RUN" : ""}${r.auto?.modbus === true ? " · Factory IO 연결" : ""}${r.auto?.opc === true ? " · OPC UA 켜짐" : ""}`);
   for (const k of ["modbus", "opc"]) if (typeof r.auto?.[k] === "string") toast(r.auto[k], true, 7000);
   show("ladder");
 }
@@ -717,11 +717,11 @@ $("#editedTag").addEventListener("click", () => { show("il"); openEditor(); });
 function renderIL() {
   const pr = P.proj, tb = $("#ilTable");
   if (!pr) { tb.innerHTML = ""; $("#ilInfo").textContent = ""; return; }
-  $("#ilInfo").textContent = `${pr.instructions.length}스텝 · 회로 ${pr.rungs.length}개${pr.unknown.length ? ` · 해석 못 한 명령 ${pr.unknown.length}종` : ""}`;
+  $("#ilInfo").textContent = `${pr.step_total}스텝 · 회로 ${pr.rungs.length}개${pr.unknown.length ? ` · 해석 못 한 명령 ${pr.unknown.length}종` : ""}`;
   const starts = new Set(pr.rungs.map((r) => r.first));
   const unsup = new Set((pr.unsupported || []).map((u) => u.i));
   tb.innerHTML = `<thead><tr><th>스텝</th><th>명령</th><th>장치</th><th>이름</th></tr></thead><tbody>` + pr.instructions.map((ins, i) =>
-    `<tr class="${starts.has(i) ? "rstart" : ""} ${ins.known === false ? "unknown" : ""} ${unsup.has(i) && ins.known !== false ? "unsup" : ""}" data-i="${i}"><td>${i}</td><td>${esc(ins.op)}</td><td>${esc(ins.args.join("  "))}</td><td class="note">${ins.known === false ? `<button class="btn small soft" data-teach="${i}">알려 주기</button>` : unsup.has(i) ? "시뮬레이터가 모르는 명령 — 건너뜀" : esc(ins.args.map(devName).filter(Boolean).join(", "))}</td></tr>`).join("") + "</tbody>";
+    `<tr class="${starts.has(i) ? "rstart" : ""} ${ins.known === false ? "unknown" : ""} ${unsup.has(i) && ins.known !== false ? "unsup" : ""}" data-i="${i}"><td>${pr.steps[i]}</td><td>${esc(ins.op)}</td><td>${esc(ins.args.join("  "))}</td><td class="note">${ins.known === false ? `<button class="btn small soft" data-teach="${i}">알려 주기</button>` : unsup.has(i) ? "시뮬레이터가 모르는 명령 — 건너뜀" : esc(ins.args.map(devName).filter(Boolean).join(", "))}</td></tr>`).join("") + "</tbody>";
 }
 $("#ilFind").addEventListener("input", (e) => {
   const q = e.target.value.trim().toUpperCase();
@@ -800,7 +800,7 @@ async function applyEdit() {
   if (!r?.ok) return;
   edDirty = false; P.sel = null;
   refreshProject(r.project); checkEditor();
-  toast(`적용했습니다 — ${r.project.instructions.length}스텝으로 시뮬레이션 중${r.project.edit_saved ? "" : " (저장하려면 [편집본 저장])"}`);
+  toast(`적용했습니다 — ${r.project.step_total}스텝으로 시뮬레이션 중${r.project.edit_saved ? "" : " (저장하려면 [편집본 저장])"}`);
 }
 $("#editBtn").addEventListener("click", openEditor);
 $("#edApply").addEventListener("click", applyEdit);

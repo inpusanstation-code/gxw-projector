@@ -294,3 +294,22 @@ def test_suggestions_for_q02_unknowns():
     L = load_any(FIO5)
     s = {x["code"]: x["op"] for x in suggest(L.instructions, L.cpu)}
     assert s == {}                       # 이 파일의 코드는 모두 확인됐다
+
+
+def test_q02_step_numbers_match_gx_works2_print():
+    """사용자가 보낸 GX Works2 인쇄물(Ladder, MAIN)의 회로 번호와 같아야 한다"""
+    from gxw_ladder.ladder import kind, split_rungs, step_numbers
+    ins = load_any(FIO5).instructions
+    steps = step_numbers(ins)
+    starts, note_at = [], None
+    for a, _ in split_rungs(ins):
+        if kind(ins[a].op) == "note":
+            note_at = steps[a]
+        else:
+            starts.append(steps[a] if note_at is None else note_at)
+            note_at = None
+    assert starts == [0, 4, 12, 27, 32, 37, 39, 47, 50, 65, 70, 75, 80, 88, 91, 106, 111, 116, 118, 126, 129, 132, 141, 162, 175]
+    il = [str(i) for i in ins]
+    assert steps[il.index("LD= D4 K1")] == 20           # 교차 참조: D4를 20·58·99·137스텝에서 읽는다
+    assert [steps[n] for n, s in enumerate(il) if s.startswith("LD= D4")] == [20, 58, 99]
+    assert steps[il.index("+ D3 D4 D5")] == 137 and steps[il.index("OR M0")] == 1 and steps[il.index("LD M0")] == 168

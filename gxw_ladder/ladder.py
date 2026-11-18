@@ -314,3 +314,37 @@ def render_ascii(instrs: list[Instruction], rungs: list[Rung] | None = None) -> 
             out_lines.append("      ! " + e)
         out_lines.append("      |")
     return "\n".join(out_lines) + "\n"
+
+
+# ---------------------------------------------------------------- 스텝 번호 (GX Works2 왼쪽 번호)
+_TIMER_RE = re.compile(r"^(T|ST|C)\d+$")
+
+
+def step_size(ins: Instruction) -> int:
+    """명령 하나가 차지하는 스텝 수 (Q 계열).
+    factoryIO5.gxw를 GX Works2에서 인쇄한 래더의 회로 번호(0 4 12 27 32 37 39 47 50 … 141 162 175)와 모두 맞는 규칙:
+    접점·코일·SET·RST(비트)·스택 명령 1, 비교 접점 3, OUT/RST 타이머·카운터 4, 그 밖의 명령 1 + 피연산자 수,
+    회로 설명문 2 + ⌈(CP949 바이트 수 + 1) / 2⌉. 인쇄물에 없던 명령(펄스 접점·32비트 등)은 이 규칙의 짐작값이다."""
+    op, n = ins.op, len(ins.operands)
+    k = kind(op)
+    if k == "note":
+        text = ins.operands[0].text.strip('"') if ins.operands else ""
+        return 2 + (len(text.encode("cp949", "replace")) + 2) // 2
+    if k in ("load", "and", "or"):
+        return 3 if _cw(ins) == 3 else 1 if op in ("LD", "LDI", "AND", "ANI", "OR", "ORI") else 2      # 펄스 접점(P·F)은 2
+    if k in ("anb", "orb", "mps", "mrd", "mpp", "inline", "end", "label"):
+        return 1
+    if op in ("OUT", "RST") and n and _TIMER_RE.match(ins.operands[0].text):
+        return 4
+    if op in ("OUT", "SET", "RST"):
+        return 1
+    return 1 + n
+
+
+def step_numbers(instrs: list[Instruction]) -> list[int]:
+    """명령마다 시작 스텝. 길이는 명령 수 + 1 — 마지막 값이 프로그램 전체 스텝 수."""
+    out, s = [], 0
+    for ins in instrs:
+        out.append(s)
+        s += step_size(ins)
+    return out + [s]

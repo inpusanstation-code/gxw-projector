@@ -34,6 +34,8 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   쓰기용 `FAMILY_FORMS[계열][명령/피연산자 수]`(계열 = CPU 문자열). `80` 레코드 = 회로 설명문(CP949) → `NOTE "글"`(kind note, 실행 안 함, 쓰기는 원래 바이트 그대로).
   장치 코드 C2·C5·C8 = T·C·ST 자체(접점·코일·RST 모두) — TN으로 읽으면 타이머 접점이 바로 켜지는 버그였다.
 - `ladder.py` — 명령 목록 → 회로(렁) 나누기 → 직렬/병렬 트리(ANB/ORB/MPS) → 격자 좌표(`layout_rung`) · 글자 래더.
+  `step_size`/`step_numbers` = GX Works2 스텝 번호(화면의 회로 번호·명령 목록·스텝 수는 모두 이것 — 명령 순번이 아니다). 규칙은 사용자가 보낸 factoryIO5 **인쇄물**(회로 번호 0 4 12 27 … 175, 교차 참조)과 맞춘 것:
+  접점·코일·SET·RST 1, 비교 접점 3, OUT/RST 타이머 4, 그 밖 1+피연산자 수, 설명문 2+⌈(CP949 바이트+1)/2⌉이고 **회로 번호는 딸린 설명문의 스텝**. 인쇄물에 없던 명령은 짐작값.
 - `plc.py` — 스캔 실행기. `parse_operand`(K4M0·D0.F·D0Z1·K/H/E/"문자열"·포인터), rw/rdw/rf/rd64/rs 읽기·쓰기,
   흐름(CJ/CALL/FOR/MC, 레이블 표), 명령 표 `HANDLERS`(@reg로 등록, 뒤 P는 자동 펄스), `NOOP`(특수 모듈·통신: 건너뜀+알림).
   새 명령은 `@reg("이름")` 함수 하나 + tests/test_instructions.py에 한 줄.
