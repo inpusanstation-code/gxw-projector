@@ -25,6 +25,8 @@ def main():
         if [o.text for o in d.operands] != [o.text for o in c.operands]:
             bad.append(f"{n}: 장치가 다름 {d} / {c}")
             continue
+        if not c.operands and c.op[:1] in "PI" and c.op[1:].isdigit():
+            continue                                     # 포인터 라벨(P1)은 명령 코드가 아니다 — decoder가 [3c]로 따로 다룬다
         code = d.raw.hex("-")
         if codes.setdefault(code, c.op) != c.op:
             bad.append(f"{n}: 코드 {code}가 {codes[code]}와 {c.op} 두 가지")

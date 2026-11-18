@@ -30,7 +30,10 @@ DEVICES: dict[int, tuple[str, int]] = {
     # MC 프로토콜에서는 현재값(TN·CN·STN)이지만 여기서 TN으로 읽으면 타이머 접점이 세기 시작하자마자 켜진다.
     0xC2: ("T", 10), 0xC3: ("CC", 10), 0xC4: ("CS", 10), 0xC5: ("C", 10),
     0xC6: ("SC", 10), 0xC7: ("SS", 10), 0xC8: ("ST", 10),
+    # 포인터·네스팅 (3차 학습용 파일 examples/train_Q03UDV_3.gxw): CJ P1 = 4d-02-00 + d0-01, MC N0 M301 = 2c-02 + d2-00 + M301
+    0xD0: ("P", 10), 0xD2: ("N", 10),
 }
+LABEL = 0x3C            # 포인터 라벨: [3c] 다음 레코드가 포인터(d0-nn) → 명령 "P1" (1스텝)
 CONST_K = 0xE8
 CONST_K32 = 0xE9        # 32비트 명령의 상수(LDD= D0 K1, DMOV K1 D2 — Q02 학습용 파일로 확인). 글자로는 똑같이 K
 
@@ -89,6 +92,9 @@ FAMILY_OPCODES["Q02/Q02H"] = dict(_Q02_CODES)
 FAMILY_FORMS["Q02/Q02H"].update(_Q02_FORMS)
 FAMILY_OPCODES["Q03UDV"] = dict(_Q03_CODES)
 FAMILY_FORMS["Q03UDV"].update(_Q03_FORMS)
+from .opcodes_q03udv_3 import CODES as _Q03_CODES3, FORMS as _Q03_FORMS3   # noqa: E402 — 3차(흐름 제어): CJ CALL MC MCR FOR NEXT WDT FEND RET
+FAMILY_OPCODES["Q03UDV"].update(_Q03_CODES3)
+FAMILY_FORMS["Q03UDV"].update(_Q03_FORMS3)
 
 
 def common_key(code: str) -> str:
@@ -259,9 +265,15 @@ def _num_bytes(v: int, signed: bool) -> bytes:
             n += 1
 
 
+_PN_RE = __import__("re").compile(r"^([PN])(\d+)$")
+
+
 def encode_operand(text: str, family: str = "*", k32: bool = False) -> tuple[bytes, list[str]]:
     """피연산자 → 레코드 내용. (내용, 확인 안 된 점들). 못 하면 ValueError"""
     from .plc import parse_operand, TC_BIT
+    m = _PN_RE.match(text.strip().upper())
+    if m:                                             # 포인터 P·네스팅 N (Q03UDV 3차 학습용 파일로 확인)
+        return bytes([DEV_CODES[m.group(1)]]) + _num_bytes(int(m.group(2)), False), []
     r = parse_operand(text)
     notes = []
     if r[0] == "k":
@@ -326,7 +338,7 @@ class RawBook:
             if i.op == "NOTE" and i.raw:                       # 설명문은 레코드 하나가 통째로(종류 바이트까지)
                 self.ins.setdefault(str(i), (i.raw, []))
                 continue
-            if not i.raw or not i.known or i.op.startswith("?"):
+            if not i.raw or not i.known or i.op.startswith("?") or i.raw == bytes([LABEL]):
                 continue
             if all(o.raw for o in i.operands):
                 self.ins.setdefault(str(i), (i.raw, [o.raw for o in i.operands]))
@@ -360,6 +372,11 @@ def encode_program(instrs: list["Instruction"], cpu: str = "", book: RawBook | N
                 text = ins.operands[0].text.strip('"') if ins.operands else ""
                 notes.append(f"스텝 {n}: 새 설명문은 종류 바이트를 몰라 '06'으로 씀 (기존 설명문은 그대로)")
                 rec(bytes([STATEMENT, 0x06]) + text.encode("cp949", "replace"))
+            continue
+        m = _PN_RE.match(ins.op.rstrip(":")) if not ins.operands else None
+        if m and m.group(1) == "P":                       # 라벨 P1: [3c] + 포인터
+            rec(bytes([LABEL]))
+            rec(encode_operand(ins.op.rstrip(":"), family)[0])
             continue
         seen = book.ins.get(str(ins))
         if seen:                                          # 파일에 똑같은 명령이 있었다 → 그 바이트 그대로
@@ -435,6 +452,9 @@ def decode_records(recs: list[bytes], family: str = "*") -> list[Instruction]:
             out.append(Instruction("NOTE", [Operand('"' + text.replace('"', "'") + '"', payload)], payload))
             continue
         opnd = _operand(payload) if len(payload) >= 2 else None
+        if opnd is not None and out and out[-1].raw == bytes([LABEL]) and not out[-1].known and opnd.text.startswith("P"):
+            out[-1] = Instruction(opnd.text, [], bytes([LABEL]))       # 라벨 P1 — 피연산자 없는 명령 하나로
+            continue
         if opnd is not None and out:
             out[-1].operands.append(opnd)
             continue

@@ -454,3 +454,36 @@ def test_flow_control_steps_match_third_training_print():
     assert starts == [0, 3, 5, 9, 12, 14, 15, 17, 20, 21, 23, 24, 27, 28]
     il = [str(i) for i in ins]
     assert steps[il.index("CALL P2")] == 7 and steps[il.index("MC N0 M301")] == 10 and steps[il.index("INC D50")] == 18   # 교차 참조
+
+
+TRAIN33 = SAMPLE.parent / "train_Q03UDV_3.gxw"
+
+
+def test_q03udv_flow_control_file_reads_writes_and_steps(tmp_path):
+    """3차 학습용 파일(흐름 제어): 포인터 P(d0)·네스팅 N(d2)·라벨([3c] + 포인터)까지 CSV와 같게 읽고, 다시 쓰면 코드가 같고, 스텝이 인쇄물과 같다"""
+    from gxw_ladder.decoder import common_table, encode_program, find_code_span
+    from gxw_ladder.gxw import load_gxw
+    from gxw_ladder.gxwwrite import write_gxw
+    from gxw_ladder.ilcsv import load_il
+    from gxw_ladder.ladder import kind, split_rungs, step_numbers
+    L = load_any(TRAIN33)
+    il = [str(i) for i in L.instructions]
+    assert not L.unknown and il == [str(i) for i in load_il(TRAIN33.with_suffix(".csv"))]
+    assert il[1] == "CJ P1" and il[4] == "P1" and "MC N0 M301" in il and "MCR N0" in il and il[-5:] == ["P2", "LD X0", "OUT M303", "RET", "END"]
+    steps = step_numbers(L.instructions, L.cpu)
+    starts, held = [], None
+    for a, _ in split_rungs(L.instructions):
+        if kind(L.instructions[a].op) == "label":
+            held = steps[a]
+        else:
+            starts.append(steps[a] if held is None else held)
+            held = None
+    assert starts == [0, 3, 5, 9, 12, 14, 15, 17, 20, 21, 23, 24, 27, 28]
+    prog = load_gxw(TRAIN33).program(None)
+    a, b = find_code_span(prog.raw)
+    text = parse_il_text("\n".join(il))
+    code, errors, _ = encode_program(text, "Q03UDV")
+    assert not errors and code == prog.raw[a:b]
+    out = tmp_path / "flow.gxw"
+    assert write_gxw(TRAIN33, out, text)["steps"] == len(il)          # 라벨이 있어도 저장된다
+    assert common_table()["4d-00"] == "CJ" and common_table()["6a-02"] == "RET"      # 다른 CPU에서도 공통 표로 읽힌다

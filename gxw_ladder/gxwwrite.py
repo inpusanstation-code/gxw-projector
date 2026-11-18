@@ -102,8 +102,8 @@ def write_gxw(template: str | Path, out: str | Path, instrs, program: str = "MAI
     if errors:
         raise GxwWriteError("이 명령은 아직 .gxw로 쓸 수 없습니다:\n" + "\n".join(errors[:15]))
     from .ladder import kind
-    if any(kind(i.op) == "label" for i in instrs):
-        raise GxwWriteError("포인터(P10 같은 라벨)의 .gxw 형식은 아직 확인 안 됨")
+    if any(kind(i.op) == "label" and i.op.startswith("I") for i in instrs):
+        raise GxwWriteError("인터럽트 포인터(I0 같은 라벨)의 .gxw 형식은 아직 확인 안 됨")
 
     outer = read_cfb(template.read_bytes())
     inner = read_cfb(outer.get("_hdb"))
