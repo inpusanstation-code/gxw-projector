@@ -544,7 +544,7 @@ def test_constants_and_step_rules():
     assert not errors and bytes.fromhex("0555040005") in code            # 본 파일에서 본 코드(스텝 4)를 쓴다
 
 
-@pytest.mark.parametrize("name, end", [("train_Q2_2.gxw", None), ("train_Q2_3.gxw", None)])
+@pytest.mark.parametrize("name, end", [("train_Q2_2.gxw", 643), ("train_Q2_3.gxw", 28)])
 def test_q02_second_and_third_training_files(name, end):
     """Q02/Q02H의 2차(명령·피연산자 형식)·3차(흐름 제어) 학습용 파일: 학습용 목록과 같게 읽히고, 글자로 다시 쓰면 코드가 같다.
     스텝 수 규칙이 Q03UDV와 다르다 — 인덱스·32비트 상수·실수 상수는 스텝이 안 늘고, Z 레지스터가 피연산자면 +1."""
@@ -563,6 +563,7 @@ def test_q02_second_and_third_training_files(name, end):
     code, errors, notes = encode_program(text, "Q02/Q02H")
     assert not errors and code == prog.raw[a:b]
     assert step_numbers(text, "Q02/Q02H") == step_numbers(L.instructions, L.cpu)
+    assert step_numbers(L.instructions, L.cpu)[len(il) - 1] == end        # GX Works2 인쇄물의 END 스텝 (회로 번호 158개·14개가 모두 일치)
 
 
 def test_step_rules_differ_between_cpu_families():
