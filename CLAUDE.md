@@ -58,6 +58,7 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
 - 틀: `#menubar`(MENUS 정의 → 드롭다운) · `.toolbar` · `#navPane`(트리 `renderNav`) · `#tabs`(문서 탭 = 화면) · `main` · `#devPanel`(워치 표) · `.statusbar`. 창 제목은 `set_title`.
 - 래더 `drawLadder`: CW 78 · RH 50, 출력 3칸(`OUTC`)은 레일에 붙음, 비교 접점 3칸(파이썬 `ladder._cw`), 설명문 `stmt` 줄, 클릭 = `P.cur` 커서, 더블클릭 = 비트 쓰기.
   모니터: `.el.on`(파랑 `--mon`), 워드 값 `[data-mdev]`(T/C는 TN/CN), 강제는 `.forced`(주황).
+- 찾기 `FIND`(`#ldFind`, Ctrl+F는 명령 목록 화면 말고는 어디서나 래더로): 장치 앞부분·명령 앞부분·코멘트 일부 → 스텝 순 목록, Enter/F3 다음·Shift 이전(돌아감), `#ldFindCount` n/m. drawLadder 뒤 다시 칠함.
 - 강제: `PLC.force/unforce`(이름은 `PLC.forced`, wbit·ww가 건너뜀 → 프로그램·Factory IO·OPC 모두 못 바꿈, reset이 풂), API `plc_force`, 워치 [ON]/[OFF]/[이 값 고정]/[풀기].
 - 열 때 자동: `open_autorun`, `open_autoconnect`(none|modbus|opc|both — 도구 모음 `#connBtn`도 이 방식).
 

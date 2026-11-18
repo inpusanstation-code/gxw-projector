@@ -30,7 +30,9 @@ const MENUS = () => [
   ]],
   ["편집(E)", [
     ["명령어 편집", "Ctrl+E", () => { show("il"); openEditor(); }, !P.proj],
-    ["장치 찾기", "Ctrl+F", () => { show("ladder"); $("#ldFind").focus(); }, !P.proj],
+    ["장치 찾기", "Ctrl+F", () => findFocus(), !P.proj],
+    ["다음 찾기", "F3", () => findGo(1), !FIND.q],
+    ["이전 찾기", "Shift+F3", () => findGo(-1), !FIND.q],
     ["디바이스 코멘트(I/O 이름)", "", () => show("io"), !P.proj],
   ]],
   ["보기(V)", [
@@ -403,6 +405,7 @@ function drawLadder() {
   svg.setAttribute("viewBox", `0 0 ${W} ${y0 + TOPPAD * 2}`);
   applyZoom(W, y0 + TOPPAD * 2);
   markSelected();
+  if (FIND.q) { FIND.hits = findHits(FIND.q); FIND.k = FIND.hits.indexOf(P.cur); paintFind(); }
 }
 function applyZoom(w, h) {
   const svg = $("#ladder");
@@ -510,14 +513,56 @@ $("#ladder").addEventListener("dblclick", async (e) => {
 $("#zoomIn").onclick = () => setZoom(P.zoom + 0.1);
 $("#zoomOut").onclick = () => setZoom(P.zoom - 0.1);
 $("#ladderWrap").addEventListener("wheel", (e) => { if (!e.ctrlKey || !P.proj) return; e.preventDefault(); e.stopPropagation(); setZoom(P.zoom - Math.sign(e.deltaY) * 0.1); }, { passive: false, capture: true });
-$("#ldFind").addEventListener("input", (e) => {
-  const q = e.target.value.trim().toUpperCase();
-  $$("#ladder .el").forEach((el) => el.classList.remove("found"));
-  if (!q || !P.proj) return;
+/* 찾기 (Ctrl+F): 장치(X0 → X0·X0A…처럼 앞부분), 명령(MOV), 디바이스 코멘트 이름(글 일부)으로.
+   Enter/F3 = 다음, Shift+Enter/Shift+F3 = 이전(끝에서 처음으로 돌아감). 찾은 곳 = 빨간 글, 지금 곳 = 커서 */
+const FIND = { q: "", hits: [], k: -1 };
+function findHits(q) {
+  if (!q || !P.proj) return [];
+  const hits = [];
+  P.proj.instructions.forEach((ins, i) => {
+    if (ins.kind === "note" || !$(`#ladder .el[data-i="${i}"]`)) return;
+    const hit = ins.args.some((a) => a.toUpperCase().startsWith(q) || devName(a).toUpperCase().includes(q)) || ins.op.toUpperCase().startsWith(q);
+    if (hit) hits.push(i);
+  });
+  return hits;
+}
+function paintFind() {
+  $$("#ladder .el.found").forEach((el) => el.classList.remove("found"));
+  for (const i of FIND.hits) $$(`#ladder .el[data-i="${i}"]`).forEach((el) => el.classList.add("found"));
+  const c = $("#ldFindCount");
+  c.hidden = !FIND.q;
+  c.textContent = FIND.hits.length ? `${FIND.k + 1}/${FIND.hits.length}` : "0/0";
+  c.classList.toggle("none", !!FIND.q && !FIND.hits.length);
+}
+function findGo(dir) {          // dir: 0 = 지금 커서 뒤 첫 곳, 1 = 다음, -1 = 이전
+  const q = $("#ldFind").value.trim().toUpperCase();
+  if (q !== FIND.q) { FIND.q = q; FIND.hits = findHits(q); FIND.k = -1; if (!dir) dir = 0; }
+  if (!FIND.hits.length) { paintFind(); return; }
   if (document.body.dataset.view !== "ladder") show("ladder");
-  P.proj.instructions.forEach((ins, i) => { if (ins.args.some((a) => a === q || a.startsWith(q))) $$(`#ladder .el[data-i="${i}"]`).forEach((el) => el.classList.add("found")); });
-  const first = $("#ladder .el.found");
-  if (first) { P.cur = +first.dataset.i; markSelected(); first.scrollIntoView({ block: "center" }); }
+  const n = FIND.hits.length;
+  if (FIND.k < 0) {             // 처음: 커서 위치부터
+    const from = P.cur ?? -1, j = FIND.hits.findIndex((i) => (dir < 0 ? i < from : i >= from));
+    FIND.k = dir < 0 ? (FIND.hits.filter((i) => i < from).length - 1 + n) % n : j < 0 ? 0 : j;
+  } else FIND.k = (FIND.k + (dir || 1) + n) % n;
+  const i = FIND.hits[FIND.k], el = $(`#ladder .el[data-i="${i}"]`);
+  P.cur = i;
+  const rung = el?.closest(".rung"); if (rung) P.sel = +rung.dataset.first;
+  markSelected(); paintFind();
+  el?.scrollIntoView({ block: "center", inline: "nearest" });
+}
+function findFocus() {
+  if (!P.proj) return;
+  show("ladder");
+  const f = $("#ldFind"); f.focus(); f.select();
+}
+$("#ldFind").addEventListener("input", (e) => {
+  FIND.q = ""; FIND.k = -1;
+  if (!e.target.value.trim()) { FIND.hits = []; paintFind(); return; }
+  findGo(0);
+});
+$("#ldFind").addEventListener("keydown", (e) => {
+  if (e.isComposing) return;
+  if (e.key === "Enter" || e.key === "F3") { e.preventDefault(); findGo(e.shiftKey ? -1 : 1); }
 });
 async function askRung() {
   if (P.sel == null) { toast("회로를 먼저 눌러 고르세요"); return; }
@@ -1030,7 +1075,10 @@ Keys.on("*", "ctrl+o", openFile);
 Keys.on("*", "f5", () => P.proj && setRun(!P.state?.running));
 Keys.on("*", "alt+i", () => (AskBox.isOpen() ? AskBox.focusInput() : Keys.mode() === "ladder" ? $("#ldFind").focus() : AskBox.open()));
 Keys.on("ladder", "alt+q", askRung);
-Keys.on("ladder", "ctrl+f", () => $("#ldFind").focus());
+Keys.on("*", "ctrl+f", findFocus);
+Keys.on("ladder", "ctrl+f", findFocus);
+Keys.on("ladder", "f3", () => (FIND.q ? findGo(1) : findFocus()));
+Keys.on("ladder", "shift+f3", () => (FIND.q ? findGo(-1) : findFocus()));
 Keys.on("il", "ctrl+f", () => $("#ilFind").focus());
 Keys.on("*", "ctrl+e", () => { if (P.proj) { show("il"); openEditor(); } });
 Keys.on("il", "ctrl+e", () => ($("#editor").hidden ? openEditor() : $("#edText").focus()));
