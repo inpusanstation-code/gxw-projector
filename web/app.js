@@ -232,6 +232,14 @@ function codeToggle(on) {
   if (show_) { show("ladder"); if (CODE.proj !== P.proj) codeLoad(); else codeSync(true); }
 }
 $("#codeBtn").addEventListener("click", () => codeToggle());
+function codeTheme(t) {                                      // 따뜻한 어둠(warm-dark) ↔ 따뜻한 밝음(warm-light)
+  t = t === "warm-light" ? "warm-light" : "warm-dark";
+  $("#codePane").dataset.ctheme = t;
+  $("#codeTheme").textContent = t === "warm-dark" ? "밝게" : "어둡게";
+  lsSet("gx_code_theme", t);
+}
+$("#codeTheme").addEventListener("click", () => codeTheme($("#codePane").dataset.ctheme === "warm-dark" ? "warm-light" : "warm-dark"));
+codeTheme(lsGet("gx_code_theme"));
 $("#codeClose").addEventListener("click", () => codeToggle(false));
 $("#codeSave").addEventListener("click", () => exportAs("py"));
 $("#codeCopy").addEventListener("click", async () => {

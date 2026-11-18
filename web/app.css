@@ -315,26 +315,43 @@ main { overflow: hidden; }
 .find-area { flex: 1; min-height: 0; min-width: 0; position: relative; display: flex; flex-direction: column; }
 .ld-split { flex: 1; min-height: 0; display: flex; }
 /* pymodbus 코드 창 — VS Code Dark+ 색 */
-.code-pane { flex: none; width: var(--code-w, 46%); min-width: 280px; max-width: 75%; display: flex; flex-direction: column; background: #1E1E1E; color: #D4D4D4; border-left: 1px solid #3C3C3C; }
+.code-pane { flex: none; width: var(--code-w, 46%); min-width: 280px; max-width: 75%; display: flex; flex-direction: column; background: var(--c-bg); color: var(--c-fg); border-left: 1px solid var(--c-edge); }
+/* 코드 창 색 (사용자: "다크모드가 칙칙 — 부드럽고 따뜻한 느낌으로"): 회색-검정 대신 갈색빛 숯색 바탕 + 크림색 글 + 채도를 낮춘 따뜻한 색.
+   밝게는 미색 종이 톤. [어둡게/밝게] 단추(#codeTheme)로 바꾸고 이 PC에 기억(gx_code_theme) */
+.code-pane, .code-pane[data-ctheme="warm-dark"] {
+  --c-bg: #2B2621; --c-head: #241F1B; --c-tab: #2B2621; --c-edge: #3D352D; --c-fg: #E9DDCB; --c-gut: #85796B; --c-gut-on: #E9DDCB;
+  --c-hover: #342E28; --c-rung: rgba(232, 168, 108, 0.13); --c-cur: rgba(232, 168, 108, 0.28); --c-mark: #E8A86C;
+  --c-btn: #352F29; --c-btn-h: #433A32; --c-btn-fg: #E2D5C2;
+  --c-kw: #EBA17E; --c-ctl: #D9A6C4; --c-str: #B5C98E; --c-com: #9A9180; --c-num: #EDBF73; --c-fn: #F2CF8E; --c-var: #DCCBB3;
+  --c-const: #95C9BE; --c-cls: #A8CFA0; --c-warn: #F0B356; --c-rh: #E3B277;
+}
+.code-pane[data-ctheme="warm-light"] {
+  --c-bg: #FBF6EE; --c-head: #F2EADF; --c-tab: #FBF6EE; --c-edge: #E2D6C6; --c-fg: #3D342B; --c-gut: #A89B8A; --c-gut-on: #5A4D40;
+  --c-hover: #F4ECE0; --c-rung: rgba(214, 137, 72, 0.12); --c-cur: rgba(214, 137, 72, 0.24); --c-mark: #D68948;
+  --c-btn: #FFFDF9; --c-btn-h: #F1E7DA; --c-btn-fg: #4E4337;
+  --c-kw: #B4532E; --c-ctl: #9A4C86; --c-str: #5E7D2F; --c-com: #8F8474; --c-num: #A8660F; --c-fn: #8A5A00; --c-var: #4A3F33;
+  --c-const: #2F7A72; --c-cls: #3E7D4E; --c-warn: #B06F00; --c-rh: #A8641E;
+}
 .code-pane[hidden], .code-split[hidden] { display: none; }
-.code-head { display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 6px 0 0; background: #252526; border-bottom: 1px solid #1B1B1B; font-size: 12px; color: #CCCCCC; flex: none; }
-.code-tab { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 12px; background: #1E1E1E; border-top: 1px solid #0078D4; color: #FFFFFF; }
-.py-ic { font: 700 10px var(--mono); color: #3B8EEA; }
-.code-warn { color: #CCA700; font-size: 11.5px; cursor: help; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.code-head button { height: 22px; padding: 0 8px; border: 1px solid #3C3C3C; border-radius: 2px; background: #333333; color: #CCCCCC; font-size: 12px; cursor: pointer; }
-.code-head button:hover { background: #45494E; }
+.code-head { display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 6px 0 0; background: var(--c-head); border-bottom: 1px solid var(--c-edge); font-size: 12px; color: var(--c-btn-fg); flex: none; }
+.code-tab { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 12px; background: var(--c-tab); border-top: 2px solid var(--c-mark); color: var(--c-fg); }
+.py-ic { font: 700 10px var(--mono); color: var(--c-mark); }
+.code-warn { color: var(--c-warn); font-size: 11.5px; cursor: help; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.code-head button { height: 22px; padding: 0 9px; border: 1px solid var(--c-edge); border-radius: 4px; background: var(--c-btn); color: var(--c-btn-fg); font-size: 12px; cursor: pointer; }
+.code-head button:hover { background: var(--c-btn-h); }
 .code-follow { display: flex; align-items: center; gap: 3px; margin-right: 4px; cursor: pointer; }
-.code-body { position: relative; flex: 1; min-height: 0; overflow: auto; font: 12.5px/1.55 Consolas, 'Cascadia Mono', 'D2Coding', var(--mono); padding: 4px 0 40px; }
-.code-body .cl { display: flex; white-space: pre; cursor: pointer; border-left: 2px solid transparent; }
-.code-body .cl:hover { background: #2A2D2E; }
-.code-body .cl.rung { background: #264F7855; border-left-color: #0078D4; }
-.code-body .cl.cur { background: #264F78; }
-.code-body .ln { flex: none; width: 4.2em; padding-right: 1.4em; text-align: right; color: #6E7681; user-select: none; }
-.code-body .cl.rung .ln, .code-body .cl.cur .ln { color: #C6C6C6; }
+.code-follow input { accent-color: var(--c-mark); }
+.code-body { position: relative; flex: 1; min-height: 0; overflow: auto; font: 12.5px/1.6 Consolas, 'Cascadia Mono', 'D2Coding', var(--mono); padding: 4px 0 40px; scrollbar-color: var(--c-edge) transparent; }
+.code-body .cl { display: flex; white-space: pre; cursor: pointer; border-left: 3px solid transparent; }
+.code-body .cl:hover { background: var(--c-hover); }
+.code-body .cl.rung { background: var(--c-rung); border-left-color: var(--c-mark); }
+.code-body .cl.cur { background: var(--c-cur); }
+.code-body .ln { flex: none; width: 4.2em; padding-right: 1.4em; text-align: right; color: var(--c-gut); user-select: none; }
+.code-body .cl.rung .ln, .code-body .cl.cur .ln { color: var(--c-gut-on); }
 .code-body .tx { flex: none; padding-right: 2em; }
-.py-kw { color: #569CD6; } .py-ctl { color: #C586C0; } .py-str { color: #CE9178; } .py-com { color: #6A9955; }
-.py-num { color: #B5CEA8; } .py-fn { color: #DCDCAA; } .py-var { color: #9CDCFE; } .py-const { color: #4FC1FF; } .py-cls { color: #4EC9B0; }
-.py-com.warn { color: #CCA700; } .py-com.rh { color: #6A9955; font-weight: 700; }
+.py-kw { color: var(--c-kw); } .py-ctl { color: var(--c-ctl); } .py-str { color: var(--c-str); } .py-com { color: var(--c-com); font-style: italic; }
+.py-num { color: var(--c-num); } .py-fn { color: var(--c-fn); } .py-var { color: var(--c-var); } .py-const { color: var(--c-const); } .py-cls { color: var(--c-cls); }
+.py-com.warn { color: var(--c-warn); font-style: normal; } .py-com.rh { color: var(--c-rh); font-weight: 700; font-style: normal; }
 .find-box { position: absolute; top: 6px; right: 22px; z-index: 5; display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: #fff;
   border: 1px solid #A8B3C2; border-radius: 3px; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18); color: var(--muted); }
 .find-box[hidden], .find-area[hidden] { display: none; }

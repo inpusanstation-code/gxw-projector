@@ -135,7 +135,7 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   옮기지 못하는 것(흐름 제어·특수 모듈·인덱스 Z·32비트 대부분)은 `# ⚠` 주석 + `unsupported`. `generate()`가 회로 ↔ 줄(`rungs` line0~line1, `lines` 줄 → 명령)도 준다.
   tests/test_pycode.py: 예제 파일마다 시뮬레이터와 생성 코드를 같은 무작위 입력으로 400스캔 돌려 모든 비트·워드가 같은지.
   화면: 래더 도구 모음 `{ }` 단추(`#codeBtn`, Ctrl+Shift+P, 보기 메뉴) → `#codePane`(래더 오른쪽, `#codeSplit` 끌어 폭 `--code-w`), API `pycode` · 저장은 `export_file("py")`.
-  색은 `pyHighlight`(VS Code Dark+ 색, 여러 줄 문자열 이어짐). 래더 커서 → 그 회로 줄 파랑(`codeSync`, ladedit `markSelected`가 부름, [따라가기]), 줄 클릭 → 그 명령으로.
+  색은 `pyHighlight`(토큰 종류만 나눔) + CSS 변수 `--c-*`: 기본 **따뜻한 어둠**(갈색빛 숯색 바탕·크림색 글 — 사용자: "다크모드가 칙칙, 부드럽고 따뜻하게"), [밝게]로 미색 종이 톤(`#codeTheme`, `data-ctheme`, localStorage `gx_code_theme`). 래더 커서 → 그 회로 줄 파랑(`codeSync`, ladedit `markSelected`가 부름, [따라가기]), 줄 클릭 → 그 명령으로.
 
 ### 업데이트 (`updater.py`, Hearth Mobile UpdateManager의 데스크톱판)
 - 저장소 `inpusanstation-code/gxw-projector` main. 확인 = `/commits/main` sha ≠ 지금 판(git이면 HEAD, 아니면 `data/update.json`의 sha) → `/compare`로 바뀐 파일·커밋 목록.
