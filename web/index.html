@@ -87,8 +87,8 @@
       <button data-lk="shift+f6" title="b접점 병렬(OR)"><b>└┤/├┘</b><kbd>sF6</kbd></button>
       <button data-lk="f7" title="코일 OUT"><b>( )</b><kbd>F7</kbd></button>
       <button data-lk="f8" title="응용 명령 (SET · MOV · 타이머…)"><b>[ ]</b><kbd>F8</kbd></button>
-      <button data-lk="f9" title="가로선 (Ctrl+→도 같음)"><b>─</b><kbd>F9</kbd></button>
-      <button data-lk="shift+f9" title="세로선 — 커서 왼쪽 아래로 (Ctrl+↓도 같음)"><b>│</b><kbd>sF9</kbd></button>
+      <button data-lk="f9" title="가로선 (Ctrl+←→로 긋기 — 그은 자리를 다시 지나가면 지워짐)"><b>─</b><kbd>F9</kbd></button>
+      <button data-lk="shift+f9" title="세로선 — 커서 왼쪽 아래로 (Ctrl+↑↓로 긋기 — 그은 자리를 다시 지나가면 지워짐)"><b>│</b><kbd>sF9</kbd></button>
       <button data-lk="ctrl+f9" title="가로선 지우기"><b>─✕</b><kbd>cF9</kbd></button>
       <button data-lk="ctrl+f10" title="세로선 지우기"><b>│✕</b><kbd>cF10</kbd></button>
       <button data-lk="shift+f7" title="상승 펄스 접점"><b>┤↑├</b><kbd>sF7</kbd></button>
@@ -337,7 +337,8 @@
       <tr><td><kbd>Shift+F5</kbd> · <kbd>Shift+F6</kbd></td><td>병렬(OR) a·b접점 — 접점 위에서 누르면 그 아래에 줄이 생기고, 빈 줄에서 누르면 윗줄에 붙습니다</td></tr>
       <tr><td><kbd>F7</kbd> · <kbd>F8</kbd></td><td>코일 · 명령(<code>SET M0</code>, <code>MOV K1 D0</code>, <code>OUT T0 K10</code>) — 선은 출력까지 저절로 이어집니다</td></tr>
       <tr><td><kbd>Shift+F7</kbd> · <kbd>Shift+F8</kbd> · <kbd>Alt+F7</kbd> · <kbd>Alt+F8</kbd></td><td>상승·하강 펄스 접점, 그 병렬</td></tr>
-      <tr><td><kbd>F9</kbd> · <kbd>Shift+F9</kbd></td><td>가로선 · 세로선(커서 칸 왼쪽에서 아래로) — <kbd>Ctrl+→</kbd> <kbd>Ctrl+↓</kbd>도 같음</td></tr>
+      <tr><td><kbd>F9</kbd> · <kbd>Shift+F9</kbd></td><td>가로선 · 세로선(커서 칸 왼쪽에서 아래로)</td></tr>
+      <tr><td><kbd>Ctrl</kbd> + <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></td><td>선 긋기 — 커서가 지나가는 자리에 선이 그려지고, <b>이미 선이 있던 자리를 다시 지나가면 지워집니다</b>. 세로선은 커서 칸의 왼쪽 경계에 그려집니다</td></tr>
       <tr><td><kbd>Ctrl+F9</kbd> · <kbd>Ctrl+F10</kbd> · <kbd>Ctrl+Alt+F10</kbd></td><td>가로선 지우기 · 세로선 지우기 · 결과 반전(INV)</td></tr>
       <tr><td>글자를 바로 침</td><td>회로 입력 상자: <code>X0</code> <code>LD X0</code> <code>OR M1</code> <code>OUT Y20</code> <code>= D0 K5</code>(비교) <code>;설명문</code> <code>P10</code>(포인터). 한글 상태로 쳐도 영문으로 읽습니다</td></tr>
       <tr><td><kbd>Enter</kbd> · <kbd>Delete</kbd> · <kbd>Backspace</kbd></td><td>커서의 요소 고치기 · 지우기(접점은 선이 되고, 한 번 더 누르면 빈칸)</td></tr>

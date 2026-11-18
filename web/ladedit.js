@@ -315,6 +315,29 @@ function placeText(kind, text) {                 // 설명문·포인터: 커서
   L.cur.b++;
 }
 const LINE = {
+  /* Ctrl+화살표: 커서가 지나가는 자리에 선을 긋고, 이미 선이 있던 자리를 다시 지나가면 지운다 (GX Works2의 선 긋기).
+     가로 = 지나가는 칸(→는 커서 칸, ←는 왼쪽 칸), 세로 = 커서 칸 왼쪽 경계(↓는 이 줄↔아랫줄, ↑는 윗줄↔이 줄). 접점이 있는 칸은 그냥 지나간다. */
+  draw(dx, dy) {
+    const blk = editableBlock();
+    if (!blk) return false;
+    const g = blk.grid, cols = L.doc.cols;
+    let { y, x } = L.cur;
+    if (dx) {
+      const cx = dx > 0 ? x : x - 1;
+      if (cx < 0 || cx >= cols) return fail(dx > 0 ? "출력 칸에는 선을 그을 수 없습니다" : "더 왼쪽은 모선입니다");
+      const row = g.rows[y], c = row.cells[cx];
+      if (!c) row.cells[cx] = { t: "h" };
+      else if (c.t === "h") row.cells[cx] = null;
+      L.cur.x = dx > 0 ? (c && c.t === "c" ? cx + (c.w || 1) : cx + 1) : elemStart(row, cx);
+      return;
+    }
+    if (x === 0) return fail("왼쪽 모선에는 세로선이 필요 없습니다");
+    const vy = dy > 0 ? y : y - 1;
+    if (vy < 0) return fail("회로의 첫 줄입니다 — 위로는 그을 수 없습니다");
+    if (hasV(g, x, vy)) delV(g, x, vy);
+    else { if (vy + 1 >= g.rows.length) g.rows.push(emptyRow()); addV(g, x, vy); }
+    L.cur.y = clamp(y + dy, 0, g.rows.length - 1);
+  },
   h() { const blk = editableBlock(); if (!blk) return false; const { y, x } = L.cur, row = blk.grid.rows[y]; if (x >= L.doc.cols) return fail("출력 칸에는 선을 그을 수 없습니다"); if (row.cells[x] && row.cells[x].t !== "h") return fail("접점이 있는 칸입니다"); row.cells[x] = { t: "h" }; L.cur.x++; },
   hDel() { const blk = curBlock(), { y, x } = L.cur; if (blk.locked) return fail(LOCK_MSG); if (!blk.grid || blk.kind === "end" || blk.grid.rows[y].cells[x]?.t !== "h") return fail("지울 가로선이 없습니다"); blk.dirty = true; blk.grid.rows[y].cells[x] = null; L.cur.x++; },
   v() { const blk = editableBlock(); if (!blk) return false; const { y, x } = L.cur; if (x === 0) return fail("왼쪽 모선에는 세로선이 필요 없습니다"); if (y + 1 >= blk.grid.rows.length) blk.grid.rows.push(emptyRow()); addV(blk.grid, x, y); },
@@ -605,8 +628,8 @@ const LK = {
   "shift+f7": contactKey("LDP "), "shift+f8": contactKey("LDF "), "alt+f7": contactKey("ORP "), "alt+f8": contactKey("ORF "),
   "f9": () => edit(LINE.h), "shift+f9": () => edit(LINE.v), "ctrl+f9": () => edit(LINE.hDel), "ctrl+f10": () => edit(LINE.vDel),
   "ctrl+alt+f10": () => edit(() => placeContact("INV", [], false)),
-  "ctrl+arrowright": () => edit(LINE.h),
-  "ctrl+arrowdown": () => edit(() => { const r = LINE.v(); if (r !== false) { L.cur.y++; } return r; }),
+  "ctrl+arrowright": () => edit(() => LINE.draw(1, 0)), "ctrl+arrowleft": () => edit(() => LINE.draw(-1, 0)),
+  "ctrl+arrowdown": () => edit(() => LINE.draw(0, 1)), "ctrl+arrowup": () => edit(() => LINE.draw(0, -1)),
   "delete": () => edit(L.anchor ? deleteSel : deleteCell),
   "ctrl+c": () => copySel(),
   "ctrl+x": () => { if (L.mode !== "write") toast("쓰기 모드(F2)에서 편집합니다 — 지금은 모니터 모드"); else if (copySel()) edit(deleteSel); },

@@ -77,6 +77,7 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   커서 `L.cur {b,y,x}`(x = cols면 출력 칸), `L.mode` read|write(F2/F3, body[data-lmode]). 키는 `LK` 표 하나(도구 모음 `#ldTools`도 이 표) — GX Works2와 같은 자리:
   F5 sF5 F6 sF6 F7 F8 F9 sF9 cF9 cF10 sF7 sF8 aF7 aF8 caF10, Shift+Ins/Del, Ctrl+Ins/Del, 글자를 치면 `#ldEntry`. 쓰기 모드에서 F5는 접점이라 RUN은 Ctrl+F5.
   모든 고침은 `edit(fn)`으로(실행 취소 스냅숏, 실패면 되돌림, 고친 블록 dirty=회색). F4 `convertLadder` → API `apply_ladder(segments, 스텝 수)` → `_swap_program`(장치 값·RUN 그대로).
+  Ctrl+화살표 = `LINE.draw`(지나가는 자리에 선, 이미 있으면 지움 — 사용자: "다시 그리면 없어지는 게 GX Works2 편집 기능").
   선택 `L.anchor`(Shift+화살표·Shift+클릭; `selRange` — 한 블록 안이면 칸 네모, 걸치면 블록 통째), `L.clip`(Ctrl+C/X/V: 칸은 커서 자리에 덮어쓰기, 블록은 커서 블록 위에 끼움).
   모르는 코드·스택 오류가 있는 블록은 `locked`(구조를 믿을 수 없어 통째 지우기만). 입력칸 안에서는 F키·Ctrl+S만 먹는다(`Keys.on(…, {notTyping})`).
 - 강제: `PLC.force/unforce`(이름은 `PLC.forced`, wbit·ww가 건너뜀 → 프로그램·Factory IO·OPC 모두 못 바꿈, reset이 풂), API `plc_force`, 워치 [ON]/[OFF]/[이 값 고정]/[풀기].
