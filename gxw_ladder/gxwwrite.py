@@ -64,9 +64,31 @@ def _new_res(old: bytes, old_code: bytes, code: bytes, stamp: bytes) -> bytes:
         raise GxwWriteError("본 파일의 .res 형식이 처음 보는 형식입니다")
     nl = struct.pack("<I", len(code))
     out = bytearray(old[:54] + nl + code + mid + (nl + code if n2 else struct.pack("<I", 0)) + old[p + 12 + n2:])
-    if 2000 < struct.unpack_from("<H", out, 0x22)[0] < 2200:
-        out[0x22:0x32] = stamp
+    # GX Works2는 .res의 시각을 바꾸지 않는다(base23b.gxw) — 그대로 둔다
     return bytes(out)
+
+
+def _fix_history(xml: bytes, changed: dict[str, bytes]) -> bytes:
+    """바깥 history.xml에는 데이터마다 크기(iFileSize)와 MD5(szMD5val, base64)가 적혀 있다.
+
+    이걸 안 고치면 GX Works2가 예전 크기만큼만 읽거나(래더가 잘림) 파일을 열지 못한다 —
+    사용자가 GX Works2에서 고쳐 저장한 base23b.gxw와 비교해 확인. changed = {스트림 번호: 새 내용}."""
+    import base64
+    import hashlib
+    import re
+    text = xml.decode("utf-8")
+    for pid, data in changed.items():
+        hits = list(re.finditer(rf"<iProjectdataID>{pid}</iProjectdataID>.*?</D_History>", text, re.S))
+        if not hits:
+            raise GxwWriteError(f"history.xml에 데이터 {pid}의 기록이 없습니다 — 이 본 파일로는 저장하지 않습니다")
+        m = hits[-1]
+        md5 = base64.b64encode(hashlib.md5(data).digest()).decode()
+        body, n1 = re.subn(r"<iFileSize>\d+</iFileSize>", f"<iFileSize>{len(data)}</iFileSize>", m[0])
+        body, n2 = re.subn(r"<szMD5val>[^<]*</szMD5val>", f"<szMD5val>{md5}</szMD5val>", body)
+        if n1 != 1 or n2 != 1:
+            raise GxwWriteError(f"history.xml의 데이터 {pid} 기록을 고치지 못했습니다 — 이 본 파일로는 저장하지 않습니다")
+        text = text[:m.start()] + body + text[m.end():]
+    return text.encode("utf-8")
 
 
 def template_cpu(template: str | Path) -> str:
@@ -130,6 +152,8 @@ def write_gxw(template: str | Path, out: str | Path, instrs, program: str = "MAI
             inner.set(ids[res_name], _new_res(inner.get(ids[res_name]), old_code, code, stamp))
         except GxwWriteError as e:                     # 길이가 안 맞는 .res를 남기면 GX Works2에서 래더가 잘린다 → 쓰지 않는다
             raise GxwWriteError(f"{e} — 이 본 파일로는 저장하지 않습니다(.res를 고치지 못하면 GX Works2에서 래더가 잘립니다)") from None
+    outer.set("history.xml", _fix_history(outer.get("history.xml"),
+                                          {ids[n]: inner.get(ids[n]) for n in (pou_name, res_name)}))
     outer.set("_hdb", write_cfb(inner))
     data = write_cfb(outer)
     tmp = out.with_suffix(out.suffix + ".tmp")
