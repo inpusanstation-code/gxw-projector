@@ -28,7 +28,8 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
 - `gxw.py` — 바깥 OLE → `projectdatalist.xml`(iID→파일 이름) → `_hdb`(안쪽 OLE, 스트림 이름 = iID). `*.Program.pou`가 프로그램, `*.pji`에 CPU 이름.
 - `decoder.py` — 중간 코드: 레코드마다 `[길이] 내용 [길이]`. 첫 바이트가 장치 코드(MC 프로토콜 값: 9C=X, 9D=Y, 90=M, A8=D, E8=K 상수…)면 피연산자, 아니면 명령.
   **CPU 계열마다 코드가 다르다.** 확인된 것만 `OPCODES`에: Q03UDV(mqttrobotplc.gxw) 00 25-02 40-03-00-11 4c-02-00 34-02,
-  Q02/Q02H(factoryIO5.gxw — 사용자가 보낸 **같은 파일의 GX Works2 화면**과 맞춤) 20 21-04 0d 23 24 1a 1c 40-03-00-10 4a-02-00-02(INCP) 4a-02-02-02(DECP) 34.
+  Q02/Q02H(factoryIO5.gxw — 사용자가 보낸 **같은 파일의 GX Works2 화면**과 맞춤) 20 21-04 0d 23 24 1a 1c 40-03-00-10 4a-02-00-02(INCP) 4a-02-02-02(DECP) 34,
+  그리고 두 번째 화면(종료 및 리셋 회로)으로 49-04-01(+) 24-04(RST 타이머 — 쓰기 형태 `RST.T/1`) 52-03-04(BKRST) 4c-04-07(FMOV). 남은 것은 06(OR로 추정, 미확인).
   추측으로 코드를 더하지 않는다 — 사용자가 가르친 것(`data/opcodes.json`), CSV 맞추기(`learn_from_listing`), [모르는 명령 코드 검토](`suggest.py`의 근거 있는 추정을 사용자가 체크)로만.
   쓰기용 `FAMILY_FORMS[계열][명령/피연산자 수]`(계열 = CPU 문자열). `80` 레코드 = 회로 설명문(CP949) → `NOTE "글"`(kind note, 실행 안 함, 쓰기는 원래 바이트 그대로).
   장치 코드 C2·C5·C8 = T·C·ST 자체(접점·코일·RST 모두) — TN으로 읽으면 타이머 접점이 바로 켜지는 버그였다.

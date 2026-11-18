@@ -254,7 +254,10 @@ def test_q02_file_matches_gx_works2_screen():
     assert "MPS" in il and "MPP" in il and il[-1] == "END"
     assert [s for s in il if s.startswith("NOTE")] == ['NOTE "스토퍼"', 'NOTE "첫번째 비전"', 'NOTE "두번째 비전"',
                                                        'NOTE "세번째 비전"', 'NOTE "종료 및 리셋"', 'NOTE "출력부"']
-    assert sorted(L.unknown) == ["?06", "?24-04", "?49-04-01", "?4c-04-07", "?52-03-04"]
+    j = il.index('NOTE "종료 및 리셋"')                 # 두 번째로 보낸 화면: [+ D1 D2 D3] … [FMOV K0 D1 K20]
+    assert il[j - 3: j] == ["LD SM400", "+ D1 D2 D3", "+ D3 D4 D5"]
+    assert il[j + 1: j + 5] == ["LD X1", "RST T1", "BKRST M1 K50", "FMOV K0 D1 K20"]
+    assert sorted(L.unknown) == ["?06"]
 
 
 def test_q02_timer_contact_is_timer_not_current_value():
@@ -289,4 +292,4 @@ def test_suggestions_for_q02_unknowns():
     from gxw_ladder.suggest import suggest
     L = load_any(FIO5)
     s = {x["code"]: x["op"] for x in suggest(L.instructions, L.cpu)}
-    assert s == {"06": "OR", "24-04": "RST", "4c-04-07": "FMOV", "52-03-04": "BKRST", "49-04-01": "+"}
+    assert s == {"06": "OR"}

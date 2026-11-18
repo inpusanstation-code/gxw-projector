@@ -56,6 +56,11 @@ OPCODES: dict[str, str] = {
     "4a-02-00-02": "INCP",
     "4a-02-02-02": "DECP",
     "34": "END",
+    # Q02/Q02H(factoryIO5.gxw) — 사용자가 보낸 GX Works2 화면(종료 및 리셋 회로)으로 확인: [+ D1 D2 D3] [RST T1] [BKRST M1 K50] [FMOV K0 D1 K20]
+    "49-04-01": "+",
+    "24-04": "RST",          # 타이머 리셋 (비트는 24) — OUT 20 / OUT 타이머 21-04와 같은 짝
+    "52-03-04": "BKRST",
+    "4c-04-07": "FMOV",
 }
 END_CODES = {bytes.fromhex("3402"), bytes.fromhex("34")}
 
@@ -68,7 +73,8 @@ FAMILY_FORMS: dict[str, dict[str, str]] = {
     "Q03UDV": {"LD/1": "00", "OUT/1": "25-02", "AND=/2": "40-03-00-11", "MOV/2": "4c-02-00", "END/0": "34-02"},
     "Q02/Q02H": {"LD/1": "00", "OUT/1": "20", "OUT/2": "21-04", "ANI/1": "0d", "SET/1": "23", "RST/1": "24",
                  "MPS/0": "1a", "MPP/0": "1c", "LD=/2": "40-03-00-10", "AND=/2": "40-03-00-11",
-                 "INCP/1": "4a-02-00-02", "DECP/1": "4a-02-02-02", "END/0": "34"},
+                 "INCP/1": "4a-02-00-02", "DECP/1": "4a-02-02-02", "END/0": "34",
+                 "+/3": "49-04-01", "RST.T/1": "24-04", "BKRST/2": "52-03-04", "FMOV/3": "4c-04-07"},   # RST.T = 타이머를 리셋할 때
     "*": {},
 }
 FORMS = FAMILY_FORMS["*"]            # 예전 이름
@@ -279,6 +285,13 @@ def encode_program(instrs: list["Instruction"], cpu: str = "") -> tuple[bytes, l
                 rec(bytes([STATEMENT, 0x06]) + text.encode("cp949", "replace"))
             continue
         code, note = _form(ins.op, len(ins.operands), family)
+        dev = ins.operands[0].text if ins.op == "RST" and len(ins.operands) == 1 else ""
+        if dev[:1] in ("T", "C") or dev[:2] == "ST":      # 타이머 리셋은 코드가 다르다(Q02: 24-04). 카운터·적산 타이머는 아직 확인 못 함
+            tcode, tnote = _form("RST.T", 1, family) if dev[:1] == "T" else (None, "")
+            if tcode:
+                code, note = tcode, tnote
+            else:
+                note = f"RST {dev}: 타이머·카운터 리셋 코드가 확인되지 않아 비트용 코드를 씀"
         if note:
             notes.append(note)
         if code is None and ins.op.startswith("?"):
