@@ -575,3 +575,44 @@ def test_step_rules_differ_between_cpu_families():
     assert bytes.fromhex("04000204") in q03 and bytes.fromhex("054c030005") in q03 and bytes.fromhex("054c020005") in q03   # 인덱스 +1, MOV K1 Z0는 2스텝
     assert bytes.fromhex("030003") in q02 and bytes.fromhex("04000204") not in q02                                       # Q02: 인덱스가 붙어도 LD는 1스텝
     assert q02.count(bytes.fromhex("054c020005")) == 1 and q02.count(bytes.fromhex("054c030005")) == 1                   # MOV D0Z0 D1 = 2스텝, MOV K1 Z0 = 3스텝
+
+
+def test_new_statements_are_written_with_their_step_count(tmp_path):
+    """새 설명문: 둘째 바이트 = 스텝 수(2 + ⌈바이트 수 / 2⌉ — factoryIO5의 설명문 여섯 개와 같은 식). 앞뒤 공백·CP949에 없는 글자가 있어도 저장되고 다시 읽힌다.
+    (사용자 화면: 새 설명문 20개를 '06'으로 쓰다가 '다시 읽은 결과가 다릅니다'로 저장이 안 됐다)"""
+    from gxw_ladder.decoder import encode_program, note_record
+    from gxw_ladder.gxw import load_gxw
+    from gxw_ladder.gxwwrite import write_gxw
+    from gxw_ladder.ladder import step_numbers
+    orig = load_any(FIO5).instructions
+    for i in orig:
+        if i.op == "NOTE":
+            assert 2 + (len(i.raw) - 2 + 1) // 2 == i.raw[1]      # 식이 실제 파일의 여섯 설명문과 같다(글의 앞 공백까지 센 바이트 수)
+    assert note_record(parse_il_text('NOTE "가나다라"')[0]) == bytes([0x80, 6]) + "가나다라".encode("cp949")
+    text = parse_il_text('NOTE "  새로 넣은 설명  "\nLD X0\nOUT Y20\nNOTE "스마일 \u263a 글자"\nNOTE ""\nLD X1\nOUT Y21\nEND')
+    code, errors, notes = encode_program(text, "Q02/Q02H")
+    assert not errors and not notes
+    out = tmp_path / "notes.gxw"
+    r = write_gxw(FIO5, out, text)
+    back = load_gxw(out).program(None).instructions
+    assert r["steps"] == len(text) and str(back[0]) == 'NOTE "새로 넣은 설명"' and back[0].raw[1] == 2 + (len("새로 넣은 설명".encode("cp949")) + 1) // 2
+    assert step_numbers(back, "Q02/Q02H") == step_numbers(text, "Q02/Q02H")
+
+
+def test_reloaded_edit_keeps_file_bytes(tmp_path, monkeypatch):
+    """편집본(글자)을 다시 열어도 원래 파일에 있던 명령·설명문은 파일의 바이트가 붙는다 → 설명문 경고 없이 원본과 같은 코드로 써진다"""
+    app = pytest.importorskip("app")
+    for name, sub in (("DATA", ""), ("SETTINGS_FILE", "settings.json"), ("MAPS", "maps"), ("EDITS", "edits")):
+        monkeypatch.setattr(app, name, tmp_path / sub if sub else tmp_path)
+    a = app.Api()
+    try:
+        assert a.open_project(str(FIO5))["ok"]
+        il = a.il_text()["text"]
+        assert a.apply_il(il.replace("OUT Y26", "OUT Y26\nLD X5\nOUT Y31"))["ok"] and a.save_edit()["ok"]
+        assert a.open_project(str(FIO5))["ok"] and a._edited
+        ins = a._loaded.instructions
+        assert all(i.raw for i in ins if i.op == "NOTE") and [str(i) for i in ins if not i.raw] == ["OUT Y31"]      # 파일에 없던 명령만 바이트가 없다
+        pl = a.gxw_plan()["plan"]
+        assert pl["ok"] and not pl["notes"]
+    finally:
+        a.shutdown()

@@ -37,7 +37,22 @@ LABEL = 0x3C            # 포인터 라벨: [3c] 다음 레코드가 포인터(d
 CONST_K = 0xE8
 CONST_K32 = 0xE9        # 32비트 명령의 상수(LDD= D0 K1, DMOV K1 D2 — Q02 학습용 파일로 확인). 글자로는 똑같이 K
 
-STATEMENT = 0x80        # 회로 설명문(GX Works2의 초록 글): [80][종류?][CP949 글자…]
+STATEMENT = 0x80        # 회로 설명문(GX Works2의 초록 글): [80][스텝 수][CP949 글자…]
+#   둘째 바이트는 '종류'가 아니라 그 설명문이 차지하는 스텝 수였다 — factoryIO5.gxw의 설명문 여섯 개가 모두 2 + ⌈글자 바이트 수 / 2⌉
+#   (" 스토퍼" 7바이트 → 06, "첫번째 비전" 11 → 08, " 세번째 비전" 12 → 08, " 종료 및 리셋" 13 → 09). 인쇄물의 회로 번호와도 맞는다.
+
+
+def note_text(ins: "Instruction") -> str:
+    """NOTE 명령의 글 (따옴표·앞뒤 공백 없이, CP949로 쓸 수 있는 글자만 — 파일에 쓰이고 다시 읽히는 그대로)"""
+    t = ins.operands[0].text if ins.operands else ""
+    if len(t) >= 2 and t[0] == '"' and t[-1] == '"':
+        t = t[1:-1]
+    return t.strip().encode("cp949", "replace").decode("cp949").strip()
+
+
+def note_record(ins: "Instruction") -> bytes:
+    body = note_text(ins).encode("cp949", "replace")
+    return bytes([STATEMENT, 2 + (len(body) + 1) // 2]) + body
 
 # payload hex -> mnemonic. 확인된 것만.
 #  - Q03UDV(mqttrobotplc.gxw): 00 25-02 40-03-00-11 4c-02-00 34-02
@@ -494,7 +509,7 @@ class RawBook:
 
     def add(self, instrs: list["Instruction"]) -> "RawBook":
         for i in instrs:
-            if i.op == "NOTE" and i.raw:                       # 설명문은 레코드 하나가 통째로(종류 바이트까지)
+            if i.op == "NOTE" and i.raw:                       # 설명문은 레코드 하나가 통째로
                 self.ins.setdefault(str(i), (i.raw, []))
                 continue
             if not i.raw or not i.known or i.op.startswith("?") or i.raw == bytes([LABEL]):
@@ -528,9 +543,11 @@ def encode_program(instrs: list["Instruction"], cpu: str = "", book: RawBook | N
             if ins.raw and ins.raw[:1] == bytes([STATEMENT]):
                 rec(ins.raw)
             else:
-                text = ins.operands[0].text.strip('"') if ins.operands else ""
-                notes.append(f"스텝 {n}: 새 설명문은 종류 바이트를 몰라 '06'으로 씀 (기존 설명문은 그대로)")
-                rec(bytes([STATEMENT, 0x06]) + text.encode("cp949", "replace"))
+                payload = note_record(ins)
+                if len(payload) > 250:
+                    errors.append(f"스텝 {n}: 설명문이 너무 깁니다 ({len(payload) - 2}바이트) — 248바이트까지")
+                    continue
+                rec(payload)                              # 새 설명문: 스텝 수 바이트는 위 식으로
             continue
         m = _PN_RE.match(ins.op.rstrip(":")) if not ins.operands else None
         if m and m.group(1) == "P":                       # 라벨 P1: [3c] + 포인터

@@ -130,11 +130,18 @@ def write_gxw(template: str | Path, out: str | Path, instrs, program: str = "MAI
     # 다시 읽어 확인
     from .gxw import load_gxw
     back = load_gxw(tmp).program(program).instructions
-    want = [str(i) for i in instrs] + ([] if instrs[-1].op == "END" else ["END"])
-    got = [str(i) for i in back]
+    from .decoder import note_text
+
+    def norm(i):                                         # 설명문은 글만 본다(앞뒤 공백·CP949에 없는 글자는 쓰면서 정리된다)
+        return f'NOTE "{note_text(i)}"' if i.op == "NOTE" else str(i)
+    want = [norm(i) for i in instrs] + ([] if instrs[-1].op == "END" else ["END"])
+    got = [norm(i) for i in back]
     if got != want:
         tmp.unlink()
         diff = next((k for k, (x, y) in enumerate(zip(got, want)) if x != y), min(len(got), len(want)))
-        raise GxwWriteError(f"다시 읽은 결과가 다릅니다 (스텝 {diff}) — 저장하지 않았습니다")
+        a = want[diff] if diff < len(want) else "(없음)"
+        b = got[diff] if diff < len(got) else "(없음)"
+        raise GxwWriteError(f"다시 읽은 결과가 다릅니다 — {diff}번째 명령: 쓰려던 것 [{a}] / 읽힌 것 [{b}]"
+                            f"{'' if len(got) == len(want) else f' (명령 수 {len(want)} → {len(got)})'}. 저장하지 않았습니다")
     tmp.replace(out)
     return {"path": str(out), "steps": len(back), "notes": notes}

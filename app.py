@@ -386,7 +386,7 @@ class Api:
         ef = self._edit_file(loaded)
         if ef.exists():                                 # 저장해 둔 편집본이 있으면 그것으로
             try:
-                loaded.instructions = load_il(ef)
+                loaded.instructions = self._with_raw(load_il(ef))
                 self._edited = True
             except (OSError, ValueError):
                 pass
@@ -504,6 +504,7 @@ class Api:
             return {"ok": False, "error": "프로그램이 그사이 바뀌었습니다 — 다시 시도하세요", "stale": True, "project": self._project_json()}
         try:
             ins, firsts = compile_segments(segments or [], cur)
+            ins = self._with_raw(ins)
         except ConvertError as e:
             return {"ok": False, "error": f"변환하지 못했습니다 — {e}", "seg": getattr(e, "seg", None)}
         except (KeyError, TypeError, ValueError, IndexError) as e:
@@ -561,7 +562,7 @@ class Api:
         """고친 명령어 목록을 바로 시뮬레이터에 적용한다(장치 값·실행 상태·Factory IO 연결은 그대로)"""
         if not self._loaded:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
-        ins = parse_il_text(text or "")
+        ins = self._with_raw(parse_il_text(text or ""))
         if not ins:
             return {"ok": False, "error": "명령이 하나도 없습니다"}
         self._swap_program(ins)
@@ -591,6 +592,15 @@ class Api:
         ef.parent.mkdir(parents=True, exist_ok=True)
         ef.write_text("\n".join(str(i) for i in self._loaded.instructions) + "\n", encoding="utf-8")
         return {"ok": True, "project": self._project_json(), "path": str(ef)}
+
+    def _with_raw(self, ins):
+        """글자로 다시 읽은 명령(편집본·편집기) 가운데 원래 파일에 똑같이 있던 것은 그 명령으로 바꾼다 —
+        파일의 바이트가 붙어 있어 스텝 수가 정확하고 .gxw로 쓸 때 그대로 옮겨진다(설명문 포함)."""
+        seen = {}
+        for i in self._original or []:
+            if i.raw:
+                seen.setdefault(str(i), i)
+        return [seen.get(str(i), i) for i in ins]
 
     def _swap_program(self, ins):
         with self._rt_lock:

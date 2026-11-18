@@ -326,12 +326,13 @@ def step_size(ins: Instruction, family: str = "*") -> int:
     파일에서 읽은 명령은 제 코드로, 화면에서 고친 명령은 그 CPU 계열의 쓰기 코드로 센다. 코드를 모르는 명령만 아래 짐작 규칙:
     접점·코일·SET·RST·스택 1, 비교 접점 3, OUT/RST 타이머·카운터 4, 그 밖 1 + 피연산자 수.
     회로 설명문은 2 + ⌈(CP949 바이트 수 + 1) / 2⌉."""
-    from .decoder import FAMILY_FORMS, code_steps, instance_code
+    from .decoder import FAMILY_FORMS, code_steps, instance_code, note_record
     op, n = ins.op, len(ins.operands)
     k = kind(op)
-    if k == "note":
-        text = ins.operands[0].text.strip('"') if ins.operands else ""
-        return 2 + (len(text.encode("cp949", "replace")) + 2) // 2
+    if k == "note":                               # [80][스텝 수][글] — 파일에서 읽은 것은 그 값, 새 글은 2 + ⌈바이트 수 / 2⌉
+        if len(ins.raw) >= 2:
+            return ins.raw[1]
+        return note_record(ins)[1]
     if k == "label":
         return 1
     timer = n and op in ("OUT", "RST") and _TIMER_RE.match(ins.operands[0].text)
