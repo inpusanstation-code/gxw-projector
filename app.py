@@ -423,9 +423,9 @@ class Api:
         cols = max([GRID_COLS] + [r["cols"] for r in rungs])
         steps = step_numbers(ins, L.cpu)
         blocks = [self._block(ins, a, b, lay, cols) for (a, b), lay in zip(split_rungs(ins), rungs)]
-        note_at = None                                  # 회로 번호 = 그 회로 설명문의 스텝(GX Works2처럼 설명문이 회로에 딸려 있다)
+        note_at = None                                  # 회로 번호 = 그 회로에 딸린 설명문·포인터의 스텝(GX Works2: P1이 5스텝이면 그 회로가 5)
         for blk in blocks:
-            if blk["kind"] == "note":
+            if blk["kind"] in ("note", "label"):
                 note_at = steps[blk["first"]] if note_at is None else note_at
             else:
                 blk["step"] = steps[blk["first"]] if note_at is None else note_at

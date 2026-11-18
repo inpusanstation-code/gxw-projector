@@ -347,8 +347,10 @@ def step_size(ins: Instruction, family: str = "*") -> int:
         return 1
     if timer:
         return 4
-    if op in ("OUT", "SET", "RST"):
+    if op in ("OUT", "SET", "RST", "MCR"):
         return 1
+    if op == "MC":                                # MC N0 M301 = 2, MCR N0 = 1 (3차 학습용 프로그램의 인쇄물, Q03UDV)
+        return 2
     return 1 + n
 
 

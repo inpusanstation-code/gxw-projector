@@ -435,3 +435,22 @@ def test_gxw_write_reuses_bytes_seen_in_real_files(tmp_path):
     from gxw_ladder.decoder import find_code_span
     sa, sb = find_code_span(a.raw), find_code_span(b.raw)
     assert a.raw[sa[0]:sa[1]] == b.raw[sb[0]:sb[1]]
+
+
+def test_flow_control_steps_match_third_training_print():
+    """3차 학습용 프로그램(흐름 제어·포인터)을 GX Works2(Q03UDV)가 그대로 받아 인쇄한 회로 번호: 0 3 5 9 12 14 15 17 20 21 23 24 27 28.
+    포인터는 1스텝이고 그 회로의 번호는 포인터의 스텝(P1 = 5), MC 2 · MCR 1 · CJ/CALL/FOR 2 · NEXT/WDT/FEND/RET 1."""
+    from gxw_ladder.ladder import kind, split_rungs, step_numbers
+    from gxw_ladder.training import training_program
+    ins = parse_il_text(training_program(3))
+    steps = step_numbers(ins, "Q03UDV")
+    starts, held = [], None
+    for a, _ in split_rungs(ins):
+        if kind(ins[a].op) == "label":
+            held = steps[a]
+        else:
+            starts.append(steps[a] if held is None else held)
+            held = None
+    assert starts == [0, 3, 5, 9, 12, 14, 15, 17, 20, 21, 23, 24, 27, 28]
+    il = [str(i) for i in ins]
+    assert steps[il.index("CALL P2")] == 7 and steps[il.index("MC N0 M301")] == 10 and steps[il.index("INC D50")] == 18   # 교차 참조
