@@ -657,7 +657,7 @@ function wtPaint() {
   wtRows().forEach((tr) => { const d = wtDev(tr); tr.classList.toggle("found", WTF.hits.includes(d)); tr.classList.toggle("cur", !!WTF.q && d === WTF.at); });
   const c = $("#wtFindCount");
   c.hidden = !WTF.q;
-  c.textContent = WTF.hits.length ? `${WTF.k + 1}/${WTF.hits.length}` : "0/0";
+  c.textContent = !WTF.hits.length ? "0/0" : WTF.k < 0 ? `${WTF.hits.length}개` : `${WTF.k + 1}/${WTF.hits.length}`;
   c.classList.toggle("none", !!WTF.q && !WTF.hits.length);
 }
 function wtFindGo(dir) {        // dir: 0 = 지금 줄부터 첫 곳, 1 = 다음, -1 = 이전
@@ -678,30 +678,51 @@ function wtRefreshFind() {      // 표를 다시 짠 뒤
   if (WTF.q) { WTF.hits = wtHits(WTF.q); WTF.k = WTF.hits.indexOf(WTF.at); }
   wtPaint();
 }
-function wtFindFocus() {
-  if ($("#devPanel").hidden) togglePane("watch");
-  const f = $("#wtFind"); f.focus(); f.select();
-}
 $("#wtFind").addEventListener("input", (e) => {
   WTF.q = ""; WTF.k = -1;
   if (!e.target.value.trim()) { WTF.hits = []; wtPaint(); return; }
   wtFindGo(0);
-});
-$("#wtFind").addEventListener("keydown", (e) => {
-  if (e.isComposing || e.key !== "Enter") return;
-  e.preventDefault(); wtFindGo(e.shiftKey ? -1 : 1);
 });
 $("#devList").addEventListener("click", (e) => {
   const tr = e.target.closest("tbody tr");
   if (!tr || e.target.closest("button, input")) return;
   WTF.at = wtDev(tr); WTF.k = WTF.hits.indexOf(WTF.at); wtPaint();
 });
+/* 떠 있는 찾기 상자(명령 목록·워치 공통): ↑·↓·✕, 입력칸에서 Enter 다음 · Shift+Enter 이전 · Esc 닫기.
+   닫으면 찾은 표시를 지우고(clear) 글은 남겨 둔다 — 다시 열면 그 글로 다시 칠한다(reopen) */
+function findBox(boxSel, inputSel, { go, clear, reopen, before }) {
+  const b = $(boxSel), f = $(inputSel);
+  const close = () => { if (b.hidden) return false; b.hidden = true; clear(); if (b.contains(document.activeElement)) document.activeElement.blur(); return true; };
+  const open = () => {
+    if (before && before() === false) return;
+    if (b.hidden) { b.hidden = false; if (f.value.trim()) reopen(f.value.trim().toUpperCase()); }
+    f.focus(); f.select();
+  };
+  b.querySelector("[data-fprev]").addEventListener("click", () => go(-1));
+  b.querySelector("[data-fnext]").addEventListener("click", () => go(1));
+  b.querySelector("[data-fclose]").addEventListener("click", close);
+  b.addEventListener("mousedown", (e) => { if (e.target.closest("button")) e.preventDefault(); });
+  f.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); return; }
+    if (e.key === "Enter") { e.preventDefault(); go(e.shiftKey ? -1 : 1); }
+  });
+  return { open, close, toggle: () => (b.hidden ? open() : close()), isOpen: () => !b.hidden };
+}
+const WTBOX = findBox("#wtFindBox", "#wtFind", {
+  go: (d) => wtFindGo(d),
+  clear: () => { WTF.q = ""; WTF.hits = []; WTF.k = -1; wtPaint(); },
+  reopen: (q) => { WTF.q = q; wtRefreshFind(); },
+  before: () => { if ($("#devPanel").hidden) togglePane("watch"); },
+});
+$("#wtFindBtn").addEventListener("click", () => WTBOX.toggle());
+$("#devPanel").addEventListener("keydown", (e) => { if (e.key === "Escape" && !typing(e.target) && WTBOX.close()) e.preventDefault(); });
 /* Ctrl+F가 어느 찾기 칸으로 갈지: 마지막으로 누른 곳이 워치면 워치, 아니면 지금 화면 */
 let lastPane = "";
 document.addEventListener("mousedown", (e) => { lastPane = e.target.closest("#devPanel") ? "watch" : e.target.closest("main, .toolbar, #navPane") ? "" : lastPane; }, true);
 function ctrlF(view) {
-  if (lastPane === "watch" || document.activeElement?.closest?.("#devPanel")) return wtFindFocus();
-  if (view === "il") { const f = $("#ilFind"); f.focus(); f.select(); return; }
+  if (lastPane === "watch" || document.activeElement?.closest?.("#devPanel")) return WTBOX.open();
+  if (view === "il") return ILBOX.open();
   findFocus();
 }
 $("#devList").addEventListener("keydown", async (e) => {
@@ -965,10 +986,10 @@ function ilHits(q) {
 function ilPaint() {
   $$("#ilTable tr.found, #ilTable tr.cur").forEach((tr) => tr.classList.remove("found", "cur"));
   for (const i of ILF.hits) $(`#ilTable tr[data-i="${i}"]`)?.classList.add("found");
-  if (ILF.at >= 0) $(`#ilTable tr[data-i="${ILF.at}"]`)?.classList.add("cur");
+  if (ILF.q && ILF.at >= 0) $(`#ilTable tr[data-i="${ILF.at}"]`)?.classList.add("cur");
   const c = $("#ilFindCount");
   c.hidden = !ILF.q;
-  c.textContent = ILF.hits.length ? `${ILF.k + 1}/${ILF.hits.length}` : "0/0";
+  c.textContent = !ILF.hits.length ? "0/0" : ILF.k < 0 ? `${ILF.hits.length}개` : `${ILF.k + 1}/${ILF.hits.length}`;
   c.classList.toggle("none", !!ILF.q && !ILF.hits.length);
 }
 function ilFindGo(dir) {        // dir: 0 = 지금 줄부터 첫 곳, 1 = 다음, -1 = 이전
@@ -993,10 +1014,13 @@ $("#ilFind").addEventListener("input", (e) => {
   if (!e.target.value.trim()) { ILF.hits = []; ilPaint(); return; }
   ilFindGo(0);
 });
-$("#ilFind").addEventListener("keydown", (e) => {
-  if (e.isComposing || e.key !== "Enter") return;
-  e.preventDefault(); ilFindGo(e.shiftKey ? -1 : 1);
+const ILBOX = findBox("#ilFindBox", "#ilFind", {
+  go: (d) => ilFindGo(d),
+  clear: () => { ILF.q = ""; ILF.hits = []; ILF.k = -1; ilPaint(); },
+  reopen: (q) => { ILF.q = q; ilRefreshFind(); },
+  before: () => { if (!P.proj || $("#ilArea").hidden) return false; },   // 편집기가 열려 있으면 그쪽 글
 });
+$("#ilFindBtn").addEventListener("click", () => ILBOX.toggle());
 $("#ilTable").addEventListener("click", (e) => {
   const tr = e.target.closest("tbody tr[data-i]");
   if (!tr || e.target.closest("button")) return;
@@ -1050,13 +1074,13 @@ async function openEditor() {
   const r = await api("il_text");
   if (!r?.ok) return;
   $("#edText").value = r.text; edDirty = false;
-  $("#ilView").hidden = true; $("#editor").hidden = false; $("#editBtn").hidden = true;
+  $("#ilArea").hidden = true; $("#editor").hidden = false; $("#editBtn").hidden = true;
   $("#edText").focus();
   checkEditor(); loadInsList();
 }
 function closeEditor(force = false) {
   if (!force && edDirty && !confirm("적용하지 않은 편집이 있습니다. 닫을까요?")) return;
-  $("#ilView").hidden = false; $("#editor").hidden = true; $("#editBtn").hidden = false; edDirty = false;
+  $("#ilArea").hidden = false; $("#editor").hidden = true; $("#editBtn").hidden = false; edDirty = false;
 }
 async function checkEditor() {
   const r = await api("check_il", $("#edText").value);

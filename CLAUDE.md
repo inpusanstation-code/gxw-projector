@@ -127,6 +127,7 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   선택 `L.anchor`(Shift+화살표·Shift+클릭; `selRange` — 한 블록 안이면 칸 네모, 걸치면 블록 통째), `L.clip`(Ctrl+C/X/V: 칸은 커서 자리에 덮어쓰기, 블록은 커서 블록 위에 끼움).
   모르는 코드·스택 오류가 있는 블록은 `locked`(구조를 믿을 수 없어 통째 지우기만). 입력칸 안에서는 F키·Ctrl+S만 먹는다(`Keys.on(…, {notTyping})`).
 - 찾기 `FIND`(ladedit.js, `#ldFind`는 래더 화면 오른쪽 위 떠 있는 상자 `#ldFindBox` — Ctrl+F·도구 모음 돋보기 `#findBtn`으로 열고 Esc·✕로 닫음(`closeFind`, 찾은 표시도 지움), Ctrl+F는 명령 목록 화면 말고는 어디서나 래더로): 장치는 정확히 같은 이름(`devKey`, 앞의 0 무시)·명령 앞부분·코멘트 일부 → 스텝 순, 찾기 칸에서 Enter 다음·Shift+Enter 이전(돌아감), `#ldFindCount` n/m, drawLadder 뒤 `refreshFind`. F3은 모니터 모드라 쓰지 않음.
+  명령 목록·워치도 떠 있는 상자(`findBox` 공통 부품: ↑·↓·✕, Esc 닫기 — `ILBOX` `#ilFindBox`는 목록 위(`#ilArea`, 편집기 열면 숨김), `WTBOX` `#wtFindBox`는 워치 표 위, 여는 단추 `#ilFindBtn`·`#wtFindBtn`).
   명령 목록 화면은 `ILF`(app.js, `#ilFind`·`#ilFindCount`): 같은 규칙(`insMatch`) + 숫자만 = 그 스텝, 설명문은 글 일부. 줄을 거르지 않고 노랑 표시·이동, 줄 클릭 = 거기서부터.
   워치 표는 `WTF`(app.js, `#wtFind`·`#wtFindCount`): 장치 정확히(T1 → TS1·TN1, C1 → CS1·CN1) · 코멘트 일부. 워치를 마지막으로 눌렀으면 Ctrl+F가 워치 칸으로(`ctrlF`, `lastPane`).
 - 강제: `PLC.force/unforce`(이름은 `PLC.forced`, wbit·ww가 건너뜀 → 프로그램·Factory IO·OPC 모두 못 바꿈, reset이 풂), API `plc_force`, 워치 [ON]/[OFF]/[이 값 고정]/[풀기].
