@@ -883,10 +883,60 @@ function renderIL() {
   const unsup = new Set((pr.unsupported || []).map((u) => u.i));
   tb.innerHTML = `<thead><tr><th>스텝</th><th>명령</th><th>장치</th><th>이름</th></tr></thead><tbody>` + pr.instructions.map((ins, i) =>
     `<tr class="${starts.has(i) ? "rstart" : ""} ${ins.known === false ? "unknown" : ""} ${unsup.has(i) && ins.known !== false ? "unsup" : ""}" data-i="${i}"><td>${pr.steps[i]}</td><td>${esc(ins.op)}</td><td>${esc(ins.args.join("  "))}</td><td class="note">${ins.known === false ? `<button class="btn small soft" data-teach="${i}">알려 주기</button>` : unsup.has(i) ? "시뮬레이터가 모르는 명령 — 건너뜀" : esc(ins.args.map(devName).filter(Boolean).join(", "))}</td></tr>`).join("") + "</tbody>";
+  ilRefreshFind();
+}
+/* 명령 목록 찾기 (Ctrl+F): 래더 찾기와 같은 규칙(장치는 정확히 같은 이름, 명령 앞부분, 코멘트 일부) + 숫자만 치면 그 스텝, 설명문은 글 일부.
+   Enter = 다음, Shift+Enter = 이전(돌아감). 찾은 줄 = 노랑, 지금 줄 = 진한 노랑, 칸 오른쪽에 n/m. 줄을 누르면 거기서부터 찾는다 */
+const ILF = { q: "", hits: [], k: -1, at: -1 };
+function ilHits(q) {
+  const pr = P.proj;
+  if (!q || !pr) return [];
+  const dq = devKey(q), step = /^\d+$/.test(q) ? +q : null, hits = [];
+  pr.instructions.forEach((ins, i) => {
+    const hit = ins.kind === "note" ? ins.args.join(" ").toUpperCase().includes(q) : insMatch(ins, q, dq) || pr.steps[i] === step;
+    if (hit) hits.push(i);
+  });
+  return hits;
+}
+function ilPaint() {
+  $$("#ilTable tr.found, #ilTable tr.cur").forEach((tr) => tr.classList.remove("found", "cur"));
+  for (const i of ILF.hits) $(`#ilTable tr[data-i="${i}"]`)?.classList.add("found");
+  if (ILF.at >= 0) $(`#ilTable tr[data-i="${ILF.at}"]`)?.classList.add("cur");
+  const c = $("#ilFindCount");
+  c.hidden = !ILF.q;
+  c.textContent = ILF.hits.length ? `${ILF.k + 1}/${ILF.hits.length}` : "0/0";
+  c.classList.toggle("none", !!ILF.q && !ILF.hits.length);
+}
+function ilFindGo(dir) {        // dir: 0 = 지금 줄부터 첫 곳, 1 = 다음, -1 = 이전
+  const q = $("#ilFind").value.trim().toUpperCase();
+  if (q !== ILF.q) { ILF.q = q; ILF.hits = ilHits(q); ILF.k = -1; }
+  if (!ILF.hits.length) { ilPaint(); return; }
+  const n = ILF.hits.length;
+  if (ILF.k < 0) {
+    const before = ILF.hits.filter((i) => i < ILF.at).length;
+    ILF.k = dir < 0 ? (before - 1 + n) % n : before % n;
+  } else ILF.k = (ILF.k + (dir || 1) + n) % n;
+  ILF.at = ILF.hits[ILF.k];
+  ilPaint();
+  $(`#ilTable tr[data-i="${ILF.at}"]`)?.scrollIntoView({ block: "center" });
+}
+function ilRefreshFind() {      // 목록을 다시 그린 뒤
+  if (ILF.q) { ILF.hits = ilHits(ILF.q); ILF.k = ILF.hits.indexOf(ILF.at); }
+  ilPaint();
 }
 $("#ilFind").addEventListener("input", (e) => {
-  const q = e.target.value.trim().toUpperCase();
-  $$("#ilTable tbody tr").forEach((tr) => (tr.hidden = !!q && !tr.textContent.toUpperCase().includes(q)));
+  ILF.q = ""; ILF.k = -1;
+  if (!e.target.value.trim()) { ILF.hits = []; ilPaint(); return; }
+  ilFindGo(0);
+});
+$("#ilFind").addEventListener("keydown", (e) => {
+  if (e.isComposing || e.key !== "Enter") return;
+  e.preventDefault(); ilFindGo(e.shiftKey ? -1 : 1);
+});
+$("#ilTable").addEventListener("click", (e) => {
+  const tr = e.target.closest("tbody tr[data-i]");
+  if (!tr || e.target.closest("button")) return;
+  ILF.at = +tr.dataset.i; ILF.k = ILF.hits.indexOf(ILF.at); ilPaint();
 });
 $("#view-il").addEventListener("click", async (e) => {
   const tb = e.target.closest("[data-teach]");
@@ -1132,7 +1182,7 @@ Keys.on("*", "alt+i", () => (AskBox.isOpen() ? AskBox.focusInput() : Keys.mode()
 Keys.on("ladder", "alt+q", askRung);
 Keys.on("*", "ctrl+f", () => findFocus());
 Keys.on("ladder", "ctrl+f", () => findFocus());
-Keys.on("il", "ctrl+f", () => $("#ilFind").focus());
+Keys.on("il", "ctrl+f", () => { const f = $("#ilFind"); f.focus(); f.select(); });
 Keys.on("*", "ctrl+e", () => { if (P.proj) { show("il"); openEditor(); } });
 Keys.on("il", "ctrl+e", () => ($("#editor").hidden ? openEditor() : $("#edText").focus()));
 for (const [k, d] of [["num8", -1], ["num2", 1]]) Keys.on("*", k, () => { const el = mainScroller(); if (el) el.scrollBy({ top: d * el.clientHeight * 0.4, behavior: "smooth" }); });

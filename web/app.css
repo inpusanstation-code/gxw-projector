@@ -53,8 +53,8 @@ input:focus, select:focus, textarea:focus { box-shadow: none; border-color: var(
 .tfind { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; height: 24px; border: 1px solid #B7BCC4; background: #fff; border-radius: 2px; color: var(--muted); }
 .tfind input { border: 0; padding: 0; width: 150px; height: 20px; }
 .tfind input:focus { outline: none; }
-.tfind .fcount { font-size: 11px; min-width: 30px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
-.tfind .fcount.none { color: #D93025; }
+.fcount { font-size: 11px; min-width: 30px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fcount.none { color: #D93025; }
 .tzoom { display: inline-flex; align-items: center; gap: 2px; }
 #zoomPct { font: 0.92rem var(--mono); min-width: 40px; text-align: center; color: var(--muted); }
 .upd-dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 1px #fff; }
@@ -246,6 +246,8 @@ button.sb:hover { background: #D3E4F8; }
 .il tr:hover td { background: #F2F7FE; }
 .il tr.unknown td { color: var(--bad); background: var(--bad-soft); }
 .il tr.unsup td { color: var(--warn); background: var(--warn-soft); }
+.il tr.found td { background: #FFF4C2; }
+.il tr.cur td { background: #FFD966; }
 .il tr.note td { color: var(--stmt); }
 .il td .btn { font-family: var(--sans); padding: 0 8px; }
 .editor { flex: 1; min-height: 0; display: flex; gap: 8px; padding: 8px; }

@@ -176,12 +176,14 @@ async function toggleAtCursor(quiet = false) {
 const FIND = { q: "", hits: [], k: -1 };
 /* 장치는 이름이 정확히 같을 때만(X1은 X10·X1A를 찾지 않음). 앞의 0은 무시: X01 = X1 */
 const devKey = (a) => a.toUpperCase().replace(/^([A-Z]+)0*([0-9A-F]+)$/, "$1$2");
+/* 래더·명령 목록 찾기가 같이 쓰는 맞춤 규칙 (q는 대문자, dq = devKey(q)) */
+const insMatch = (ins, q, dq) => ins.args.some((a) => devKey(a) === dq || devName(a).toUpperCase().includes(q)) || ins.op.toUpperCase().startsWith(q);
 function findHits(q) {
   if (!q || !P.proj) return [];
   const hits = [], dq = devKey(q);
   P.proj.instructions.forEach((ins, i) => {
     if (ins.kind === "note" || !$(`#ladder .el[data-i="${i}"]`)) return;
-    if (ins.args.some((a) => devKey(a) === dq || devName(a).toUpperCase().includes(q)) || ins.op.toUpperCase().startsWith(q)) hits.push(i);
+    if (insMatch(ins, q, dq)) hits.push(i);
   });
   return hits;
 }
