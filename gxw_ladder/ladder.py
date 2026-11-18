@@ -89,7 +89,7 @@ def split_rungs(instrs: list[Instruction]) -> list[tuple[int, int]]:
                 spans.append((start, i))
             spans.append((i, i + 1))
             start, seen_out = i + 1, False
-        elif k == "load" and seen_out:
+        elif k == "load" and seen_out and not _joins_back(instrs, i):
             spans.append((start, i))
             start, seen_out = i, False
         elif k == "output":
@@ -97,6 +97,23 @@ def split_rungs(instrs: list[Instruction]) -> list[tuple[int, int]]:
     if start < len(instrs):
         spans.append((start, len(instrs)))
     return spans
+
+
+def _joins_back(instrs: list[Instruction], i: int) -> bool:
+    """출력 뒤의 LD가 새 회로가 아니라 앞 결과에 ANB/ORB로 붙는 블록인가
+    (MPP 뒤 `LD X6 / OR X7 / ANB / OUT Y1`처럼 갈래 안에 병렬이 있는 경우)"""
+    depth = 0
+    for ins in instrs[i:]:
+        k = kind(ins.op)
+        if k == "load":
+            depth += 1
+        elif k in ("anb", "orb"):
+            depth -= 1
+            if depth == 0:
+                return True
+        elif k not in ("and", "or", "inline"):
+            return False
+    return False
 
 
 def build_rung(instrs: list[Instruction], a: int, b: int) -> Rung:

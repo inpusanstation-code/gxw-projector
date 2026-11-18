@@ -331,3 +331,24 @@ body.no-ai #aiChip, body.no-ai #askRung, body.no-ai [data-ask], body.no-ai .ai-o
 .wt tr.bit.on.forced td.val { background: #E07F00; }
 .ladder .el.forced .dev { fill: #C26F00 !important; font-weight: 700; }
 .ladder .el.forced .mon { fill: #E07F00; }
+
+/* ---------------- 래더 키보드 편집 (GX Works2 쓰기 모드) ---------------- */
+.ld-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 2px 4px; background: var(--chrome); border-bottom: 1px solid #B7BCC4; flex: none; }
+.ld-tools button { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; min-width: 34px; height: 32px; padding: 0 5px; border: 1px solid transparent; border-radius: 2px; background: none; cursor: default; font-size: 0.86rem; line-height: 1.1; color: #2F3337; }
+.ld-tools button b { font: 700 11px/1.1 var(--mono); letter-spacing: -1px; white-space: nowrap; }
+.ld-tools button kbd { border: 0; background: none; padding: 0; font-size: 9px; color: #1D2FD8; }
+.ld-tools button:hover { border-color: #7DA2CE; background: linear-gradient(#EAF3FD, #D5E6FA); }
+.ld-tools button.on { border-color: #5C8FD6; background: #CFE2FA; font-weight: 700; }
+body:not([data-lmode="write"]) .ld-tools button:not([data-lk="f2"]):not([data-lk="f3"]):not([data-lk="f4"]):not([data-lk="shift+enter"]):not([data-lk="f5"]) { opacity: 0.45; }
+.ladder .rung.dirty .rung-hit { fill: #E3E4E6; }            /* 변환 안 된 회로는 회색(GX Works2처럼) */
+.ladder .rung.dirty .step { fill: #B5450B; font-weight: 700; }
+body[data-lmode="write"] .ladder .cursor { stroke: #1D2FD8; stroke-width: 2.4; fill: rgba(29, 47, 216, 0.07); }
+.mode-sb { font-weight: 700; color: #1D3FA8; }
+body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important; }
+.mode-sb.warn { background: #C25E00 !important; }
+.ld-entry { position: fixed; z-index: 60; display: flex; flex-direction: column; gap: 3px; padding: 6px 8px 7px; background: #F0F0F0; border: 1px solid #5B6470; box-shadow: 2px 3px 8px rgba(0, 0, 0, 0.3); }
+.ld-entry[hidden] { display: none; }
+.ld-entry span { font-size: 0.85rem; font-weight: 700; color: #233; }
+.ld-entry input { width: 300px; font: 1.05rem var(--mono); padding: 2px 5px; border: 1px solid #7A8088; text-transform: uppercase; }
+.ld-entry small { color: #555; font-size: 0.8rem; }
+.ladder .cursor { pointer-events: none; }

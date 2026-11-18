@@ -125,7 +125,7 @@ function initClearables(root = document) { $$("input.clearable, input[type=searc
 const Keys = {
   map: {},
   mode: () => document.body.dataset.view || "home",
-  on(mode, combo, fn) { (this.map[mode] ||= {})[combo.toLowerCase()] = fn; },
+  on(mode, combo, fn, opt) { if (opt?.notTyping) fn.notTyping = true; (this.map[mode] ||= {})[combo.toLowerCase()] = fn; },   // notTyping: 입력칸 안에서는 그 칸의 키로 둔다
   combo(e) {
     const k = e.code.startsWith("Numpad") ? "num" + (Keys.numpad(e) || "") : e.key.length === 1 ? e.key.toLowerCase() : e.key.toLowerCase();
     return [e.ctrlKey && "ctrl", e.altKey && "alt", e.shiftKey && e.key.length > 1 && "shift", k].filter(Boolean).join("+");
@@ -146,7 +146,7 @@ document.addEventListener("keydown", (e) => {
   const c = Keys.combo(e);
   if (typing(e.target) && !e.ctrlKey && !e.altKey) return;
   const fn = Keys.map[Keys.mode()]?.[c] || Keys.map["*"]?.[c];
-  if (fn) { e.preventDefault(); fn(e); }
+  if (fn && !(fn.notTyping && typing(e.target))) { e.preventDefault(); fn(e); }
 });
 
 /* ---------------- 오른쪽 버튼 끌기 스크롤 ----------------

@@ -1,0 +1,525 @@
+/* 래더 문서(격자) · 그리기 · 키보드 편집 — GX Works2처럼.
+   파이썬(_project_json의 blocks)이 회로마다 격자를 준다: rows[y].cells[x] = null | {t:"h"} | {t:"c",op,args,w,i} | {t:"x"},
+   rows[y].out = {op,args,i}, v = [[x,y]…](x칸 왼쪽 경계에서 y줄↔y+1줄 세로선). 설명문·포인터 블록은 글 한 줄(text).
+   모니터 모드(읽기): 화살표로 커서, Shift+Enter = 비트 ON/OFF.   쓰기 모드(F2): F5~F9·글자 입력으로 고치고 F4(변환)로 시뮬레이터에 적용.
+   고친 블록은 dirty(회색) — 변환 때 그 블록만 파이썬(ladedit.compile_grid)이 명령으로 바꾸고, 나머지는 원래 명령 그대로 둔다. */
+const L = { doc: null, of: null, cur: { b: 0, y: 0, x: 0 }, mode: "read", undo: [], redo: [], geo: [], changed: false, dim: null };
+const BIT_RE = /^(X|Y|M|L|B|F|SM|V|S)[0-9A-F]+$/i;
+const CONTACT_RE = /^(LD|AND|OR)(I|P|F|PI|FI)?$|^(ANI|ORI)$/;
+const INLINE_RE = /^(INV|MEP|MEF|EGP|EGF)$/;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+function buildDoc(pr) {
+  L.of = pr; L.undo = []; L.redo = []; L.changed = false;
+  L.doc = { cols: pr.grid_cols, blocks: JSON.parse(JSON.stringify(pr.blocks || [])) };
+  clampCur();
+}
+const curBlock = () => L.doc.blocks[L.cur.b];
+const blockRows = (blk) => (blk.grid ? blk.grid.rows.length : 1);
+const emptyRow = () => ({ cells: Array(L.doc.cols).fill(null), out: null });
+const newBlock = () => ({ kind: "rung", first: null, n: 0, dirty: true, grid: { cols: L.doc.cols, rows: [emptyRow()], v: [] } });
+function elemStart(row, x) { while (x > 0 && row.cells[x]?.t === "x") x--; return x; }
+function clampCur() {
+  const c = L.cur, d = L.doc;
+  if (!d || !d.blocks.length) return;
+  c.b = clamp(c.b, 0, d.blocks.length - 1);
+  const blk = d.blocks[c.b];
+  c.y = clamp(c.y, 0, blockRows(blk) - 1);
+  c.x = clamp(c.x, 0, d.cols);
+  if (blk.grid && c.x < d.cols) c.x = elemStart(blk.grid.rows[c.y], c.x);
+}
+
+/* ---------------- 그리기 ---------------- */
+function drawLadder() {
+  const svg = $("#ladder"), pr = P.proj;
+  $("#ladderEmpty").hidden = !!pr; svg.toggleAttribute("hidden", !pr);
+  svg.innerHTML = "";
+  if (!pr) { L.doc = null; L.of = null; paintLMode(); return; }
+  if (L.of !== pr) buildDoc(pr);
+  const doc = L.doc, cols = doc.cols;
+  const outX = LEFT + cols * CW, railR = outX + OUTC * CW, W = railR + 24;
+  const X = (x) => LEFT + x * CW;
+  L.dim = { outX, railR, cols };
+  L.geo = [];
+  let y0 = TOPPAD;
+  doc.blocks.forEach((blk, b) => {
+    const g = svgEl("g", { class: "rung" + (blk.dirty ? " dirty" : ""), "data-b": b, "data-first": blk.first ?? "" });
+    if (!blk.grid) {                                       // 회로 설명문(초록) · 포인터 P10
+      const h = blk.kind === "note" ? STMT_H : 24;
+      g.append(svgEl("rect", { class: "rung-hit", x: LEFT, y: y0, width: railR - LEFT, height: h }));
+      if (blk.kind === "note") g.append(svgEl("text", { class: "stmt", x: LEFT + 8, y: y0 + 14 }, noteText(blk.text)));
+      else g.append(svgEl("text", { class: "label-txt", x: LEFT - 8, y: y0 + 16, "text-anchor": "end" }, blk.text.replace(/:$/, "")));
+      L.geo.push({ y0, rh: h, rows: 1 }); svg.append(g); y0 += h; return;
+    }
+    const rows = blk.grid.rows, h = rows.length * RH;
+    const midY = (y) => y0 + y * RH + RH * 0.62;
+    g.append(svgEl("rect", { class: "rung-hit", x: LEFT, y: y0, width: railR - LEFT, height: h }));
+    g.append(svgEl("text", { class: "step", x: LEFT - 8, y: midY(0) + 4, "text-anchor": "end" }, blk.dirty ? "*" : blk.first));
+    rows.forEach((row, y) => {
+      const yy = midY(y);
+      let lastEl = 0;
+      row.cells.forEach((c, x) => { if (c && c.t !== "h") lastEl = x + 1; });
+      row.cells.forEach((c, x) => {
+        if (!c) return;
+        if (c.t === "h") {
+          const feed = row.out && x >= lastEl && !blk.dirty;
+          const ln = svgEl("line", { class: "wire" + (feed ? " feed" : ""), x1: X(x), y1: yy, x2: X(x + 1), y2: yy });
+          if (feed) ln.dataset.coil = row.out.i;
+          g.append(ln);
+        } else if (c.t === "c") g.append(drawContact({ op: c.op, args: c.args }, blk.dirty ? null : c.i, X(x), yy, c.w || 1));
+      });
+      if (row.out) g.append(drawOutput({ op: row.out.op, args: row.out.args, known: !row.out.op.startsWith("?") }, blk.dirty ? null : row.out.i, outX, railR, yy));
+    });
+    for (const [x, y] of blk.grid.v) if (x > 0) g.append(svgEl("line", { class: "wire", x1: X(x), y1: midY(y), x2: X(x), y2: midY(y + 1) }));
+    for (const e of blk.errors || []) g.append(svgEl("text", { class: "bad-txt", x: LEFT + 6, y: y0 + h - 4 }, "⚠ " + e));
+    L.geo.push({ y0, rh: RH, rows: rows.length }); svg.append(g); y0 += h;
+  });
+  svg.prepend(svgEl("line", { class: "rail", x1: LEFT, y1: 0, x2: LEFT, y2: y0 + TOPPAD }));
+  svg.append(svgEl("line", { class: "rail", x1: railR, y1: 0, x2: railR, y2: y0 + TOPPAD }));
+  svg.setAttribute("viewBox", `0 0 ${W} ${y0 + TOPPAD * 2}`);
+  applyZoom(W, y0 + TOPPAD * 2);
+  markSelected();
+  paintLMode();
+  if (P.state) paintState();
+}
+const noteText = (t) => t.replace(/^NOTE\s*/i, "").replace(/^"|"$/g, "");
+
+function markSelected(scroll = false) {
+  $$("#ladder .rung").forEach((g) => g.classList.toggle("sel", g.dataset.first !== "" && +g.dataset.first === P.sel));
+  $("#askRung").disabled = P.sel == null;
+  $("#ladder .cursor")?.remove();
+  if (!L.doc || !L.dim) return;
+  clampCur();
+  const { b, y, x } = L.cur, geo = L.geo[b], blk = L.doc.blocks[b], d = L.dim;
+  if (!geo) return;
+  let r;
+  if (!blk.grid) r = { x: LEFT + 1, y: geo.y0 + 1, width: d.railR - LEFT - 2, height: geo.rh - 2 };
+  else if (x >= d.cols) r = { x: d.outX + 1, y: geo.y0 + y * RH + 5, width: OUTC * CW - 2, height: RH - 8 };
+  else r = { x: LEFT + x * CW + 1, y: geo.y0 + y * RH + 5, width: (blk.grid.rows[y].cells[x]?.w || 1) * CW - 2, height: RH - 8 };
+  const rect = svgEl("rect", { class: "cursor", ...r });
+  $("#ladder").append(rect);
+  if (scroll) rect.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+function setCur(b, y, x, scroll = true) {
+  L.cur = { b, y, x }; clampCur();
+  const blk = curBlock();
+  P.sel = blk && !blk.dirty && blk.first != null ? blk.first : null;
+  markSelected(scroll);
+}
+/* 명령 번호 i가 그려진 칸으로 커서 (장치 찾기) */
+function curToInstr(i) {
+  const d = L.doc;
+  if (!d) return;
+  for (let b = 0; b < d.blocks.length; b++) {
+    const blk = d.blocks[b];
+    if (blk.dirty || blk.first == null || i < blk.first || i >= blk.first + blk.n) continue;
+    if (!blk.grid) return setCur(b, 0, 0);
+    for (let y = 0; y < blk.grid.rows.length; y++) {
+      const row = blk.grid.rows[y];
+      if (row.out?.i === i) return setCur(b, y, d.cols);
+      const x = row.cells.findIndex((c) => c?.i === i);
+      if (x >= 0) return setCur(b, y, x);
+    }
+  }
+}
+
+/* ---------------- 마우스: 클릭 = 커서 · 더블클릭 = 비트 ON/OFF(모니터) / 회로 입력(쓰기) ---------------- */
+function cellFromEvent(e) {
+  const g = e.target.closest(".rung");
+  if (!g || !L.dim) return null;
+  const svg = $("#ladder"), pt = svg.createSVGPoint();
+  pt.x = e.clientX; pt.y = e.clientY;
+  const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+  const b = +g.dataset.b, geo = L.geo[b];
+  return { b, y: clamp(Math.floor((p.y - geo.y0) / geo.rh), 0, geo.rows - 1), x: p.x >= L.dim.outX ? L.dim.cols : clamp(Math.floor((p.x - LEFT) / CW), 0, L.dim.cols - 1) };
+}
+$("#ladder").addEventListener("click", (e) => {
+  const c = cellFromEvent(e);
+  if (!c) return;
+  if (typing(document.activeElement)) document.activeElement.blur();
+  setCur(c.b, c.y, c.x, false);
+});
+$("#ladder").addEventListener("dblclick", (e) => {
+  const c = cellFromEvent(e);
+  if (!c) return;
+  setCur(c.b, c.y, c.x, false);
+  if (L.mode === "write") openEntry(null); else toggleAtCursor(true);
+});
+function elemAtCursor() {
+  const blk = curBlock();
+  if (!blk?.grid) return null;
+  const row = blk.grid.rows[L.cur.y];
+  if (L.cur.x >= L.doc.cols) return row.out;
+  const c = row.cells[L.cur.x];
+  return c?.t === "c" ? c : null;
+}
+async function toggleAtCursor(quiet = false) {
+  if (!L.doc) return;
+  const el = elemAtCursor(), dev = el?.args?.[0];
+  if (!dev || !BIT_RE.test(dev) || (el.t !== "c" && !/^(OUT|SET|RST|PLS|PLF|FF)$/.test(el.op))) { if (!quiet) toast("커서 자리에 ON/OFF 할 비트 장치가 없습니다"); return; }
+  await api("plc_write", dev, !P.state?.bits?.[dev]);
+  pollState(true);
+}
+
+/* ---------------- 장치 찾기 ---------------- */
+$("#ldFind").addEventListener("input", (e) => {
+  const q = e.target.value.trim().toUpperCase();
+  $$("#ladder .el").forEach((el) => el.classList.remove("found"));
+  if (!q || !P.proj) return;
+  if (document.body.dataset.view !== "ladder") show("ladder");
+  let first = null;
+  P.proj.instructions.forEach((ins, i) => {
+    if (!ins.args.some((a) => a === q || a.startsWith(q))) return;
+    const els = $$(`#ladder .el[data-i="${i}"]`);
+    els.forEach((el) => el.classList.add("found"));
+    if (first == null && els.length) first = i;
+  });
+  if (first != null) curToInstr(first);
+});
+$("#ldFind").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
+
+/* ---------------- 모드 (GX Works2: F2 쓰기 · Shift+F2 읽기 · F3 모니터) ---------------- */
+async function setLMode(m) {
+  if (!P.proj) { toast("먼저 프로젝트를 여세요", true); return; }
+  if (m === L.mode) return;
+  if (m === "read" && L.changed && !(await convertLadder())) return;    // 변환 안 된 채로는 모니터로 못 감
+  L.mode = m;
+  paintLMode(); tabTitles(); renderMenubar();
+  if (m === "write") toast("쓰기 모드 — F5 a접점 · F6 b접점 · F7 코일 · F8 명령 · F9 가로선 · 글자를 치면 회로 입력 · F4 변환", false, 5000);
+}
+function paintLMode() {
+  document.body.dataset.lmode = L.mode;
+  const chip = $("#modeChip");
+  chip.hidden = !P.proj;
+  chip.textContent = L.mode === "write" ? (L.changed ? "쓰기 모드 · 미변환(F4)" : "쓰기 모드") : "모니터 모드";
+  chip.classList.toggle("warn", L.mode === "write" && L.changed);
+  $$("#ldTools [data-lk]").forEach((b) => b.classList.toggle("on", (b.dataset.lk === "f2" && L.mode === "write") || (b.dataset.lk === "f3" && L.mode === "read")));
+  $("#runBtn").title = L.mode === "write" ? "PLC RUN / STOP (Ctrl+F5 — 쓰기 모드에서 F5는 a접점)" : "PLC RUN / STOP (F5)";
+}
+$("#modeChip").addEventListener("click", () => setLMode(L.mode === "write" ? "read" : "write"));
+
+/* ---------------- 편집의 틀: 실행 취소 · 다시 그리기 ---------------- */
+function edit(fn) {
+  if (!L.doc) return false;
+  if (L.mode !== "write") { toast("쓰기 모드(F2)에서 편집합니다 — 지금은 모니터 모드"); return false; }
+  const snap = JSON.stringify({ doc: L.doc, cur: L.cur, changed: L.changed });
+  if (fn() === false) { Object.assign(L, JSON.parse(snap)); return false; }
+  L.undo.push(snap); if (L.undo.length > 200) L.undo.shift();
+  L.redo = []; L.changed = true;
+  drawLadder(); markSelected(true);
+  return true;
+}
+function undoRedo(from, to) {
+  if (L.mode !== "write" || !from.length) return;
+  to.push(JSON.stringify({ doc: L.doc, cur: L.cur, changed: L.changed }));
+  Object.assign(L, JSON.parse(from.pop()));
+  drawLadder(); markSelected(true);
+}
+const fail = (msg) => { toast(msg, true, 4000); return false; };
+const hasV = (g, x, y) => g.v.some(([a, b]) => a === x && b === y);
+const addV = (g, x, y) => { if (x > 0 && y >= 0 && !hasV(g, x, y)) g.v.push([x, y]); };
+const delV = (g, x, y) => { g.v = g.v.filter(([a, b]) => !(a === x && b === y)); };
+
+/* 커서가 설명문·포인터·END 위면 새 빈 회로를 만들어 거기에 넣는다 (END 위 / 설명문·포인터 아래) */
+const LOCK_MSG = "모르는 명령 코드(빨간 ?코드)나 오류가 있는 회로는 래더에서 고칠 수 없습니다 — 도구 → 모르는 명령 코드 검토로 먼저 알려 주세요 (회로 통째 지우기는 Shift+Del)";
+function editableBlock() {
+  const blk = curBlock();
+  if (blk.locked) { toast(LOCK_MSG, true, 6000); return null; }
+  if (blk.kind === "rung") { blk.dirty = true; return blk; }
+  const at = blk.kind === "end" ? L.cur.b : L.cur.b + 1;
+  const nb = newBlock();
+  L.doc.blocks.splice(at, 0, nb);
+  L.cur = { b: at, y: 0, x: blk.kind === "end" ? L.cur.x : 0 };
+  return nb;
+}
+function growCols() {
+  L.doc.cols++;
+  for (const k of L.doc.blocks) if (k.grid) { k.grid.cols = L.doc.cols; for (const r of k.grid.rows) r.cells.push(r.out && r.cells[r.cells.length - 1] ? { t: "h" } : null); }
+}
+function clearElem(row, x) {                    // 접점을 지운다(넓은 접점은 통째로) → 지운 칸 범위
+  x = elemStart(row, x);
+  const w = row.cells[x]?.w || 1;
+  for (let k = 0; k < w; k++) row.cells[x + k] = null;
+  return [x, w];
+}
+function insertRow(blk, r) {                    // r번째 줄 자리에 빈 줄 — 그 자리를 지나던 세로선은 이어 준다
+  const g = blk.grid, cross = g.v.filter(([, y]) => y === r - 1).map(([x]) => [x, r]);
+  g.v = g.v.map(([x, y]) => (y >= r ? [x, y + 1] : [x, y]));
+  if (r > 0 && r < g.rows.length) g.v.push(...cross);
+  g.rows.splice(r, 0, emptyRow());
+}
+function mergeUp(b) {                           // b 블록을 위 회로 블록에 붙인다 → 붙인 뒤 줄 번호의 밀림
+  const up = L.doc.blocks[b - 1], blk = L.doc.blocks[b], n = up.grid.rows.length;
+  up.grid.rows.push(...blk.grid.rows);
+  up.grid.v.push(...blk.grid.v.map(([x, y]) => [x, y + n]));
+  up.dirty = true;
+  L.doc.blocks.splice(b, 1);
+  return n;
+}
+
+/* ---------------- 요소 놓기 ---------------- */
+function placeContact(op, args, parallel) {
+  let blk = editableBlock();
+  if (!blk) return false;
+  let { y, x } = L.cur;
+  const w = isCmp(op) ? 3 : 1;
+  if (x >= L.doc.cols) return fail("접점은 출력 칸에 둘 수 없습니다 — ←로 옮기세요");
+  let row = blk.grid.rows[y];
+  if (parallel) {
+    const c = row.cells[x];
+    if (c && c.t !== "h") {                               // 접점 위에서 → 바로 아래에 줄을 넣고 그 밑에 병렬로
+      x = elemStart(row, x);
+      insertRow(blk, y + 1); y++;
+    } else if (y === 0) {                                 // 빈 줄의 첫 줄 → 위 회로에 붙인다
+      if (row.out || row.cells.some((k) => k)) return fail("병렬 접점은 접점 위에서 누르거나(그 아래에 줄이 생김) 빈 줄에서 넣습니다");
+      const up = L.doc.blocks[L.cur.b - 1];
+      if (!up || up.kind !== "rung") return fail("위에 병렬로 붙일 회로가 없습니다 — 접점 위에 커서를 두고 누르면 그 아래에 병렬 줄을 만듭니다");
+      if (up.locked) return fail(LOCK_MSG);
+      y = mergeUp(L.cur.b); L.cur.b--; blk = up;
+    }
+    row = blk.grid.rows[y];
+  }
+  if (row.cells[x] && row.cells[x].t !== "h") clearElem(row, x);        // 덮어쓰기
+  while (x + w > L.doc.cols) growCols();
+  for (let k = 0; k < w; k++) { const c = row.cells[x + k]; if (c && c.t !== "h") return fail("자리가 모자랍니다 — Ctrl+Insert로 칸을 넣거나 옆 접점을 먼저 지우세요"); }
+  row.cells[x] = { t: "c", op, args, w };
+  for (let k = 1; k < w; k++) row.cells[x + k] = { t: "x" };
+  if (parallel) { addV(blk.grid, x, y - 1); addV(blk.grid, x + w, y - 1); }
+  L.cur.y = y; L.cur.x = Math.min(x + w, L.doc.cols);
+}
+function placeOutput(op, args) {
+  const blk = editableBlock();
+  if (!blk) return false;
+  const { y, x } = L.cur, cols = L.doc.cols, row = blk.grid.rows[y];
+  let lastEl = 0;
+  row.cells.forEach((c, k) => { if (c && c.t !== "h") lastEl = k + 1; });
+  const start = Math.max(x < cols ? x : 0, lastEl);
+  if (start > 0 && y > 0 && row.cells.slice(0, start).every((c) => !c)) addV(blk.grid, start, y - 1);   // 윗줄에서 갈라져 내려오는 출력
+  for (let k = start; k < cols; k++) if (!row.cells[k]) row.cells[k] = { t: "h" };
+  row.out = { op, args };
+  if (y + 1 < blk.grid.rows.length) L.cur = { b: L.cur.b, y: y + 1, x: 0 };
+  else if (L.cur.b + 1 < L.doc.blocks.length) L.cur = { b: L.cur.b + 1, y: 0, x: 0 };
+}
+function placeText(kind, text) {                 // 설명문·포인터: 커서 블록 위에 (그 블록이 같은 종류면 고쳐 쓰기)
+  const blk = curBlock();
+  if (!blk.grid && blk.kind === kind) { blk.text = text; blk.dirty = true; return; }
+  L.doc.blocks.splice(L.cur.b, 0, { kind, first: null, n: 0, dirty: true, text });
+  L.cur.b++;
+}
+const LINE = {
+  h() { const blk = editableBlock(); if (!blk) return false; const { y, x } = L.cur, row = blk.grid.rows[y]; if (x >= L.doc.cols) return fail("출력 칸에는 선을 그을 수 없습니다"); if (row.cells[x] && row.cells[x].t !== "h") return fail("접점이 있는 칸입니다"); row.cells[x] = { t: "h" }; L.cur.x++; },
+  hDel() { const blk = curBlock(), { y, x } = L.cur; if (blk.locked) return fail(LOCK_MSG); if (!blk.grid || blk.kind === "end" || blk.grid.rows[y].cells[x]?.t !== "h") return fail("지울 가로선이 없습니다"); blk.dirty = true; blk.grid.rows[y].cells[x] = null; L.cur.x++; },
+  v() { const blk = editableBlock(); if (!blk) return false; const { y, x } = L.cur; if (x === 0) return fail("왼쪽 모선에는 세로선이 필요 없습니다"); if (y + 1 >= blk.grid.rows.length) blk.grid.rows.push(emptyRow()); addV(blk.grid, x, y); },
+  vDel() { const blk = curBlock(), { y, x } = L.cur; if (blk.locked) return fail(LOCK_MSG); if (!blk.grid || !hasV(blk.grid, x, y)) return fail("커서 왼쪽 아래에 지울 세로선이 없습니다"); blk.dirty = true; delV(blk.grid, x, y); },
+};
+function deleteCell() {
+  const blk = curBlock(), { y, x } = L.cur;
+  if (!blk.grid) return deleteRow();
+  if (blk.kind === "end") return fail("END는 지울 수 없습니다");
+  if (blk.locked) return fail(LOCK_MSG);
+  const row = blk.grid.rows[y];
+  if (x >= L.doc.cols) { if (!row.out) return false; row.out = null; }
+  else if (!row.cells[x]) return false;
+  else if (row.cells[x].t === "h") row.cells[x] = null;
+  else { const [s, w] = clearElem(row, x); for (let k = 0; k < w; k++) row.cells[s + k] = { t: "h" }; }   // 접점 → 선(이어진 채로), 한 번 더 누르면 빈칸
+  blk.dirty = true;
+}
+function deleteRow() {
+  const blk = curBlock(), { b, y } = L.cur;
+  if (blk.kind === "end") return fail("END는 지울 수 없습니다");
+  if (!blk.grid || blk.grid.rows.length === 1 || blk.locked) { L.doc.blocks.splice(b, 1); L.cur.y = 0; return; }
+  const g = blk.grid;
+  g.rows.splice(y, 1);
+  g.v = g.v.filter(([x, yy]) => yy !== y && (yy !== y - 1 || hasV(g, x, y))).map(([x, yy]) => (yy > y ? [x, yy - 1] : [x, yy]));
+  g.v = g.v.filter(([, yy]) => yy < g.rows.length - 1);
+  blk.dirty = true;
+}
+function insertRowAtCursor() {
+  const blk = curBlock(), { b, y } = L.cur;
+  if (!blk.grid || blk.kind === "end" || y === 0) { L.doc.blocks.splice(b, 0, newBlock()); L.cur = { b, y: 0, x: 0 }; return; }
+  if (blk.locked) return fail(LOCK_MSG);
+  insertRow(blk, y); blk.dirty = true;
+}
+function insertCol() {
+  const blk = curBlock(), x = L.cur.x, cols = L.doc.cols;
+  if (blk.kind !== "rung" || x >= cols) return fail("회로의 접점 칸에서 누르세요");
+  if (blk.locked) return fail(LOCK_MSG);
+  const g = blk.grid;
+  if (g.rows.some((r) => r.cells[x]?.t === "x")) return fail("넓은 접점 한가운데에는 칸을 넣을 수 없습니다");
+  if (g.rows.some((r) => r.cells[cols - 1] && r.cells[cols - 1].t !== "h")) growCols();
+  for (const r of g.rows) { r.cells.splice(x, 0, r.cells[x] ? { t: "h" } : null); r.cells.pop(); }
+  g.v = g.v.map(([a, y]) => (a > x ? [a + 1, y] : [a, y]));
+  blk.dirty = true;
+}
+function deleteCol() {
+  const blk = curBlock(), x = L.cur.x, cols = L.doc.cols;
+  if (blk.kind !== "rung" || x >= cols) return fail("회로의 접점 칸에서 누르세요");
+  if (blk.locked) return fail(LOCK_MSG);
+  const g = blk.grid;
+  if (g.rows.some((r) => r.cells[x]?.t === "x" || (r.cells[x]?.w || 1) > 1)) return fail("넓은 접점이 있는 칸입니다 — 먼저 지우세요(Delete)");
+  for (const r of g.rows) { r.cells.splice(x, 1); r.cells.push(r.out && r.cells[cols - 2] ? { t: "h" } : null); }
+  const seen = new Set();
+  g.v = g.v.map(([a, y]) => (a > x ? [a - 1, y] : [a, y])).filter(([a, y]) => a > 0 && !seen.has(a + "," + y) && seen.add(a + "," + y));
+  blk.dirty = true;
+}
+
+/* ---------------- 회로 입력 상자 (GX Works2의 '회로 입력' 창) ---------------- */
+const HANGUL = (() => {                           // 한글 상태로 친 글자 → 영문 키 (ㅣㅇ → LD)
+  const J = { ㅂ: "q", ㅈ: "w", ㄷ: "e", ㄱ: "r", ㅅ: "t", ㅛ: "y", ㅕ: "u", ㅑ: "i", ㅐ: "o", ㅔ: "p", ㅁ: "a", ㄴ: "s", ㅇ: "d", ㄹ: "f", ㅎ: "g", ㅗ: "h", ㅓ: "j", ㅏ: "k", ㅣ: "l",
+    ㅋ: "z", ㅌ: "x", ㅊ: "c", ㅍ: "v", ㅠ: "b", ㅜ: "n", ㅡ: "m", ㅃ: "q", ㅉ: "w", ㄸ: "e", ㄲ: "r", ㅆ: "t", ㅒ: "o", ㅖ: "p",
+    ㅘ: "hk", ㅙ: "ho", ㅚ: "hl", ㅝ: "nj", ㅞ: "np", ㅟ: "nl", ㅢ: "ml", ㄳ: "rt", ㄵ: "sw", ㄶ: "sg", ㄺ: "fr", ㄻ: "fa", ㄼ: "fq", ㄽ: "ft", ㄾ: "fx", ㄿ: "fv", ㅀ: "fg", ㅄ: "qt" };
+  const Ls = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ", Vs = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ", Ts = " ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ";
+  return (s) => s.replace(/[가-힣ㄱ-ㅣ]/g, (ch) => {
+    const n = ch.charCodeAt(0) - 0xAC00;
+    if (n < 0) return J[ch] || "";
+    return [Ls[Math.floor(n / 588)], Vs[Math.floor((n % 588) / 28)], Ts[n % 28]].map((j) => J[j] || "").join("");
+  });
+})();
+function parseEntry(text) {
+  text = text.trim();
+  if (!text) return null;
+  if (text[0] === ";" || /^NOTE\b/i.test(text)) {
+    const t = text.replace(/^;|^NOTE\s*/i, "").replace(/"/g, "").trim();
+    return t ? { type: "note", text: `NOTE "${t}"` } : { type: "error", msg: "설명 글이 비었습니다" };
+  }
+  const tok = (HANGUL(text).match(/"[^"]*"|\S+/g) || []).map((t) => (t[0] === '"' ? t : t.toUpperCase()));
+  let op = tok[0], args = tok.slice(1);
+  if (/^[PI]\d+:?$/.test(op) && !args.length) return { type: "label", text: op.replace(/:$/, "") };
+  if (/^(ANB|ORB|MPS|MRD|MPP)$/.test(op)) return { type: "error", msg: `${op}는 래더에서는 선으로 그립니다 (세로선 Shift+F9 · 병렬 접점 Shift+F5)` };
+  if (/^(D|E|ED|\$)?(=|<>|>=|<=|>|<)$/.test(op)) op = "LD" + op;                    // "= D0 K5" → 비교 접점
+  if (CONTACT_RE.test(op) || isCmp(op)) {
+    const need = isCmp(op) ? 2 : 1;
+    if (args.length !== need) return { type: "error", msg: need === 2 ? "비교 접점은 값 둘이 필요합니다 (예: = D0 K5)" : "장치 하나를 적으세요 (예: X0)" };
+    return { type: "contact", op: op === "ANI" || op === "ORI" ? "LDI" : op.replace(/^(AND|OR)/, "LD"), args, parallel: /^OR/.test(op) };
+  }
+  if (INLINE_RE.test(op)) return { type: "contact", op, args, parallel: false };
+  if (!args.length && (BIT_RE.test(op) || /^(T|ST|C)\d+$|^[A-Z]+\d+\.[0-9A-F]$/.test(op)))      // 장치만 치면: 접점 칸이면 a접점, 출력 칸이면 코일
+    return L.cur.x >= L.doc.cols && curBlock().grid ? { type: "out", op: "OUT", args: [op] } : { type: "contact", op: "LD", args: [op], parallel: false };
+  return { type: "out", op, args };
+}
+function applyEntry(r) {
+  if (r.type === "note" || r.type === "label") return placeText(r.type, r.text);
+  if (r.type === "contact") return placeContact(r.op, r.args, r.parallel);
+  return placeOutput(r.op, r.args);
+}
+function openEntry(text) {
+  if (!L.doc) return;
+  if (L.mode !== "write") { toast("쓰기 모드(F2)에서 편집합니다 — 지금은 모니터 모드"); return; }
+  const box = $("#ldEntry"), inp = $("#ldEntryIn"), cur = $("#ladder .cursor");
+  if (!cur) return;
+  let select = false;
+  if (text == null) {                                   // Enter·더블클릭: 지금 요소를 고친다
+    const el = elemAtCursor(), blk = curBlock();
+    text = !blk.grid ? (blk.kind === "note" ? ";" + noteText(blk.text) : blk.text) : el ? [el.op, ...el.args].join(" ") : "";
+    select = true;
+  }
+  const r = cur.getBoundingClientRect();
+  box.hidden = false;
+  box.style.left = clamp(r.left, 4, innerWidth - box.offsetWidth - 8) + "px";
+  box.style.top = (r.bottom + box.offsetHeight + 6 > innerHeight ? r.top - box.offsetHeight - 4 : r.bottom + 4) + "px";
+  inp.value = text; inp.focus();
+  if (select) inp.select(); else inp.setSelectionRange(text.length, text.length);
+}
+function closeEntry() { $("#ldEntry").hidden = true; }
+$("#ldEntryIn").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeEntry(); e.target.blur(); return; }
+  if (e.key !== "Enter" || e.isComposing) return;
+  e.preventDefault();
+  const r = parseEntry(e.target.value);
+  if (!r) { closeEntry(); e.target.blur(); return; }
+  if (r.type === "error") { toast(r.msg, true, 4000); return; }
+  if (edit(() => applyEntry(r))) { closeEntry(); e.target.blur(); }
+});
+$("#ldEntryIn").addEventListener("blur", closeEntry);
+/* 쓰기 모드에서 글자를 치기 시작하면 회로 입력 상자가 뜬다 */
+document.addEventListener("keydown", (e) => {
+  if (Keys.mode() !== "ladder" || !L.doc || e.ctrlKey || e.altKey || e.metaKey || typing(e.target) || document.querySelector("dialog[open]") || AskBox.isOpen() || e.code.startsWith("Numpad")) return;
+  const ime = e.key === "Process" && /^Key[A-Z]$/.test(e.code);
+  if (!ime && !/^[a-z0-9=<>;$]$/i.test(e.key)) return;
+  if (L.mode !== "write") { toast("쓰기 모드(F2)에서 편집합니다 — 지금은 모니터 모드"); return; }
+  if (!ime) e.preventDefault();
+  openEntry(ime ? "" : e.key);
+});
+
+/* ---------------- 변환 (F4): 고친 블록만 명령으로 바꿔 시뮬레이터에 바로 적용 ---------------- */
+function ladderSegments() {
+  return L.doc.blocks.map((blk) => !blk.dirty ? { keep: [blk.first, blk.first + blk.n] }
+    : !blk.grid ? { il: blk.text }
+    : { grid: { cols: L.doc.cols, v: blk.grid.v,
+        rows: blk.grid.rows.map((r) => ({ cells: r.cells.map((c) => c && (c.t === "c" ? { t: "c", op: c.op, args: c.args, w: c.w || 1 } : { t: c.t })), out: r.out && { op: r.out.op, args: r.out.args } })) } });
+}
+async function convertLadder() {
+  if (!L.doc) return false;
+  if (!L.changed) { toast("변환할 것이 없습니다 (고친 곳 없음)"); return true; }
+  const cur = { ...L.cur };
+  const r = await api("apply_ladder", ladderSegments(), P.proj.instructions.length);
+  if (!r?.ok) {
+    if (r?.stale && r.project) refreshProject(r.project);
+    else if (r?.seg != null) setCur(r.seg, 0, 0);
+    return false;
+  }
+  const first = r.firsts[cur.b] ?? 0;
+  P.sel = null;
+  refreshProject(r.project);
+  let b = L.doc.blocks.findIndex((k) => k.first >= first);
+  if (b < 0) b = L.doc.blocks.length - 1;
+  setCur(b, cur.y, cur.x);
+  const warn = r.check?.errors?.[0];
+  toast(`변환했습니다 — ${r.project.instructions.length}스텝${P.state?.running ? " · RUN 중 그대로 적용" : ""}${warn ? ` · 확인: ${warn}` : ""}${r.project.edit_saved ? "" : " · 저장은 Ctrl+S"}`, !!warn, warn ? 6000 : 3500);
+  return true;
+}
+async function saveLadder() {
+  if (!P.proj) return;
+  if (L.changed && !(await convertLadder())) return;
+  if (!P.proj.edited) { toast("고친 것이 없습니다"); return; }
+  const r = await api("save_edit");
+  if (r?.ok) { refreshProject(r.project); toast("편집본을 저장했습니다 — 다음에 이 파일을 열면 편집본으로 열립니다 (원본 .gxw는 그대로)", false, 5000); }
+}
+
+/* ---------------- 키 (GX Works2와 같은 자리) ---------------- */
+function moveCur(dx, dy) {
+  if (!L.doc) return;
+  let { b, y, x } = L.cur;
+  const blocks = L.doc.blocks;
+  if (dx) {
+    const row = blocks[b].grid?.rows[y];
+    const w = row && x < L.doc.cols ? row.cells[x]?.w || 1 : 1;
+    x = clamp(dx > 0 ? x + w : x - 1, 0, L.doc.cols);
+  }
+  for (let n = Math.abs(dy); n > 0; n--) {
+    if (dy > 0) { if (y + 1 < blockRows(blocks[b])) y++; else if (b + 1 < blocks.length) { b++; y = 0; } }
+    else if (y > 0) y--; else if (b > 0) { b--; y = blockRows(blocks[b]) - 1; }
+  }
+  setCur(b, y, x);
+}
+const contactKey = (pre) => () => openEntry(pre);
+const LK = {
+  "f2": () => setLMode("write"),
+  "shift+f2": () => setLMode("read"),
+  "f3": () => setLMode("read"),
+  "f4": () => convertLadder(),
+  "f5": () => (L.mode === "write" ? openEntry("LD ") : P.proj && setRun(!P.state?.running)),
+  "shift+f5": contactKey("OR "), "f6": contactKey("LDI "), "shift+f6": contactKey("ORI "),
+  "f7": contactKey("OUT "), "f8": contactKey(""),
+  "shift+f7": contactKey("LDP "), "shift+f8": contactKey("LDF "), "alt+f7": contactKey("ORP "), "alt+f8": contactKey("ORF "),
+  "f9": () => edit(LINE.h), "shift+f9": () => edit(LINE.v), "ctrl+f9": () => edit(LINE.hDel), "ctrl+f10": () => edit(LINE.vDel),
+  "ctrl+alt+f10": () => edit(() => placeContact("INV", [], false)),
+  "ctrl+arrowright": () => edit(LINE.h),
+  "ctrl+arrowdown": () => edit(() => { const r = LINE.v(); if (r !== false) { L.cur.y++; } return r; }),
+  "delete": () => edit(deleteCell),
+  "backspace": () => { if (L.mode === "write" && L.cur.x > 0) { moveCur(-1, 0); edit(deleteCell); } },
+  "shift+insert": () => edit(insertRowAtCursor), "shift+delete": () => edit(deleteRow),
+  "ctrl+insert": () => edit(insertCol), "ctrl+delete": () => edit(deleteCol),
+  "ctrl+z": () => undoRedo(L.undo, L.redo), "ctrl+y": () => undoRedo(L.redo, L.undo),
+  "ctrl+s": () => saveLadder(),
+  "enter": () => (L.mode === "write" ? openEntry(null) : toast("모니터 모드 — Shift+Enter: 비트 ON/OFF · F2: 쓰기 모드")),
+  "shift+enter": () => toggleAtCursor(),
+  "arrowleft": () => moveCur(-1, 0), "arrowright": () => moveCur(1, 0), "arrowup": () => moveCur(0, -1), "arrowdown": () => moveCur(0, 1),
+  "home": () => setCur(L.cur.b, L.cur.y, 0), "end": () => setCur(L.cur.b, L.cur.y, L.doc?.cols ?? 0),
+  "ctrl+home": () => setCur(0, 0, 0), "ctrl+end": () => L.doc && setCur(L.doc.blocks.length - 1, 0, 0),
+  "pageup": () => moveCur(0, -8), "pagedown": () => moveCur(0, 8),
+};
+for (const [k, fn] of Object.entries(LK)) Keys.on("ladder", k, () => { if (P.proj) fn(); }, { notTyping: !/^((shift|alt|ctrl|ctrl\+alt)\+)?f\d+$|^ctrl\+s$/.test(k) });
+Keys.on("*", "ctrl+f5", () => P.proj && setRun(!P.state?.running));
+$("#ldTools").addEventListener("mousedown", (e) => { if (e.target.closest("[data-lk]")) e.preventDefault(); });   // 커서·입력 상자의 초점을 빼앗지 않게
+$("#ldTools").addEventListener("click", (e) => { const b = e.target.closest("[data-lk]"); if (b && P.proj) LK[b.dataset.lk]?.(); });

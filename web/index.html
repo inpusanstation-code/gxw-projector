@@ -75,6 +75,30 @@
 
   <!-- 래더 (GX Works2 모니터 화면처럼) -->
   <section class="view" id="view-ladder" hidden>
+    <!-- GX Works2의 회로 기호 도구 모음: 누르거나 적힌 키로 -->
+    <div class="ld-tools" id="ldTools" role="toolbar" aria-label="래더 편집">
+      <button data-lk="f2" title="쓰기 모드 — 래더를 고친다">쓰기<kbd>F2</kbd></button>
+      <button data-lk="f3" title="모니터(읽기) 모드 — Shift+F2도 같음">모니터<kbd>F3</kbd></button>
+      <button data-lk="f4" title="변환 — 고친 래더를 명령으로 바꿔 바로 적용">변환<kbd>F4</kbd></button>
+      <span class="tsep"></span>
+      <button data-lk="f5" title="a접점 (모니터 모드에서는 RUN/STOP)"><b>┤├</b><kbd>F5</kbd></button>
+      <button data-lk="shift+f5" title="a접점 병렬(OR)"><b>└┤├┘</b><kbd>sF5</kbd></button>
+      <button data-lk="f6" title="b접점"><b>┤/├</b><kbd>F6</kbd></button>
+      <button data-lk="shift+f6" title="b접점 병렬(OR)"><b>└┤/├┘</b><kbd>sF6</kbd></button>
+      <button data-lk="f7" title="코일 OUT"><b>( )</b><kbd>F7</kbd></button>
+      <button data-lk="f8" title="응용 명령 (SET · MOV · 타이머…)"><b>[ ]</b><kbd>F8</kbd></button>
+      <button data-lk="f9" title="가로선 (Ctrl+→도 같음)"><b>─</b><kbd>F9</kbd></button>
+      <button data-lk="shift+f9" title="세로선 — 커서 왼쪽 아래로 (Ctrl+↓도 같음)"><b>│</b><kbd>sF9</kbd></button>
+      <button data-lk="ctrl+f9" title="가로선 지우기"><b>─✕</b><kbd>cF9</kbd></button>
+      <button data-lk="ctrl+f10" title="세로선 지우기"><b>│✕</b><kbd>cF10</kbd></button>
+      <button data-lk="shift+f7" title="상승 펄스 접점"><b>┤↑├</b><kbd>sF7</kbd></button>
+      <button data-lk="shift+f8" title="하강 펄스 접점"><b>┤↓├</b><kbd>sF8</kbd></button>
+      <button data-lk="alt+f7" title="상승 펄스 병렬"><b>└┤↑├┘</b><kbd>aF7</kbd></button>
+      <button data-lk="alt+f8" title="하강 펄스 병렬"><b>└┤↓├┘</b><kbd>aF8</kbd></button>
+      <button data-lk="ctrl+alt+f10" title="연산 결과 반전 (INV)"><b>─/─</b><kbd>caF10</kbd></button>
+      <span class="tsep"></span>
+      <button data-lk="shift+enter" title="커서의 비트 ON/OFF (장치 테스트)">ON/OFF<kbd>Shift+Enter</kbd></button>
+    </div>
     <div class="ladder-wrap view-scroll" id="ladderWrap">
       <div class="empty-big" id="ladderEmpty">프로젝트를 열면 여기에 래더가 나옵니다. <button class="btn" data-open="file">열기 (Ctrl+O)</button></div>
       <svg id="ladder" class="ladder" hidden></svg>
@@ -204,6 +228,7 @@
   <span class="sb" id="cpuLabel"></span>
   <select id="progSel" class="sb prog" title="프로그램(POU)" hidden></select>
   <button class="sb tag-edited" id="editedTag" hidden>편집됨</button>
+  <button class="sb mode-sb" id="modeChip" title="래더 모드 — 누르면 쓰기(F2) ↔ 모니터(F3)" hidden>모니터 모드</button>
   <span class="grow"></span>
   <button class="sb" id="plcChip" title="PLC RUN/STOP (F5)"><span class="dot off" id="plcDot"></span><span id="plcLabel">STOP</span></button>
   <button class="sb" id="fioChip" title="연결 대상"><span class="dot off" id="fioDot"></span><span id="fioLabel">연결 없음</span></button>
@@ -294,7 +319,7 @@
     <h3>단축키</h3>
     <table>
       <tr><td><kbd>Ctrl+O</kbd></td><td>프로젝트(.gxw / .csv) 열기</td></tr>
-      <tr><td><kbd>F5</kbd></td><td>PLC 실행 / 정지</td></tr>
+      <tr><td><kbd>F5</kbd> · <kbd>Ctrl+F5</kbd></td><td>PLC 실행 / 정지 (래더 쓰기 모드에서는 F5가 a접점이라 Ctrl+F5)</td></tr>
       <tr><td><kbd>Alt+Q</kbd></td><td>고른 회로를 AI에게 질문 (래더 화면에서 회로 번호를 눌러 고름)</td></tr>
       <tr><td><kbd>`</kbd></td><td>질문 창 열기 (어디서나)</td></tr>
       <tr><td><kbd>Alt+I</kbd></td><td>지금 화면의 입력칸으로 (질문 창이 떠 있으면 그 입력칸)</td></tr>
@@ -304,8 +329,28 @@
       <tr><td><kbd>Ctrl</kbd> + <kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></td><td>글자 크기</td></tr>
       <tr><td>오른쪽 버튼 누른 채 끌기</td><td>스크롤 (방향·배율은 설정에서)</td></tr>
     </table>
+    <h3>래더 편집 — GX Works2와 같은 키</h3>
+    <p><kbd>F2</kbd> 쓰기 모드 → 화살표로 커서를 옮겨 고치고 → <kbd>F4</kbd> <b>변환</b>(고친 회로를 명령으로 바꿔 돌고 있는 PLC에 바로 적용, 장치 값은 그대로) → <kbd>F3</kbd> 모니터 모드.
+       고쳤지만 변환하지 않은 회로는 회색입니다. 원본 .gxw는 건드리지 않고, <kbd>Ctrl+S</kbd>로 편집본을 저장합니다.</p>
+    <table>
+      <tr><td><kbd>F5</kbd> · <kbd>F6</kbd></td><td>a접점 · b접점 (장치를 적고 Enter)</td></tr>
+      <tr><td><kbd>Shift+F5</kbd> · <kbd>Shift+F6</kbd></td><td>병렬(OR) a·b접점 — 접점 위에서 누르면 그 아래에 줄이 생기고, 빈 줄에서 누르면 윗줄에 붙습니다</td></tr>
+      <tr><td><kbd>F7</kbd> · <kbd>F8</kbd></td><td>코일 · 명령(<code>SET M0</code>, <code>MOV K1 D0</code>, <code>OUT T0 K10</code>) — 선은 출력까지 저절로 이어집니다</td></tr>
+      <tr><td><kbd>Shift+F7</kbd> · <kbd>Shift+F8</kbd> · <kbd>Alt+F7</kbd> · <kbd>Alt+F8</kbd></td><td>상승·하강 펄스 접점, 그 병렬</td></tr>
+      <tr><td><kbd>F9</kbd> · <kbd>Shift+F9</kbd></td><td>가로선 · 세로선(커서 칸 왼쪽에서 아래로) — <kbd>Ctrl+→</kbd> <kbd>Ctrl+↓</kbd>도 같음</td></tr>
+      <tr><td><kbd>Ctrl+F9</kbd> · <kbd>Ctrl+F10</kbd> · <kbd>Ctrl+Alt+F10</kbd></td><td>가로선 지우기 · 세로선 지우기 · 결과 반전(INV)</td></tr>
+      <tr><td>글자를 바로 침</td><td>회로 입력 상자: <code>X0</code> <code>LD X0</code> <code>OR M1</code> <code>OUT Y20</code> <code>= D0 K5</code>(비교) <code>;설명문</code> <code>P10</code>(포인터). 한글 상태로 쳐도 영문으로 읽습니다</td></tr>
+      <tr><td><kbd>Enter</kbd> · <kbd>Delete</kbd> · <kbd>Backspace</kbd></td><td>커서의 요소 고치기 · 지우기(접점은 선이 되고, 한 번 더 누르면 빈칸)</td></tr>
+      <tr><td><kbd>Shift+Ins</kbd> · <kbd>Shift+Del</kbd></td><td>줄 삽입(회로 첫 줄·END에서는 새 회로) · 줄 삭제</td></tr>
+      <tr><td><kbd>Ctrl+Ins</kbd> · <kbd>Ctrl+Del</kbd></td><td>칸 삽입 · 칸 삭제</td></tr>
+      <tr><td><kbd>Ctrl+Z</kbd> · <kbd>Ctrl+Y</kbd></td><td>실행 취소 · 다시 실행</td></tr>
+      <tr><td><kbd>Shift+Enter</kbd></td><td>커서의 비트 ON/OFF (모니터·쓰기 모두)</td></tr>
+      <tr><td><kbd>Home</kbd> <kbd>End</kbd> <kbd>Ctrl+Home</kbd> <kbd>Ctrl+End</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd></td><td>줄 처음 · 출력 칸 · 프로그램 처음 · END · 여러 줄 이동</td></tr>
+    </table>
+    <p>새 회로는 END 줄에 커서를 두고 그대로 치면 END 위에 생깁니다. 선이 끊겼거나 출력이 없는 회로는 변환할 때 어디가 문제인지 알려 줍니다.
+       빨간 <code>?코드</code>(모르는 명령)가 있는 회로는 먼저 코드를 알려 준 뒤에 고칠 수 있습니다.</p>
     <h3>래더 화면</h3>
-    <p>접점·코일을 누르면 그 비트를 ON/OFF 합니다(정지 중에도 됨). 켜진 접점과 코일은 파란색으로 칠해집니다. 회로 왼쪽 번호(스텝)를 누르면 그 회로를 고릅니다.
+    <p>모니터 모드에서 접점·코일을 더블클릭하면(또는 Shift+Enter) 그 비트를 ON/OFF 합니다(정지 중에도 됨). 켜진 접점과 코일은 파란색으로 칠해집니다. 회로 왼쪽 번호(스텝)를 누르면 그 회로를 고릅니다.
        해석하지 못한 명령은 빨간 <code>?코드</code>로 보이고 실행 때 건너뜁니다.</p>
     <h3>다른 .gxw 파일 · 편집</h3>
     <p>어떤 .gxw든 열 수 있습니다. 프로그램이 여러 개면 래더 화면 왼쪽 위에서 고릅니다. 처음 보는 명령 코드는 빨간 <code>?코드</code>로 나오는데,
@@ -400,7 +445,10 @@
   </div>
 </dialog>
 
+<div class="ld-entry" id="ldEntry" hidden><span>회로 입력</span><input type="text" id="ldEntryIn" spellcheck="false" autocomplete="off" autocapitalize="characters"><small>Enter 넣기 · Esc 취소 — 예: <code>X0</code> <code>OR M1</code> <code>OUT Y20</code> <code>MOV K1 D0</code> <code>= D0 K5</code> <code>;설명</code> <code>P10</code></small></div>
 <script src="common.js"></script>
 <script src="app.js"></script>
+<script src="ladedit.js"></script>
+
 </body>
 </html>

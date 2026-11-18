@@ -29,9 +29,24 @@ const MENUS = () => [
     ["설정…", "", () => openSettings()],
   ]],
   ["편집(E)", [
-    ["명령어 편집", "Ctrl+E", () => { show("il"); openEditor(); }, !P.proj],
+    ["쓰기 모드", "F2", () => { show("ladder"); setLMode("write"); }, !P.proj, L.mode === "write"],
+    ["읽기(모니터) 모드", "Shift+F2 · F3", () => { show("ladder"); setLMode("read"); }, !P.proj, L.mode === "read"],
+    "-",
+    ["실행 취소", "Ctrl+Z", () => LK["ctrl+z"](), !L.undo.length],
+    ["다시 실행", "Ctrl+Y", () => LK["ctrl+y"](), !L.redo.length],
+    ["줄 삽입", "Shift+Ins", () => LK["shift+insert"](), L.mode !== "write"],
+    ["줄 삭제", "Shift+Del", () => LK["shift+delete"](), L.mode !== "write"],
+    ["칸 삽입", "Ctrl+Ins", () => LK["ctrl+insert"](), L.mode !== "write"],
+    ["칸 삭제", "Ctrl+Del", () => LK["ctrl+delete"](), L.mode !== "write"],
+    ["회로 기호", "F5~F9 (도구 모음)", () => { show("ladder"); setLMode("write"); }, !P.proj],
+    "-",
+    ["명령어 편집 (글자)", "Ctrl+E", () => { show("il"); openEditor(); }, !P.proj],
     ["장치 찾기", "Ctrl+F", () => { show("ladder"); $("#ldFind").focus(); }, !P.proj],
     ["디바이스 코멘트(I/O 이름)", "", () => show("io"), !P.proj],
+  ]],
+  ["변환(C)", [
+    ["변환 — 고친 래더를 바로 적용", "F4", () => convertLadder(), !P.proj || !L.changed],
+    ["편집본 저장", "Ctrl+S", () => saveLadder(), !P.proj],
   ]],
   ["보기(V)", [
     ["확대", "Ctrl+휠↑", () => setZoom(P.zoom + 0.1)],
@@ -42,7 +57,8 @@ const MENUS = () => [
     ["워치", "", () => togglePane("watch"), false, !$("#devPanel").hidden],
   ]],
   ["온라인(O)", [
-    [P.state?.running ? "PLC STOP" : "PLC RUN", "F5", () => setRun(!P.state?.running), !P.proj],
+    [P.state?.running ? "PLC STOP" : "PLC RUN", "F5 · Ctrl+F5", () => setRun(!P.state?.running), !P.proj],
+    ["커서의 비트 ON/OFF", "Shift+Enter", () => toggleAtCursor(), !P.proj],
     ["장치 초기화", "", () => $("#resetBtn").click(), !P.proj],
     "-",
     ["Factory IO 연결 (Modbus TCP)…", "", () => { show("io"); connTab("modbus"); }],
@@ -281,7 +297,7 @@ async function openPath(path) {
 }
 /* 프로젝트 내용이 바뀌었을 때(열기·편집 적용·코드 배우기) 모든 화면을 다시 그린다 — 지금 화면은 그대로 */
 function refreshProject(project) {
-  P.proj = project; P.cur = null;
+  P.proj = project;
   const name = P.proj.title.split("/")[0].trim();
   $("#fileLabel").textContent = name;
   $("#fileChip").title = `${P.proj.path}\n(Ctrl+O 다른 파일 열기)`;
@@ -305,7 +321,7 @@ function refreshProject(project) {
 }
 function tabTitles() {
   if (!P.proj) return;
-  const mon = P.state?.running ? "모니터 " : "";
+  const mon = L.mode === "write" ? "쓰기 " : P.state?.running ? "모니터 " : "";
   $("#tabLadder").textContent = `[PRG]${mon}${P.proj.program} ${P.proj.instructions.length}스텝`;
   $("#tabIl").textContent = `[PRG]명령 목록 ${P.proj.program}`;
 }
@@ -355,55 +371,7 @@ function mval(dev, x, y, anchor = "middle") {   // 모니터: 워드 장치 현�
   return svgEl("text", { class: "mval", x, y, "text-anchor": anchor, "data-mdev": dev.toUpperCase() }, "");
 }
 
-function drawLadder() {
-  const svg = $("#ladder"), pr = P.proj;
-  $("#ladderEmpty").hidden = !!pr; svg.toggleAttribute("hidden", !pr);
-  svg.innerHTML = "";
-  if (!pr) return;
-  const cols = Math.max(MINCOLS, ...pr.rungs.map((r) => r.cols));
-  const outX = LEFT + cols * CW, railR = outX + OUTC * CW, W = railR + 24;
-  const X = (x) => LEFT + x * CW;
-  let y0 = TOPPAD;
-  for (const r of pr.rungs) {
-    const first = pr.instructions[r.first];
-    const g = svgEl("g", { class: "rung", "data-first": r.first });
-    if (first.kind === "note") {                         // 회로 설명문(초록)
-      g.append(svgEl("text", { class: "stmt", x: LEFT + 8, y: y0 + 14 }, (first.args[0] || "").replace(/^"|"$/g, "")));
-      svg.append(g); y0 += STMT_H; continue;
-    }
-    if (first.kind === "label") {                        // 포인터 P10
-      g.append(svgEl("text", { class: "label-txt", x: LEFT - 8, y: y0 + 16, "text-anchor": "end" }, first.op.replace(/:$/, "")));
-      svg.append(g); y0 += 24; continue;
-    }
-    const h = r.rows * RH;
-    const midY = (y) => y0 + y * RH + RH * 0.62;
-    g.append(svgEl("rect", { class: "rung-hit", x: LEFT, y: y0, width: railR - LEFT, height: h }));
-    g.append(svgEl("text", { class: "step", x: LEFT - 8, y: midY(0) + 4, "text-anchor": "end" }, r.first));
-    if (first.kind === "end") {
-      g.append(svgEl("line", { class: "wire", x1: LEFT, y1: midY(0), x2: outX, y2: midY(0) }));
-      g.append(drawOutput(first, r.first, outX, railR, midY(0)));
-      svg.append(g); y0 += h; continue;
-    }
-    for (const it of r.items) {
-      if (it.t === "hline") g.append(svgEl("line", { class: "wire", x1: X(it.x), y1: midY(it.y), x2: X(it.x + it.w), y2: midY(it.y) }));
-      else if (it.t === "vline") g.append(svgEl("line", { class: "wire", x1: X(it.x), y1: midY(it.y1), x2: X(it.x), y2: midY(it.y2) }));
-      else if (it.t === "contact") g.append(drawContact(pr.instructions[it.i], it.i, X(it.x), midY(it.y), it.w || 1));
-      else if (it.t === "coil") {
-        const yy = midY(it.y);
-        g.append(svgEl("line", { class: "wire feed", "data-coil": it.i, x1: X(Math.min(it.x, r.cols)), y1: yy, x2: outX, y2: yy }));
-        g.append(drawOutput(pr.instructions[it.i], it.i, outX, railR, yy));
-      }
-    }
-    for (const e of r.errors || []) g.append(svgEl("text", { class: "bad-txt", x: LEFT + 6, y: y0 + h - 4 }, "⚠ " + e));
-    svg.append(g);
-    y0 += h;
-  }
-  svg.prepend(svgEl("line", { class: "rail", x1: LEFT, y1: 0, x2: LEFT, y2: y0 + TOPPAD }));
-  svg.append(svgEl("line", { class: "rail", x1: railR, y1: 0, x2: railR, y2: y0 + TOPPAD }));
-  svg.setAttribute("viewBox", `0 0 ${W} ${y0 + TOPPAD * 2}`);
-  applyZoom(W, y0 + TOPPAD * 2);
-  markSelected();
-}
+/* drawLadder · 커서 · 키보드 편집은 ladedit.js */
 function applyZoom(w, h) {
   const svg = $("#ladder");
   w = w ?? +svg.dataset.w; h = h ?? +svg.dataset.h;
@@ -415,7 +383,8 @@ function applyZoom(w, h) {
 function setZoom(z) { P.zoom = Math.min(2.5, Math.max(0.4, Math.round(z * 10) / 10)); applyZoom(); }
 
 function drawContact(ins, i, x, y, w) {
-  const g = svgEl("g", { class: "el contact" + (ins.known === false ? " unknown" : ""), "data-i": i });
+  const g = svgEl("g", { class: "el contact" + (ins.known === false ? " unknown" : ""), "data-i": i ?? "" });
+  if (/^(LDI|ANI|ORI)$/.test(ins.op)) g.dataset.neg = "1";
   const W = w * CW;
   g.append(svgEl("rect", { class: "hit", x, y: y - 24, width: W, height: 40 }));
   if (isCmp(ins.op)) {                                   // [= D4 K4]
@@ -455,7 +424,7 @@ function drawContact(ins, i, x, y, w) {
   return g;
 }
 function drawOutput(ins, i, x, railR, y) {
-  const g = svgEl("g", { class: "el coil" + (ins.known === false ? " unknown" : ""), "data-i": i });
+  const g = svgEl("g", { class: "el coil" + (ins.known === false ? " unknown" : ""), "data-i": i ?? "" });
   g.append(svgEl("rect", { class: "hit", x, y: y - 22, width: railR - x, height: 38 }));
   if (ins.op === "OUT") {                                 // ( Y22 ) — 레일에 붙음, 설정값(K8)은 위 오른쪽
     const dev = ins.args[0] || "", lx = railR - CW * 1.05;
@@ -482,43 +451,9 @@ function drawOutput(ins, i, x, railR, y) {
   });
   return g;
 }
-function markSelected() {
-  $$("#ladder .rung").forEach((g) => g.classList.toggle("sel", +g.dataset.first === P.sel));
-  $("#askRung").disabled = P.sel == null;
-  $("#ladder .cursor")?.remove();
-  if (P.cur == null) return;
-  const el = $(`#ladder .el[data-i="${P.cur}"]`);
-  if (!el) return;
-  const b = el.querySelector(".hit")?.getBBox?.();
-  if (b) $("#ladder").append(svgEl("rect", { class: "cursor", x: b.x + 1, y: b.y + 1, width: b.width - 2, height: b.height - 2 }));
-}
-
-/* 클릭 = 커서(그 회로도 고름) · 더블클릭 = 비트 ON/OFF(GX Works2의 장치 테스트) */
-$("#ladder").addEventListener("click", (e) => {
-  const el = e.target.closest(".el"), rung = e.target.closest(".rung");
-  P.cur = el ? +el.dataset.i : null;
-  if (rung) P.sel = +rung.dataset.first;
-  markSelected();
-});
-$("#ladder").addEventListener("dblclick", async (e) => {
-  const el = e.target.closest(".el");
-  const dev = el?.dataset.dev;
-  if (!dev || !/^(X|Y|M|L|B|F|SM|V|S)[0-9A-F]+$/i.test(dev)) return;
-  await api("plc_write", dev, !P.state?.bits?.[dev]);
-  pollState(true);
-});
 $("#zoomIn").onclick = () => setZoom(P.zoom + 0.1);
 $("#zoomOut").onclick = () => setZoom(P.zoom - 0.1);
 $("#ladderWrap").addEventListener("wheel", (e) => { if (!e.ctrlKey || !P.proj) return; e.preventDefault(); e.stopPropagation(); setZoom(P.zoom - Math.sign(e.deltaY) * 0.1); }, { passive: false, capture: true });
-$("#ldFind").addEventListener("input", (e) => {
-  const q = e.target.value.trim().toUpperCase();
-  $$("#ladder .el").forEach((el) => el.classList.remove("found"));
-  if (!q || !P.proj) return;
-  if (document.body.dataset.view !== "ladder") show("ladder");
-  P.proj.instructions.forEach((ins, i) => { if (ins.args.some((a) => a === q || a.startsWith(q))) $$(`#ladder .el[data-i="${i}"]`).forEach((el) => el.classList.add("found")); });
-  const first = $("#ladder .el.found");
-  if (first) { P.cur = +first.dataset.i; markSelected(); first.scrollIntoView({ block: "center" }); }
-});
 async function askRung() {
   if (P.sel == null) { toast("회로를 먼저 눌러 고르세요"); return; }
   const r = await api("rung_text", P.sel);
@@ -575,8 +510,8 @@ function paintState() {
     const i = g.dataset.i, v = st.contacts[i];
     let on = v === true;
     if (v === undefined && g.dataset.dev) {               // 아직 한 번도 안 돈 접점은 장치 값으로
-      const ins = P.proj.instructions[i]; const b = !!st.bits[g.dataset.dev];
-      on = /^(LDI|ANI|ORI)$/.test(ins.op) ? !b : b;
+      const b = !!st.bits[g.dataset.dev];
+      on = g.dataset.neg ? !b : b;
     }
     g.classList.toggle("on", on);
   });

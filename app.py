@@ -35,7 +35,8 @@ from gxw_ladder.decoder import LAST_FORMS, learn_from_listing, load_opcode_file,
 from gxw_ladder.ilcsv import gxw2_csv_bytes, load_il, parse_il_text, to_il_text
 from gxw_ladder.opcua_server import OpcUaBridge
 from gxw_ladder.plc import unsupported
-from gxw_ladder.ladder import build_ladder, kind, layout_rung, render_ascii
+from gxw_ladder.ladder import build_ladder, kind, layout_rung, render_ascii, split_rungs
+from gxw_ladder.ladedit import ConvertError, compile_segments, grid_from_layout
 from gxw_ladder.runtime import FactoryIOLink, Runtime, auto_mapping, load_mapping
 
 import keystore
@@ -54,6 +55,7 @@ SETTINGS_FILE = DATA / "settings.json"
 MAPS = DATA / "maps"                            # 프로젝트별 I/O 매핑(Factory IO 주소)
 EDITS = DATA / "edits"                          # 고친 명령어 목록(원본 .gxw는 건드리지 않는다)
 OPCODE_FILE = DATA / "opcodes.json"             # 사용자가 가르친 명령 코드
+GRID_COLS = 9                                   # 래더 격자의 접점 칸 수(가장 넓은 회로가 더 넓으면 그만큼)
 
 DEFAULTS = {
     # AI
@@ -329,6 +331,8 @@ class Api:
     def _project_json(self):
         L = self._loaded
         ins = L.instructions
+        rungs = [layout_rung(r) for r in build_ladder(ins)]
+        cols = max([GRID_COLS] + [r["cols"] for r in rungs])
         return {
             "path": L.path, "title": L.title, "cpu": L.cpu, "programs": L.programs,
             "program": L.title.split("/")[-1].strip(), "edited": self._edited,
@@ -337,12 +341,47 @@ class Api:
             "unsupported": [{"i": i, "op": op} for i, op in unsupported(ins)],
             "instructions": [{"op": i.op, "args": [o.text for o in i.operands], "kind": kind(i.op), "known": i.known}
                              for i in ins],
-            "rungs": [layout_rung(r) for r in build_ladder(ins)],
+            "rungs": rungs, "grid_cols": cols,
+            "blocks": [self._block(ins, a, b, lay, cols) for (a, b), lay in zip(split_rungs(ins), rungs)],
             "mapping": self._rt.mapping if self._rt else {},
             "auto_mapping": auto_mapping(ins),
         }
 
+    @staticmethod
+    def _block(ins, a, b, lay, cols):
+        """래더 화면의 한 블록: 설명문·포인터는 글 한 줄, 나머지는 격자(칸마다 접점·선, 줄마다 출력)"""
+        k = kind(ins[a].op)
+        if k in ("note", "label"):
+            return {"kind": k, "first": a, "n": b - a, "text": str(ins[a])}
+        return {"kind": "end" if k == "end" else "rung", "first": a, "n": b - a, "errors": lay["errors"],
+                # 모르는 명령 코드·스택 오류가 있는 회로는 구조를 믿을 수 없다 → 래더에서 고치지 못하게(통째로 지우기만)
+                "locked": bool(lay["errors"]) or any(not i.known for i in ins[a:b]),
+                "grid": grid_from_layout(lay, ins, cols)}
+
     # ---------- 편집 ----------
+    def apply_ladder(self, segments, count=None):
+        """래더 화면에서 고친 것을 변환(F4)해 바로 시뮬레이터에 적용한다.
+        segments = 블록 목록({"keep": [a, b]} · {"il": 글} · {"grid": 격자}), count = 화면이 알고 있는 스텝 수(어긋나면 거절)."""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        cur = self._loaded.instructions
+        if count is not None and count != len(cur):
+            return {"ok": False, "error": "프로그램이 그사이 바뀌었습니다 — 다시 시도하세요", "stale": True, "project": self._project_json()}
+        try:
+            ins, firsts = compile_segments(segments or [], cur)
+        except ConvertError as e:
+            return {"ok": False, "error": f"변환하지 못했습니다 — {e}", "seg": getattr(e, "seg", None)}
+        except (KeyError, TypeError, ValueError, IndexError) as e:
+            return {"ok": False, "error": f"변환하지 못했습니다 ({type(e).__name__}: {e})"}
+        if not ins:
+            return {"ok": False, "error": "명령이 하나도 없습니다"}
+        self._swap_program(ins)
+        self._edited = True
+        if not self._map_file(self._loaded).exists():
+            self._apply_mapping(self._mapping_for(self._loaded))
+        return {"ok": True, "project": self._project_json(), "firsts": firsts,
+                "check": self.check_il("\n".join(str(i) for i in ins))}
+
     def _edit_file(self, loaded):
         return EDITS / (self._map_file(loaded).stem + ".il.txt")
 
