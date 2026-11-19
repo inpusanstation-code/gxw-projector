@@ -29,6 +29,7 @@
   <button class="tb" id="askRung" title="고른 회로를 AI에게 질문 (Alt+Q)" disabled><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg></button>
   <button class="tb warn-tb" id="suggestBtn" title="모르는 명령 코드 — 추정 검토" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-4 10.5c.7.6 1 1.4 1 2.5h6c0-1.1.3-1.9 1-2.5A6 6 0 0 0 12 3z"/></svg><span id="suggestCount"></span></button>
   <span class="grow"></span>
+  <button class="tb tutor-tb qa-tb" id="qaTb" title="QA 세션 — 래더를 Factory IO에 붙여 돌리면서(연결 · PLC RUN · ▶) 화면·배치도·줄마다 지금 단계를 실시간으로 보고, 멈춘 곳을 AI에게 고치게 한다"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l5 5L20 6"/><circle cx="12" cy="12" r="10"/></svg><span>QA 세션</span></button>
   <button class="tb tutor-tb" id="fioBtn" title="Factory IO 화면 — Factory IO 창을 앱 안의 작은 창으로 본다 (보기 전용)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg><span>Factory IO 화면</span></button>
   <button class="tb tutor-tb" id="pyBtn" title="pymodbus 코드 — 이 래더와 똑같이 동작하는 파이썬 코드를 래더 옆에 (Ctrl+Shift+P)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/></svg><span>pymodbus 코드</span></button>
   <button class="tb tutor-tb" id="tutorBtn" title="AI 해설 — 공정·회로·연결 원리를 설명 (Shift+F1)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4L2 9l10 5 8-4v6M6 11.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-4.5"/></svg><span>AI 해설</span></button>
@@ -601,7 +602,7 @@
    </aside>
   </div>
   <div class="dlg-foot"><label class="sc-auto"><input type="checkbox" id="scGxw" checked> 연 뒤 바로 .gxw 저장 창 열기</label><span class="grow"></span>
-    <button class="btn" id="scRule" title="공정 설계대로 순서 회로를 만든다 — AI를 쓰지 않아 같은 설계면 늘 같은 래더">설계대로 래더 만들기 (AI 없이)</button><button class="btn" id="scMake" title="공정 설계가 있으면: AI가 설계의 빠진 곳(가공기 시작·집게·분류기·푸셔·멈춤, 추가 설명에 적은 것)을 채우고, 그 설계로 래더를 만든다 — 래더 자체는 늘 규칙으로 만들어 틀리지 않는다. 설계가 비어 있으면: AI가 태그 이름과 추가 설명만으로 래더를 쓴다">AI로 래더 만들기</button><button class="btn primary" id="scOpen" disabled>프로젝트로 열기</button><button class="btn" data-close>닫기</button></div>
+    <button class="btn" id="scRule" title="공정 설계대로 순서 회로를 만든다 — AI를 쓰지 않아 같은 설계면 늘 같은 래더">설계대로 래더 만들기 (AI 없이)</button><button class="btn" id="scMake" title="공정 설계가 있으면: AI가 설계의 빠진 곳(가공기 시작·집게·분류기·푸셔·멈춤, 추가 설명에 적은 것)을 채우고, 그 설계로 래더를 만든다 — 래더 자체는 늘 규칙으로 만들어 틀리지 않는다. 설계가 비어 있으면: AI가 태그 이름과 추가 설명만으로 래더를 쓴다">AI로 래더 만들기</button><button class="btn primary" id="scOpenQa" title="만든 래더를 프로젝트로 열고 바로 QA 세션을 시작한다 — Factory IO 연결 · PLC RUN · ▶, 화면·배치도·줄마다 지금 단계를 보면서 AI와 고친다">프로젝트로 열고 QA 시작</button><button class="btn primary" id="scOpen" disabled>프로젝트로 열기</button><button class="btn" data-close>닫기</button></div>
 </dialog>
 
 <dialog id="gxwDlg">

@@ -111,6 +111,7 @@ const MENUS = () => [
     ["이해 확인 문제", "", () => openTutor("quiz"), !P.proj],
     "-",
     ["문제 고치기… (Factory IO에서 본 문제를 AI가 래더에서 고침)", "", async () => { await openTutor(); $("#tutorInput").focus(); }, !P.proj],
+    ["QA 세션 (Factory IO에 붙여 돌리면서 AI와 고치기)", "", () => (QA.on ? qaEnd() : qaStart()), !P.proj, QA.on],
     ["자동 시운전… (돌려 보고 시작→끝이 될 때까지 AI가 고침)", "", () => trialOpen(), !P.proj],
     ["마지막 수정 되돌리기", "", () => $("#fixUndo").click(), $("#fixUndo").disabled],
   ]],
@@ -1702,18 +1703,21 @@ $("#scResult").addEventListener("click", async (e) => {
   else if (e.target.closest("[data-qshow]")) scQShow(e.target.closest(".sc-q"));
 });
 $("#scRule").addEventListener("click", () => scGenerate("rule"));
-$("#scOpen").addEventListener("click", async () => {
-  if (!SC.job) return;
+async function scOpenProject(qa) {                          // qa = 열고 바로 QA 세션(사용자: "AI랑 qa하는 세션이 어디인 거임??" — 해설 패널 아래 작은 단추라 못 찾았다)
+  if (!SC.job) { toast("먼저 래더를 만드세요 ([AI로 래더 만들기] 또는 [설계대로 래더 만들기])", true); return; }
   const r = await api("scene_open", SC.job);
   if (!r?.ok) return;
   $("#sceneDlg").close(); loadedProject(r); show("ladder");
+  if (qa) { if (!$("#codePane").hidden && typeof codeToggle === "function") codeToggle(false); qaStart(); return; }      // QA 때는 코드 창 대신 화면·배치도·상황판
   if (typeof codeToggle === "function" && $("#codePane").hidden) codeToggle(true);      // 래더 옆에 pymodbus 코드
-  toast("장면에서 만든 래더를 열었습니다 — I/O 매핑과 이름은 장면대로 채웠습니다", false, 5000);
+  toast("장면에서 만든 래더를 열었습니다 — 돌려 보며 고치려면 위 도구 모음의 [QA 세션]을 누르세요", false, 9000);
   if ($("#scGxw").checked) {
     if (r.template) $("#gxwTemplate").value = r.template;
     setTimeout(() => $("#gxwExport").click(), 400);
   }
-});
+}
+$("#scOpen").addEventListener("click", () => scOpenProject(false));
+$("#scOpenQa").addEventListener("click", () => scOpenProject(true));
 async function openPath(path) {
   const r = await api("open_project", path);
   if (r?.ok) loadedProject(r);
@@ -2560,15 +2564,16 @@ async function qaTick() {
 }
 async function qaStart() {
   if (!P.proj) { toast("먼저 프로젝트를 여세요"); return; }
-  QA.on = true; QA.st = null; QA.pre = null; $("#qaBtn").classList.add("on");
+  QA.on = true; QA.st = null; QA.pre = null; $("#qaBtn").classList.add("on"); $("#qaTb").classList.add("on");
   await openTutor(); qaPaint();
   fvToggle(true); fvMapToggle(true);                          // Factory IO 화면 + 배치도
   const r = await api("qa_start");
-  if (!r?.ok) { QA.on = false; qaPaint(); $("#qaBtn").classList.remove("on"); return; }
+  if (!r?.ok) { qaEnd(); return; }
   QA.pre = r.steps; designCheck(); qaTick();
 }
-function qaEnd() { QA.on = false; clearTimeout(QA.timer); $("#qaBtn").classList.remove("on"); FVMAP.setFocus([]); qaPaint(); }
+function qaEnd() { QA.on = false; clearTimeout(QA.timer); $("#qaBtn").classList.remove("on"); $("#qaTb").classList.remove("on"); FVMAP.setFocus([]); qaPaint(); }
 $("#qaBtn").addEventListener("click", () => (QA.on ? qaEnd() : qaStart()));
+$("#qaTb").addEventListener("click", () => (QA.on ? qaEnd() : qaStart()));
 $("#qaBoard").addEventListener("pointerdown", (e) => {        // 0.7초마다 다시 그리므로 click이 아니라 pointerdown에서 받는다
   if (e.target.closest("[data-qastall]")) return;
   const fx = e.target.closest("[data-qafix]"), ln = e.target.closest("[data-qaline]"), dv = e.target.closest("[data-qadev]");
