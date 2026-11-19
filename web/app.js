@@ -528,6 +528,12 @@ function scShowScene(r) {
     return rows.length ? `<div><h5>${label} ${rows.length}개</h5>${rows.map((x) => `<div><span>${esc(x.device)}</span>${esc(x.name)}${x.part ? ` <small>· ${esc(x.part)}</small>` : ""}</div>`).join("")}</div>` : "";
   }).join("") || `<div class="bad">이 장면의 Modbus TCP Server 드라이버에 이어진 태그가 없습니다 — Factory IO의 DRIVERS 화면에서 센서·액추에이터를 주소에 끌어 놓고 저장하세요.</div>`;
   $("#scResult").hidden = true; $("#scOpen").disabled = true;
+  SC.tags = r.scene.tags;
+  SC.spec = r.spec && Array.isArray(r.spec.steps) ? r.spec : spDefault(SC.tags);       // 저장해 둔 설계가 있으면 그대로
+  for (const st of SC.spec.steps) { st.outs ||= []; st.sets ||= []; st.sort ||= []; st.until ||= { type: "on", dev: "" }; }
+  SC.spec.always_on ||= [];
+  if (typeof SC.spec.note === "string" && !$("#scGoal").value) $("#scGoal").value = SC.spec.note;
+  scRenderSpec();
 }
 async function openSceneDlg(path) {
   const dlg = $("#sceneDlg");
@@ -538,20 +544,91 @@ async function openSceneDlg(path) {
   if (first) scShowScene(await api("scene_info", first));
   else { $("#scTags").innerHTML = `<div>이 PC에서 장면 파일을 찾지 못했습니다 — [다른 파일…]로 고르세요.</div>`; $("#scAi").textContent = ""; }
 }
+/* ---- 공정 설계: 시작·끝 지점, 흐름(단계마다 켤 설비·넘어가는 조건·분류 기준). SC.spec을 고치고 다시 그린다(글자 칸은 그리지 않고 값만).
+   파이썬 flowgen.py가 같은 모양을 검사해 래더로 만든다. 장면별로 저장돼 다음에 그대로 나온다. ---- */
+const spGet = (path) => path.split(".").reduce((o, k) => o?.[k], SC.spec);
+function spSet(path, v) { const ks = path.split("."), last = ks.pop(); const o = ks.reduce((x, k) => x[k], SC.spec); o[last] = v; }
+function spDefault(tags) {
+  const find = (re) => (tags.inputs || []).find((x) => re.test(x.name))?.device || "";
+  return { start_btn: find(/start|시작/i), stop_btn: find(/stop|정지/i), stop_nc: true, auto_start: false, start: "", end: "", repeat: true, always_on: [],
+           steps: [{ name: "", outs: [], sets: [], until: { type: "on", dev: "" }, sort: [] }] };
+}
+function spOpts(table, sel, none = "—") {
+  return `<option value="">${none}</option>` + (SC.tags?.[table] || []).map((x) => `<option value="${esc(x.device)}" ${x.device === sel ? "selected" : ""}>${esc(x.device)} ${esc(x.name)}</option>`).join("");
+}
+const spName = (d) => { for (const t of Object.keys(SC.tags || {})) { const x = SC.tags[t].find((y) => y.device === d); if (x) return x.name; } return ""; };
+function spChips(path) {
+  const list = spGet(path) || [];
+  return `<span class="sp-chips">${list.map((d, i) => `<span class="sp-chip" title="${esc(spName(d))}">${esc(d)} ${esc(spName(d).slice(0, 22))}<button data-sprm="${path}.${i}" title="빼기">×</button></span>`).join("")}<select class="sp-add" data-spadd="${path}">${spOpts("outputs", "", "＋ 설비")}</select></span>`;
+}
+function spCond(path, time) {
+  const c = spGet(path) || {};
+  const types = [["on", "센서가 켜지면"], ["off", "센서가 꺼지면"], ...(time ? [["time", "시간이 지나면"]] : []), ["cmp", "아날로그 값이"]];
+  let h = `<span class="sp-cond"><select data-sp="${path}.type">${types.map(([v, t]) => `<option value="${v}" ${c.type === v ? "selected" : ""}>${t}</option>`).join("")}</select>`;
+  if (c.type === "time") h += `<input type="number" step="0.1" min="0.1" data-sp="${path}.sec" data-num value="${c.sec ?? ""}" placeholder="초"> 초`;
+  else if (c.type === "cmp") h += `<select data-sp="${path}.dev">${spOpts("input_registers", c.dev)}</select><select data-sp="${path}.op">${["=", "<>", ">", ">=", "<", "<="].map((o) => `<option ${c.op === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select><input type="number" data-sp="${path}.value" data-num value="${c.value ?? ""}" placeholder="값">`;
+  else h += `<select data-sp="${path}.dev">${spOpts("inputs", c.dev)}</select>`;
+  return h + "</span>";
+}
+function scRenderSpec() {
+  const sp = SC.spec, box = $("#scSpec");
+  if (!sp || !SC.tags) { box.innerHTML = ""; return; }
+  const chk = (key, label, title = "") => `<label title="${title}"><input type="checkbox" data-sp="${key}" data-bool ${sp[key] ? "checked" : ""}> ${label}</label>`;
+  const hasAnalog = (SC.tags.holding_registers || []).length > 0;
+  box.innerHTML = `
+    <div class="sp-row"><label>시작 버튼 <select data-sp="start_btn">${spOpts("inputs", sp.start_btn, "없음")}</select></label>${chk("auto_start", "시작 버튼 없이 바로 운전")}
+      <label>정지 버튼 <select data-sp="stop_btn">${spOpts("inputs", sp.stop_btn, "없음")}</select></label>${chk("stop_nc", "정지 버튼은 평소 ON (B접점)", "Factory IO의 정지 버튼은 보통 평소에 켜져 있다가 누르면 꺼집니다")}</div>
+    <div class="sp-row"><label title="부품이 도착하면 한 사이클이 시작되는 센서 — 비우면 운전하자마자 1단계">시작 지점 <select data-sp="start">${spOpts("inputs", sp.start, "없음 (바로 1단계)")}</select></label>
+      <label title="공정이 끝났다고 볼 센서 — 켜질 때마다 완료 횟수(D210)를 셉니다">끝 지점 <select data-sp="end">${spOpts("inputs", sp.end, "없음")}</select></label>${chk("repeat", "마지막 단계 뒤 처음으로 되풀이")}</div>
+    <div class="sp-row"><label>운전 중 늘 켜 둘 설비</label>${spChips("always_on")}<span class="sp-hint">예: Emitter, 늘 도는 컨베이어. FACTORY I/O (Run)은 알아서 늘 켭니다.</span></div>
+    <table class="sp-steps"><thead><tr><th>단계</th><th>이름</th><th>이 단계 동안 켤 설비 <span class="sp-hint">(양방향 컨베이어는 + / − 태그 가운데 가는 방향)</span></th>${hasAnalog ? "<th>아날로그 출력</th>" : ""}<th>다음 단계로 넘어가는 조건</th><th></th></tr></thead><tbody>
+    ${sp.steps.map((st, k) => `<tr><td class="n">${k + 1}</td><td><input type="text" class="nm" data-sp="steps.${k}.name" value="${esc(st.name || "")}" placeholder="예: 이송"></td>
+      <td>${spChips(`steps.${k}.outs`)}</td>
+      ${hasAnalog ? `<td>${(st.sets || []).map((x, j) => `<span class="sp-cond"><select data-sp="steps.${k}.sets.${j}.dev">${spOpts("holding_registers", x.dev)}</select>=<input type="number" data-sp="steps.${k}.sets.${j}.value" data-num value="${x.value ?? ""}"><button class="sp-mini" data-spdel="steps.${k}.sets.${j}">×</button></span>`).join(" ")} <button class="sp-mini" data-spnew="set" data-k="${k}">＋ 값</button></td>` : ""}
+      <td>${spCond(`steps.${k}.until`, true)}</td>
+      <td style="white-space:nowrap"><button class="sp-mini" data-spnew="sort" data-k="${k}" title="이 단계에서 조건에 따라 다른 설비를 켠다">＋ 분류 기준</button> <button class="sp-mini" data-spmove="${k}" data-d="-1" ${k ? "" : "disabled"}>↑</button><button class="sp-mini" data-spmove="${k}" data-d="1" ${k < sp.steps.length - 1 ? "" : "disabled"}>↓</button> <button class="sp-mini" data-spdel="steps.${k}" ${sp.steps.length > 1 ? "" : "disabled"} title="이 단계 지우기">×</button></td></tr>
+      ${(st.sort || []).map((r, j) => `<tr class="sort"><td></td><td>분류 ${j + 1}</td><td colspan="${hasAnalog ? 3 : 2}">${spCond(`steps.${k}.sort.${j}.when`, false)} → 켤 설비 ${spChips(`steps.${k}.sort.${j}.outs`)}</td><td><button class="sp-mini" data-spdel="steps.${k}.sort.${j}">×</button></td></tr>`).join("")}`).join("")}
+    </tbody></table>
+    <div class="sp-row"><button class="sp-mini" data-spnew="step">＋ 단계 추가</button><span class="sp-hint">단계는 위에서 아래로 한 번에 하나씩 진행합니다. 한 설비를 여러 단계에서 켜도 됩니다.</span></div>`;
+}
+function spStructural(fn) { fn(); scRenderSpec(); }
+$("#scSpec").addEventListener("change", (e) => {
+  const el = e.target;
+  if (el.dataset.spadd) { if (el.value) spStructural(() => { const l = spGet(el.dataset.spadd); if (!l.includes(el.value)) l.push(el.value); }); return; }
+  if (!el.dataset.sp) return;
+  const v = "bool" in el.dataset ? el.checked : "num" in el.dataset ? (el.value === "" ? "" : +el.value) : el.value;
+  spSet(el.dataset.sp, v);
+  if (el.dataset.sp.endsWith(".type")) spStructural(() => {});            // 조건 종류가 바뀌면 칸이 바뀐다
+});
+$("#scSpec").addEventListener("input", (e) => { const el = e.target; if (el.dataset.sp && el.type === "text") spSet(el.dataset.sp, el.value); });
+$("#scSpec").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  e.preventDefault();
+  if (b.dataset.sprm) spStructural(() => { const ks = b.dataset.sprm.split("."), i = +ks.pop(); spGet(ks.join(".")).splice(i, 1); });
+  else if (b.dataset.spdel) spStructural(() => { const ks = b.dataset.spdel.split("."), i = +ks.pop(); spGet(ks.join(".")).splice(i, 1); });
+  else if (b.dataset.spmove) spStructural(() => { const k = +b.dataset.spmove, d = +b.dataset.d, a = SC.spec.steps; [a[k], a[k + d]] = [a[k + d], a[k]]; });
+  else if (b.dataset.spnew === "step") spStructural(() => SC.spec.steps.push({ name: "", outs: [], sets: [], until: { type: "on", dev: "" }, sort: [] }));
+  else if (b.dataset.spnew === "sort") spStructural(() => (SC.spec.steps[+b.dataset.k].sort ||= []).push({ when: { type: "on", dev: "" }, outs: [] }));
+  else if (b.dataset.spnew === "set") spStructural(() => (SC.spec.steps[+b.dataset.k].sets ||= []).push({ dev: "", value: 0 }));
+});
+const spFilled = () => !!SC.spec?.steps?.some((s) => (s.outs || []).length || s.until?.dev || s.until?.sec);
 $("#scList").addEventListener("change", async (e) => scShowScene(await api("scene_info", e.target.value)));
 $("#scPick").addEventListener("click", async () => scShowScene(await api("scene_pick")));
-$("#scMake").addEventListener("click", async () => {
+async function scGenerate(mode) {
   if (!SC.path) { toast("장면 파일을 고르세요", true); return; }
-  const b = $("#scMake"), box = $("#scResult");
-  b.disabled = true; b.innerHTML = `<span class="spin"></span> AI가 래더를 쓰는 중…`; $("#scOpen").disabled = true;
-  box.hidden = false; box.innerHTML = `<span class="spin"></span> 장면의 입출력으로 래더를 쓰고, 시뮬레이터와 .gxw 쓰기 검사를 합니다. 1~2분 걸릴 수 있습니다…`;
-  let r = await api("scene_generate", { path: SC.path, goal: $("#scGoal").value });
+  const b = $(mode === "rule" ? "#scRule" : "#scMake"), label = b.textContent, box = $("#scResult");
+  SC.spec.note = $("#scGoal").value;
+  const spec = mode === "rule" || spFilled() ? SC.spec : null;             // 설계를 안 채웠으면 AI는 태그 이름과 추가 설명만으로
+  $("#scRule").disabled = $("#scMake").disabled = true; b.innerHTML = `<span class="spin"></span> ${mode === "rule" ? "래더를 만드는 중…" : "AI가 래더를 쓰는 중…"}`; $("#scOpen").disabled = true;
+  box.hidden = false; box.innerHTML = mode === "rule" ? `<span class="spin"></span> 공정 설계를 검사하고 래더로 만듭니다…`
+    : `<span class="spin"></span> ${spec ? "공정 설계대로" : "장면의 입출력으로"} 래더를 쓰고, 시뮬레이터와 .gxw 쓰기 검사를 합니다. 1~2분 걸릴 수 있습니다…`;
+  let r = await api("scene_generate", { path: SC.path, goal: $("#scGoal").value, spec, mode });
   const id = r?.id;
   while (r?.ok && id) { r = await window.pywebview.api.scene_generate_poll(id); if (r?.state !== "working") break; await new Promise((res) => setTimeout(res, 700)); }
-  b.disabled = false; b.textContent = "다시 만들기";
-  if (!r?.ok || r.state === "error") { box.innerHTML = `<div class="bad">${esc(r?.error || "만들지 못했습니다")}</div>`; return; }
+  $("#scRule").disabled = $("#scMake").disabled = false; b.textContent = label;
+  if (!r?.ok || r.state === "error") { box.innerHTML = `<div class="bad">${esc(r?.error || "만들지 못했습니다")}</div>`; box.scrollIntoView({ block: "nearest" }); return; }
   const p = r.plan, c = p.check; SC.job = id;
-  box.innerHTML = `<div>${c.errors.length ? `<span class="bad">검사에 걸린 것이 있습니다 (${c.errors.length})</span>` : `<span class="okc">검사 통과</span>`} · ${c.steps}스텝${p.asked_again ? " · AI에게 한 번 되물어 고친 결과" : ""} · ${c.gxw_ok ? ".gxw로 저장 가능" : ".gxw 저장은 확인 필요"}</div>`
+  box.innerHTML = `<div>${c.errors.length ? `<span class="bad">검사에 걸린 것이 있습니다 (${c.errors.length})</span>` : `<span class="okc">검사 통과</span>`} · ${p.by === "rule" ? "공정 설계대로 만든 래더(AI 없이)" : "AI가 쓴 래더"} · ${c.steps}스텝${p.asked_again ? " · AI에게 한 번 되물어 고친 결과" : ""} · ${c.gxw_ok ? ".gxw로 저장 가능" : ".gxw 저장은 확인 필요"}</div>`
     + (p.summary ? `<h5>이 래더가 하는 일</h5><div style="white-space:pre-wrap">${esc(p.summary)}</div>` : "")
     + (c.errors.length ? `<h5>고쳐야 하는 것</h5><div class="bad">${esc(c.errors.join("\n"))}</div>` : "")
     + (c.warnings.length ? `<h5>참고${c.silent?.length ? " — 빠진 설비는 [원하는 공정]에 그 동작을 적고 다시 만들면 들어갑니다" : ""}</h5><div class="warn">${esc(c.warnings.join("\n"))}</div>` : "")
@@ -559,7 +636,10 @@ $("#scMake").addEventListener("click", async () => {
     + (p.notes.length ? `<h5>AI가 적은 확인할 점</h5><div style="white-space:pre-wrap">${esc(p.notes.map((n) => "- " + n).join("\n"))}</div>` : "")
     + `<h5>명령 목록</h5><pre>${esc(p.il)}</pre>`;
   $("#scOpen").disabled = !p.il;
-});
+  box.scrollIntoView({ block: "start", behavior: "smooth" });
+}
+$("#scMake").addEventListener("click", () => scGenerate("ai"));
+$("#scRule").addEventListener("click", () => scGenerate("rule"));
 $("#scOpen").addEventListener("click", async () => {
   if (!SC.job) return;
   const r = await api("scene_open", SC.job);

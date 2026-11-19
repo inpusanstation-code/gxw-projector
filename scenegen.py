@@ -107,14 +107,39 @@ def clean(out) -> dict:
     return {"summary": str(get("summary") or "")[:1500], "il": il, "names": names, "notes": notes, "unused": unused}
 
 
-def generate(api, llm, scene_path: str, goal: str = "") -> dict:
-    """장면 파일 → {summary, il, names, notes, check, scene(요약), template}. 장면을 못 읽으면 ValueError."""
+def load_scene(scene_path: str) -> dict:
     try:
         scene = factoryio.read_scene(scene_path)
     except Exception as e:  # noqa: BLE001
         raise ValueError(f"장면 파일을 읽지 못했습니다 ({type(e).__name__}: {e})") from None
     if not any(scene["tags"].get(t) for t in KIND):
         raise ValueError("이 장면의 Modbus TCP Server 드라이버에 태그가 하나도 이어져 있지 않습니다 — Factory IO의 DRIVERS 화면에서 센서·액추에이터를 주소에 끌어 놓고 저장하세요")
+    return scene
+
+
+def from_spec(api, scene_path: str, spec) -> dict:
+    """공정 설계 → 규칙으로 만든 래더(AI 없이, flowgen.build_il). 설계가 틀리면 ValueError(사용자에게 보일 글)."""
+    import flowgen
+    scene = load_scene(scene_path)
+    norm = flowgen.normalize(spec, scene)
+    r = flowgen.build_il(norm, scene)
+    plan = {"summary": r["summary"], "il": r["il"], "names": r["names"], "notes": [], "unused": {}, "by": "rule", "spec": norm}
+    plan["check"] = check(api, plan["il"], scene)
+    plan["scene"] = {**factoryio.scene_summary(scene), "tags": scene["tags"]}
+    plan["template"] = str(DEFAULT_TEMPLATE) if DEFAULT_TEMPLATE.exists() else ""
+    return plan
+
+
+def generate(api, llm, scene_path: str, goal: str = "", spec=None) -> dict:
+    """장면 파일 → {summary, il, names, notes, check, scene(요약), template}. 장면을 못 읽으면 ValueError.
+    spec(공정 설계)이 있으면 그 글을 [사용자가 바라는 공정]으로 주고, 설계에 적힌 설비는 래더가 꼭 쓰게 한다."""
+    scene = load_scene(scene_path)
+    norm = None
+    if spec:
+        import flowgen
+        norm = flowgen.normalize(spec, scene)
+        goal = ("아래 설계를 그대로 구현할 것 — 단계 번호 레지스터 하나(D200)로 도는 순서 회로로, 단계마다 적힌 설비만 그 단계에서 켜고, 적힌 조건으로 다음 단계로 넘어간다. "
+                "한 스캔에 한 단계만 넘어가게 할 것.\n" + flowgen.spec_text(norm, scene))
     lv = api._settings.get().get("level")
     user = prompts.scenegen_user(brief(scene), goal, ALLOWED)
     raw = llm.chat_json(prompts.SCENEGEN_SYSTEM, user, max_tokens=8000, temperature=0.2, timeout=300)
@@ -141,5 +166,5 @@ def generate(api, llm, scene_path: str, goal: str = "") -> dict:
             plan = plan2
     plan["scene"] = {**factoryio.scene_summary(scene), "tags": scene["tags"]}
     plan["template"] = str(DEFAULT_TEMPLATE) if DEFAULT_TEMPLATE.exists() else ""
-    plan["level"] = lv
+    plan["level"], plan["by"], plan["spec"] = lv, "ai", norm
     return plan

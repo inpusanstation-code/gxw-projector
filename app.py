@@ -678,8 +678,29 @@ class Api:
             sc = factoryio.read_scene(path)
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"장면 파일을 읽지 못했습니다 ({type(e).__name__}: {e})"}
-        return {"ok": True, "scene": {**factoryio.scene_summary(sc), "tags": sc["tags"], "notes": sc["notes"]},
+        return {"ok": True, "scene": {**factoryio.scene_summary(sc), "tags": sc["tags"], "notes": sc["notes"]}, "spec": self._spec_load(path),
                 "ai_label": self._llm().label, "template": str(scenegen.DEFAULT_TEMPLATE) if scenegen.DEFAULT_TEMPLATE.exists() else ""}
+
+    def _spec_file(self, scene_path):
+        import hashlib
+        p = Path(str(scene_path))
+        return DATA / "specs" / f"{re.sub(r'[^0-9A-Za-z가-힣_-]', '_', p.stem)[:40]}_{hashlib.md5(str(p).lower().encode()).hexdigest()[:8]}.json"
+
+    def _spec_load(self, scene_path):
+        """이 장면에 저장해 둔 공정 설계(없으면 None) — 화면에서 고친 그대로(검사 전)"""
+        try:
+            return json.loads(self._spec_file(scene_path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def scene_spec_save(self, path, spec):
+        """공정 설계를 장면별로 저장(data/specs) — 다음에 그 장면을 고르면 그대로 나온다"""
+        if not path or not isinstance(spec, dict):
+            return {"ok": False, "error": "저장할 설계가 없습니다"}
+        f = self._spec_file(path)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(spec, ensure_ascii=False, indent=1), encoding="utf-8")
+        return {"ok": True}
 
     def scene_scenes(self):
         """이 PC의 장면 파일 목록(최근 저장 순) — 고르기 쉽게"""
@@ -690,7 +711,8 @@ class Api:
             return {"ok": True, "scenes": []}
 
     def scene_generate(self, req):
-        """req = {path, goal}. AI가 래더를 쓰는 데 오래 걸리므로 스레드에서 — 화면은 scene_generate_poll로 묻는다."""
+        """req = {path, goal, spec(공정 설계), mode rule|ai}. rule = 설계대로 규칙으로(AI 없이), ai = AI가 쓴다(설계가 있으면 그것을 따르게).
+        AI가 래더를 쓰는 데 오래 걸리므로 스레드에서 — 화면은 scene_generate_poll로 묻는다."""
         req = req or {}
         path = str(req.get("path") or "")
         if not path:
@@ -700,9 +722,16 @@ class Api:
         for k in list(self._scene_jobs)[:-6]:
             self._scene_jobs.pop(k, None)
 
+        spec, mode = req.get("spec") or None, str(req.get("mode") or "ai")
+        if spec:
+            self.scene_spec_save(path, spec)
+
         def run():
             try:
-                job.update(state="ready", plan=scenegen.generate(self, self._llm(), path, str(req.get("goal") or "")[:3000]))
+                if mode == "rule":                           # 공정 설계대로 규칙으로 (AI 없이)
+                    job.update(state="ready", plan=scenegen.from_spec(self, path, spec))
+                else:
+                    job.update(state="ready", plan=scenegen.generate(self, self._llm(), path, str(req.get("goal") or "")[:3000], spec))
             except (ValueError, llm.LLMError) as e:
                 job.update(state="error", error=str(e))
             except Exception as e:  # noqa: BLE001
@@ -717,7 +746,7 @@ class Api:
             return {"ok": False, "error": "그 작업이 없습니다"}
         plan = job.get("plan")
         return {"ok": True, "state": job["state"], "error": job.get("error"),
-                "plan": {k: v for k, v in plan.items() if k != "scene"} if plan else None}
+                "plan": {k: v for k, v in plan.items() if k not in ("scene", "spec")} if plan else None}
 
     def scene_open(self, jid, name=""):
         """만든 래더를 새 프로젝트로 연다(매핑·이름은 장면대로, Factory IO가 켜져 있으면 그 Modbus 주소도)"""

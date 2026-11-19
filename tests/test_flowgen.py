@@ -1,0 +1,144 @@
+"""공정 설계 → 래더(규칙): 설계 검사, 글로 풀기, 만든 래더를 시뮬레이터로 돌려 설계대로 움직이는지, .gxw로 써지는지"""
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+
+import flowgen  # noqa: E402
+from gxw_ladder import factoryio  # noqa: E402
+from gxw_ladder.ilcsv import parse_il_text  # noqa: E402
+from gxw_ladder.plc import PLC  # noqa: E402
+from test_factoryio import scene_xml  # noqa: E402
+
+# 시험 장면: X0 Start · X1 Stop · X2 Running / Y20 Start light · Y21 컨베이어 · Y22 FACTORY I/O (Run) / D0 비전 / D100 카운터
+SPEC = {"start_btn": "x0", "stop_btn": "X1", "stop_nc": True, "start": "X2", "end": "X2", "repeat": True, "always_on": [],
+        "steps": [{"name": "이송", "outs": ["Y21"], "sets": [{"dev": "D100", "value": 500}], "until": {"type": "time", "sec": 0.5}},
+                  {"name": "분류", "outs": ["Y20"], "until": {"type": "off", "dev": "X2"},
+                   "sort": [{"when": {"type": "cmp", "dev": "D0", "op": ">=", "value": 3}, "outs": ["Y21"]}]}]}
+
+
+@pytest.fixture
+def scene(tmp_path):
+    p = tmp_path / "S.factoryio"
+    p.write_text(scene_xml(), encoding="utf-8")
+    return factoryio.read_scene(p)
+
+
+def test_normalize_checks_devices_and_missing_values(scene):
+    s = flowgen.normalize(SPEC, scene)
+    assert s["start_btn"] == "X0" and s["steps"][0]["until"] == {"type": "time", "sec": 0.5} and s["steps"][1]["sort"][0]["outs"] == ["Y21"]
+    for bad, word in (({**SPEC, "start_btn": "X9"}, "X9"), ({**SPEC, "start_btn": "", "auto_start": False}, "시작 버튼"), ({**SPEC, "steps": []}, "단계"),
+                      ({**SPEC, "steps": [{"outs": ["Y99"], "until": {"type": "on", "dev": "X0"}}]}, "Y99"),
+                      ({**SPEC, "steps": [{"outs": ["Y21"]}]}, "넘어가는 조건"),
+                      ({**SPEC, "steps": [{"outs": [], "until": {"type": "cmp", "dev": "D0", "op": "~", "value": 1}}]}, "비교"),
+                      ({**SPEC, "steps": [{"outs": [], "until": {"type": "time", "sec": "abc"}}]}, "시간"),
+                      ({**SPEC, "steps": [{"outs": [], "until": {"type": "on", "dev": "X0"}, "sort": [{"when": {"type": "on", "dev": "X0"}, "outs": []}]}]}, "분류"),
+                      ("x", "비어")):
+        with pytest.raises(flowgen.SpecError, match=word):
+            flowgen.normalize(bad, scene)
+
+
+def test_spec_text_reads_in_order(scene):
+    t = flowgen.spec_text(flowgen.normalize(SPEC, scene), scene)
+    assert "시작 버튼 X0(Start)" in t and "1단계 [이송]" in t and "0.5초가 지나면" in t and "D100(카운터) = 500" in t
+    assert "분류: D0(비전) >= 3 이면 Y21(컨베이어)을 켠다" in t and t.index("1단계") < t.index("2단계") < t.index("끝 지점")
+
+
+def test_generated_ladder_runs_the_flow_in_the_simulator(scene):
+    r = flowgen.build_il(flowgen.normalize(SPEC, scene), scene)
+    plc = PLC(parse_il_text(r["il"]))
+    rd = plc.read
+
+    def scan(n=1, **inputs):
+        for d, v in inputs.items():
+            plc.write(d, v)
+        for _ in range(n):
+            plc.scan(100)
+
+    scan(2, X1=True)                                    # 정지 버튼은 평소 ON
+    assert rd("Y22") is True and not rd("M0") and not rd("Y21")          # Run 태그는 늘 켜짐, 아직 운전 전
+    scan(1, X0=True)
+    scan(2, X0=False)
+    assert rd("M0") and rd("D200") == 0 and not rd("Y21")                # 운전 중, 시작 지점(X2) 대기
+    scan(2, X2=True)
+    assert rd("D200") == 1 and rd("Y21") and rd("D100") == 500 and not rd("Y20") and rd("D210") == 1    # 1단계: 컨베이어 + 아날로그 값, 끝 지점 센서로 1번 셈
+    scan(8)                                             # 0.5초 지남 → 2단계
+    assert rd("D200") == 2 and rd("Y20") and not rd("Y21") and rd("D100") == 0
+    scan(1, D0=5)                                       # 분류 기준: 비전 >= 3 → 컨베이어
+    assert rd("Y21") and rd("Y20")
+    scan(1, D0=1)
+    assert not rd("Y21")
+    scan(3, X2=False)                                   # X2가 꺼지면 다음 → 되풀이라 0단계
+    assert rd("D200") == 0 and not rd("Y20") and rd("M0")
+    scan(2, X1=False)                                   # 정지
+    assert not rd("M0") and rd("D200") == 0 and rd("Y22") is True
+    assert not plc.warnings
+
+
+def test_one_step_per_scan_and_no_repeat_stops_at_the_end(scene):
+    spec = flowgen.normalize({"auto_start": True, "repeat": False, "always_on": ["Y20"],
+                              "steps": [{"outs": ["Y21"], "until": {"type": "on", "dev": "X0"}}, {"outs": [], "until": {"type": "on", "dev": "X0"}}]}, scene)
+    r = flowgen.build_il(spec, scene)
+    assert r["idle"] == [] and "OUT Y21" in r["il"] and r["il"].count("OUT Y21") == 1
+    plc = PLC(parse_il_text(r["il"]))
+    plc.write("X0", True)                               # 조건이 처음부터 다 맞아도 한 스캔에 한 단계씩
+    seen = []
+    for _ in range(5):
+        plc.scan(100)
+        seen.append(plc.read("D200"))
+    assert seen == [1, 2, 3, 3, 3] and plc.read("Y20") and not plc.read("Y21")          # 끝(3)에서 멈춘다, 늘 켜 둘 설비는 켜져 있다
+
+
+def test_generated_ladder_passes_the_scene_check_and_writes_gxw(scene, tmp_path, monkeypatch):
+    app = pytest.importorskip("app")
+    import scenegen
+    monkeypatch.setattr(app, "DATA", tmp_path)
+    monkeypatch.setattr(app, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(app, "MAPS", tmp_path / "maps")
+    monkeypatch.setattr(app, "EDITS", tmp_path / "edits")
+    api = app.Api()
+    api._mcp.file = tmp_path / "mcp.json"
+    try:
+        r = flowgen.build_il(flowgen.normalize(SPEC, scene), scene)
+        c = scenegen.check(api, r["il"], scene)
+        assert c["errors"] == [] and c["gxw_ok"] and c["silent"] == []
+        # 앱에서: 규칙으로 만들기 → 설계가 장면별로 저장되고, 열면 같은 래더
+        import time
+        assert api.scene_info(scene["path"])["spec"] is None
+        jid = api.scene_generate({"path": scene["path"], "mode": "rule", "spec": SPEC})["id"]
+        for _ in range(200):
+            j = api.scene_generate_poll(jid)
+            if j["state"] != "working":
+                break
+            time.sleep(0.02)
+        assert j["state"] == "ready" and j["plan"]["by"] == "rule" and j["plan"]["check"]["errors"] == [] and "1단계 [이송]" in j["plan"]["summary"]
+        assert api.scene_info(scene["path"])["spec"]["steps"][0]["name"] == "이송"
+        o = api.scene_open(jid)
+        assert o["ok"] and "MOV K1 D200" in "\n".join(str(i) for i in api._loaded.instructions) and api._rt.mapping["names"]["D200"].startswith("지금 단계")
+        bad = api.scene_generate({"path": scene["path"], "mode": "rule", "spec": {**SPEC, "steps": []}})["id"]
+        for _ in range(200):
+            j = api.scene_generate_poll(bad)
+            if j["state"] != "working":
+                break
+            time.sleep(0.02)
+        assert j["state"] == "error" and "단계" in j["error"]
+
+        class Fake:
+            label = "가짜"
+
+            def __init__(self):
+                self.calls = []
+
+            def chat_json(self, system, user, **k):
+                self.calls.append(user)
+                return {"summary": "s", "il": r["il"]}
+
+        fake = Fake()                                       # AI로 만들 때는 설계가 글로 들어간다
+        plan = scenegen.generate(api, fake, scene["path"], "무시되는 글", SPEC)
+        assert "아래 설계를 그대로 구현" in fake.calls[0] and "1단계 [이송]" in fake.calls[0] and plan["by"] == "ai" and plan["check"]["errors"] == []
+    finally:
+        api.shutdown()

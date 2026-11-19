@@ -369,6 +369,21 @@
 :root[data-theme="dark"][data-dark="warm"] .sc-result .warn { color: var(--warn); }
 :root[data-theme="dark"][data-dark="warm"] .sc-result .okc { color: var(--ok); }
 :root[data-theme="dark"][data-dark="warm"] .sc-auto { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .sc-spec { border: 1px solid var(--line); background: var(--surface); }
+:root[data-theme="dark"][data-dark="warm"] .sc-spec > summary { background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="warm"] .sc-spec > summary small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .sp-row > label { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .sp-chip { border: 1px solid #84694F; background: #433424; }
+:root[data-theme="dark"][data-dark="warm"] .sp-chip button { border: 0; background: none; color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .sp-chip button:hover { color: var(--bad); }
+:root[data-theme="dark"][data-dark="warm"] .sp-add { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .sp-steps th { color: var(--muted); border-bottom: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="warm"] .sp-steps td { border-bottom: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="warm"] .sp-steps td.n { color: var(--accent); }
+:root[data-theme="dark"][data-dark="warm"] .sp-steps tr.sort td { background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="warm"] .sp-mini { border: 1px solid #786654; background: #26211D; }
+:root[data-theme="dark"][data-dark="warm"] .sp-mini:hover { border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="warm"] .sp-hint { color: var(--muted); }
 /* ================ gray — 부드러운 회색 ================ */
 /* ---- common.css ---- */
 :root[data-theme="dark"][data-dark="gray"] { --paper: #3A3A3A; --surface: #2B2B2B; --surface-2: #363636; --ink: #BBC2CE; --muted: #90949D; --faint: #6B707C; --line: #4C4C4C; --accent: #8FB0DC; --accent-soft: #3A4350; --warn: #D2BC79; --warn-soft: #756727; --ok: #90CBB6; --ok-soft: #355446; --bad: #B57972; --bad-soft: #573128; }
@@ -732,6 +747,21 @@
 :root[data-theme="dark"][data-dark="gray"] .sc-result .warn { color: var(--warn); }
 :root[data-theme="dark"][data-dark="gray"] .sc-result .okc { color: var(--ok); }
 :root[data-theme="dark"][data-dark="gray"] .sc-auto { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .sc-spec { border: 1px solid var(--line); background: var(--surface); }
+:root[data-theme="dark"][data-dark="gray"] .sc-spec > summary { background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="gray"] .sc-spec > summary small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .sp-row > label { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .sp-chip { border: 1px solid #566982; background: #233855; }
+:root[data-theme="dark"][data-dark="gray"] .sp-chip button { border: 0; background: none; color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .sp-chip button:hover { color: var(--bad); }
+:root[data-theme="dark"][data-dark="gray"] .sp-add { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .sp-steps th { color: var(--muted); border-bottom: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="gray"] .sp-steps td { border-bottom: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="gray"] .sp-steps td.n { color: var(--accent); }
+:root[data-theme="dark"][data-dark="gray"] .sp-steps tr.sort td { background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="gray"] .sp-mini { border: 1px solid #696969; background: #2B2B2B; }
+:root[data-theme="dark"][data-dark="gray"] .sp-mini:hover { border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="gray"] .sp-hint { color: var(--muted); }
 /* ================ navy — 깊은 밤 ================ */
 /* ---- common.css ---- */
 :root[data-theme="dark"][data-dark="navy"] { --paper: #212C3E; --surface: #151C28; --surface-2: #1D2738; --ink: #C6CEDB; --muted: #9398A4; --faint: #676E7E; --line: #2E3E5A; --accent: #7CB2FF; --accent-soft: #1F3354; --warn: #E6CA73; --warn-soft: #796715; --ok: #91DBC1; --ok-soft: #294F3E; --bad: #C4756B; --bad-soft: #52251A; }
@@ -1095,6 +1125,21 @@
 :root[data-theme="dark"][data-dark="navy"] .sc-result .warn { color: var(--warn); }
 :root[data-theme="dark"][data-dark="navy"] .sc-result .okc { color: var(--ok); }
 :root[data-theme="dark"][data-dark="navy"] .sc-auto { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .sc-spec { border: 1px solid var(--line); background: var(--surface); }
+:root[data-theme="dark"][data-dark="navy"] .sc-spec > summary { background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="navy"] .sc-spec > summary small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .sp-row > label { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .sp-chip { border: 1px solid #4B6688; background: #152D4F; }
+:root[data-theme="dark"][data-dark="navy"] .sp-chip button { border: 0; background: none; color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .sp-chip button:hover { color: var(--bad); }
+:root[data-theme="dark"][data-dark="navy"] .sp-add { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .sp-steps th { color: var(--muted); border-bottom: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="navy"] .sp-steps td { border-bottom: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="navy"] .sp-steps td.n { color: var(--accent); }
+:root[data-theme="dark"][data-dark="navy"] .sp-steps tr.sort td { background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="navy"] .sp-mini { border: 1px solid #435D8A; background: #151C28; }
+:root[data-theme="dark"][data-dark="navy"] .sp-mini:hover { border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="navy"] .sp-hint { color: var(--muted); }
 /* ================ forest — 숲 ================ */
 /* ---- common.css ---- */
 :root[data-theme="dark"][data-dark="forest"] { --paper: #2A382F; --surface: #1D2620; --surface-2: #26332A; --ink: #C0D4CA; --muted: #909F98; --faint: #677A71; --line: #3B4F41; --accent: #9FCB8E; --accent-soft: #2E4130; --warn: #DAC176; --warn-soft: #71621E; --ok: #90D1BB; --ok-soft: #2D4D3F; --bad: #BA766E; --bad-soft: #4F2920; }
@@ -1458,6 +1503,21 @@
 :root[data-theme="dark"][data-dark="forest"] .sc-result .warn { color: var(--warn); }
 :root[data-theme="dark"][data-dark="forest"] .sc-result .okc { color: var(--ok); }
 :root[data-theme="dark"][data-dark="forest"] .sc-auto { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .sc-spec { border: 1px solid var(--line); background: var(--surface); }
+:root[data-theme="dark"][data-dark="forest"] .sc-spec > summary { background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="forest"] .sc-spec > summary small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .sp-row > label { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .sp-chip { border: 1px solid #508168; background: #283F34; }
+:root[data-theme="dark"][data-dark="forest"] .sp-chip button { border: 0; background: none; color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .sp-chip button:hover { color: var(--bad); }
+:root[data-theme="dark"][data-dark="forest"] .sp-add { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .sp-steps th { color: var(--muted); border-bottom: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="forest"] .sp-steps td { border-bottom: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="forest"] .sp-steps td.n { color: var(--accent); }
+:root[data-theme="dark"][data-dark="forest"] .sp-steps tr.sort td { background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="forest"] .sp-mini { border: 1px solid #557560; background: #1D2620; }
+:root[data-theme="dark"][data-dark="forest"] .sp-mini:hover { border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="forest"] .sp-hint { color: var(--muted); }
 /* ================ contrast — 고대비 ================ */
 /* ---- common.css ---- */
 :root[data-theme="dark"][data-dark="contrast"] { --paper: #212121; --surface: #0D0D0D; --surface-2: #1B1B1B; --ink: #D5DCE8; --muted: #949BAB; --faint: #606A7F; --line: #393939; --accent: #FFC94D; --accent-soft: #4A3B10; --warn: #FBD86E; --warn-soft: #766103; --ok: #94EBCC; --ok-soft: #1B4432; --bad: #D66E61; --bad-soft: #45170C; }
@@ -1821,3 +1881,18 @@
 :root[data-theme="dark"][data-dark="contrast"] .sc-result .warn { color: var(--warn); }
 :root[data-theme="dark"][data-dark="contrast"] .sc-result .okc { color: var(--ok); }
 :root[data-theme="dark"][data-dark="contrast"] .sc-auto { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .sc-spec { border: 1px solid var(--line); background: var(--surface); }
+:root[data-theme="dark"][data-dark="contrast"] .sc-spec > summary { background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="contrast"] .sc-spec > summary small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .sp-row > label { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .sp-chip { border: 1px solid #3E608D; background: #081F40; }
+:root[data-theme="dark"][data-dark="contrast"] .sp-chip button { border: 0; background: none; color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .sp-chip button:hover { color: var(--bad); }
+:root[data-theme="dark"][data-dark="contrast"] .sp-add { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .sp-steps th { color: var(--muted); border-bottom: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="contrast"] .sp-steps td { border-bottom: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="contrast"] .sp-steps td.n { color: var(--accent); }
+:root[data-theme="dark"][data-dark="contrast"] .sp-steps tr.sort td { background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="contrast"] .sp-mini { border: 1px solid #616161; background: #0D0D0D; }
+:root[data-theme="dark"][data-dark="contrast"] .sp-mini:hover { border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="contrast"] .sp-hint { color: var(--muted); }
