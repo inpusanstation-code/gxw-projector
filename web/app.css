@@ -834,3 +834,9 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .un-why { font-weight: 600; }
 .un-list { display: flex; flex-wrap: wrap; gap: 3px 5px; margin-top: 3px; font-size: 0.8rem; color: var(--muted); }
 .un-list span { border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; white-space: nowrap; }
+
+/* 설계 고치기: 설계 글의 바뀐 줄 */
+.design-diff { border: 1px solid var(--line); border-radius: 3px; margin-top: 4px; font-size: 0.84rem; overflow: hidden; }
+.design-diff > div { padding: 2px 7px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.design-diff .add { background: #E9F7EC; color: #14532D; }
+.design-diff .del { background: #FDECEC; color: #7F1D1D; text-decoration: line-through; text-decoration-color: rgba(127, 29, 29, 0.45); }

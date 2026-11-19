@@ -156,6 +156,11 @@ class Settings:
             return dict(self.data)
 
 
+def _il_text(ins) -> str:
+    """명령 목록을 flowgen.build_il이 내는 글과 견줄 수 있게(END 포함, 한 줄에 하나)"""
+    return "\n".join(str(i) for i in ins)
+
+
 class Api:
     def __init__(self):
         self._window = None
@@ -672,7 +677,123 @@ class Api:
             self._edited = u["edited"]
         for d, v in u["values"].items():
             self.plc_write(d, v)
-        return {"ok": True, "summary": u["summary"], "can_undo": bool(self._fix_undo)}
+        if u.get("spec") is not None and u.get("scene"):        # 설계 고치기를 되돌릴 때는 설계도 예전 것으로
+            self.scene_spec_save(u["scene"], u["spec"])
+        return {"ok": True, "summary": u["summary"], "can_undo": bool(self._fix_undo), "design": u.get("spec") is not None}
+
+    # ---------- 돌려 본 뒤 설계 고치기 (flowauto.fix_design) ----------
+    def _design(self):
+        """이 프로젝트가 나온 공정 설계 → (장면 경로, 저장된 설계) 또는 (None, 이유)"""
+        scene = ((self._rt.mapping.get("scene") or "") if self._rt else "")
+        if not scene or not Path(scene).is_file():
+            return None, "이 프로젝트에 이어진 Factory IO 장면이 없습니다 — [Factory IO 장면에서 래더 만들기]로 만든 프로젝트에서 쓸 수 있습니다"
+        spec = self._spec_load(scene)
+        if not spec or not isinstance(spec.get("steps"), list):
+            return None, "이 장면에 저장해 둔 공정 설계가 없습니다 — 공정 설계 창에서 설계를 만들어 [설계대로 래더 만들기]로 연 프로젝트에서 쓸 수 있습니다"
+        return scene, spec
+
+    def design_info(self):
+        """[설계 고치기]를 쓸 수 있는가 — 이 프로젝트의 장면에 공정 설계가 저장돼 있어야 한다"""
+        if not self._loaded or not self._rt:
+            return {"ok": True, "has": False, "why": "먼저 프로젝트를 여세요"}
+        scene, spec = self._design()
+        return {"ok": True, "has": bool(scene), "why": "" if scene else spec, "scene": Path(scene).stem if scene else "",
+                "steps": len(spec["steps"]) if scene else 0, "lines": len(spec.get("lines") or []) if scene else 0}
+
+    def _design_observed(self, norm) -> str:
+        """돌려 본 기록: 줄마다 지금 몇 단계인지 + 지금 값 + 최근에 바뀐 순간들"""
+        import flowgen
+        rows = []
+        for q, sq in enumerate([norm] + list(norm.get("lines") or [])):
+            d = flowgen.seq_devs(q)
+            try:
+                k = int(self._rt.plc.read(d["step"]))
+            except Exception:  # noqa: BLE001
+                continue
+            n = len(sq["steps"])
+            where = "0단계(시작 지점을 기다리는 중)" if k == 0 else (f"{k}단계 [{sq['steps'][k - 1]['name']}] — 넘어가는 조건: {flowgen._cond_text(sq['steps'][k - 1]['until'], {})}" if 1 <= k <= n else f"{k}(끝남)")
+            rows.append(f"{'본 흐름' if q == 0 else f'병렬 줄 {q}'} ({'steps' if q == 0 else f'lines.{q - 1}.steps'}): 지금 {where}" + (f" → JSON 자리 {k - 1}" if 1 <= k <= n else ""))
+        try:
+            run = "운전 중" if self._rt.plc.read(flowgen.M_RUN) else "운전 중이 아님(M0 꺼짐)"
+        except Exception:  # noqa: BLE001
+            run = ""
+        return "\n".join([f"PLC: {'RUN' if self._rt.running else 'STOP'} · {run}"] + rows + ["", "[지금 값]", self._rec.now_values(), "", "[최근에 바뀐 순간]", self._rec.text(seconds=60)])
+
+    def design_fix_start(self, req):
+        """돌려 본 뒤 설계 고치기 — req = {problem, focus}. AI가 설계의 고칠 곳을 내면 그것을 입혀 래더를 다시 만든다(적용은 design_fix_apply). 화면은 design_fix_poll로 묻는다."""
+        import flowgen
+        from gxw_ladder import factoryio
+        req = req or {}
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        scene, spec = self._design()
+        if not scene:
+            return {"ok": False, "error": spec}
+        problem = str(req.get("problem") or "").strip()[:3000]
+        if not problem:
+            return {"ok": False, "error": "Factory IO에서 본 문제를 적으세요 (예: 부품이 가공기 앞에서 멈춰서 안 들어간다)"}
+        if req.get("focus"):
+            problem += prompts.focus_note(str(req["focus"])[:600])
+        fid = uuid.uuid4().hex[:10]
+        job = self._fixes[fid] = {"state": "working", "problem": problem, "round": 0, "design": True}
+        for k in list(self._fixes)[:-12]:
+            self._fixes.pop(k, None)
+
+        def run():
+            try:
+                sc = factoryio.read_scene(scene)
+                norm = flowgen.normalize(spec, sc)
+                now = "\n".join(str(i) for i in self._loaded.instructions)
+                r = flowauto.fix_design(self._llm(), sc, factoryio.read_layout(scene, sc), spec, problem, self._design_observed(norm), images=self._fio_shot())
+                built = scenegen.from_spec(self, scene, r["spec"])
+                before, after = flowgen.spec_text(norm, sc).splitlines(), flowgen.spec_text(built["spec"], sc).splitlines()
+                import difflib
+                diff = [ln for ln in difflib.unified_diff(before, after, lineterm="", n=0) if ln[:1] in "+-" and ln[:3] not in ("+++", "---")][:60]
+                try:                                         # 지금 래더가 설계에서 나온 그대로인가(아니면 손으로·[문제 고치기]로 고친 것이 있다 → 적용하면 사라진다)
+                    hand = flowgen.build_il(norm, sc)["il"].strip() != _il_text(self._loaded.instructions).strip()
+                except Exception:  # noqa: BLE001
+                    hand = False
+                errors = built["check"]["errors"]
+                job.update(state="ready", base=now, scene=scene, spec_old=spec, spec_new=r["spec"], il=built["il"], names=built["names"],
+                           plan={"cause": r["cause"], "summary": r["summary"], "cannot": r["cannot"], "ops": len(r["ops"]), "diff": diff, "errors": errors, "hand_edits": hand,
+                                 "can_apply": bool(r["ops"]) and not errors, "steps": built["check"]["steps"], "asked_again": r["asked_again"], "vision": r["vision"]})
+            except (ValueError, llm.LLMError) as e:
+                job.update(state="error", error=str(e))
+            except Exception as e:  # noqa: BLE001
+                job.update(state="error", error=f"{type(e).__name__}: {e}")
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "id": fid}
+
+    def design_fix_poll(self, fid):
+        job = self._fixes.get(fid)
+        if not job or not job.get("design"):
+            return {"ok": False, "error": "그 수정안이 없습니다"}
+        return {"ok": True, "state": job["state"], "error": job.get("error"), "plan": job.get("plan"), "applied": bool(job.get("applied_at")), "can_undo": bool(self._fix_undo)}
+
+    def design_fix_apply(self, fid):
+        """고친 설계를 저장하고, 그 설계로 만든 래더를 실행 중인 프로그램에 바꿔 넣는다(장치 값·RUN·연결은 그대로). 되돌리기에 지금 프로그램과 예전 설계를 쌓는다."""
+        job = self._fixes.get(fid)
+        if not job or not job.get("design") or job.get("state") != "ready":
+            return {"ok": False, "error": "적용할 수정안이 없습니다"}
+        if not job["plan"]["can_apply"]:
+            return {"ok": False, "error": "이 수정안은 적용할 수 없습니다: " + "; ".join(job["plan"]["errors"][:3] or ["설계에서 고칠 것이 없음"])}
+        now = "\n".join(str(i) for i in self._loaded.instructions)
+        if now != job["base"]:
+            return {"ok": False, "error": "수정안을 만든 뒤 프로그램이 바뀌었습니다 — 다시 물어 보세요"}
+        was_edited = self._edited
+        r = self.apply_il(job["il"])
+        if not r.get("ok"):
+            return r
+        self.scene_spec_save(job["scene"], job["spec_new"])
+        try:
+            self._rt.mapping.setdefault("names", {}).update({k: v for k, v in (job.get("names") or {}).items() if k not in self._rt.mapping.get("names", {})})
+        except Exception:  # noqa: BLE001
+            pass
+        self._fix_undo.append({"il": now, "edited": was_edited, "values": {}, "summary": job["plan"]["summary"], "spec": job["spec_old"], "scene": job["scene"]})
+        del self._fix_undo[:-10]
+        job["applied_at"] = time.time()
+        return {"ok": True, "steps": self._project_json()["step_total"], "can_undo": True}
 
     # ---------- 자동 시운전 (trial.py) ----------
     def trial_info(self):

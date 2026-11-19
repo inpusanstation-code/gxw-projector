@@ -431,3 +431,101 @@ def revise(llm, scene: dict, layout: dict, spec: dict, feedback: str, route: dic
         again = f"그 설계는 검사에 걸렸습니다: {e}\n이 장면에 있는 장치만 써서, 같은 JSON 모양으로 고쳐서 다시 내 주세요."
         s, summary = take(llm.chat_json(prompts.FLOW_REVISE_SYSTEM, again, max_tokens=8000, temperature=0.1, timeout=240, history=hist))
         return {"spec": s, "summary": summary, "asked_again": True}
+
+
+# ---------------------------------------------------------------- 돌려 본 뒤 설계 고치기
+# 사용자: "AI로 흐름 고치기는 래더를 다 만들고 작동을 하고 나서 QA하는 느낌으로 하는 부분 아닌가?" → 돌려 본 뒤에 **설계**를 고치는 길.
+# 래더를 직접 고치면([문제 고치기]) 설계에서 다시 만들 때 사라지고, AI가 래더를 통째로 다시 쓰면 틀린다(OUT 중복). 그래서 AI는 설계의 **고칠 곳만**(ops) 내고,
+# 앱이 그것을 설계에 입혀 검사한 뒤 규칙으로 래더를 다시 만든다. 큰 설계(단계 30개 + 병렬 줄)를 통째로 다시 쓰게 하지 않으니 답이 짧고 잘리지 않는다.
+def apply_ops(spec: dict, ops) -> dict:
+    """고침 목록을 설계에 차례로 입힌 새 설계 → 잘못된 고침이면 flowgen.SpecError.
+    op: set(path, value) · insert(path = 목록, index, value) · append(path = 목록, value) · remove(path = 목록의 한 칸).  path = "steps.3.until" · "lines.0.steps.2.outs" · "always_on" …(번호는 0부터)"""
+    import copy
+    out = copy.deepcopy(spec)
+    if not isinstance(ops, list):
+        raise flowgen.SpecError("고칠 곳(ops)이 목록이 아닙니다")
+
+    def walk(path):
+        keys = [int(k) if k.lstrip("-").isdigit() else k for k in str(path or "").split(".") if k != ""]
+        if not keys:
+            raise flowgen.SpecError("고칠 자리(path)가 비었습니다")
+        cur = out
+        for k in keys[:-1]:
+            try:
+                cur = cur[k]
+            except (KeyError, IndexError, TypeError):
+                raise flowgen.SpecError(f"설계에 '{path}' 자리가 없습니다") from None
+        return cur, keys[-1]
+
+    for n, op in enumerate(ops[:60], 1):
+        if not isinstance(op, dict):
+            raise flowgen.SpecError(f"고침 {n}: 모양이 틀렸습니다")
+        kind, path = str(op.get("op") or ""), op.get("path")
+        try:
+            if kind == "set":
+                box, key = walk(path)
+                if isinstance(box, list) and not (isinstance(key, int) and -len(box) <= key < len(box)):
+                    raise IndexError
+                box[key] = op.get("value")
+            elif kind == "remove":
+                box, key = walk(path)
+                del box[key]
+            elif kind in ("insert", "append"):
+                box, key = walk(path)
+                lst = box[key] if not isinstance(box, list) or isinstance(key, int) else None
+                if not isinstance(lst, list):
+                    raise TypeError
+                if kind == "append":
+                    lst.append(op.get("value"))
+                else:
+                    lst.insert(max(0, min(len(lst), int(op.get("index", len(lst))))), op.get("value"))
+            else:
+                raise flowgen.SpecError(f"고침 {n}: 모르는 종류 '{kind}' (set · insert · append · remove)")
+        except flowgen.SpecError:
+            raise
+        except (KeyError, IndexError, TypeError, ValueError):
+            raise flowgen.SpecError(f"고침 {n}({kind} {path}): 설계의 그 자리에 할 수 없는 고침입니다") from None
+    return out
+
+
+def _fill(sp: dict) -> dict:
+    for q in [sp] + [ln for ln in (sp.get("lines") or []) if isinstance(ln, dict)]:
+        for st in q.get("steps") or []:
+            if isinstance(st, dict):
+                st.setdefault("outs", []), st.setdefault("sets", []), st.setdefault("sort", [])
+    sp.setdefault("rules", []), sp.setdefault("lines", []), sp.setdefault("always_on", [])
+    return sp
+
+
+def fix_design(llm, scene: dict, layout: dict, spec: dict, problem: str, observed: str = "", images=None) -> dict:
+    """돌려 본 뒤: 사용자가 본 문제 + 그때의 기록(observed)으로 설계를 고친다 → {spec(고친 설계), ops, cause, summary, cannot, asked_again, vision}.
+    AI는 고칠 곳만 낸다(ops). 입힌 설계가 검사(flowgen.normalize)에 걸리면 그 오류를 주고 한 번 되묻는다. 고칠 것이 없으면 ops는 빈 목록."""
+    import prompts
+    import scenegen
+    if not str(problem or "").strip():
+        raise ValueError("어떤 문제가 있는지 적어 주세요")
+    shown = {k: v for k, v in spec.items() if k not in ("ui", "note")}
+    user = "\n\n".join(x for x in [scenegen.brief(scene), layout_brief(layout), "[지금 공정 설계(JSON) — path의 번호는 이 JSON의 자리(0부터)]\n" + json.dumps(shown, ensure_ascii=False, indent=1),
+                                     ("[돌려 본 기록]\n" + observed) if observed else "", "[사용자가 본 문제]\n" + str(problem).strip()[:3000]] if x)
+
+    def take(raw):
+        if not isinstance(raw, dict):
+            raise flowgen.SpecError("AI가 답을 내지 않았습니다")
+        ops = raw.get("ops") or []
+        new = _fill(apply_ops(spec, ops))
+        flowgen.normalize(new, scene)                                         # 장면에 없는 장치·빠진 값이면 SpecError
+        return {"spec": new, "ops": ops[:60], "cause": str(raw.get("cause") or "")[:1500], "summary": str(raw.get("summary") or "")[:1500], "cannot": str(raw.get("cannot") or "")[:800]}
+
+    vision = ""
+    kw = {"max_tokens": 6000, "temperature": 0.2, "timeout": 240}
+    try:
+        raw = llm.chat_json(prompts.DESIGN_FIX_SYSTEM, user + (prompts.SHOT_NOTE if images else ""), images=images, **kw) if images else llm.chat_json(prompts.DESIGN_FIX_SYSTEM, user, **kw)
+        vision = (getattr(llm, "vision_error", "") or "") if images else ""
+    except TypeError:                                                         # 그림을 못 받는 연결
+        raw, vision = llm.chat_json(prompts.DESIGN_FIX_SYSTEM, user, **kw), "이 AI 연결은 화면 그림을 받지 않아 글만 보냈습니다"
+    try:
+        return {**take(raw), "asked_again": False, "vision": vision}
+    except flowgen.SpecError as e:
+        hist = [{"role": "user", "content": user}, {"role": "assistant", "content": json.dumps(raw, ensure_ascii=False)[:20000]}]
+        again = f"그 고침은 설계에 입힐 수 없거나 검사에 걸렸습니다: {e}\n이 장면에 있는 장치만 쓰고, path는 위 JSON의 자리 그대로, 같은 JSON 모양으로 다시 내 주세요."
+        return {**take(llm.chat_json(prompts.DESIGN_FIX_SYSTEM, again, max_tokens=6000, temperature=0.1, timeout=240, history=hist)), "asked_again": True, "vision": vision}

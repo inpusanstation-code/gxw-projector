@@ -1536,6 +1536,7 @@ async function openPath(path) {
 /* 프로젝트 내용이 바뀌었을 때(열기·편집 적용·코드 배우기) 모든 화면을 다시 그린다 — 지금 화면은 그대로 */
 function refreshProject(project) {
   P.proj = project;
+  designCheck();                                             // 이 프로젝트의 장면에 공정 설계가 있으면 [설계 고치기] 단추를 보인다
   const name = P.proj.title.split("/")[0].trim();
   $("#fileLabel").textContent = name;
   $("#fileChip").title = `${P.proj.path}\n(Ctrl+O 다른 파일 열기)`;
@@ -1744,7 +1745,7 @@ function tutorButtons() {
     b.disabled = !P.proj || !!Tutor.busy || (n === "rung" && P.sel == null) || (n === "device" && !dev);
     b.title = !P.proj ? "먼저 프로젝트를 여세요" : n === "rung" && P.sel == null ? "래더에서 회로를 먼저 누르세요" : n === "device" ? (dev ? `커서의 장치 ${dev}` : "래더에서 접점·코일을 먼저 누르세요") : "";
   });
-  $("#tutorSend").hidden = $("#tutorNew").hidden = !!Tutor.busy; $("#tutorStop").hidden = !Tutor.busy || Tutor.busy === "fix"; $("#fixSend").disabled = !!Tutor.busy || !P.proj;
+  $("#tutorSend").hidden = $("#tutorNew").hidden = !!Tutor.busy; $("#tutorStop").hidden = !Tutor.busy || Tutor.busy === "fix"; $("#fixSend").disabled = !!Tutor.busy || !P.proj; $("#designSend").disabled = !!Tutor.busy || !P.proj;
 }
 function tutorCard(title, sub, who) {
   $(".tutor-empty", $("#tutorList"))?.remove();
@@ -2164,6 +2165,63 @@ async function fixApply(id, card, body) {
     setTimeout(() => { if ($("#fixAuto").checked && card.fixId === id) { note.remove(); fixAsk("", id, card); } }, FIX_WAIT);
   }
 }
+/* 돌려 본 뒤 설계 고치기(파이썬 flowauto.fix_design): 본 문제 + 그때의 기록 → AI가 설계의 고칠 곳만 낸다 → 앱이 설계에 입혀 래더를 다시 만든다 → [적용]하면 프로그램을 바꿔 넣고 설계를 저장.
+   [문제 고치기]는 래더를 직접 고친다(설계에서 다시 만들면 사라진다) — 이쪽은 수정이 설계에 남는다. 이 프로젝트의 장면에 공정 설계가 저장돼 있을 때만 단추가 보인다(designCheck). */
+async function designCheck() {
+  let r = null; try { r = P.proj ? await window.pywebview.api.design_info() : null; } catch (e) { /* 예전 판의 파이썬 */ }
+  const b = $("#designSend");
+  b.hidden = !r?.has;
+  if (r?.has) b.title = `돌려 본 뒤: 적은 문제를 AI가 기록에서 찾아 공정 설계(${r.scene} — 단계 ${r.steps}개${r.lines ? `, 병렬 줄 ${r.lines}개` : ""})를 고치고, 고친 설계로 래더를 다시 만든다 — 수정이 설계에 남는다 (Ctrl+Shift+Enter)`;
+}
+function designRender(body, r, id) {
+  const p = r.plan, st = (cls, t) => `<span class="fix-state ${cls}">${esc(t)}</span>`;
+  let h = "";
+  if (p.cause) h += `<h5>원인</h5><div class="tutor-a">${esc(p.cause)}</div>`;
+  if (p.summary || p.diff.length) h += `<h5>설계에서 고칠 곳${p.ops ? ` (${p.ops}군데)` : ""}</h5>` + (p.summary ? `<div class="tutor-a">${esc(p.summary)}</div>` : "")
+    + (p.diff.length ? `<div class="design-diff">${p.diff.map((ln) => `<div class="${ln[0] === "+" ? "add" : "del"}">${esc(ln[0] === "+" ? "＋ " : "－ ")}${esc(ln.slice(1))}</div>`).join("")}</div>` : "");
+  if (p.cannot) h += `<h5>설계로는 못 고치는 것</h5><div class="tutor-a">${esc(p.cannot)} <span class="sp-hint">— 이런 것은 [문제 고치기]로 래더를 직접 고치거나 Factory IO 장면을 손봐야 합니다.</span></div>`;
+  if (p.errors?.length) h += `<h5>걸린 것</h5><div class="tutor-a err">${esc(p.errors.join("\n"))}</div>`;
+  if (p.hand_edits && p.can_apply) h += `<div class="fix-state bad">지금 래더에는 설계에 없는 수정(손으로 고쳤거나 [문제 고치기]로 넣은 것)이 있습니다 — 적용하면 설계에서 다시 만든 래더로 바뀌어 그 수정은 사라집니다([되돌리기]로 복구할 수 있습니다).</div>`;
+  h += visionNote(p.vision ? { sent: true, error: p.vision } : null);
+  h += `<div class="fix-acts">${p.can_apply ? `<button class="btn primary small" data-designapply="${id}">설계에 적용하고 래더 다시 만들기 (${p.steps}스텝)</button><button class="btn small" data-fixdrop>버리기</button>`
+    : st("", p.errors?.length ? "검사에 걸려 적용할 수 없습니다" : "설계에서 고칠 것을 찾지 못했습니다")}</div>`;
+  body.innerHTML = h;
+  $$(".tutor-a", body).forEach((a) => !a.classList.contains("err") && tutorLinkify(a));
+}
+async function designAsk(problem) {
+  if (Tutor.busy) return;
+  const card = { el: tutorCard("설계 고치기", "", ""), topic: "process", turns: [], fix: true };
+  card.el.classList.add("fix-card");
+  const q = document.createElement("div"); q.className = "fix-problem"; q.textContent = problem; card.el.append(q);
+  Tutor.cards.unshift(card);
+  const body = document.createElement("div"); body.className = "fix-body";
+  body.innerHTML = `<span class="spin"></span> 기록에서 어느 단계에서 멈췄는지 보고 설계를 고치는 중… (1분쯤 걸릴 수 있습니다)`;
+  card.el.append(body);
+  Tutor.busy = "fix"; tutorButtons();
+  const s = await api("design_fix_start", { problem, focus: Tutor.focus?.text });
+  let r = s;
+  while (r?.ok && s?.id) { r = await api("design_fix_poll", s.id); if (!r?.ok || r.state !== "working") break; await new Promise((res) => setTimeout(res, 600)); }
+  Tutor.busy = null; tutorButtons();
+  if (!r?.ok || r.state === "error") { body.innerHTML = `<div class="tutor-a err">${esc(r?.error || "실패했습니다")}</div>`; return; }
+  designRender(body, r, s.id);
+}
+$("#designSend").addEventListener("click", () => {
+  const input = $("#tutorInput"), q = input.value.trim();
+  if (!P.proj) { toast("먼저 프로젝트를 여세요"); return; }
+  if (!q) { toast("Factory IO에서 본 문제를 적으세요 (예: 부품이 가공기 앞에서 멈춰서 안 들어간다)"); input.focus(); return; }
+  if (Tutor.busy) return;
+  input.value = ""; syncClear(input); designAsk(q);
+});
+$("#tutorList").addEventListener("click", async (e) => {
+  const ap = e.target.closest("[data-designapply]"); if (!ap) return;
+  const acts = ap.closest(".fix-acts");
+  ap.disabled = true;
+  const r = await api("design_fix_apply", ap.dataset.designapply);
+  if (!r?.ok) { acts.innerHTML = `<span class="fix-state bad">${esc(r?.error || "적용하지 못했습니다")}</span>`; return; }
+  $("#fixUndo").disabled = false;
+  acts.innerHTML = `<span class="fix-state ok">✔ 설계를 고치고 래더를 다시 만들어 넣었습니다 (${r.steps}스텝) — 단계 번호는 이어집니다. 어긋나 보이면 정지했다 다시 운전하세요.</span>`;
+  fixRefresh();
+});
 $("#fixSend").addEventListener("click", () => {
   const input = $("#tutorInput"), q = input.value.trim();
   if (!P.proj) { toast("먼저 프로젝트를 여세요"); return; }
@@ -2302,7 +2360,11 @@ $("#tutorFontDown").addEventListener("click", () => tutorSize(null, tutorFs() - 
 $("#tutorWide").addEventListener("click", () => tutorSize($("#tutorPane").offsetWidth > innerWidth * 0.45 ? 380 : innerWidth * 0.5));
 (() => { const w = lsGet("gx_tutor_w"), fs = lsGet("gx_tutor_fs"); if (w) document.body.style.setProperty("--tutor-w", w + "px"); if (fs) $("#tutorPane").style.setProperty("--tutor-fs", fs); })();
 $("#tutorStop").addEventListener("click", () => { if (Tutor.busy && Tutor.busy !== "pending") api("ask_stop", Tutor.busy); });
-$("#tutorInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (e.ctrlKey) $("#fixSend").click(); else tutorFollow(e.altKey); } });
+$("#tutorInput").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || e.isComposing) return;
+  if (e.ctrlKey && e.shiftKey) { e.preventDefault(); if (!$("#designSend").hidden) $("#designSend").click(); return; }      // Ctrl+Shift+Enter = 설계 고치기
+  if (!e.shiftKey) { e.preventDefault(); if (e.ctrlKey) $("#fixSend").click(); else tutorFollow(e.altKey); }
+});
 $("#tutorList").addEventListener("click", (e) => {
   const s = e.target.closest(".steplink"), d = e.target.closest(".devlink");
   if (s) tutorGoStep(+s.dataset.step); else if (d) tutorGoInstr(+d.dataset.i);

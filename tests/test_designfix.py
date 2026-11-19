@@ -1,0 +1,111 @@
+"""돌려 본 뒤 설계 고치기 — 고침 목록 입히기, 가짜 AI로 고친 설계 → 래더 다시 만들기 → 적용 → 되돌리기"""
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+
+import flowauto  # noqa: E402
+import flowgen  # noqa: E402
+from test_factoryio import scene_xml  # noqa: E402
+
+# 시험 장면: X0 Start · X1 Stop · X2 Running / Y20 Start light · Y21 컨베이어 · Y22 FACTORY I/O (Run) / D0 비전 / D100 카운터
+SPEC = {"auto_start": True, "start": "", "end": "", "repeat": True, "always_on": ["Y20"], "rules": [], "lines": [],
+        "steps": [{"name": "이송", "outs": [], "sets": [], "sort": [], "until": {"type": "on", "dev": "X2"}},
+                  {"name": "대기", "outs": [], "sets": [], "sort": [], "until": {"type": "time", "sec": 1}}]}
+
+
+def test_ops_are_applied_in_order_and_bad_ones_are_refused():
+    new = flowauto.apply_ops(SPEC, [{"op": "append", "path": "steps.0.outs", "value": "Y21"}, {"op": "set", "path": "steps.1.until", "value": {"type": "off", "dev": "X2"}},
+                                    {"op": "insert", "path": "steps", "index": 1, "value": {"name": "새", "outs": ["Y21"], "until": {"type": "time", "sec": 2}}},
+                                    {"op": "remove", "path": "always_on.0"}, {"op": "append", "path": "rules", "value": {"when": {"type": "on", "dev": "X0"}, "outs": ["Y20"]}}])
+    assert SPEC["steps"][0]["outs"] == [] and len(SPEC["steps"]) == 2                    # 원래 설계는 그대로
+    assert new["steps"][0]["outs"] == ["Y21"] and [s["name"] for s in new["steps"]] == ["이송", "새", "대기"] and new["steps"][2]["until"] == {"type": "off", "dev": "X2"}
+    assert new["always_on"] == [] and new["rules"][0]["outs"] == ["Y20"]
+    for bad in ([{"op": "set", "path": "steps.9.until", "value": 1}], [{"op": "append", "path": "steps.0.name", "value": 1}], [{"op": "zap", "path": "steps"}],
+                [{"op": "remove", "path": "always_on.5"}], [{"op": "set", "path": ""}], "x", [{"op": "insert", "path": "nope", "value": 1}]):
+        with pytest.raises(flowgen.SpecError):
+            flowauto.apply_ops(SPEC, bad)
+
+
+class FakeLLM:
+    label = "가짜"
+
+    def __init__(self, answers):
+        self.answers, self.asked = list(answers), []
+
+    def chat_json(self, system, user, **kw):
+        self.asked.append((user, kw.get("history"), bool(kw.get("images"))))
+        return self.answers.pop(0)
+
+
+@pytest.fixture
+def scene_path(tmp_path):
+    p = tmp_path / "S.factoryio"
+    p.write_text(scene_xml(), encoding="utf-8")
+    return p
+
+
+def test_fix_design_applies_ops_and_asks_again_on_a_device_the_scene_lacks(scene_path):
+    from gxw_ladder import factoryio
+    sc = factoryio.read_scene(scene_path)
+    lay = factoryio.read_layout(scene_path, sc)
+    good = {"cause": "1단계가 컨베이어를 안 켭니다", "summary": "1단계에 Y21을 넣었습니다", "ops": [{"op": "append", "path": "steps.0.outs", "value": "Y21"}], "cannot": ""}
+    bad = {**good, "ops": [{"op": "append", "path": "steps.0.outs", "value": "Y99"}]}
+    ai = FakeLLM([bad, good])
+    r = flowauto.fix_design(ai, sc, lay, SPEC, "상자가 안 움직인다", "본 흐름 (steps): 지금 1단계 → JSON 자리 0")
+    assert r["asked_again"] and r["spec"]["steps"][0]["outs"] == ["Y21"] and r["cause"].startswith("1단계") and len(r["ops"]) == 1
+    assert "상자가 안 움직인다" in ai.asked[0][0] and "JSON 자리 0" in ai.asked[0][0] and '"ui"' not in ai.asked[0][0] and "Y99" in ai.asked[1][0] and ai.asked[1][1]
+    none = flowauto.fix_design(FakeLLM([{"cause": "설계는 맞습니다", "ops": [], "cannot": "센서 위치"}]), sc, lay, SPEC, "x")
+    assert none["ops"] == [] and none["spec"]["steps"] == flowauto._fill({**SPEC})["steps"] and none["cannot"] == "센서 위치"
+    with pytest.raises(ValueError, match="적어"):
+        flowauto.fix_design(FakeLLM([]), sc, lay, SPEC, " ")
+
+
+def test_design_fix_rebuilds_the_ladder_saves_the_design_and_can_be_undone(scene_path, tmp_path, monkeypatch):
+    app = pytest.importorskip("app")
+    monkeypatch.setattr(app, "DATA", tmp_path)
+    monkeypatch.setattr(app, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(app, "MAPS", tmp_path / "maps")
+    monkeypatch.setattr(app, "EDITS", tmp_path / "edits")
+    api = app.Api()
+    api._mcp.file = tmp_path / "mcp.json"
+    ai = FakeLLM([{"cause": "1단계가 컨베이어를 안 켭니다", "summary": "1단계에 Y21", "ops": [{"op": "append", "path": "steps.0.outs", "value": "Y21"}], "cannot": ""}])
+    monkeypatch.setattr(app.Api, "_llm", lambda self: ai)
+    monkeypatch.setattr(app.Api, "_fio_shot", lambda self: None)
+    try:
+        assert api.design_info() == {"ok": True, "has": False, "why": "먼저 프로젝트를 여세요"}
+        from gxw_ladder import factoryio
+        sc = factoryio.read_scene(scene_path)
+        built = flowgen.build_il(flowgen.normalize(SPEC, sc), sc)
+        assert api.new_project("Line", built["il"], str(scene_path), built["names"])["ok"]
+        info = api.design_info()
+        assert not info["has"] and "공정 설계가 없습니다" in info["why"] and not api.design_fix_start({"problem": "x"})["ok"]      # 설계를 저장해 둔 적이 없다
+        api.scene_spec_save(str(scene_path), SPEC)
+        assert api.design_info()["has"] and api.design_info()["steps"] == 2 and not api.design_fix_start({"problem": ""})["ok"]
+        api._rt.plc.write("D200", 1)                                                    # 1단계에서 멈춰 있다
+        s = api.design_fix_start({"problem": "상자가 안 움직인다"})
+        assert s["ok"]
+        for _ in range(300):
+            r = api.design_fix_poll(s["id"])
+            if r["state"] != "working":
+                break
+            time.sleep(0.02)
+        p = r["plan"]
+        assert r["state"] == "ready" and p["can_apply"] and p["ops"] == 1 and not p["hand_edits"] and not p["errors"]
+        assert any(ln.startswith("+") and "Y21" in ln for ln in p["diff"]) and "본 흐름 (steps): 지금 1단계 [이송]" in ai.asked[0][0] and "JSON 자리 0" in ai.asked[0][0]
+        before = "\n".join(str(i) for i in api._loaded.instructions)
+        assert "OUT Y21" not in before
+        a = api.design_fix_apply(s["id"])
+        assert a["ok"] and "OUT Y21" in "\n".join(str(i) for i in api._loaded.instructions) and api._spec_load(str(scene_path))["steps"][0]["outs"] == ["Y21"]
+        assert api._rt.plc.read("D200") == 1                                            # 장치 값은 이어진다
+        assert not api.design_fix_apply(s["id"])["ok"]                                  # 프로그램이 바뀌었으니 같은 수정안은 다시 못 넣는다
+        u = api.fix_undo()
+        assert u["ok"] and u["design"] and "\n".join(str(i) for i in api._loaded.instructions) == before and api._spec_load(str(scene_path))["steps"][0]["outs"] == []
+        assert not api.design_fix_poll("nope")["ok"]
+    finally:
+        api.shutdown()

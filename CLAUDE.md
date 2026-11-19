@@ -169,6 +169,14 @@
   **장면 파일에서 확인한 사실**(사용자가 보낸 Base-Lid-Main.factoryio — 설비 212개, 센서 83·액추에이터 115·아날로그 29·13): `<Object><Proxy PrefabName Key><Position X Y Z/><Rotation X Y Z W/><Forward/><Up/><Right/>` —
   **위치 단위는 1/8 m**(MachiningCenter X=196 → 24.5 ≈ 저장된 카메라 '01 - Machining'의 Pivot X=24). `<Camera><CameraPosition Name Type="OrbitCamera"><Data><CameraPosition X Y Z/><PivotPosition X Y Z/>`(미터) = 저장된 카메라들.
   태그 이름은 "구역 | 이름" 꼴. 이 장면은 CurrentDriver=0(없음)으로 저장돼 있어도 ModbusTCPServer 칸에 태그가 이어져 있다. 이 파일은 사용자 것이라 저장소에 넣지 않았다.
+- **돌려 본 뒤 설계 고치기**(사용자: "AI로 흐름 고치기는 래더를 다 만들고 작동을 하고 나서 QA하는 느낌으로 하는 부분 아닌가?" → "만들어"): [문제 고치기]는 래더를 직접 고쳐서 설계에서 다시 만들면 사라진다 → **수정이 설계에 남는 길**.
+  `flowauto.fix_design(llm, scene, layout, spec, problem, observed, images)` — AI는 설계를 통째로 다시 쓰지 않고 **고칠 곳만**(`ops`: set · append · insert · remove, path = "steps.6.until"·"lines.0.steps.2.outs" — 0부터) 낸다(`prompts.DESIGN_FIX_SYSTEM`:
+  cause·summary·ops·cannot). `apply_ops`로 입혀 `flowgen.normalize` — 걸리면 그 오류를 주고 한 번 되묻는다. 큰 설계도 답이 짧아 잘리지 않는다.
+  `observed` = `Api._design_observed`: 줄마다 지금 몇 단계인지(D200·D220… → 단계 이름·넘어가는 조건·JSON 자리) + 지금 값 + 최근 60초에 바뀐 순간(`Recorder`).
+  API `design_info`(이 프로젝트의 매핑 scene에 설계가 저장돼 있는가) · `design_fix_start({problem, focus})`(스레드 — 고친 설계를 `scenegen.from_spec`으로 래더까지 만들어 검사, 설계 글의 바뀐 줄 `diff`,
+  지금 래더가 설계에서 나온 그대로가 아니면 `hand_edits`) · `design_fix_poll` · `design_fix_apply`(`apply_il`로 바꿔 넣고 `scene_spec_save`, 되돌리기 더미에 예전 프로그램과 **예전 설계**) — `fix_undo`가 설계도 되돌린다.
+  화면: 해설 패널의 [설계 고치기] `#designSend`(Ctrl+Shift+Enter, 설계가 있는 프로젝트에서만 보임 `designCheck`) → 카드에 원인·설계에서 고칠 곳(＋/－ 줄 `.design-diff`)·설계로 못 고치는 것 → [설계에 적용하고 래더 다시 만들기].
+  tests/test_designfix.py(가짜 AI: 고침 입히기 · 되묻기 · 적용 · 되돌리기). **실제 AI·실제 Factory IO로는 확인 전.**
 - `trial.py` — **자동 시운전**(사용자: "돌려 보고 시작→끝 확인해서 고치기 되풀이도 만들어줘"): `Trial`(스레드) 한 번의 흐름 = ① 처음 상태로(FACTORY I/O (Run) 태그가 이어져 있으면 껐다 켜서 장면 리셋 + PLC 0, 없으면 이어서 돌리고 그렇게 적음)
   ② PLC RUN + 시작 버튼을 0.5초 대신 누름(PLC의 그 입력을 잠깐 강제) ③ `fixer.Recorder`의 기록에서 **시작 지점 센서가 켜진 뒤 끝 지점 센서가 켜지면 성공**, 제한 시간이 지나면 실패
   ④ 실패면 `fixer.propose(…, record_since=t0, images=화면 캡처)`(문제 글 = 목표·본 것·리셋 여부·공정 설계 글) → 수정안을 `Api.fix_apply`로 **확인 없이 바로 적용** → 다음 번. 마지막 번에는 AI를 안 부른다.
