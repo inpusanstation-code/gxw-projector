@@ -1513,7 +1513,8 @@ async function scGenerate(mode) {
   const other = (c.warnings || []).filter((w) => !w.startsWith("래더가 쓰지 않는 액추에이터"));
   const lines = (p.summary || "").split("\n").length, ilLines = (p.il || "").split("\n").length;
   box.innerHTML = `<div class="sc-res-head">${c.errors.length ? `<span class="bad">검사에 걸린 것이 있습니다 (${c.errors.length})</span>` : `<span class="okc">검사 통과</span>`} · <b>${how}</b> · ${c.steps}스텝${p.asked_again || p.ai?.asked_again ? " · AI에게 한 번 되물어 고친 결과" : ""} · ${c.gxw_ok ? ".gxw로 저장 가능" : ".gxw 저장은 확인 필요"}</div>`
-    + (p.notes.length ? `<div class="sc-res-note ${p.ai_failed ? "bad" : ""}">${esc(p.notes.join("\n"))}</div>` : "")
+    + (p.notes.length ? `<div class="sc-res-note ${p.ai_failed ? "bad" : ""}">${esc(p.notes.join("\n"))}${p.ai_failed && /로그인/.test(p.notes.join(" "))
+        ? `<div class="sc-res-acts"><button class="btn small" data-clilogin title="구독 플랜으로 쓰는 명령줄 도구의 로그인 창을 연다 — 데스크톱 앱의 로그인과는 따로다">로그인 창 열기</button><button class="btn small" data-scretry>다시 AI로 만들기</button><span class="sp-hint">로그인 창에서 로그인을 마친 뒤 [다시 AI로 만들기]</span></div>` : ""}</div>` : "")
     + (p.ai?.summary ? `<h5>AI가 설계에 채운 것</h5><div style="white-space:pre-wrap">${esc(p.ai.summary)}</div><div class="sp-hint">위 공정 설계에도 반영했습니다 — 마음에 안 들면 [고치기 전으로]. 돌려 본 뒤에는 해설 패널의 [설계 고치기]로 이어서 다듬습니다.</div>` : "")
     + (p.ai?.cannot ? `<h5>AI가 채우지 못한 것 — 직접 정해 주세요</h5><div class="warn" style="white-space:pre-wrap">${esc(p.ai.cannot)}</div>` : "")
     + (c.errors.length ? `<h5>고쳐야 하는 것</h5><div class="bad">${esc(c.errors.join("\n"))}</div>` : "")
@@ -1526,6 +1527,10 @@ async function scGenerate(mode) {
   box.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 $("#scMake").addEventListener("click", () => scGenerate("ai"));
+$("#scResult").addEventListener("click", async (e) => {
+  if (e.target.closest("[data-clilogin]")) { const r = await api("cli_login", S.settings?.cli_tool || "claude"); if (r?.ok !== false) toast(r?.note || "로그인 창을 열었습니다 — 로그인을 마친 뒤 다시 만드세요", false, 9000); }
+  else if (e.target.closest("[data-scretry]")) scGenerate("ai");
+});
 $("#scRule").addEventListener("click", () => scGenerate("rule"));
 $("#scOpen").addEventListener("click", async () => {
   if (!SC.job) return;

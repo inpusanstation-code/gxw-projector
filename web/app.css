@@ -846,3 +846,4 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sc-res-note { border: 1px solid #E6CF8A; background: #FFFBEA; border-radius: 5px; padding: 6px 9px; margin: 6px 0; white-space: pre-wrap; }
 .sc-res-note.bad { border-color: #E3A6A1; background: #FDECEC; }
 .sc-unused pre { max-height: 50vh; overflow: auto; }
+.sc-res-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
