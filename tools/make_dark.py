@@ -3,7 +3,8 @@
     python tools/make_dark.py
 
 밝은 화면의 규칙 가운데 색이 든 선언만 골라, 같은 선택자를 `:root[data-theme="dark"]` 아래에 다시 쓴다.
-색은 색상(hue)은 그대로 두고 밝기만 뒤집는다(흰 바탕 → 어두운 바탕, 검은 글 → 밝은 글, 파랑·초록·빨강은 그 색 그대로).
+밝기를 뒤집고 **따뜻한 톤**으로 맞춘다(사용자: "다크모드가 칙칙 — 부드럽고 따뜻한 느낌으로"):
+무채색·푸른 회색(채도 낮은 색)은 갈색빛(WARM_HUE)으로 물들여 숯색 바탕·크림색 글이 되고, 파랑·초록·빨강은 색상은 두고 채도를 낮춰 부드럽게.
 손으로 고치지 않는다 — common.css·app.css를 고치면 다시 돌린다(tests/test_dark.py가 어긋나면 알려 준다).
 """
 import colorsys
@@ -18,7 +19,12 @@ COLOR_PROPS = {"background", "background-color", "color", "border", "border-colo
                "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "outline", "outline-color",
                "fill", "stroke", "box-shadow", "column-rule", "text-decoration-color", "caret-color"}
 KEEP = (".code-pane", ".code-", "#codePane")          # 코드 창은 제 색(따뜻한 어둠·밝음)을 따로 가진다 — 그대로
-LO, HI = 0.11, 0.90            # 뒤집은 밝기의 범위: 흰색 → LO(바탕), 검정 → HI(글)
+LO, HI = 0.13, 0.88            # 뒤집은 밝기의 범위: 흰색 → LO(바탕), 검정 → HI(글) — 새까맣지 않게
+WARM_HUE = 30 / 360            # 무채색을 물들일 색상(호박·갈색 쪽)
+NEUTRAL_C = 0.06               # 색 폭(가장 센 채널 − 가장 약한 채널)이 이보다 작으면 무채색(회색·푸른 회색)으로 본다
+OVERRIDE = {"--accent": "#E3A76F", "--accent-soft": "#4A3A2C",   # 강조색(선택 테두리·주요 단추)은 따뜻한 호박색으로
+            "--mon": "#7F9EDB"}                                # 모니터 '켜짐'은 GX Works2처럼 파랑(뜻이 있는 색) — 부드럽게
+BLUE = (0.53, 0.72)            # 이 색상 범위(파랑)의 화면 장식(단추·제목·커서·선택)은 호박색으로 — 어두운 화면에서 파랑은 차갑다
 HEX = re.compile(r"#([0-9A-Fa-f]{8}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{3,4})\b")
 RGB = re.compile(r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(,\s*[\d.]+\s*)?\)")
 
@@ -26,8 +32,15 @@ RGB = re.compile(r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(,\s*[\d.]+\s*)?\)"
 def flip(r: int, g: int, b: int) -> tuple[int, int, int]:
     h, l, s = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
     l2 = LO + (1 - l) ** 0.75 * (HI - LO)       # 중간 밝기의 색(파랑·초록 글)이 어두운 바탕에서 묻히지 않게 조금 밝은 쪽으로
-    if s > 0.25:                                # 진한 색은 어두운 바탕에서 조금 덜 쨍하게
-        s *= 0.85
+    chroma = (max(r, g, b) - min(r, g, b)) / 255
+    if chroma < NEUTRAL_C:                      # 회색 → 따뜻한 회갈색: 어두운 바탕은 옅게, 밝은 글은 크림색으로 조금 더
+        h, s = WARM_HUE, 0.12 + 0.14 * l2
+    elif l > 0.8 and BLUE[0] - 0.03 <= h <= BLUE[1]:   # 옅은 하늘색 바탕(선택 줄·패널 머리) → 호박빛 갈색(어두우면 남색이 되어 차갑다)
+        h, s = WARM_HUE, 0.30
+    elif BLUE[0] <= h <= BLUE[1]:               # 진한 파랑(단추·제목·커서) → 호박색
+        h, s = WARM_HUE, min(s * 0.62, 0.55)
+    else:                                       # 색 있는 것은 그 색 그대로, 덜 쨍하게
+        s *= 0.62
     r2, g2, b2 = colorsys.hls_to_rgb(h, l2, s)
     return round(r2 * 255), round(g2 * 255), round(b2 * 255)
 
@@ -98,6 +111,8 @@ def convert(css: str, indent: str = "") -> list[str]:
             if prop == "color-scheme":
                 continue
             new = value if "url(" in value else dark_value(value)
+            if prop in OVERRIDE and head.strip().startswith(":root"):
+                new = OVERRIDE[prop]
             if new != value or prop in COLOR_PROPS:      # 색 속성은 안 바뀌어도 다시 쓴다(transparent·none·var(--x)):
                 decls.append(f"{prop}: {new}")           # 앞의 어두운 규칙이 더 센 선택자라, 뒤의 밝은 쪽 덮어쓰기가 지지 않게
         sels = [s for s in (dark_selector(x) for x in head.split(",") if not any(k in x for k in KEEP)) if s]
