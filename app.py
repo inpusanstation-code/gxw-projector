@@ -911,14 +911,15 @@ class Api:
         self._fio_ctl, self._ctl_scene = None, str(path)     # 제어 태그 주소를 이 장면에서 다시 읽게
         return {"ok": True, **r}
 
-    def scene_add_cameras(self, path=None):
+    def scene_add_cameras(self, path=None, opts=None):
         """장면 파일에 구역마다 저장 카메라를 만들어 넣는다(배치도에서 설비를 누르면 그 구역으로 가게) — 백업을 남긴다. Factory IO는 장면을 다시 열어야 본다."""
         from gxw_ladder import factoryio
         path = path or ((self._rt.mapping.get("scene") or "") if self._rt else "")
         if not path:
             return {"ok": False, "error": "어느 장면 파일인지 알 수 없습니다 — [Factory IO 장면에서 래더 만들기] 창에서 장면을 고른 뒤 하세요"}
         try:
-            return {"ok": True, **factoryio.add_area_cameras(path)}
+            o = opts if isinstance(opts, dict) else {}             # {radius 구역 크기(m), dist 거리 배율, views 방향 여럿}
+            return {"ok": True, **factoryio.add_area_cameras(path, float(o.get("radius") or 5.0), float(o.get("dist") or 1.0), bool(o.get("views")))}
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         except OSError as e:

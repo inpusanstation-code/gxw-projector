@@ -657,3 +657,27 @@ def test_fast_grab_reads_the_window_unscaled_and_remembers_it(monkeypatch):
         assert fioview._WIN["win"] is None                                                     # 복원했는지 다음에 다시 본다
     finally:
         fioview._WIN["win"] = None
+
+
+def test_area_cameras_pick_the_side_not_hidden_by_tall_equipment_and_can_save_every_direction(tmp_path):
+    from gxw_ladder import factoryio
+    assert [factoryio.view_offset(k) for k in range(4)] == [(-2.0, 8.0, -6.0), (6.0, 8.0, -2.0), (2.0, 8.0, 6.0), (-6.0, 8.0, 2.0)]
+    assert factoryio.view_offset(1, 0.5) == (3.0, 4.0, -1.0)
+    part = lambda prefab, x, z: {"prefab": prefab, "x": x, "z": z, "kind": "scenery"}  # noqa: E731
+    lay = {"parts": [part("BeltConveyor4M", 10, 10), part("Rack", 9.2, 7.6)]}          # 원래 방향(카메라가 z 작은 쪽)의 시선 위에 랙
+    assert factoryio.view_blocked(lay, 10, 10, factoryio.view_offset(0)) > 0 and factoryio.view_blocked(lay, 10, 10, factoryio.view_offset(1)) == 0
+    assert factoryio.best_view(lay, 10, 10) == 1                                        # 다음 방향으로
+    assert factoryio.best_view({"parts": [part("BeltConveyor4M", 10, 10), part("BeltConveyor4M", 9.2, 7.6)]}, 10, 10) == 0      # 낮은 설비는 안 가린다
+    assert factoryio.best_view({"parts": [part("Rack", 10.2, 10.1)]}, 10, 10) == 0      # 보는 점에 있는 것(그 설비 자신)은 세지 않는다
+    p = tmp_path / "L.factoryio"
+    p.write_bytes(b"\xef\xbb\xbf" + LAYOUT_XML.encode("utf-8"))
+    r = factoryio.add_area_cameras(p, views=True)
+    assert (r["added"], r["areas"]) == (5, 1)
+    area = r["cameras"][0].split(" - ", 1)[1]
+    assert r["cameras"] == [f"GXW 01{v} - {area}" for v in ("", "b", "c", "d", "t")]
+    text = p.read_bytes().decode("utf-8-sig")
+    assert '<CameraPosition X="17" Y="9" Z="21.75" />' in text and '<CameraPosition X="11" Y="14" Z="22.75" />' in text       # 90° 돈 것, 위에서
+    assert [c["name"] for c in factoryio.read_layout(p)["cameras"]][:2] == ["01 - Line", "02 - Far"]
+    r = factoryio.add_area_cameras(p, radius=5, dist=0.5)                               # 다시 만들면 방향 카메라도 지우고 새로
+    assert r["added"] == 1 and len(factoryio.read_layout(p)["cameras"]) == 3
+    assert '<CameraPosition X="10" Y="5" Z="20.75" />' in p.read_bytes().decode("utf-8-sig")                                # 거리 절반

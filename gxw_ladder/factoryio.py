@@ -497,9 +497,52 @@ def area_clusters(layout: dict, radius: float = 5.0) -> list[dict]:
     return out
 
 
-def add_area_cameras(path: str | Path, radius: float = 5.0) -> dict:
-    """장면 파일에 구역마다 카메라를 넣는다 → {added, backup, path, cameras}. 전에 넣은 것(이름이 'GXW '로 시작)은 지우고 다시 만든다.
-    그 줄들만 고치고 원본은 백업. 고친 뒤 다시 읽어 기존 카메라·태그가 그대로인지 확인하고, 어긋나면 ValueError(파일은 그대로)."""
+# 사용자: "아직 다른 설비에 가려져서 선택한 설비가 잘 보이지 않는다 — 카메라를 더 만들거나, 구도를 컨트롤할 수 있게" →
+#  ① 네 방향(CAM_OFFSET을 90°씩 돌린 것) 가운데 **높은 설비에 덜 가리는 쪽**을 구역의 기본 카메라로 고른다(`best_view`)
+#  ② views=True면 나머지 세 방향과 위에서 본 것도 같이 저장한다(이름 'GXW 03b - …' b·c·d = 90°·180°·270° 돈 것, t = 위) → 화면에서 [보는 방향]으로 바로 바꾼다
+#     (Factory IO의 카메라를 밖에서 마음대로 움직일 길은 없다 — 저장된 카메라끼리 바꾸는 것뿐이라 미리 여러 개를 넣어 둔다)
+#  ③ radius(구역 크기)를 줄이면 카메라가 많아져 설비에 더 가깝고, dist로 거리를 정한다.
+# **설비의 높이·크기는 장면 파일에 없다** — 아래 TALL은 이름으로 어림한 값(미터, 가리는 폭)이다. 맞는지는 화면에서 봐야 안다.
+TALL = {"Rack": (7.0, 2.5), "StackerCrane": (7.0, 2.5), "MachiningCenter": (3.0, 2.0), "Platform": (3.0, 1.5), "Column": (3.0, 0.8),
+        "PickNPlace": (3.0, 1.2), "Palletizer": (4.0, 2.0), "Elevator": (4.0, 1.5), "Safeguard": (2.2, 1.0), "Switchboard": (2.2, 0.8)}
+VIEW_KEYS = ("", "b", "c", "d")          # CAM_OFFSET을 0·90·180·270° 돌린 방향
+TOP_OFFSET = (0.0, 13.0, -1.0)           # 't' = 거의 바로 위에서
+
+
+def view_offset(k: int, dist: float = 1.0) -> tuple[float, float, float]:
+    x, y, z = CAM_OFFSET
+    for _ in range(k % 4):
+        x, z = -z, x
+    return (x * dist, y * dist, z * dist)
+
+
+def view_blocked(layout: dict, cx: float, cz: float, off: tuple[float, float, float]) -> float:
+    """보는 점(cx, 1, cz)과 카메라 사이를 높은 설비가 얼마나 가리는가(0 = 안 가림) — 시선이 그 설비의 (어림한) 높이보다 낮게 지나가는 것만 센다"""
+    import math
+    L2 = off[0] ** 2 + off[2] ** 2
+    score = 0.0
+    for q in layout["parts"]:
+        hw = next((v for k, v in TALL.items() if k in q["prefab"]), None)
+        if not hw or not L2:
+            continue
+        t = ((q["x"] - cx) * off[0] + (q["z"] - cz) * off[2]) / L2
+        if not 0.1 < t <= 1.0:                                # 보는 점 바로 곁(그 구역의 설비 자신)과 카메라 뒤는 뺀다
+            continue
+        d = math.hypot(q["x"] - (cx + off[0] * t), q["z"] - (cz + off[2] * t))
+        if d < hw[1] and 1 + off[1] * t < hw[0]:
+            score += (hw[0] - (1 + off[1] * t)) * (1 - d / hw[1])
+    return score
+
+
+def best_view(layout: dict, cx: float, cz: float, dist: float = 1.0) -> int:
+    """네 방향 가운데 가장 덜 가리는 것(같으면 원래 방향 먼저)"""
+    return min(range(4), key=lambda k: (round(view_blocked(layout, cx, cz, view_offset(k, dist)), 3), k))
+
+
+def add_area_cameras(path: str | Path, radius: float = 5.0, dist: float = 1.0, views: bool = False) -> dict:
+    """장면 파일에 구역마다 카메라를 넣는다 → {added, areas, backup, path, cameras}. 전에 넣은 것(이름이 'GXW '로 시작)은 지우고 다시 만든다.
+    views=True면 구역마다 다섯 개(기본 + 90°씩 돈 셋 + 위). 그 줄들만 고치고 원본은 백업. 고친 뒤 다시 읽어 기존 카메라·태그가 그대로인지 확인하고, 어긋나면 ValueError(파일은 그대로)."""
+    radius, dist = max(1.5, min(12.0, float(radius))), max(0.4, min(2.5, float(dist)))
     import re
     import time as _t
     p = Path(path)
@@ -519,10 +562,18 @@ def add_area_cameras(path: str | Path, radius: float = 5.0) -> dict:
     m = re.search(r'([ \t]*)<CameraPosition Name="', block)
     ind = m.group(1) if m else "    "
     fmt = lambda v: f"{v:.2f}".rstrip("0").rstrip(".")  # noqa: E731
+    made: list[tuple[str, dict, tuple[float, float, float]]] = []      # (이름, 구역, 보는 점에서 카메라까지)
+    for c in clusters:
+        k0 = best_view(before_lay, c["x"], c["z"], dist)
+        made.append((c["name"], c, view_offset(k0, dist)))
+        if views:
+            head, tail = c["name"].split(" - ", 1)
+            made += [(f"{head}{VIEW_KEYS[j]} - {tail}", c, view_offset(k0 + j, dist)) for j in (1, 2, 3)]
+            made.append((f"{head}t - {tail}", c, tuple(v * dist for v in TOP_OFFSET)))
     new = "".join(
-        f'{ind}<CameraPosition Name="{c["name"]}" Type="OrbitCamera">{nl}{ind}  <Data>{nl}'
-        f'{ind}    <CameraPosition X="{fmt(c["x"] + CAM_OFFSET[0])}" Y="{fmt(1 + CAM_OFFSET[1])}" Z="{fmt(c["z"] + CAM_OFFSET[2])}" />{nl}'
-        f'{ind}    <PivotPosition X="{fmt(c["x"])}" Y="1" Z="{fmt(c["z"])}" />{nl}{ind}  </Data>{nl}{ind}</CameraPosition>{nl}' for c in clusters)
+        f'{ind}<CameraPosition Name="{name}" Type="OrbitCamera">{nl}{ind}  <Data>{nl}'
+        f'{ind}    <CameraPosition X="{fmt(c["x"] + o[0])}" Y="{fmt(1 + o[1])}" Z="{fmt(c["z"] + o[2])}" />{nl}'
+        f'{ind}    <PivotPosition X="{fmt(c["x"])}" Y="1" Z="{fmt(c["z"])}" />{nl}{ind}  </Data>{nl}{ind}</CameraPosition>{nl}' for name, c, o in made)
     cur = re.search(r'[ \t]*<CameraPosition Name="Current"', block)
     at = cur.start() if cur else len(block.rstrip(" \t"))
     block = block[:at] + new + block[at:]
@@ -535,7 +586,7 @@ def add_area_cameras(path: str | Path, radius: float = 5.0) -> dict:
         old_cams = [c for c in before_lay["cameras"] if not c["name"].startswith(CAM_PREFIX)]
         if strip(after_scene) != strip(before_scene) or len(after_lay["parts"]) != len(before_lay["parts"]):
             raise ValueError("고친 파일에서 예전 내용이 달라져 저장하지 않았습니다 (원본은 그대로입니다)")
-        if after_lay["cameras"][:len(old_cams)] != old_cams or len(after_lay["cameras"]) != len(old_cams) + len(clusters):
+        if after_lay["cameras"][:len(old_cams)] != old_cams or len(after_lay["cameras"]) != len(old_cams) + len(made):
             raise ValueError("고친 파일의 카메라 목록이 예상과 달라 저장하지 않았습니다 (원본은 그대로입니다)")
         backup = p.with_name(p.name + ".bak-" + _t.strftime("%Y%m%d-%H%M%S"))
         backup.write_bytes(raw)
@@ -543,4 +594,4 @@ def add_area_cameras(path: str | Path, radius: float = 5.0) -> dict:
     finally:
         if tmp.exists():
             tmp.unlink()
-    return {"added": len(clusters), "backup": str(backup), "path": str(p), "cameras": [c["name"] for c in clusters]}
+    return {"added": len(made), "areas": len(clusters), "backup": str(backup), "path": str(p), "cameras": [m[0] for m in made]}

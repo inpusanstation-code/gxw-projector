@@ -593,7 +593,7 @@ class LayoutMap {
     };
     const order = { scenery: 0, conveyor: 1, io: 2 };
     const idx = L.parts.map((p, k) => k).sort((x, y) => order[L.parts[x].kind] - order[L.parts[y].kind]);
-    const cams = (L.cameras || []).map((c, i) => { const [x, y] = this.xy(c.x, c.z); return `<g class="cam${MAPVIEW.cam === i ? " cur" : ""}" data-cam="${i}"><title>카메라 ${esc(c.name)} — 눌러서 Factory IO 화면 전환</title><path d="M${x - 0.5} ${y - 0.32}h0.7v0.64h-0.7zM${x + 0.2} ${y}l0.4 -0.3v0.6z"/></g>`; }).join("");
+    const cams = (L.cameras || []).map((c, i) => { if (camIsVar(c)) return ""; const [x, y] = this.xy(c.x, c.z); return `<g class="cam${camMain(L, MAPVIEW.cam) === i ? " cur" : ""}" data-cam="${i}"><title>카메라 ${esc(c.name)} — 눌러서 Factory IO 화면 전환</title><path d="M${x - 0.5} ${y - 0.32}h0.7v0.64h-0.7zM${x + 0.2} ${y}l0.4 -0.3v0.6z"/></g>`; }).join("");
     this.svg.innerHTML = idx.map((k) => shape(L.parts[k], k)).join("") + cams + `<g class="marks"></g>`;
     this.view(); this.setMarks(this.marks);
   }
@@ -628,7 +628,11 @@ class LayoutMap {
     return p;
   }
   clear() { this.sel = null; $$(".part.sel", this.svg).forEach((x) => x.classList.remove("sel")); }
-  nearestCam(p) { let best = -1, bd = 1e9; (this.L?.cameras || []).forEach((c, i) => { const d = (c.x - p.x) ** 2 + (c.z - p.z) ** 2; if (d < bd) { bd = d; best = i; } }); return best; }
+  nearestCam(p) {                                            // 방향 카메라(GXW 03b…)는 빼고 고른 뒤, 그 구역에서 고른 방향으로
+    let best = -1, bd = 1e9;
+    (this.L?.cameras || []).forEach((c, i) => { if (camIsVar(c)) return; const d = (c.x - p.x) ** 2 + (c.z - p.z) ** 2; if (d < bd) { bd = d; best = i; } });
+    return camWithDir(this.L, best);
+  }
   bind() {
     const svg = this.svg; let drag = null;
     const toMap = (e) => { const r = svg.getBoundingClientRect(), s = Math.max(this.vb[2] / r.width, this.vb[3] / r.height); return [this.vb[0] + this.vb[2] / 2 + (e.clientX - r.left - r.width / 2) * s, this.vb[1] + this.vb[3] / 2 + (e.clientY - r.top - r.height / 2) * s, s]; };
@@ -656,6 +660,33 @@ class LayoutMap {
   }
 }
 /* 저장된 카메라 단추 줄(배치도 아래) — 두 배치도가 같이 쓴다 */
+/* 구역 카메라의 방향(파이썬 factoryio.add_area_cameras(views)): 'GXW 03 - …'가 기본(덜 가리는 방향), 'GXW 03b'·'c'·'d' = 90°씩 돈 것, 't' = 위에서.
+   방향 카메라는 목록·배치도에 따로 그리지 않고 [보는 방향] 단추로 고른다. 고른 방향은 구역마다 기억한다(MAPVIEW.dirs — 그 구역의 설비를 다시 누르면 그 방향으로). */
+const CAMDIRS = [["", "기본", "이 구역에서 높은 설비에 가장 덜 가리는 방향"], ["b", "↻ 90°", "기본에서 90° 돌아서 본다"], ["c", "↻ 180°", "반대쪽에서 본다"], ["d", "↻ 270°", "기본에서 270° 돌아서 본다"], ["t", "위", "거의 바로 위에서 내려다본다"]];
+function camVar(name) { const m = /^GXW (\d+)([a-z]?) - /.exec(name || ""); return m ? { n: m[1], v: m[2] } : null; }
+const camIsVar = (c) => !!camVar(c.name)?.v;
+function camLayout() { return $("#sceneDlg").open ? SC.layout : FV.layout; }
+function camFind(L, n, v) { return (L?.cameras || []).findIndex((c) => { const k = camVar(c.name); return k && k.n === n && k.v === v; }); }
+function camMain(L, i) { const k = camVar(L?.cameras?.[i]?.name); if (!k || !k.v) return i; const j = camFind(L, k.n, ""); return j < 0 ? i : j; }
+function camWithDir(L, i) {                                  // 구역의 기본 카메라 i → 그 구역에서 고른 방향의 카메라
+  const k = camVar(L?.cameras?.[i]?.name), v = k && (MAPVIEW.dirs ||= {})[k.n];
+  const j = v ? camFind(L, k.n, v) : -1;
+  return j < 0 ? i : j;
+}
+function camDirPaint() {
+  const L = camLayout(), k = camVar(L?.cameras?.[MAPVIEW.cam]?.name);
+  $$(".sc-camdir").forEach((el) => { el.hidden = !k || camFind(L, k.n, "t") < 0; });
+  $$(".sc-camdir [data-camdir]").forEach((b) => b.classList.toggle("cur", !!k && b.dataset.camdir === k.v));
+}
+function camDir(v) {
+  const L = camLayout(), k = camVar(L?.cameras?.[MAPVIEW.cam]?.name);
+  if (!k) return;
+  const j = camFind(L, k.n, v);
+  if (j < 0) return toast("이 구역에는 그 방향의 카메라가 없습니다 — [구역마다 카메라 만들기]에서 '방향 여럿'을 켜고 다시 만드세요", true, 6000);
+  (MAPVIEW.dirs ||= {})[k.n] = v;
+  fioCamera(j);
+}
+function camOpts() { try { return { radius: 5, dist: 1, views: true, ...JSON.parse(lsGet("gx_cam_opts") || "{}") }; } catch (e) { return { radius: 5, dist: 1, views: true }; } }
 function camBarHTML(L, base, camTag = true) {
   const warn = camTag ? "" : `<details class="sc-camwarn"><summary>설비를 눌러도 Factory IO 화면이 안 따라옵니다 — 카메라 태그를 이어야 합니다 (누르면 방법)</summary>
     <ol><li>Factory IO의 DRIVERS 화면 오른쪽 <b>ACTUATORS</b> 목록에서 <b>FACTORY I/O (Camera Position)</b>을 찾습니다(목록 아래쪽).</li>
@@ -666,9 +697,13 @@ function camBarHTML(L, base, camTag = true) {
     <div>지금은 이 태그가 이어져 있지 않아 카메라를 바꿀 수 없습니다. 배치도와 목록은 그대로 따라갑니다.</div>
     <div class="sc-wire"><button class="btn small" data-wire title="장면 파일에 FACTORY I/O (Camera Position)·(Run)·(Pause)·(Reset)·(Running)·(Paused)을 빈 주소에 이어 준다 — 원본은 백업으로 남긴다">앱이 대신 이어 주기</button><span>장면 파일을 고칩니다(백업을 남김). 실행·일시정지·리셋 태그도 같이 이어집니다.</span></div></details>`;
   return warn + ((L?.cameras || []).length
-    ? `<span class="sp-hint">저장된 카메라</span>` + L.cameras.map((c, i) => `<button data-cam="${i}" class="${MAPVIEW.cam === i ? "cur" : ""}" title="Factory IO 화면을 이 카메라로">${esc(c.name)}</button>`).join("")
+    ? `<span class="sp-hint">저장된 카메라</span>` + L.cameras.map((c, i) => camIsVar(c) ? "" : `<button data-cam="${i}" class="${camMain(L, MAPVIEW.cam) === i ? "cur" : ""}" title="Factory IO 화면을 이 카메라로">${esc(c.name)}</button>`).join("")
+      + `<span class="sc-camdir" hidden><span class="sp-hint">보는 방향</span>` + CAMDIRS.map(([v, t, tip]) => `<button data-camdir="${v}" title="${tip}">${t}</button>`).join("") + `</span>`
       + `<span class="grow"></span><label title="입출력이나 설비를 누르면 가장 가까운 저장 카메라로 Factory IO 화면을 바꾼다"><input type="checkbox" data-camauto ${lsGet("gx_cam_auto") === "0" ? "" : "checked"}> 누르면 전환</label>`
       + `<label title="Factory IO가 카메라를 0부터 세는지 1부터 세는지 — 엉뚱한 카메라로 가면 바꿔 보세요">첫 번호 <select data-cambase><option value="0" ${base ? "" : "selected"}>0</option><option value="1" ${base ? "selected" : ""}>1</option></select></label>`
+      + ((o) => `<label title="설비를 묶는 크기 — 작게 하면 카메라가 많아지고 설비에 더 가깝다">구역 <select data-camopt="radius">${[[5, "크게"], [3.5, "보통"], [2.5, "작게 (카메라 많이)"]].map(([v, t]) => `<option value="${v}" ${+o.radius === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>`
+        + `<label title="카메라와 설비 사이의 거리">거리 <select data-camopt="dist">${[[0.6, "가까이"], [1, "보통"], [1.5, "멀리"]].map(([v, t]) => `<option value="${v}" ${+o.dist === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>`
+        + `<label title="구역마다 방향이 다른 카메라 다섯 개(기본 · 90°씩 돈 셋 · 위)를 저장한다 — [보는 방향] 단추로 바로 바꿀 수 있다. 끄면 구역마다 하나"><input type="checkbox" data-camopt="views" ${o.views ? "checked" : ""}> 방향 여럿</label>`)(camOpts())
       + `<button class="sp-mini" data-camgen title="설비를 가까운 것끼리 묶어 구역마다 저장 카메라를 만들어 장면 파일에 넣는다 — 배치도에서 설비를 누르면 그 구역으로 화면이 간다 (원본은 백업)">구역마다 카메라 만들기</button>`
       + `<span class="sc-camstat" hidden></span>`
     : `<span class="sp-hint">이 장면에는 저장된 카메라가 없습니다 — Factory IO에서 카메라 위치를 저장해 두면 여기서 전환할 수 있습니다.</span>`);
@@ -679,15 +714,18 @@ async function fioCamera(i, quiet) {                        // Factory IO를 저
   const same = i === MAPVIEW.cam && quiet;                   // 이 설비에 가장 가까운 저장 카메라가 지금 것과 같다 — 그래도 다시 보내고, 왜 안 움직이는지 적는다
   const scene = $("#sceneDlg").open ? SC.path : (FV.layout?.path || "");          // 지금 보고 있는 장면의 태그 주소를 쓴다(추측하지 않게)
   let r = null; try { r = await window.pywebview.api.scene_camera(i, scene || null); } catch (e) { /* 아래에서 적는다 */ }
-  const name = $(`.sc-cambar button[data-cam="${i}"]`)?.textContent || `카메라 ${i}`;
+  const name = camLayout()?.cameras?.[i]?.name || `카메라 ${i}`;
   let msg, bad = false;
   if (r?.ok) {
-    MAPVIEW.cam = i; $$(".sc-cambar [data-cam], .sc-map .cam").forEach((b) => b.classList.toggle("cur", +b.dataset.cam === i));
-    msg = same ? `이 설비에 가장 가까운 저장 카메라는 지금 보고 있는 <b>${esc(name)}</b>입니다 — 그래서 화면이 그대로입니다. 설비 가까이로 가게 하려면 [구역마다 카메라 만들기]`
+    MAPVIEW.cam = i; const main = camMain(camLayout(), i);
+    $$(".sc-cambar [data-cam], .sc-map .cam").forEach((b) => b.classList.toggle("cur", +b.dataset.cam === main));
+    camDirPaint();
+    msg = same ? `이 설비에 가장 가까운 저장 카메라는 지금 보고 있는 <b>${esc(name)}</b>입니다 — 그래서 화면이 그대로입니다. ` + (camFind(camLayout(), camVar(name)?.n, "t") >= 0 ? "가려서 안 보이면 [보는 방향]을 바꿔 보세요" : "설비 가까이로 가게 하려면 [구역마다 카메라 만들기]")
       : `${esc(name)} 보냄 (Holding Reg ${r.addr} ← ${r.wrote})`;
     if (r.running === false) { bad = true; msg += ` — <b>Factory IO가 실행 중이 아닙니다.</b> 실행(▶) 중일 때만 카메라가 바뀝니다.` + (r.can_run ? ` <button class="sp-mini" data-camrun>▶ Factory IO 실행</button>` : " Factory IO에서 ▶를 누르세요."); }
     else if (r.running == null) msg += " — Factory IO가 실행(▶) 중이어야 바뀝니다";
-    else msg += " · 화면이 엉뚱한 카메라로 갔으면 [첫 번호]를 바꿔 보세요";
+    else if (camFind(camLayout(), camVar(name)?.n, "t") >= 0) msg += " · 가려서 안 보이면 [보는 방향]을 바꿔 보세요";
+    else msg += " · 가려서 안 보이면 [구역마다 카메라 만들기]로 방향이 여럿인 카메라를 만들 수 있습니다";
   } else { bad = true; msg = esc(r?.error || "카메라를 바꾸지 못했습니다"); if (!quiet) toast(r?.error || "카메라를 바꾸지 못했습니다", true, 7000); }
   $$(".sc-camstat").forEach((el) => { el.innerHTML = msg; el.classList.toggle("bad", bad); el.hidden = false; });
 }
@@ -703,14 +741,23 @@ async function wireControls(path, after) {
 }
 /* 구역마다 저장 카메라 만들기(파이썬 factoryio.add_area_cameras) — 고친 뒤 Factory IO에서 장면을 다시 열어야 한다 */
 async function areaCameras(path, after) {
-  if (!confirm("설비를 가까운 것끼리 묶어, 구역마다 가까이 보는 카메라를 장면 파일에 저장합니다.\n배치도에서 설비를 누르면 그 구역 카메라로 Factory IO 화면이 갑니다.\n\n· 기존 카메라는 그대로 두고 그 뒤에 'GXW 01 - …' 이름으로 넣습니다(다시 누르면 새로 만듭니다).\n· 원본은 같은 폴더에 백업으로 남습니다.\n· Factory IO에서 그 장면이 열려 있으면, 고친 뒤 저장하지 말고 장면을 다시 여세요.\n\n계속할까요?")) return;
-  const r = await api("scene_add_cameras", path || null);
+  const o = camOpts();
+  if (!confirm("설비를 가까운 것끼리 묶어, 구역마다 가까이 보는 카메라를 장면 파일에 저장합니다.\n배치도에서 설비를 누르면 그 구역 카메라로 Factory IO 화면이 갑니다.\n\n"
+    + "· 구역마다 높은 설비(랙·크레인 …)에 덜 가리는 방향을 골라 기본 카메라로 둡니다.\n"
+    + (o.views ? "· '방향 여럿'이 켜져 있어 구역마다 다섯 개(기본 · 90°씩 돈 셋 · 위)를 넣습니다 — [보는 방향] 단추로 바로 바꿀 수 있습니다.\n" : "· 구역마다 하나씩 넣습니다('방향 여럿'을 켜면 다섯 개씩).\n")
+    + "· 기존 카메라는 그대로 두고 그 뒤에 'GXW 01 - …' 이름으로 넣습니다(다시 누르면 새로 만듭니다).\n· 원본은 같은 폴더에 백업으로 남습니다.\n· Factory IO에서 그 장면이 열려 있으면, 고친 뒤 저장하지 말고 장면을 다시 여세요.\n\n계속할까요?")) return;
+  const r = await api("scene_add_cameras", path || null, o);
   if (!r?.ok) return;
-  alert(`카메라 ${r.added}개를 장면 파일에 넣었습니다.\n\n이제 Factory IO에서 이 장면을 저장하지 말고 다시 여세요(FILE → Open). 그다음 DRIVERS 화면에서 CONNECT, ▶ 실행.\n\n백업: ${r.backup}`);
-  MAPVIEW.cam = -1;
+  alert(`${r.areas}구역, 카메라 ${r.added}개를 장면 파일에 넣었습니다.\n\n이제 Factory IO에서 이 장면을 저장하지 말고 다시 여세요(FILE → Open). 그다음 DRIVERS 화면에서 CONNECT, ▶ 실행.\n\n백업: ${r.backup}`);
+  MAPVIEW.cam = -1; MAPVIEW.dirs = {};
   after?.();
 }
 function camBarBind(el) {
+  el.addEventListener("click", (e) => { const b = e.target.closest("[data-camdir]"); if (b) camDir(b.dataset.camdir); });
+  el.addEventListener("change", (e) => {
+    const k = e.target.dataset?.camopt; if (!k) return;
+    lsSet("gx_cam_opts", JSON.stringify({ ...camOpts(), [k]: k === "views" ? e.target.checked : +e.target.value }));
+  });
   el.addEventListener("click", (e) => { if (e.target.closest("[data-camgen]")) areaCameras(el.dataset.scene || "", el._afterWire); });
   el.addEventListener("click", (e) => { if (e.target.closest("[data-wire]")) wireControls(el.dataset.scene || "", el._afterWire); });
   el.addEventListener("click", async (e) => {
@@ -732,7 +779,7 @@ const SCMAP = new LayoutMap($("#scMap"), {
 function scRenderMap() {
   $("#scMapBox").hidden = !SC.layout?.parts?.length;
   SCMAP.set(SC.layout);
-  $("#scCamBar").innerHTML = camBarHTML(SC.layout, SC.camBase, SC.camTag);
+  $("#scCamBar").innerHTML = camBarHTML(SC.layout, SC.camBase, SC.camTag); camDirPaint();
   $("#scCamBar").dataset.scene = SC.path || "";
   $("#scCamBar")._afterWire = async () => scShowScene(await api("scene_info", SC.path));
 }
@@ -1407,7 +1454,7 @@ async function fvMapLoad() {
   FV.layout = r?.ok ? r.layout : null;
   FVMAP.set(FV.layout);
   $("#fvMapName").textContent = r?.ok ? `배치도 — ${r.name}` : "배치도";
-  $("#fvCamBar").innerHTML = FV.layout ? camBarHTML(FV.layout, r.cam_base, r.cam_tag !== false) : "";
+  $("#fvCamBar").innerHTML = FV.layout ? camBarHTML(FV.layout, r.cam_base, r.cam_tag !== false) : ""; camDirPaint();
   $("#fvCamBar").dataset.scene = FV.layout?.path || "";
   $("#fvCamBar")._afterWire = () => { fvLoadCtl(); fvMapLoad(); };
   $("#fvPart").textContent = r?.ok ? FV_PART_HINT : (r?.error || "배치도를 읽지 못했습니다");
