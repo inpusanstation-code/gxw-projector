@@ -2419,16 +2419,16 @@ async function designCheck() {
 }
 function designRender(body, r, id) {
   const p = r.plan, st = (cls, t) => `<span class="fix-state ${cls}">${esc(t)}</span>`;
-  let h = "";
+  // 맨 위: 지금 상태(사용자: 수정안 카드를 보고 "이러면 고쳐진 건가?" — 적용 단추가 긴 글 아래에 있어 안 보였다). 수정안은 **적용을 눌러야** 래더에 들어간다.
+  let h = `<div class="fix-acts design-top ${p.can_apply ? "todo" : ""}">${p.can_apply ? `<b>아직 적용되지 않았습니다</b> — 아래 수정안을 보고 누르세요 <button class="btn primary small" data-designapply="${id}">설계에 적용하고 래더 다시 만들기 (${p.steps}스텝)</button><button class="btn small" data-fixdrop>버리기</button>`
+    : st("", p.errors?.length ? "검사에 걸려 적용할 수 없습니다" : "설계에서 고칠 것을 찾지 못했습니다")}</div>`;
   if (p.cause) h += `<h5>원인</h5><div class="tutor-a">${esc(p.cause)}</div>`;
   if (p.summary || p.diff.length) h += `<h5>설계에서 고칠 곳${p.ops ? ` (${p.ops}군데)` : ""}</h5>` + (p.summary ? `<div class="tutor-a">${esc(p.summary)}</div>` : "")
-    + (p.diff.length ? `<div class="design-diff">${p.diff.map((ln) => `<div class="${ln[0] === "+" ? "add" : "del"}">${esc(ln[0] === "+" ? "＋ " : "－ ")}${esc(ln.slice(1))}</div>`).join("")}</div>` : "");
+    + (p.diff.length ? `<details class="design-diffbox"><summary>바뀌는 줄 ${p.diff.length}개 보기 (－ 지워짐 · ＋ 새로)</summary><div class="design-diff">${p.diff.map((ln) => `<div class="${ln[0] === "+" ? "add" : "del"}">${esc(ln[0] === "+" ? "＋ " : "－ ")}${esc(ln.slice(1))}</div>`).join("")}</div></details>` : "");
   if (p.cannot) h += `<h5>설계로는 못 고치는 것</h5><div class="tutor-a">${esc(p.cannot)} <span class="sp-hint">— 이런 것은 [문제 고치기]로 래더를 직접 고치거나 Factory IO 장면을 손봐야 합니다.</span></div>`;
   if (p.errors?.length) h += `<h5>걸린 것</h5><div class="tutor-a err">${esc(p.errors.join("\n"))}</div>`;
   if (p.hand_edits && p.can_apply) h += `<div class="fix-state bad">지금 래더에는 설계에 없는 수정(손으로 고쳤거나 [문제 고치기]로 넣은 것)이 있습니다 — 적용하면 설계에서 다시 만든 래더로 바뀌어 그 수정은 사라집니다([되돌리기]로 복구할 수 있습니다).</div>`;
   h += visionNote(p.vision ? { sent: true, error: p.vision } : null);
-  h += `<div class="fix-acts">${p.can_apply ? `<button class="btn primary small" data-designapply="${id}">설계에 적용하고 래더 다시 만들기 (${p.steps}스텝)</button><button class="btn small" data-fixdrop>버리기</button>`
-    : st("", p.errors?.length ? "검사에 걸려 적용할 수 없습니다" : "설계에서 고칠 것을 찾지 못했습니다")}</div>`;
   body.innerHTML = h;
   $$(".tutor-a", body).forEach((a) => !a.classList.contains("err") && tutorLinkify(a));
 }
@@ -2488,7 +2488,8 @@ $("#tutorList").addEventListener("click", async (e) => {
   const r = await api("design_fix_apply", ap.dataset.designapply);
   if (!r?.ok) { acts.innerHTML = `<span class="fix-state bad">${esc(r?.error || "적용하지 못했습니다")}</span>`; return; }
   $("#fixUndo").disabled = false;
-  acts.innerHTML = `<span class="fix-state ok">✔ 설계를 고치고 래더를 다시 만들어 넣었습니다 (${r.steps}스텝) — 단계 번호는 이어집니다. 어긋나 보이면 정지했다 다시 운전하세요.</span>`;
+  acts.classList.remove("todo");
+  acts.innerHTML = `<span class="fix-state ok">✔ 적용했습니다 — 설계를 고치고 래더를 다시 만들어 넣었습니다 (${r.steps}스텝).</span> <span class="sp-hint">단계가 끼워졌으면 지금 단계 번호가 어긋날 수 있습니다 →</span> <button class="btn small" data-qareset title="줄마다 단계를 0으로 돌리고 Factory IO를 껐다 켜서(장면이 처음 상태로) 처음부터 다시 돌린다">처음부터 다시 돌리기</button>`;
   fixRefresh();
 });
 $("#fixSend").addEventListener("click", () => {
@@ -2591,7 +2592,7 @@ function qaPaint() {
   box.hidden = false;
   const pre = QA.pre ? `<div class="qa-pre">${QA.pre.map((x) => `<span class="${x.ok ? "ok" : "bad"}" title="${esc(x.note || "")}">${x.ok ? "✔" : "✖"} ${esc(x.what)}</span>`).join("")}${QA.pre.filter((x) => !x.ok).map((x) => `<div class="qa-note">${esc(x.what)}: ${esc(x.note)}</div>`).join("")}</div>` : "";
   const head = `<div class="qa-head"><b>QA 세션</b><span class="${r?.run ? "ok" : "bad"}">PLC ${r?.run ? "RUN" : "STOP"}</span><span class="${r?.linked ? "ok" : "bad"}">Factory IO ${r?.linked ? "연결됨" : "연결 안 됨"}</span>${r?.design ? `<span class="${r.m0 ? "ok" : "bad"}">${r.m0 ? "운전 중" : "운전 중 아님(M0 꺼짐)"}</span>` : ""}
-    <span class="grow"></span><label title="한 단계에 이 시간보다 오래 머물면 '멈춤'으로 표시한다">멈춤 기준 <input type="number" min="5" max="600" step="5" value="${QA.stallSec}" data-qastall>초</label><button class="pane-btn" data-qarestart title="연결 · PLC RUN · ▶를 다시 한다">다시 붙이기</button><button class="pane-btn" data-qaend>끝내기</button></div>`;
+    <span class="grow"></span><label title="한 단계에 이 시간보다 오래 머물면 '멈춤'으로 표시한다">멈춤 기준 <input type="number" min="5" max="600" step="5" value="${QA.stallSec}" data-qastall>초</label><button class="pane-btn" data-qareset title="줄마다 단계를 0으로 돌리고 Factory IO를 껐다 켜서(장면이 처음 상태로) 처음부터 다시 돌린다">처음부터 다시</button><button class="pane-btn" data-qarestart title="연결 · PLC RUN · ▶를 다시 한다">다시 붙이기</button><button class="pane-btn" data-qaend>끝내기</button></div>`;
   if (!r) { box.innerHTML = head + pre + `<div class="qa-note"><span class="spin"></span> 붙이는 중…</div>`; return; }
   if (!r.design) { box.innerHTML = head + pre + `<div class="qa-note">${esc(r.why || "이 프로젝트에는 공정 설계가 없어 단계를 보여 줄 수 없습니다")} — Factory IO 화면과 배치도를 보면서 아래 칸에 문제를 적고 [문제 고치기]를 쓰세요.</div>`; return; }
   const off = r.emitters.filter((e) => !e.on);
@@ -2625,12 +2626,18 @@ async function qaStart() {
 function qaEnd() { QA.on = false; clearTimeout(QA.timer); $("#qaBtn").classList.remove("on"); $("#qaTb").classList.remove("on"); FVMAP.setFocus([]); qaPaint(); }
 $("#qaBtn").addEventListener("click", () => (QA.on ? qaEnd() : qaStart()));
 $("#qaTb").addEventListener("click", () => (QA.on ? qaEnd() : qaStart()));
+async function qaReset() {                                   // 줄마다 단계 0 + Factory IO 껐다 켜기 → 처음부터
+  const r = await api("qa_restart"); if (!r?.ok) return;
+  toast(r.reset ? "처음부터 다시 돌립니다 — Factory IO 장면을 처음 상태로 돌렸습니다" : "단계를 처음으로 돌렸습니다 — Factory IO는 리셋하지 못했습니다(Run 태그가 이어져 있지 않음). Factory IO에서 직접 ⟲ 하세요", !r.reset, 7000);
+}
+document.addEventListener("click", (e) => { if (e.target.closest("[data-qareset]")) qaReset(); });
 camGestures($("#fvImg")); camGestures($("#scImg"));
 $("#qaBoard").addEventListener("pointerdown", (e) => {        // 0.7초마다 다시 그리므로 click이 아니라 pointerdown에서 받는다
   if (e.target.closest("[data-qastall]")) return;
   const fx = e.target.closest("[data-qafix]"), ln = e.target.closest("[data-qaline]"), dv = e.target.closest("[data-qadev]");
   const go = (d) => { const q = d && FVMAP.partOf(d); if (q) { FVMAP.select(q.i, true); fvPart(q.i); } };
-  if (e.target.closest("[data-qaend]")) qaEnd();
+  if (e.target.closest("[data-qareset]")) qaReset();
+  else if (e.target.closest("[data-qaend]")) qaEnd();
   else if (e.target.closest("[data-qarestart]")) qaStart();
   else if (e.target.closest("[data-qaemfix]")) designAsk(`운전 중인데 다음 Emitter가 꺼져 있어 부품이 나오지 않는다: ${QA.st.emitters.filter((x) => !x.on).map((x) => `${x.dev}(${x.name})`).join(", ")}. 이 Emitter들을 운전 중 늘 켜 둘 설비(always_on)에 넣어 줘.`);
   else if (fx) designAsk(qaProblem(QA.st.lines[+fx.dataset.qafix]) + ($("#tutorInput").value.trim() ? "\n" + $("#tutorInput").value.trim() : ""));

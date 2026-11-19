@@ -842,6 +842,33 @@ class Api:
         scene, why = self._design()
         return {"ok": True, "steps": steps, "design": bool(scene), "why": "" if scene else why}
 
+    def qa_restart(self):
+        """처음부터 다시: 줄마다 단계·복사를 0으로, Factory IO의 Run을 껐다 켠다(끄면 장면이 처음 상태로 돌아간다). Run 태그가 없으면 단계만 — reset False."""
+        import flowgen
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        scene, spec = self._design()
+        n = 1 + len(spec.get("lines") or []) if scene else 1
+        reset = False
+        try:
+            self.fio_controls()
+            reset = bool(self.fio_control("run", False).get("ok"))
+        except Exception:  # noqa: BLE001
+            reset = False
+        for q in range(n):
+            sd = flowgen.seq_devs(q)
+            for d in (sd["step"], sd["copy"]):
+                try:
+                    self._rt.plc.write(d, 0)
+                except Exception:  # noqa: BLE001
+                    pass
+        if reset:
+            time.sleep(0.7)
+            reset = bool(self.fio_control("run", True).get("ok"))
+        self._rt.running = True
+        self._qa_seen = {}
+        return {"ok": True, "reset": reset}
+
     def qa_state(self):
         """QA 상황판: 줄마다 지금 몇 단계인지 · 무엇을 기다리는지(그 장치의 지금 값) · 그 단계에 머문 시간 · 완료 횟수, Emitter가 켜져 있는지. 화면이 0.7초마다 묻는다."""
         import flowgen

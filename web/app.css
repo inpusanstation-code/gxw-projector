@@ -923,3 +923,7 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 
 img.cam-drag { cursor: grab; touch-action: none; user-select: none; } img.cam-drag.dragging { cursor: grabbing; }
 .fv-hint { padding: 2px 8px; font-size: 0.8rem; color: var(--muted); border-top: 1px solid var(--line); }
+
+.fix-acts.design-top { position: sticky; top: 0; z-index: 2; background: #fff; padding: 6px 8px; border: 1px solid var(--line); border-radius: 5px; margin-bottom: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.fix-acts.design-top.todo { border-color: #D98A00; background: #FFF6E3; }
+.design-diffbox { margin-top: 5px; } .design-diffbox > summary { cursor: pointer; color: var(--accent); }
