@@ -657,9 +657,11 @@ function camBarHTML(L, base, camTag = true) {
   const warn = camTag ? "" : `<details class="sc-camwarn"><summary>설비를 눌러도 Factory IO 화면이 안 따라옵니다 — 카메라 태그를 이어야 합니다 (누르면 방법)</summary>
     <ol><li>Factory IO의 DRIVERS 화면 오른쪽 <b>ACTUATORS</b> 목록에서 <b>FACTORY I/O (Camera Position)</b>을 찾습니다(목록 아래쪽).</li>
     <li>가운데 표의 <b>빈 Holding Reg 칸</b>에 끌어다 놓습니다.</li>
-    <li>빈 칸이 없으면: 오른쪽 위 <b>CONFIGURATION</b>에서 레지스터 출력(Holding Register) 개수를 1 늘리고 돌아오면 빈 칸이 하나 생깁니다.</li>
+    <li>빈 칸이 없으면: 오른쪽 위 <b>CONFIGURATION</b> → <b>I/O Points</b>에서 <b>Register Outputs의 Count</b>를 1 늘리고(예: 13 → 14) 돌아오면 빈 Holding Reg 칸이 하나 생깁니다.
+      실행·일시정지·리셋 단추와 시운전의 장면 리셋까지 쓰려면 <b>Digital Outputs의 Count</b>도 3 늘려 FACTORY I/O (Run)·(Pause)·(Reset)을 Coil 칸에 이으세요.</li>
     <li>장면을 저장(Ctrl+S)하고, 이 창에서 장면을 다시 고르면 이 안내가 사라집니다.</li></ol>
-    <div>지금은 이 태그가 이어져 있지 않아 카메라를 바꿀 수 없습니다. 배치도와 목록은 그대로 따라갑니다.</div></details>`;
+    <div>지금은 이 태그가 이어져 있지 않아 카메라를 바꿀 수 없습니다. 배치도와 목록은 그대로 따라갑니다.</div>
+    <div class="sc-wire"><button class="btn small" data-wire title="장면 파일에 FACTORY I/O (Camera Position)·(Run)·(Pause)·(Reset)·(Running)·(Paused)을 빈 주소에 이어 준다 — 원본은 백업으로 남긴다">앱이 대신 이어 주기</button><span>장면 파일을 고칩니다(백업을 남김). 실행·일시정지·리셋 태그도 같이 이어집니다.</span></div></details>`;
   return warn + ((L?.cameras || []).length
     ? `<span class="sp-hint">저장된 카메라</span>` + L.cameras.map((c, i) => `<button data-cam="${i}" class="${MAPVIEW.cam === i ? "cur" : ""}" title="Factory IO 화면을 이 카메라로">${esc(c.name)}</button>`).join("")
       + `<span class="grow"></span><label title="입출력이나 설비를 누르면 가장 가까운 저장 카메라로 Factory IO 화면을 바꾼다"><input type="checkbox" data-camauto ${lsGet("gx_cam_auto") === "0" ? "" : "checked"}> 누르면 전환</label>`
@@ -673,7 +675,18 @@ async function fioCamera(i, quiet) {                        // Factory IO를 저
   if (r?.ok) { MAPVIEW.cam = i; $$(".sc-cambar [data-cam], .sc-map .cam").forEach((b) => b.classList.toggle("cur", +b.dataset.cam === i)); }
   else if (!quiet) toast(r?.error || "카메라를 바꾸지 못했습니다", true, 7000);       // 설비를 눌러 따라가는 전환은 조용히 — 이유는 배치도 아래에 늘 적혀 있다
 }
+/* 장면 파일에 제어 태그 이어 주기(파이썬 factoryio.wire_controls) — 고친 뒤 Factory IO에서 장면을 다시 열어야 한다 */
+async function wireControls(path, after) {
+  if (!confirm("장면 파일을 고쳐 Factory IO 제어 태그(카메라·실행·일시정지·리셋)를 빈 주소에 이어 줍니다.\n\n· 원본은 같은 폴더에 백업으로 남습니다.\n· Factory IO에서 그 장면이 열려 있으면, 고친 뒤 저장하지 말고 장면을 다시 여세요(저장하면 도로 덮입니다).\n\n계속할까요?")) return;
+  const r = await api("scene_wire_controls", path || null);
+  if (!r?.ok) return;
+  if (!r.added.length) { toast("이을 태그가 없습니다 — 이미 모두 이어져 있습니다"); after?.(); return; }
+  const list = r.added.map((x) => `${x.name} → ${x.table === "outputs" ? "Coil" : x.table === "inputs" ? "Input" : "Holding Reg"} ${x.addr}`).join("\n");
+  alert(`장면 파일에 이어 주었습니다:\n\n${list}\n\n이제 Factory IO에서 이 장면을 저장하지 말고 다시 여세요(FILE → Open). 그다음 DRIVERS 화면에서 Modbus TCP/IP Server를 CONNECT 하면 됩니다.\n\n백업: ${r.backup}`);
+  after?.();
+}
 function camBarBind(el) {
+  el.addEventListener("click", (e) => { if (e.target.closest("[data-wire]")) wireControls(el.dataset.scene || "", el._afterWire); });
   el.addEventListener("click", (e) => { const b = e.target.closest("button[data-cam]"); if (b) fioCamera(+b.dataset.cam); });
   el.addEventListener("change", async (e) => {
     if ("camauto" in e.target.dataset) { lsSet("gx_cam_auto", e.target.checked ? "1" : "0"); $$("[data-camauto]").forEach((x) => (x.checked = e.target.checked)); }
@@ -689,6 +702,8 @@ function scRenderMap() {
   $("#scMapBox").hidden = !SC.layout?.parts?.length;
   SCMAP.set(SC.layout);
   $("#scCamBar").innerHTML = camBarHTML(SC.layout, SC.camBase, SC.camTag);
+  $("#scCamBar").dataset.scene = SC.path || "";
+  $("#scCamBar")._afterWire = async () => scShowScene(await api("scene_info", SC.path));
 }
 /* 설비 하나를 고른다: 배치도에서 강조하고(center면 그리로 옮김), 목록에는 그 설비의 입출력만, Factory IO는 가까운 카메라로 */
 function scSelectPart(i, { center = false, filter = true } = {}) {
@@ -1295,7 +1310,9 @@ async function fvLoadCtl() {
   const r = await api("fio_controls");
   FV.controls = r?.ok ? r.controls : [];
   const why = r?.ok ? r.why : r?.error || "";
-  $("#fvWhy").hidden = !why; $("#fvWhy").textContent = why ? `단추를 쓸 수 없는 이유: ${why}` : "";
+  $("#fvWhy").hidden = !why;
+  $("#fvWhy").innerHTML = why ? `단추를 쓸 수 없는 이유: ${esc(why)}` + (r?.scene_path && /이어져 있지 않습니다/.test(why) ? ` <button class="sp-mini" data-wire>앱이 대신 이어 주기</button>` : "") : "";
+  FV.scenePath = r?.scene_path || "";
   fvPaintCtl(r?.state || {});
 }
 async function fvCtl(action, value) {
@@ -1337,6 +1354,8 @@ async function fvMapLoad() {
   FVMAP.set(FV.layout);
   $("#fvMapName").textContent = r?.ok ? `배치도 — ${r.name}` : "배치도";
   $("#fvCamBar").innerHTML = FV.layout ? camBarHTML(FV.layout, r.cam_base, r.cam_tag !== false) : "";
+  $("#fvCamBar").dataset.scene = FV.layout?.path || "";
+  $("#fvCamBar")._afterWire = () => { fvLoadCtl(); fvMapLoad(); };
   $("#fvPart").textContent = r?.ok ? FV_PART_HINT : (r?.error || "배치도를 읽지 못했습니다");
   fvMapLive();
 }
@@ -1408,6 +1427,7 @@ function fvToggle(on) {
   $("#fvReset").addEventListener("click", () => fvCtl("reset"));
   $("#fvCam").addEventListener("change", (e) => fvCtl("camera", +e.target.value || 0));
   $("#fvReload").addEventListener("click", () => { fvLoadCtl(); fvMapLoad(); });
+  $("#fvWhy").addEventListener("click", (e) => { if (e.target.closest("[data-wire]")) wireControls(FV.scenePath, () => { fvLoadCtl(); fvMapLoad(); }); });
   $("#fvMapBtn").addEventListener("click", () => fvMapToggle());
   $("#fvMapRot").addEventListener("click", () => mapTurn(true, false));
   $("#fvMapFlip").addEventListener("click", () => mapTurn(false, true));

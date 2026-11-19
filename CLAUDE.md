@@ -60,6 +60,12 @@
   휠 = 확대 · 끌기 = 이동 · [돌리기]/[뒤집기](Factory IO에서 보는 방향과 맞추기, localStorage `gx_map_view`) · 켜진 센서·설비는 초록(`scMapLive`) · 시작/끝 지점 표시(`scMapMarks`).
   설비를 누르면 그 입출력만 목록에(`scSelectPart`), 목록의 줄을 누르면 배치도가 그 설비로 — 둘 다 **가장 가까운 저장 카메라로 Factory IO 화면 전환**(`scNearestCam` → `scene_camera(i)` = Camera Position 태그에 i + 설정 `fio_cam_base`).
   **카메라 번호가 0부터인지 1부터인지는 확인 못 함**(설명서 사이트가 이 환경에서 안 열림) → 화면의 [첫 번호]로 바꾸게 함. 카메라 태그가 드라이버에 안 이어진 장면에서는 이유를 한 번 알려 준다. 폭·컨베이어 아닌 설비의 크기는 모른다(대략의 표시).
+  **앱이 제어 태그를 이어 주기**(사용자: DRIVERS 화면에 빈 Holding Reg 칸이 없어 "이건 뭐 어쩌란 거임?" → "앱이 대신 하게 단추"): `factoryio.wire_controls(path)` — 장면 파일의 `<ModbusTCPServer>` 칸에
+  Run·Pause·Reset(코일)·Camera Position(Holding Register)·Running·Paused(Discrete Input)를 잇는다. 빈 칸(PointIOKey가 0뿐인 GUID)이 있으면 거기에, 없으면 `PointIOCount`의 개수를 늘리고 새 `<BitOutputN PointIOKey=… />` 줄을 `<Properties` 앞에.
+  **글을 그대로 두고 그 줄들만 고친다**(BOM·줄바꿈 보존 — 실제 장면에서 개수 한 줄 + 새 줄 6개만 달라짐), 원본은 `<이름>.factoryio.bak-날짜시각`, 고친 뒤 다시 읽어 예전 태그가 그대로인지·새 태그가 이어졌는지 확인하고 어긋나면 쓰지 않는다. 다시 눌러도 또 고치지 않는다.
+  API `scene_wire_controls(path)`(path 없으면 매핑의 scene). 단추: 배치도 아래 안내(`.sc-camwarn`)의 [앱이 대신 이어 주기], Factory IO 화면 창의 '단추를 쓸 수 없는 이유' 옆. 고친 뒤 **Factory IO에서 저장하지 말고 장면을 다시 열어야** 한다(확인 창·알림에 적음).
+  사용자가 보여 준 CONFIGURATION 화면: I/O Points의 Digital Inputs / Digital Outputs / Register Inputs / Register Outputs = Offset·Count(= 파일의 BitInput/BitOutput/NumericInput/NumericOutput Offset·Count), I/O Config는 Write Digital = Inputs · Read Digital = Coils · Write Register = Input Registers · Read Register = Holding Registers, 포트 504.
+  **Factory IO가 고친 파일을 문제없이 여는지는 PC에서 확인 전.**
   **화면·배치도가 가운데**(사용자: "화면과 배치도를 메인으로 두는 게 직관적"): `#sceneDlg` = `.sc-main`(Factory IO 화면 + 큰 배치도, 창 높이를 채움) | `.sc-side`(장면 고르기 · 입출력 목록 `details.sc-box` · 공정 설계 · 결과).
   단계는 표가 아니라 카드(`.sp-step`). 배치도에서 설비를 누르면 배치도도 그 설비로 다가간다. **카메라 태그가 안 이어진 장면**(사용자 PC에서 "눌러도 화면 변화가 없다" — 원인이 이것, 그리고 Factory IO 창이 최소화돼 있었다):
   `scene_info`·`project_layout`의 `cam_tag`가 false면 배치도 아래에 늘 안내(`.sc-camwarn`)를 보이고, 설비를 눌러 따라가는 전환은 알림 없이 건너뛴다.

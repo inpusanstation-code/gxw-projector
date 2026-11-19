@@ -357,3 +357,101 @@ def read_layout(path: str | Path, scene: dict | None = None) -> dict:
                 continue
     xs, zs = [q["x"] for q in parts] or [0.0], [q["z"] for q in parts] or [0.0]
     return {"parts": parts, "cameras": cams, "bounds": [min(xs), min(zs), max(xs), max(zs)]}
+
+
+# ---------------------------------------------------------------- 장면 파일에 제어 태그 이어 주기
+# 사용자: DRIVERS 화면에서 FACTORY I/O (Camera Position)·(Run)·(Pause)·(Reset)을 손으로 이어야 했는데 빈 칸이 없었다 → "앱이 대신 하게 단추".
+# 사용자가 보낸 실제 장면(Base-Lid-Main.factoryio)의 <ModbusTCPServer> 칸에서 확인한 모양:
+#   <PointIOCount BitInputCount="83" BitOutputCount="115" … NumericInputCount="29" NumericOutputCount="13" />
+#   <BitOutput114 PointIOKey="…" />  (칸 번호는 0부터, 개수와 맞는다 — 빈 칸은 PointIOKey가 0으로만 된 GUID)
+#   제어 태그의 열쇠는 <Drivers RunOutputKey=… PauseOutputKey=… ResetOutputKey=… CameraIndexOutputKey=… RunInputKey=… PauseInputKey=…>.
+# 그래서: 빈 칸이 있으면 거기에, 없으면 개수를 늘리고 새 칸을 <Properties 앞에 적는다. **글을 그대로 두고 그 줄들만 고친다**(BOM·줄바꿈·다른 내용 보존).
+# 원본은 옆에 백업을 남기고, 고친 뒤 다시 읽어 예전 태그가 하나도 안 바뀌었는지 본다 — 어긋나면 쓰지 않는다.
+# **Factory IO가 이렇게 고친 파일을 여는지는 사용자 PC에서 확인이 필요하다**(확인되면 여기 적을 것).
+WIRE = {"run": ("RunOutputKey", "BitOutput", "BitOutputCount"), "pause": ("PauseOutputKey", "BitOutput", "BitOutputCount"),
+        "reset": ("ResetOutputKey", "BitOutput", "BitOutputCount"), "camera": ("CameraIndexOutputKey", "NumericOutput", "NumericOutputCount"),
+        "running": ("RunInputKey", "BitInput", "BitInputCount"), "paused": ("PauseInputKey", "BitInput", "BitInputCount")}
+WIRE_KO = {"run": "FACTORY I/O (Run)", "pause": "FACTORY I/O (Pause)", "reset": "FACTORY I/O (Reset)", "camera": "FACTORY I/O (Camera Position)",
+           "running": "FACTORY I/O (Running)", "paused": "FACTORY I/O (Paused)"}
+
+
+def wire_plan(text: str) -> tuple[str, list[dict]]:
+    """장면 파일의 글 → (고친 글, 이은 것 [{what, name, slot, table}]). 이미 이어진 것은 건너뛴다. 모양이 예상과 다르면 ValueError."""
+    import re
+    a, b = text.find("<ModbusTCPServer>"), text.find("</ModbusTCPServer>")
+    drv = re.search(r"<Drivers\b[^>]*>", text)
+    if a < 0 or b < 0 or not drv:
+        raise ValueError("이 장면 파일에는 Modbus TCP/IP Server 드라이버 칸이 없습니다 — Factory IO에서 드라이버를 한 번 고르고 저장한 뒤 다시 하세요")
+    block = text[a:b]
+    cnt = re.search(r"<PointIOCount\b[^>]*/>", block)
+    props = block.find("<Properties")
+    if not cnt or props < 0:
+        raise ValueError("이 장면 파일의 드라이버 칸이 예상한 모양이 아니라 고치지 않았습니다")
+    nl = "\r\n" if "\r\n" in block else "\n"
+    indent = re.search(r"([ \t]*)<Properties", block).group(1)
+    count_line, added, new_lines = cnt.group(0), [], []
+    for what, (attr, prefix, count_attr) in WIRE.items():
+        m = re.search(rf'{attr}="([0-9a-fA-F-]{{36}})"', drv.group(0))
+        if not m or m.group(1) == NO_KEY:
+            continue                                         # 이 장면에는 그 태그가 없다
+        key = m.group(1)
+        if f'PointIOKey="{key}"' in block:
+            continue                                         # 이미 이어져 있다
+        free = re.search(rf'<{prefix}(\d+) PointIOKey="{NO_KEY}" />', block)
+        if free:                                             # 빈 칸에
+            slot = int(free.group(1))
+            block = block.replace(free.group(0), f'<{prefix}{slot} PointIOKey="{key}" />', 1)
+        else:                                                # 개수를 늘리고 새 칸
+            cm = re.search(rf'{count_attr}="(\d+)"', count_line)
+            if not cm:
+                raise ValueError(f"드라이버 칸에 {count_attr}가 없어 고치지 않았습니다")
+            slot = int(cm.group(1))
+            if re.search(rf"<{prefix}{slot} ", block):
+                raise ValueError(f"{prefix}{slot} 칸이 개수와 맞지 않아 고치지 않았습니다")
+            new_count = count_line.replace(cm.group(0), f'{count_attr}="{slot + 1}"', 1)
+            block = block.replace(count_line, new_count, 1)
+            count_line = new_count
+            new_lines.append(f'{indent}<{prefix}{slot} PointIOKey="{key}" />{nl}')
+        table = {"BitOutput": "outputs", "NumericOutput": "holding_registers", "BitInput": "inputs"}[prefix]
+        added.append({"what": what, "name": WIRE_KO[what], "slot": slot, "table": table})
+    if new_lines:
+        at = block.rfind(indent + "<Properties")
+        block = block[:at] + "".join(new_lines) + block[at:]
+    return text[:a] + block + text[b:], added
+
+
+def wire_controls(path: str | Path) -> dict:
+    """장면 파일에 제어 태그를 이어 저장 → {added, backup, path}. 이을 것이 없으면 added = []이고 파일을 건드리지 않는다.
+    원본은 '<이름>.factoryio.bak-날짜시각'으로 남긴다. 고친 뒤 다시 읽어 예전 태그가 그대로인지 확인하고, 어긋나면 ValueError(파일은 그대로)."""
+    import time as _t
+    p = Path(path)
+    raw = p.read_bytes()
+    bom = raw[:3] == b"\xef\xbb\xbf"
+    text = raw[3:].decode("utf-8") if bom else raw.decode("utf-8")
+    before = read_scene(p)
+    new_text, added = wire_plan(text)
+    if not added:
+        return {"added": [], "backup": "", "path": str(p)}
+    data = (b"\xef\xbb\xbf" if bom else b"") + new_text.encode("utf-8")
+    tmp = p.with_name(p.name + ".wiretmp")
+    tmp.write_bytes(data)
+    try:
+        after = read_scene(tmp)
+        strip = lambda sc: {t: [(x["addr"], x["key"]) for x in sc["tags"][t]] for t in TABLES}  # noqa: E731
+        old, new = strip(before), strip(after)
+        for t in TABLES:
+            if not set(old[t]) <= set(new[t]):
+                raise ValueError("고친 파일에서 예전 태그가 달라져 저장하지 않았습니다 (원본은 그대로입니다)")
+        ctl = controls(after)
+        missing = [x["name"] for x in added if x["what"] not in ctl]
+        if missing:
+            raise ValueError("고친 파일을 다시 읽었을 때 이어지지 않은 태그가 있어 저장하지 않았습니다: " + ", ".join(missing))
+        backup = p.with_name(p.name + ".bak-" + _t.strftime("%Y%m%d-%H%M%S"))
+        backup.write_bytes(raw)
+        tmp.replace(p)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    for x in added:
+        x["addr"] = ctl[x["what"]]["addr"]
+    return {"added": added, "backup": str(backup), "path": str(p)}

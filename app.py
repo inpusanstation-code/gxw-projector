@@ -498,7 +498,7 @@ class Api:
               ("" if sc else "장면 파일을 찾지 못했습니다") or \
               ("" if any(k in ctl for k in ("run", "pause", "reset", "camera")) else
                "이 장면의 드라이버에 FACTORY I/O (Run)·(Pause)·(Reset) 태그가 주소에 이어져 있지 않습니다 — Factory IO의 DRIVERS 화면에서 Coils 칸에 끌어 놓으세요")
-        return {"ok": True, "controls": sorted(ctl), "why": why, "scene": (sc or {}).get("name"), "scene_guess": bool(sv.get("scene_guess")),
+        return {"ok": True, "controls": sorted(ctl), "why": why, "scene": (sc or {}).get("name"), "scene_path": (sc or {}).get("path"), "scene_guess": bool(sv.get("scene_guess")),
                 "state": self.fio_ctl_state().get("state")}
 
     def fio_ctl_state(self):
@@ -861,6 +861,24 @@ class Api:
         except Exception:  # noqa: BLE001
             cam_tag = False
         return {"ok": True, "layout": lay, "name": Path(lay["path"]).stem, "cam_base": int(self._settings.get().get("fio_cam_base", 0)), "cam_tag": cam_tag}
+
+    def scene_wire_controls(self, path=None):
+        """장면 파일에 Factory IO 제어 태그(Run·Pause·Reset·Camera Position·Running·Paused)를 빈 주소에 이어 준다 — 백업을 남기고 그 줄들만 고친다.
+        path를 안 주면 이 프로젝트에 이어진 장면. Factory IO는 장면을 다시 열어야 바뀐 것을 본다(열려 있는 장면을 저장하면 도로 덮인다)."""
+        from gxw_ladder import factoryio
+        path = path or ((self._rt.mapping.get("scene") or "") if self._rt else "")
+        if not path:
+            return {"ok": False, "error": "어느 장면 파일인지 알 수 없습니다 — [Factory IO 장면에서 래더 만들기] 창에서 장면을 고른 뒤 하세요"}
+        try:
+            r = factoryio.wire_controls(path)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        except OSError as e:
+            return {"ok": False, "error": f"장면 파일을 고치지 못했습니다 — Factory IO가 그 파일을 잡고 있으면 장면을 닫고 다시 하세요 ({e})"}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"장면 파일을 고치지 못했습니다 ({type(e).__name__}: {e})"}
+        self._fio_ctl = None                                 # 제어 태그 주소를 다시 조사하게
+        return {"ok": True, **r}
 
     def scene_camera(self, index):
         """Factory IO를 저장된 카메라로 전환(FACTORY I/O (Camera Position) 태그) — index = 장면 파일의 카메라 순서(0부터) + 설정 fio_cam_base.

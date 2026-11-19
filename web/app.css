@@ -688,3 +688,5 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sc-camwarn > summary { cursor: pointer; font-weight: 600; }
 .sc-camwarn ol { margin: 4px 0 4px 1.3em; padding: 0; }
 .sc-camwarn li { margin: 1px 0; }
+.sc-wire { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
+.sc-wire span { font-weight: 400; }

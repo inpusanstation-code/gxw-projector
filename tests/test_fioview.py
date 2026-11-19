@@ -432,3 +432,66 @@ def test_project_layout_uses_project_devices_and_ai_gets_layout_and_pointed_part
         assert "가리킨 설비" in asked[0] and "IN Feed · BeltConveyor4M" in asked[0] and "설비 배치" in asked[0]
     finally:
         api.shutdown()
+
+
+WIRE_XML = """\ufeff<FactoryIO Type="MySavedScene" Version="2.5.6">
+  <Object><Proxy PrefabName="BeltConveyor4M" Key="k1"><Position X="80" Y="3" Z="188" /></Proxy>
+    <BinaryOutput Name="IN Feed | Run" Key="00000000-0000-0000-0000-00000000000b" /></Object>
+  <Drivers CurrentDriver="0" RunInputKey="11111111-0000-0000-0000-000000000001" PauseInputKey="11111111-0000-0000-0000-000000000002"
+           RunOutputKey="11111111-0000-0000-0000-000000000003" PauseOutputKey="11111111-0000-0000-0000-000000000004"
+           ResetOutputKey="11111111-0000-0000-0000-000000000005" CameraIndexOutputKey="11111111-0000-0000-0000-000000000006">
+    <ModbusTCPServer>
+      <PointIOCount BitInputCount="0" BitOutputCount="3" FloatInputCount="0" FloatOutputCount="0" IntInputCount="0" IntOutputCount="0" NumericInputCount="0" NumericOutputCount="0" />
+      <PointIOOffset BitInputOffset="0" BitOutputOffset="10" NumericInputOffset="0" NumericOutputOffset="0" />
+      <BitOutput0 PointIOKey="00000000-0000-0000-0000-00000000000b" />
+      <BitOutput1 PointIOKey="00000000-0000-0000-0000-000000000000" />
+      <BitOutput2 PointIOKey="11111111-0000-0000-0000-000000000004" />
+      <Properties ScaleFactor="100" />
+    </ModbusTCPServer>
+  </Drivers>
+</FactoryIO>"""
+
+
+def test_wire_controls_adds_only_the_missing_tags_and_keeps_the_rest(tmp_path, monkeypatch):
+    from gxw_ladder import factoryio
+    p = tmp_path / "W.factoryio"
+    p.write_bytes(WIRE_XML.encode("utf-8"))
+    before = p.read_bytes()
+    r = factoryio.wire_controls(p)
+    got = {x["what"]: (x["table"], x["slot"], x["addr"]) for x in r["added"]}
+    assert got == {"run": ("outputs", 1, 11),            # 빈 칸(1번)에 — 주소는 자리 옮김(10)을 더한 것
+                   "reset": ("outputs", 3, 13),          # 빈 칸이 없으면 개수를 늘리고 새 칸
+                   "camera": ("holding_registers", 0, 0), "running": ("inputs", 0, 0), "paused": ("inputs", 1, 1)}      # pause는 이미 이어져 있어 건너뜀
+    after = p.read_bytes()
+    assert after[:3] == b"\xef\xbb\xbf" and b"\r\n" not in after
+    text = after.decode("utf-8-sig")
+    assert 'BitInputCount="2" BitOutputCount="4"' in text and 'NumericOutputCount="1"' in text
+    assert '<BitOutput0 PointIOKey="00000000-0000-0000-0000-00000000000b" />' in text and text.index("<BitOutput3 ") < text.index("<Properties")
+    assert Path(r["backup"]).read_bytes() == before and not (tmp_path / "W.factoryio.wiretmp").exists()
+    sc = factoryio.read_scene(p)
+    assert sc["tags"]["outputs"][0]["name"] == "IN Feed | Run" and set(factoryio.controls(sc)) == {"run", "pause", "reset", "camera", "running", "paused"}
+    assert factoryio.wire_controls(p) == {"added": [], "backup": "", "path": str(p)}             # 다시 눌러도 또 고치지 않는다
+    assert len(list(tmp_path.glob("W.factoryio.bak-*"))) == 1
+    bad = tmp_path / "Bad.factoryio"
+    bad.write_text('<FactoryIO><Drivers CurrentDriver="0" /></FactoryIO>', encoding="utf-8")
+    with pytest.raises(ValueError, match="Modbus"):
+        factoryio.wire_controls(bad)
+    assert bad.read_text(encoding="utf-8").startswith("<FactoryIO><Drivers")                    # 못 고치면 그대로
+    # 앱: 단추
+    app = pytest.importorskip("app")
+    monkeypatch.setattr(app, "DATA", tmp_path)
+    monkeypatch.setattr(app, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(app, "MAPS", tmp_path / "maps")
+    monkeypatch.setattr(app, "EDITS", tmp_path / "edits")
+    api = app.Api()
+    api._mcp.file = tmp_path / "mcp.json"
+    try:
+        q = tmp_path / "Q.factoryio"
+        q.write_bytes(WIRE_XML.encode("utf-8"))
+        assert api.scene_info(str(q))["cam_tag"] is False
+        api._fio_ctl = {"server": None, "ctl": {}}
+        r = api.scene_wire_controls(str(q))
+        assert r["ok"] and len(r["added"]) == 5 and api._fio_ctl is None and api.scene_info(str(q))["cam_tag"] is True
+        assert "Modbus" in api.scene_wire_controls(str(bad))["error"] and not api.scene_wire_controls(None)["ok"]
+    finally:
+        api.shutdown()
