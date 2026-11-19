@@ -551,10 +551,11 @@ $("#scMake").addEventListener("click", async () => {
   b.disabled = false; b.textContent = "다시 만들기";
   if (!r?.ok || r.state === "error") { box.innerHTML = `<div class="bad">${esc(r?.error || "만들지 못했습니다")}</div>`; return; }
   const p = r.plan, c = p.check; SC.job = id;
-  box.innerHTML = `<div>${c.errors.length ? `<span class="bad">검사에 걸린 것이 있습니다 (${c.errors.length})</span>` : `<span class="okc">검사 통과</span>`} · ${c.steps}스텝 · ${c.gxw_ok ? ".gxw로 저장 가능" : ".gxw 저장은 확인 필요"}</div>`
+  box.innerHTML = `<div>${c.errors.length ? `<span class="bad">검사에 걸린 것이 있습니다 (${c.errors.length})</span>` : `<span class="okc">검사 통과</span>`} · ${c.steps}스텝${p.asked_again ? " · AI에게 한 번 되물어 고친 결과" : ""} · ${c.gxw_ok ? ".gxw로 저장 가능" : ".gxw 저장은 확인 필요"}</div>`
     + (p.summary ? `<h5>이 래더가 하는 일</h5><div style="white-space:pre-wrap">${esc(p.summary)}</div>` : "")
     + (c.errors.length ? `<h5>고쳐야 하는 것</h5><div class="bad">${esc(c.errors.join("\n"))}</div>` : "")
-    + (c.warnings.length ? `<h5>참고</h5><div class="warn">${esc(c.warnings.join("\n"))}</div>` : "")
+    + (c.warnings.length ? `<h5>참고${c.silent?.length ? " — 빠진 설비는 [원하는 공정]에 그 동작을 적고 다시 만들면 들어갑니다" : ""}</h5><div class="warn">${esc(c.warnings.join("\n"))}</div>` : "")
+    + (Object.keys(c.unused || {}).length ? `<h5>AI가 일부러 쓰지 않은 액추에이터와 이유</h5><div style="white-space:pre-wrap">${esc(Object.entries(c.unused).map(([d, r]) => `- ${d}: ${r}`).join("\n"))}</div>` : "")
     + (p.notes.length ? `<h5>AI가 적은 확인할 점</h5><div style="white-space:pre-wrap">${esc(p.notes.map((n) => "- " + n).join("\n"))}</div>` : "")
     + `<h5>명령 목록</h5><pre>${esc(p.il)}</pre>`;
   $("#scOpen").disabled = !p.il;

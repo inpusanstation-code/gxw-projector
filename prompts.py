@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 7
+VERSION = 8
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -161,8 +161,12 @@ Reply with ONE JSON object, nothing else:
 {"summary": "이 래더가 공장을 어떻게 돌리는지 — 순서대로, 학생이 읽는 설명 (한국어)",
  "il": "NOTE \"시작·정지\"\nLD X0\nOR M0\nANI X1\nOUT M0\n...\nEND",
  "names": {"M0": "운전 중", "T0": "배출 지연"},
+ "unused": {"Y2B": "이 액추에이터를 래더에서 쓰지 않는 이유 (한국어)"},
  "notes": ["확인이 필요한 가정, 한 줄씩 (한국어)"]}
 Rules:
+- Cover the WHOLE scene, not just the obvious part: every actuator in the scene must either be driven by the ladder or be listed in "unused" with a concrete reason
+  (for example: a stop/reset input of a machine that this process never needs, or a route the goal says not to use). Leaving an actuator out silently means that machine never moves.
+  For large scenes write the program section by section (one NOTE group per machine or zone) until all of them are handled.
 - All text values in Korean.
 - il: one instruction per line, operands separated by spaces. Start each functional group with a statement line: NOTE "짧은 제목". End with END.
 - Use ONLY the instructions listed under ALLOWED. Timers: OUT T0 K30 (100 ms units, K30 = 3 s). Counters: OUT C0 K5, reset with RST C0. Comparison contacts: LD= D200 K1.

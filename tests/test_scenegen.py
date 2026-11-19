@@ -75,7 +75,9 @@ def test_check_catches_invented_devices_and_unknown_instructions(api, scene):
     bad = scenegen.check(api, BAD["il"], sc)
     assert any("Y99" in e and "장면에 없는" in e for e in bad["errors"]) and any("FROBNICATE" in e for e in bad["errors"])
     idle = scenegen.check(api, "LD X0\nOUT Y21\nEND", sc)
-    assert idle["errors"] == [] and "Y20" in idle["warnings"][0]
+    assert idle["errors"] == [] and idle["silent"] == ["Y20", "Y22"] and "2개" in idle["warnings"][0] and "Y22(FACTORY I/O (Run))" in idle["warnings"][0]
+    why = scenegen.check(api, "LD X0\nOUT Y21\nEND", sc, unused={"Y20": "표시등은 이 공정에 필요 없다", "Y21": "쓰고 있으니 무시", "Y22": " "})
+    assert why["silent"] == ["Y22"] and list(why["unused"]) == ["Y20"] and "Start light" in why["unused"]["Y20"]      # 이유를 적은 것만 빠진다
     assert scenegen.clean({"il": ["LD X0", "OUT Y21"]})["il"].endswith("END") and scenegen.clean("망가진 답")["il"] == ""
 
 
@@ -124,3 +126,20 @@ def test_scene_without_tags_or_ai_error_is_reported(api, tmp_path, monkeypatch):
     r = wait(api, api.scene_generate({"path": str(scene)})["id"])
     assert r["state"] == "error" and "API 키" in r["error"]
     assert not api.scene_open("nope")["ok"]
+
+
+def test_silently_skipped_actuators_are_sent_back_once(api, scene, monkeypatch):
+    """검사는 통과해도 안 쓴 액추에이터가 있으면 한 번 되묻는다 → 채우거나 이유를 적은 답으로 바꾼다. 나아지지 않으면 처음 것 그대로."""
+    part = {"summary": "컨베이어만", "il": "LD X0\nOUT Y21"}
+    full = {"summary": "전부", "il": "LD X0\nOUT Y21\nLD M999\nORI M999\nOUT Y22", "unused": {"y20": "표시등은 쓰지 않는다"}}
+    fake = FakeLLM([part, full])
+    monkeypatch.setattr(api, "_llm", lambda: fake)
+    r = wait(api, api.scene_generate({"path": str(scene)})["id"])
+    c = r["plan"]["check"]
+    assert r["plan"]["asked_again"] and c["silent"] == [] and c["warnings"] == [] and "Y20" in c["unused"] and "OUT Y22" in r["plan"]["il"]
+    ask = fake.calls[1][0]
+    assert "never driven" in ask and "Y20  Start light" in ask and "Y22  FACTORY I/O (Run)" in ask and "does not pass" not in ask
+    fake2 = FakeLLM([part, part])                                         # 다시 물어도 그대로면 처음 답 + 참고 표시
+    monkeypatch.setattr(api, "_llm", lambda: fake2)
+    r = wait(api, api.scene_generate({"path": str(scene)})["id"])
+    assert not r["plan"].get("asked_again") and r["plan"]["check"]["silent"] == ["Y20", "Y22"] and len(fake2.calls) == 2

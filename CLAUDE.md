@@ -39,6 +39,8 @@
 - `scenegen.py` — **Factory IO 장면(.factoryio) → 래더 자동 만들기 → .gxw 저장**(사용자: ".factoryio 파일을 열어서 자동으로 pymodbus로 레더 구현하고, gxw로 저장되게"):
   `brief`(장면 태그: 장치·주소·이름·설비 종류) → `generate`(앱의 AI 연결, `prompts.SCENEGEN_SYSTEM` — JSON {summary, il, names, notes})
   → `check`(명령은 `ALLOWED`만 · **X/Y는 장면에 있는 장치만** · 시뮬레이터가 읽는지 · **기본 본 파일 `examples/train_Q2_3.gxw`(Q02/Q02H)로 .gxw에 써지는지** — 걸리면 AI에게 한 번 되돌려 묻는다)
+  **안 쓴 액추에이터**(사용자가 큰 장면에서 12개 넘게 빠진 것을 보고 물음 → "그렇게 바꿔줘"): AI는 모든 액추에이터를 쓰거나 `unused {장치: 이유}`에 적어야 한다.
+  `check`의 `silent`(이유 없이 빠진 것 — FACTORY I/O (Pause)·(Reset)은 안 셈)가 있으면 검사 오류와 함께 **한 번 되묻고**, (오류 수, silent 수)가 줄었을 때만 그 답으로 바꾼다(`asked_again`). 창에는 빠진 것 전부와, AI가 적은 이유를 따로 보여 준다.
   → `Api.scene_open` = `new_project`(매핑·이름은 장면대로, 매핑의 `scene`에 경로). API `scene_info`·`scene_pick`·`scene_scenes`·`scene_generate`(스레드)·`scene_generate_poll`.
   화면: 프로젝트 메뉴 [Factory IO 장면에서 래더 만들기…] 또는 열기 창에서 .factoryio를 고르면 `#sceneDlg` → [AI로 래더 만들기] → [프로젝트로 열기] → 래더 옆 pymodbus 코드 창이 열리고, 체크돼 있으면 .gxw 저장 창(본 파일 = 기본 본 파일).
   프롬프트의 약속: FACTORY I/O (Run)이 액추에이터에 있으면 늘 켠다(`LD M999 / ORI M999 / OUT …`), 정지 버튼·반사형 센서는 평소 ON. **AI가 쓴 래더가 공장을 제대로 돌리는지는 돌려 봐야 안다** → [문제 고치기]로. tests/test_scenegen.py는 가짜 AI(만들기 → 열기 → .gxw 저장 → 다시 읽기까지).
