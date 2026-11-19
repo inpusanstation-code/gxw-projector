@@ -295,6 +295,15 @@
   ⑤ **QA 차례 기억**: 고른 설비 차례·됐다 표시·지금 구역을 프로젝트마다 localStorage(`gx_qa_<제목>` — `qaSave`·`qaRestore`)에 두고 [QA 세션]을 다시 켜면 그 자리에서.
   ⑥ **공정 설계 창에서 이어서 열기**: `scene_info`의 `project`(`Api._scene_project` — 매핑의 scene이 이 장면인 가장 최근 프로젝트) → 창 위쪽에 "이 장면으로 만들어 둔 프로젝트가 있습니다" + [이어서 열고 QA 계속]·[이어서 열기] `[data-scresume]`.
   공정 설계는 원래 장면별로 `data/specs/`에 저장된다(장면을 다시 고르면 그대로 나온다). tests/test_designfix.py(자동 저장 · 같은 래더 물려받기 · 손으로 잇기).
+- `fioparts.py` — **Factory IO 설비 사전**(사용자: "도무지 AI를 붙여도 문제점 해결을 못하는데 개선 방안 없나?" — AI는 태그 이름('Base CNC | Start')만 보고 설비의 동작을 짐작하고 있었다):
+  `PARTS`[(prefab 정규식, 제목, 글)] = **Factory IO 설명서(docs.factoryio.com/manual/parts — stations·heavy-load·light-load·sensors·operators·items, `curl`로 읽음)의 태그 표·수치** + "Consequences:"(그 사실에서 끌어낸 것 — 실제 Factory IO로 확인 전).
+  가공기(로봇이 entry bay의 원료를 스스로 싣는다 · Busy는 처리 중일 때만 · 원료 아닌 것은 Error · lid 6초/base 3초) · 2축 집게(Moving은 움직이는 동안만 = 짧은 펄스) · 3축 집게(디지털은 rising edge마다 0.125 m 한 걸음) ·
+  위치 결정기 · 팝업 휠 분류기((+)가 구동, Left/Right는 방향) · 푸셔(Back Limit는 평소 ON) · 멈춤 날·롤러 멈춤(평소 내려가 있음, 출력 = 올리기) · 턴테이블 · 엘리베이터 · 스태커 크레인(목표 1~54, 0 = 멈춤, 55 = 대기) ·
+  저울(부품 무게) · 비전 센서(숫자 0~9의 뜻, All ID는 종류가 아님) · RFID · 컨베이어 속도. **설명서에 없는 설비는 적지 않는다(추측 금지).** 반사형 센서는 설명서의 태그 설명('beam interrupted')과 PC에서 본 것(평소 ON)이 달라 둘 다 적었다.
+  `notes(layout, only)` = 그 장면에 있는 설비의 항목만 + 설비마다 "이 장면: [구역] 장치 = 태그 이름"(태그가 둘 이상인 것) → `flowauto.fill_design`의 head와 `fix_design`의 user 글에 붙는다(사용자 장면에서 약 1만 1천 자).
+  `DESIGN_FIX_SYSTEM`: 이 글을 먼저 읽고 근거로 삼을 것 · 기다리는 센서가 기록에서 한 번도 안 바뀌었으면 부품이 못 닿는 것 · **"[앞서 적용했지만 풀리지 않은 수정]"**은 되풀이하지 말고 다른 원인을, 두 번 실패하면 그 until을 시간으로 바꿔 줄이 서지 않게.
+  화면: 적용한 수정의 원인·요약을 `QA.target.tries`에 모아 `qaTriesText`가 다음 질문에 붙인다(통과하면 안 붙임). **[자동 적용]이 켜져 있으면 `qaAutoRetry`**(qaTick): 적용 뒤 고른 범위가 또 멈추면 스스로 다시 묻는다(수정 `QA_AUTO_MAX` 3번까지, `autoAt`으로 한 번씩만).
+  tests/test_fioparts.py. **실제 AI가 이 글로 더 잘 고치는지는 PC에서 확인 전.** 다음 후보(사용자에게 제안함, 아직 안 만듦): AI가 수정안을 내기 전에 설비를 잠깐 켜 보고 센서를 보는 '실험'.
 - `trial.py` — **자동 시운전**(사용자: "돌려 보고 시작→끝 확인해서 고치기 되풀이도 만들어줘"): `Trial`(스레드) 한 번의 흐름 = ① 처음 상태로(FACTORY I/O (Run) 태그가 이어져 있으면 껐다 켜서 장면 리셋 + PLC 0, 없으면 이어서 돌리고 그렇게 적음)
   ② PLC RUN + 시작 버튼을 0.5초 대신 누름(PLC의 그 입력을 잠깐 강제) ③ `fixer.Recorder`의 기록에서 **시작 지점 센서가 켜진 뒤 끝 지점 센서가 켜지면 성공**, 제한 시간이 지나면 실패
   ④ 실패면 `fixer.propose(…, record_since=t0, images=화면 캡처)`(문제 글 = 목표·본 것·리셋 여부·공정 설계 글) → 수정안을 `Api.fix_apply`로 **확인 없이 바로 적용** → 다음 번. 마지막 번에는 AI를 안 부른다.

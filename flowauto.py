@@ -522,7 +522,8 @@ def fix_design(llm, scene: dict, layout: dict, spec: dict, problem: str, observe
     if not str(problem or "").strip():
         raise ValueError("어떤 문제가 있는지 적어 주세요")
     shown = {k: v for k, v in spec.items() if k not in ("ui", "note")}
-    user = "\n\n".join(x for x in [scenegen.brief(scene), layout_brief(layout), "[지금 공정 설계(JSON) — path의 번호는 이 JSON의 자리(0부터)]\n" + json.dumps(shown, ensure_ascii=False, indent=1),
+    import fioparts
+    user = "\n\n".join(x for x in [scenegen.brief(scene), layout_brief(layout), fioparts.notes(layout), "[지금 공정 설계(JSON) — path의 번호는 이 JSON의 자리(0부터)]\n" + json.dumps(shown, ensure_ascii=False, indent=1),
                                      settings, ("[돌려 본 기록]\n" + observed) if observed else "", "[사용자가 본 문제]\n" + str(problem).strip()[:3000]] if x)
 
     return _ask_ops(llm, prompts.DESIGN_FIX_SYSTEM, user, spec, scene, images)
@@ -629,7 +630,8 @@ def fill_design(llm, scene: dict, layout: dict, spec: dict, request: str = "", h
     import scenegen
     from llm import LLMError
     rounds = fill_rounds(spec)
-    head = [scenegen.brief(scene), layout_brief(layout), handlers_text(hs or [], layout)]
+    import fioparts
+    head = [scenegen.brief(scene), layout_brief(layout), handlers_text(hs or [], layout), fioparts.notes(layout)]   # 설비가 실제로 움직이는 방식(설명서)
     want = "[사용자가 바라는 것]\n" + (str(request).strip()[:3000] or "따로 없음 — 이 공장이 시작에서 끝까지 돌아가도록 빠진 동작을 채워 줄 것")
     cur, ops, summary, cannot, questions, failed, asked = spec, [], [], [], [], [], False
     for n, (title, scope) in enumerate(rounds):

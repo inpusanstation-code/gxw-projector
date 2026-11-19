@@ -2760,6 +2760,21 @@ function qaNextZone() {                                      // 됐다 → 이 �
   const li = QA.target.li + 1; if (QA.st.lines[li]?.zones?.length) return qaSetTarget(li, 0);
   QA.target = null; qaPaint(); toast("마지막 구역까지 왔습니다 — 남은 구역은 구역 칩을 눌러 고르세요", false, 6000);
 }
+/* 풀리지 않은 수정을 다음 질문에 알려 준다(사용자: "도무지 AI를 붙여도 문제점 해결을 못하는데") — 같은 진단을 되풀이하지 않게.
+   통과가 한 번도 없는 동안 적용한 수정의 원인·요약(`QA.target.tries`, 최근 3개). 통과하면(`qaTrack`) 비운다. */
+function qaTriesText() {
+  const t = (QA.target?.tries || []).slice(-3); if (!t.length || QA.target.passes) return "";
+  return "[앞서 적용했지만 풀리지 않은 수정]\n" + t.map((x, i) => `  ${i + 1}) 진단: ${x.cause || "-"}\n     고친 것: ${x.summary || "-"}`).join("\n") + "\n→ 위 진단은 틀렸을 가능성이 높다. 같은 것을 다시 내지 말고 다른 원인을 찾을 것.\n";
+}
+/* [자동 적용]이 켜져 있으면: 적용하고 다시 돌렸는데 고른 범위가 또 멈추면 스스로 다시 묻는다(많아야 QA_AUTO_MAX번 — 지난 시도를 같이 준다) */
+const QA_AUTO_MAX = 3;
+function qaAutoRetry(r) {
+  const t = QA.target; if (!t || QA.fix.state !== "applied" || QA.busy || Tutor.busy || !$("#fixAuto").checked) return;
+  if (t.passes || t.fixes >= QA_AUTO_MAX || t.autoAt === t.fixes) return;
+  const x = qaTargetZone(r); if (!x?.l || !qaStalled(x.l) || !(x.z.from <= x.l.k && x.l.k <= x.z.to)) return;
+  t.autoAt = t.fixes;
+  qaFixAsk(qaTargetProblem(x, ""), `${x.z.part != null ? "설비 " + x.z.name : x.z.name + " 구역"} · 수정 ${t.fixes}번 뒤에도 멈춤 → 자동으로 다시 (${t.fixes + 1}/${QA_AUTO_MAX})`);
+}
 function qaTargetProblem(x, note) {                          // AI에게 줄 글: 이 구역(또는 이 설비)만
   if (x.z.part != null) {
     const { l, z } = x, inZone = l && z.from <= l.k && l.k <= z.to;
@@ -2768,7 +2783,7 @@ function qaTargetProblem(x, note) {                          // AI에게 줄 글
       + (z.rules.length ? `이 설비가 걸린 '늘 보는 분류': ${z.rules.join(" / ")}\n` : "") + (z.always.length ? `운전 중 늘 켜 두는 장치: ${z.always.join(", ")}\n` : "")
       + (z.unused ? "지금 설계는 이 설비를 전혀 쓰지 않는다 — 이 설비가 제 일을 하도록 설계에 넣어라(흐름이 멈추지 않게).\n" : "")
       + (l ? (inZone ? qaProblem(l) : `지금 ${l.name}은 ${l.k}단계에 있다.`) + "\n" : "")
-      + (QA.target.fixes ? `이 설비에는 이미 수정을 ${QA.target.fixes}번 적용했고, 그 뒤 이 설비의 단계를 통과한 횟수는 ${QA.target.passes}번이다.\n` : "")
+      + (QA.target.fixes ? `이 설비에는 이미 수정을 ${QA.target.fixes}번 적용했고, 그 뒤 이 설비의 단계를 통과한 횟수는 ${QA.target.passes}번이다.\n` : "") + qaTriesText()
       + `**이 설비와, 이 설비를 쓰는 단계·분류 규칙·이 설비의 장면 설정만** 고친다. 다른 설비·다른 줄은 건드리지 말 것(사용자가 설비마다 차례로 고친다).`
       + (note ? `\n사용자가 본 것: ${note}` : "");
   }
@@ -2776,7 +2791,7 @@ function qaTargetProblem(x, note) {                          // AI에게 줄 글
   return `사용자가 지금 QA하는 구역: ${l.name}의 [${z.name}] 구역 (${z.from}~${z.to}단계).\n`
     + z.steps.map((st) => `  ${st.k}단계 [${st.name}]: 켜는 것 ${st.outs.join(", ") || "없음"} → ${st.wait} 다음 단계`).join("\n") + "\n"
     + (inZone ? qaProblem(l) : `지금 이 줄은 ${l.k}단계에 있다(${l.k < z.from ? "아직 이 구역에 오지 않음" : "이 구역을 지나감"}).`) + "\n"
-    + (QA.target.fixes ? `이 구역에는 이미 수정을 ${QA.target.fixes}번 적용했고, 그 뒤 이 구역을 통과한 횟수는 ${QA.target.passes}번이다.\n` : "")
+    + (QA.target.fixes ? `이 구역에는 이미 수정을 ${QA.target.fixes}번 적용했고, 그 뒤 이 구역을 통과한 횟수는 ${QA.target.passes}번이다.\n` : "") + qaTriesText()
     + `**이 구역만** 고친다 — 목표는 부품이 이 구역을 지나 다음 구역${nx ? ` [${nx.name}]` : ""}의 첫 센서에 닿는 것. 다른 구역·다른 줄의 단계는 건드리지 말 것(사용자가 구역마다 차례로 고친다).`
     + (note ? `\n사용자가 본 것: ${note}` : "");
 }
@@ -2904,7 +2919,7 @@ function qaPaint() {
 async function qaTick() {
   clearTimeout(QA.timer); if (!QA.on) return;
   const el = document.activeElement;
-  if (!document.hidden && !(el && el.matches?.("[data-qastall]"))) { try { const r = await window.pywebview.api.qa_state(); if (r?.ok) { QA.st = r; if (!QA.restored && FVMAP.L) { QA.restored = true; qaRestore(); } qaTrack(r); qaPaint(); qaSave(); } } catch (e) { /* 다음에 */ } }
+  if (!document.hidden && !(el && el.matches?.("[data-qastall]"))) { try { const r = await window.pywebview.api.qa_state(); if (r?.ok) { QA.st = r; if (!QA.restored && FVMAP.L) { QA.restored = true; qaRestore(); } qaTrack(r); qaAutoRetry(r); qaPaint(); qaSave(); } } catch (e) { /* 다음에 */ } }
   QA.timer = setTimeout(qaTick, 700);
 }
 async function qaStart() {
@@ -2975,7 +2990,7 @@ async function qaFixApply() {
   if (!r?.ok) { QA.fix = { ...f, state: "error", error: r?.error || "적용하지 못했습니다" }; qaPaint(); return; }
   $("#fixUndo").disabled = false; await fixRefresh();
   if (!(await sceneSetAfter(r))) await qaReset();              // 장면 설정을 넣었으면 Factory IO를 다시 열고(새로 고침이 연결·실행까지), 아니면 그냥 처음부터
-  if (QA.target) { QA.target.fixes++; QA.target.passes = 0; QA.target.prevK = 0; }
+  if (QA.target) { QA.target.fixes++; QA.target.passes = 0; QA.target.prevK = 0; (QA.target.tries ||= []).push({ cause: String(f.plan.cause || "").slice(0, 500), summary: String(f.plan.summary || "").slice(0, 500) }); }
   QA.fix = { state: "applied", summary: f.plan.summary }; qaPaint();
 }
 function qaSend() {                                          // QA 입력칸에서 Enter·[AI에게 고치게]: 적은 문제를 고른 범위(설비·구역)로, 고른 것이 없으면 범위 없이

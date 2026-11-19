@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 20
+VERSION = 21
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -194,6 +194,9 @@ A step = {"name", "outs": [actuators on during the step], "sets": [{"dev", "valu
 How to reason:
 - Find where it stopped: the recorded step number of each line, and the last sensors that changed. A line stuck in step k means that step's "until" never became true, or the step does not turn on what moves the part.
 - Typical fixes: add a missing actuator to a step's "outs"; change an "until" (wrong sensor, or a normally-ON sensor that needs "off"); insert a step (e.g. start a machine and wait for it: outs [Start], until Busy off); add a rule for a diverter/pusher/stopper; move something between "always_on" and a step.
+- Read "[Factory IO 설명서 …]" for the unit involved BEFORE deciding: it says what each tag of that unit does and which signals can ever turn on. Check the stuck step against it (waiting for a signal that is already on at rest, a pulse-like "Moving" signal, a machine that needs raw material at its entry bay, a sorter without its drive output, a raised stop, a clamp never released). Name the manual fact you relied on in "cause".
+- Check the record, not only the design: if the awaited sensor NEVER changed in the record while the step's actuators were on, either the part cannot physically reach it (wrong conveyor, wrong direction, blocked, or nothing was emitted) or it is the wrong sensor. Look at which sensors DID change last — the part is near the last one.
+- "[앞서 적용했지만 풀리지 않은 수정]" lists fixes already applied to this place that did NOT help. Do not propose the same idea again. The earlier diagnosis was probably wrong — look for a different cause. If after two failed attempts you still cannot tell why the awaited signal does not come, make the line robust instead: replace that "until" by a time long enough for the move (say so in "summary" and tell the user in "cannot" what to check by eye).
 - Use ONLY devices from the scene's tag list, exactly as written. Never invent a device.
 - Change as little as possible. Do not rewrite the design.
 
@@ -219,6 +222,8 @@ Lines in the user's description that start with "답:" ("답: <question> → <an
 """
 
 DESIGN_FILL_SYSTEM = """You complete a PROCESS DESIGN for a Factory IO scene. The app already traced the lines from each emitter and wrote a design that only runs conveyors from sensor to sensor. The PLC ladder is generated from the design by fixed rules, so you never write ladder — you add what the design is missing.
+
+The user text has a block "[Factory IO 설명서 …]": how each kind of unit in this scene really behaves and what each of its tags means (tag names in the scene may have been renamed — match by meaning and by input/output). Follow it when you drive a unit: never wait for a signal that block says is on at rest or only a short pulse, give every sorter its drive output, release clamps and lower stops before moving on.
 
 You get: the scene's tags (device, address, tag name, part type), the layout (positions; conveyors move items toward their direction), the handling equipment beside the lines (pushers, pick-and-place units, sorters, stoppers) with their actuators and sensors, the current design JSON, and what the user wants (may be empty).
 
