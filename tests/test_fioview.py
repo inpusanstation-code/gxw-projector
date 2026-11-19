@@ -374,10 +374,12 @@ def test_layout_gives_positions_in_metres_with_tags_and_saved_cameras(tmp_path, 
     monkeypatch.setattr(factoryio, "write_control", lambda *a: wrote.append(a[3:]))
     try:
         info = api.scene_info(str(p))
-        assert info["ok"] and len(info["layout"]["parts"]) == 3 and info["cam_base"] == 0
+        assert info["ok"] and len(info["layout"]["parts"]) == 3 and info["cam_base"] == 1
         sc = factoryio.read_scene(p)
         monkeypatch.setattr(factoryio, "survey", lambda s, scene_path=None, folder=None: {"scene": sc, "server": {"host": "127.0.0.1", "port": 1}, "scene_guess": True})
         monkeypatch.setattr(factoryio, "read_control_state", lambda *a: {})
+        assert app.DEFAULTS["fio_cam_base"] == 1                                # 사용자 PC에서 맞은 값
+        api._settings.update(fio_cam_base=0)
         r = api.scene_camera(1)
         assert r["ok"] and wrote[-1] == ("holding_registers", 1, 1)
         assert (r["wrote"], r["addr"], r["running"], r["can_run"]) == (1, 1, None, False)             # 무엇을 어디에 썼는지 (실행 여부는 Running 태그가 없어 모름)
@@ -525,7 +527,7 @@ def test_control_tags_come_from_the_scene_in_use_not_a_guess(tmp_path, monkeypat
     try:
         api._fio_ctl = {"server": {"host": "h", "port": 1}, "ctl": {}, "scene": "다른 장면"}     # 앞서 추측한(틀린) 장면이 남아 있어도
         r = api.scene_camera(1, str(p))
-        assert r["ok"] and wrote[-1] == ("holding_registers", 1, 1) and api._fio_ctl["scene"] == str(p)
+        assert r["ok"] and wrote[-1] == ("holding_registers", 1, 2) and api._fio_ctl["scene"] == str(p)
         api._fio_ctl = None
         assert api.scene_info(str(p))["ok"] and api._ctl_scene == str(p)
         monkeypatch.setattr(factoryio, "scene_dir", lambda: tmp_path / "empty", raising=False)
@@ -550,7 +552,7 @@ def test_area_cameras_are_added_after_the_saved_ones_and_regenerated_not_duplica
     cams = factoryio.read_layout(p)["cameras"]
     assert [c["name"] for c in cams] == ["01 - Line", "02 - Far", "GXW 01 - IN Feed"]                # 기존 번호(0, 1)는 그대로, 새 것은 그 뒤
     assert text.index('Name="GXW 01') < text.index('Name="Current"') and '<PivotPosition X="11" Y="1" Z="23.75" />' in text
-    assert '<CameraPosition X="9" Y="9" Z="17.75" />' in text                                              # 보는 점에서 (-2, +8, -6)
+    assert '<CameraPosition X="11" Y="13" Z="21.25" />' in text                                            # 보는 점에서 (0, +12, -2.5) — 거의 바로 위
     assert factoryio.add_area_cameras(p)["added"] == 1 and len(factoryio.read_layout(p)["cameras"]) == 3   # 다시 해도 겹치지 않는다
     assert factoryio.read_scene(p)["tags"]["outputs"][0]["name"] == "IN Feed | Run"
     bad = tmp_path / "NoCam.factoryio"
@@ -570,3 +572,89 @@ def test_area_cameras_are_added_after_the_saved_ones_and_regenerated_not_duplica
         assert "카메라 칸" in api.scene_add_cameras(str(bad))["error"] and not api.scene_add_cameras(None)["ok"]
     finally:
         api.shutdown()
+
+
+def test_stream_serves_mjpeg_frames_only_with_the_token_and_stops_grabbing_when_nobody_watches():
+    import socket
+    import time
+    import urllib.error
+    import urllib.request
+    import fiostream
+    asked = []
+
+    def grab(w):
+        asked.append(w)
+        if len(asked) == 2:
+            raise fioview.ViewError("창이 없다")                               # 한 번 실패해도 영상은 이어진다
+        return {"data": b"\xff\xd8JPEG%d\xff\xd9" % len(asked), "mime": "image/jpeg"}
+
+    st = fiostream.Stream(grab=grab)
+    try:
+        assert st.url(800).startswith(f"http://127.0.0.1:{st.port}/v/{st.token}") and st.url(800).endswith("?w=800")
+        with pytest.raises(urllib.error.HTTPError):
+            urllib.request.urlopen(f"http://127.0.0.1:{st.port}/v/wrong", timeout=3)
+        fiostream.FPS, keep = 200, fiostream.FPS
+        try:
+            sk = socket.create_connection(("127.0.0.1", st.port), timeout=5)
+            sk.sendall(f"GET /v/{st.token}?w=5000 HTTP/1.0\r\n\r\n".encode())
+            got = b""
+            while got.count(b"--gxwframe") < 3:
+                got += sk.recv(65536)
+            sk.close()
+        finally:
+            fiostream.FPS = keep
+        assert b"multipart/x-mixed-replace; boundary=gxwframe" in got and b"Content-Type: image/jpeg" in got and b"\xff\xd8JPEG1\xff\xd9" in got
+        assert asked[0] == 1920                                                  # 폭은 240~1920으로 자른다
+        time.sleep(0.4)
+        n = len(asked)
+        time.sleep(0.3)
+        assert len(asked) == n and st.clients == 0                               # 보는 화면이 없으면 찍지 않는다
+    finally:
+        st.stop()
+
+
+def test_stream_api_is_off_where_it_cannot_capture(tmp_path, monkeypatch):
+    app = pytest.importorskip("app")
+    monkeypatch.setattr(app, "DATA", tmp_path)
+    monkeypatch.setattr(app, "SETTINGS_FILE", tmp_path / "settings.json")
+    api = app.Api()
+    api._mcp.file = tmp_path / "mcp.json"
+    try:
+        monkeypatch.setattr(fioview, "WINDOWS", False)
+        assert api.fio_stream(800) == {"ok": False} and "Windows" in api.fio_view_info()["error"]       # 화면은 한 장씩 받는 길로
+        monkeypatch.setattr(fioview, "WINDOWS", True)
+        monkeypatch.setattr(fioview, "streaming_ok", lambda: True)
+        monkeypatch.setattr(api, "_fio_pid", lambda: None)
+        fioview._WIN["win"] = None
+        monkeypatch.setattr(fioview, "find_window", lambda pid=None: None)
+        assert "찾지 못했습니다" in api.fio_view_info()["error"]
+        fioview._WIN["win"] = None
+        monkeypatch.setattr(fioview, "find_window", lambda pid=None: {"hwnd": 1, "title": "Factory I/O", "w": 1600, "h": 900, "min": False})
+        assert api.fio_view_info() == {"ok": True, "cw": 1600, "ch": 900, "title": "Factory I/O"}
+        r = api.fio_stream(5000)
+        assert r["ok"] and r["url"].endswith("?w=1920") and api.fio_stream(640)["url"].split("?")[0] == r["url"].split("?")[0]   # 서버는 하나
+    finally:
+        fioview._WIN["win"] = None
+        api.shutdown()
+
+
+def test_fast_grab_reads_the_window_unscaled_and_remembers_it(monkeypatch):
+    pytest.importorskip("PIL")
+    import io
+    from PIL import Image
+    u, g = _fake_windows(monkeypatch)
+    fioview._WIN["win"] = None
+    try:
+        r = fioview.grab_fast(400, 4242)
+        im = Image.open(io.BytesIO(r["data"]))
+        assert r["mime"] == "image/jpeg" and (r["w"], r["h"], r["cw"], r["ch"]) == (400, 300, 800, 600) and im.size == (400, 300)
+        assert abs(im.getpixel((200, 150))[0] - 0x80) < 4 and g.StretchBlt.calls == 0        # 줄이기는 Pillow가(GDI로 안 줄임)
+        fioview.grab_fast(400, 4242)
+        assert u.EnumWindows.calls == 1 and g.DeleteDC.calls == 4                              # 창 찾기는 한 번, 잡은 것은 장마다 놓는다
+        fioview._WIN["win"] = None
+        _fake_windows(monkeypatch, iconic=True)
+        with pytest.raises(fioview.ViewError, match="최소화"):
+            fioview.grab_fast(400, 4242)
+        assert fioview._WIN["win"] is None                                                     # 복원했는지 다음에 다시 본다
+    finally:
+        fioview._WIN["win"] = None

@@ -95,7 +95,7 @@ DEFAULTS = {
     "fio_unit": 1,
     "scan_ms": 20,
     "ai_vision": True,                          # 해설·문제 고치기에 Factory IO 화면 캡처를 함께 보낸다(그림을 읽는 모델만 — 못 받으면 그림 없이)
-    "fio_cam_base": 0,                          # 저장된 카메라의 첫 번호(0 또는 1) — Factory IO의 Camera Position 태그가 몇부터 세는지(PC에서 확인 필요)
+    "fio_cam_base": 1,                          # 저장된 카메라의 첫 번호(0 또는 1) — Factory IO의 Camera Position 태그가 몇부터 세는지(PC에서 확인 필요)
     "fix_auto": False,                          # 문제 고치기: AI의 수정안을 확인 없이 바로 적용(기본은 확인 후 적용)
     "ai_enabled": False,                        # AI 도우미(질문 창) — 이 앱은 조작·제어 도구라 기본은 숨김
     "open_autorun": False,                      # 파일을 열면 바로 RUN
@@ -170,6 +170,7 @@ class Api:
         self._upd_ready = None   # 받아 둔 업데이트(다시 시작 대기)
         self._rec = fixer.Recorder(self)             # 장치가 바뀐 순간의 기록 — 문제 고치기에서 AI의 눈
         self._fio_pid_at, self._fio_pid_val, self._fio_view_logged = 0.0, None, False
+        self._stream = None                          # Factory IO 화면의 연속 영상 서버(fiostream.Stream) — 처음 쓸 때 켠다
         self._trial = None                           # 자동 시운전(trial.Trial) — 한 번에 하나
         self._scene_jobs = {}                        # 장면에서 래더 만들기 작업(scene_generate)
         self._fio_srv, self._fio_srv_at = None, 0.0   # 응답하는 Factory IO Modbus 서버(15초 기억)
@@ -472,6 +473,31 @@ class Api:
             return {"ok": False, "error": f"화면을 찍지 못했습니다 ({type(e).__name__}: {e}) — 자세한 것은 data\\app.log"}
         import base64
         return {"ok": True, "src": f"data:{g['mime']};base64,{base64.b64encode(g['data']).decode('ascii')}", "w": g["w"], "h": g["h"], "title": g["title"], "cw": g["cw"], "ch": g["ch"]}
+
+    def fio_stream(self, max_w=960):
+        """Factory IO 화면의 연속 영상 주소(<img src>로 쓴다) — 못 쓰면(Windows가 아님·Pillow 없음) ok False → 화면은 한 장씩 받는다(fio_view)"""
+        from gxw_ladder import fioview
+        if not fioview.streaming_ok():
+            return {"ok": False}
+        if self._stream is None:
+            import fiostream
+            self._stream = fiostream.Stream(self._fio_pid)
+        return {"ok": True, "url": self._stream.url(max(240, min(1920, int(max_w or 960))))}
+
+    def fio_view_info(self):
+        """Factory IO 창이 있는지·크기(영상을 받는 동안 화면이 가끔 묻는다 — 창이 없거나 최소화면 이유를 보여 주려고, 마우스 좌표도 이 크기로 맞춘다)"""
+        from gxw_ladder import fioview
+        try:
+            win = fioview.window(self._fio_pid(), ttl=1.0)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        if not fioview.WINDOWS:
+            return {"ok": False, "error": "Factory IO 화면 보기는 Windows에서만 됩니다"}
+        if not win:
+            return {"ok": False, "error": "Factory IO 창을 찾지 못했습니다 — Factory IO를 켜 두세요"}
+        if win["min"]:
+            return {"ok": False, "error": "Factory IO 창이 최소화돼 있습니다 — 창을 복원하세요(다른 창에 가려지는 것은 괜찮습니다)"}
+        return {"ok": True, "cw": win["w"], "ch": win["h"], "title": win["title"]}
 
     def fio_input(self, events):
         """작은 창에서 한 마우스 조작을 Factory IO 창에 전달(실험 — 먹히는지는 Factory IO에 달렸다)"""
@@ -1797,6 +1823,8 @@ class Api:
     def shutdown(self):
         if self._trial:
             self._trial.stop.set()
+        if self._stream:
+            self._stream.stop()
         self._rec.stop()
         self._mcp.stop()
         self.opc_stop()

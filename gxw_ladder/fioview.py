@@ -134,11 +134,19 @@ def _grab_bgra(hwnd, max_w: int) -> tuple[bytes, int, int]:
         g.SetStretchBltMode(small_dc, 4)                      # HALFTONE
 
         def read() -> bytes:
-            g.StretchBlt(small_dc, 0, 0, tw, th, full_dc, 0, 0, w, h, 0x00CC0020)       # SRCCOPY
             head = struct.pack("<IiiHHIIiiII", 40, tw, -th, 1, 32, 0, 0, 0, 0, 0, 0)    # BITMAPINFOHEADER, 위에서 아래로
             info = ctypes.create_string_buffer(head, 40 + 12)
             buf = ctypes.create_string_buffer(tw * th * 4)
-            g.SelectObject(small_dc, old_small)               # GetDIBits는 DC에 잡혀 있지 않은 비트맵에서 읽어야 한다
+            if (tw, th) == (w, h):                            # 줄이지 않는다(빠르게 찍기) — 찍은 비트맵에서 바로 읽는다
+                old_full = g.SelectObject(full_dc, old_small)     # GetDIBits는 DC에 잡혀 있지 않은 비트맵에서 읽어야 한다
+                try:
+                    if not g.GetDIBits(full_dc, full_bmp, 0, th, buf, info, 0):
+                        raise ViewError("그림을 읽지 못했습니다 (GetDIBits)")
+                finally:
+                    g.SelectObject(full_dc, old_full)
+                return buf.raw
+            g.StretchBlt(small_dc, 0, 0, tw, th, full_dc, 0, 0, w, h, 0x00CC0020)       # SRCCOPY
+            g.SelectObject(small_dc, old_small)
             try:
                 if not g.GetDIBits(small_dc, small_bmp, 0, th, buf, info, 0):
                     raise ViewError("그림을 읽지 못했습니다 (GetDIBits)")
@@ -180,6 +188,59 @@ def grab(max_w: int = 960, pid: int | None = None, quality: int = 72) -> dict:
     bgra, w, h = _grab_bgra(win["hwnd"], int(max_w))
     data, mime = encode(bgra, w, h, quality)
     return {"data": data, "mime": mime, "w": w, "h": h, "title": win["title"], "cw": win["w"], "ch": win["h"]}   # cw·ch = 창의 진짜 크기(입력 전달 좌표)
+
+
+# ---------------------------------------------------------------- 빠르게 찍기 (연속 영상용 — fiostream.py)
+_WIN = {"at": 0.0, "pid": None, "win": None}
+
+
+def window(pid: int | None = None, ttl: float = 2.0) -> dict | None:
+    """Factory IO 창 — 찾기(EnumWindows)를 매 장마다 하지 않게 ttl초 기억한다. 크기·최소화 여부는 그동안 예전 값일 수 있다."""
+    import time
+    now = time.monotonic()
+    if _WIN["win"] is None or _WIN["pid"] != pid or now - _WIN["at"] > ttl:
+        _WIN.update(at=now, pid=pid, win=find_window(pid) or (find_window(None) if pid else None))
+    return _WIN["win"]
+
+
+def grab_fast(max_w: int = 960, pid: int | None = None, quality: int = 68) -> dict:
+    """연속 영상 한 장: 창 전체를 줄이지 않고 한 번에 읽은 뒤 Pillow로 줄여 JPEG(GDI의 HALFTONE 줄이기보다 빠르다). Pillow가 없으면 grab과 같다."""
+    if not WINDOWS:
+        raise ViewError("Factory IO 화면 보기는 Windows에서만 됩니다")
+    try:
+        from PIL import Image
+    except ImportError:
+        return grab(max_w, pid, quality)
+    win = window(pid)
+    if not win:
+        raise ViewError("Factory IO 창을 찾지 못했습니다 — Factory IO를 켜 두세요")
+    if win["min"]:
+        _WIN["win"] = None                                    # 복원했는지 다음에 다시 본다
+        raise ViewError("Factory IO 창이 최소화돼 있습니다 — 창을 복원하세요(다른 창에 가려지는 것은 괜찮습니다)")
+    try:
+        bgra, w, h = _grab_bgra(win["hwnd"], 1 << 30)         # 줄이지 않고
+    except ViewError:
+        _WIN["win"] = None
+        raise
+    import io
+    im = Image.frombuffer("RGB", (w, h), bgra, "raw", "BGRX", 0, 1)
+    tw, th = fit(w, h, int(max_w))
+    if (tw, th) != (w, h):
+        im = im.resize((tw, th), Image.BILINEAR)
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=quality)
+    return {"data": out.getvalue(), "mime": "image/jpeg", "w": tw, "h": th, "title": win["title"], "cw": w, "ch": h}
+
+
+def streaming_ok() -> bool:
+    """연속 영상을 쓸 수 있는가(Windows + Pillow)"""
+    if not WINDOWS:
+        return False
+    try:
+        import PIL  # noqa: F401
+        return True
+    except ImportError:
+        return False
 
 
 # ---------------------------------------------------------------- 입력 전달 (실험)

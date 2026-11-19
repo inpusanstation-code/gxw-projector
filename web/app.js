@@ -780,6 +780,7 @@ function scApplyLive(live) {
 }
 async function scLiveTick() {
   clearTimeout(SC.liveTimer);
+  if (!$("#sceneDlg").open || document.hidden) fioStreamStop($("#scImg"));
   if (!$("#sceneDlg").open) return;
   if (!document.hidden) {
     try {
@@ -787,8 +788,10 @@ async function scLiveTick() {
       if (r?.ok) { scApplyLive(r.live); if (SCMAP.sel == null) $("#scLiveState").textContent = `● 실시간 (${r.server.host}:${r.server.port})`; }
       else { scApplyLive(null); $("#scLiveState").textContent = "지금 값을 못 읽음"; $("#scLiveState").title = r?.error || ""; }
       const img = $("#scImg"), msg = $("#scImgMsg"), box = $(".sc-view");
-      const v = await window.pywebview.api.fio_view(Math.round(box.clientWidth * Math.min(2, devicePixelRatio || 1)));
-      if (v?.ok) { img.src = v.src; img.hidden = false; msg.hidden = true; } else { img.hidden = true; msg.hidden = false; msg.textContent = v?.error || "화면을 받지 못했습니다"; }
+      const vw = Math.round(box.clientWidth * Math.min(2, devicePixelRatio || 1));
+      const stream = await fioStreamSrc(img, vw);
+      const v = stream ? await window.pywebview.api.fio_view_info() : await window.pywebview.api.fio_view(vw);
+      if (v?.ok) { if (!stream) img.src = v.src; img.hidden = false; msg.hidden = true; } else { img.hidden = true; msg.hidden = false; msg.textContent = v?.error || "화면을 받지 못했습니다"; }
       SC.liveOk = !!r?.ok;
     } catch (e) { /* 다음에 다시 */ }
   }
@@ -1304,6 +1307,22 @@ async function tutorIncoming() {                         // 앱 밖의 AI가 해
    파이썬(gxw_ladder/fioview.py)이 Factory IO 창을 찍어 주고, 열려 있는 동안 간격을 두고 다시 받는다(앞 장을 받은 뒤에 다음 장).
    보기 전용. 같은 화면을 해설·문제 고치기 때 AI에게도 보낸다(설정 ai_vision). */
 const FV = { timer: 0, busy: false };
+/* 연속 영상(파이썬 fiostream.py — MJPEG): <img>의 src를 영상 주소로 두면 브라우저가 이어 그린다. 못 쓰는 PC(STREAM.ok false)에서는 예전처럼 한 장씩.
+   폭은 160 단위로 올려 잡아 창 크기를 조금 바꿀 때마다 다시 잇지 않게 한다. 안 볼 때는 fioStreamStop으로 끊는다(끊으면 파이썬도 찍기를 멈춘다). */
+const STREAM = { ok: undefined };
+async function fioStreamSrc(img, w) {
+  if (STREAM.ok === false) return false;
+  w = Math.max(320, Math.ceil(w / 160) * 160);
+  if (img.dataset.sw === String(w)) return true;
+  let r = null;
+  try { r = await window.pywebview.api.fio_stream(w); } catch (e) { /* 예전 판의 파이썬 */ }
+  STREAM.ok = !!r?.ok;
+  if (!r?.ok) return false;
+  img.onerror = () => { delete img.dataset.sw; };            // 끊겼다 — 다음 번에 다시 잇는다
+  img.dataset.sw = w; img.src = r.url;
+  return true;
+}
+function fioStreamStop(img) { if (img.dataset.sw) { delete img.dataset.sw; img.removeAttribute("src"); } }
 function fvSave() {
   const el = $("#fioView"), r = el.getBoundingClientRect();
   lsSet("gx_fio_view", JSON.stringify({ open: !el.hidden, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), rate: $("#fvRate").value }));
@@ -1312,17 +1331,21 @@ async function fvTick() {
   clearTimeout(FV.timer);
   const el = $("#fioView");
   if (el.hidden) return;
-  if (!document.hidden && !FV.busy) {
+  const img = $("#fvImg"), msg = $("#fvMsg");
+  if (document.hidden) fioStreamStop(img);
+  else if (!FV.busy) {
     FV.busy = true;
     try {
-      const r = await window.pywebview.api.fio_view(Math.round(el.clientWidth * Math.min(2, devicePixelRatio || 1)));
-      const img = $("#fvImg"), msg = $("#fvMsg");
-      if (r?.ok) { img.src = r.src; img.hidden = false; msg.hidden = true; $("#fvInfo").textContent = `${r.w}×${r.h}`; FV.cw = r.cw; FV.ch = r.ch; }
+      const w = Math.round(el.clientWidth * Math.min(2, devicePixelRatio || 1));
+      FV.stream = await fioStreamSrc(img, w);
+      $("#fvRate").hidden = FV.stream;
+      const r = FV.stream ? await window.pywebview.api.fio_view_info() : await window.pywebview.api.fio_view(w);   // 영상일 때는 창이 있는지·크기만 가끔 묻는다
+      if (r?.ok) { if (!FV.stream) img.src = r.src; img.hidden = false; msg.hidden = true; $("#fvInfo").textContent = FV.stream ? `${r.cw}×${r.ch} · 영상` : `${r.w}×${r.h}`; FV.cw = r.cw; FV.ch = r.ch; }
       else { img.hidden = true; msg.hidden = false; msg.textContent = r?.error || "화면을 받지 못했습니다"; $("#fvInfo").textContent = ""; }
     } catch (e) { /* 다음에 다시 */ }
     FV.busy = false;
   }
-  FV.timer = setTimeout(fvTick, $("#fioView img[hidden]") ? 2000 : +$("#fvRate").value);
+  FV.timer = setTimeout(fvTick, FV.stream || $("#fioView img[hidden]") ? 2000 : +$("#fvRate").value);
 }
 /* 조작 단추: Factory IO의 제어 태그(Run·Pause·Reset·Camera Position)에 쓴다 — 장면에서 주소에 이어져 있는 것만 켜진다 */
 function fvPaintCtl(state) {
@@ -1440,7 +1463,7 @@ function fvToggle(on) {
   const el = $("#fioView"), show_ = on ?? el.hidden;
   el.hidden = !show_; $("#fioBtn").classList.toggle("on", show_);
   if (show_ && !el.style.left) el.style.right = ($("#tutorPane").hidden ? 18 : $("#tutorPane").offsetWidth + 26) + "px";   // 옮긴 적이 없으면 해설 패널을 가리지 않는 자리에
-  if (show_) { fvTick(); fvLoadCtl().then(fvCtlState); if (lsGet("gx_fio_map") === "1") fvMapToggle(true); } else { clearTimeout(FV.timer); clearTimeout(FV.stTimer); clearTimeout(FV.mapTimer); }
+  if (show_) { fvTick(); fvLoadCtl().then(fvCtlState); if (lsGet("gx_fio_map") === "1") fvMapToggle(true); } else { clearTimeout(FV.timer); clearTimeout(FV.stTimer); clearTimeout(FV.mapTimer); fioStreamStop($("#fvImg")); }
   fvSave(); renderMenubar();
 }
 (() => {

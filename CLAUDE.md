@@ -76,7 +76,8 @@
   고침: 같은 카메라여도 다시 보내고 상태 줄에 그 이유를 적는다 + **[구역마다 카메라 만들기]** = `factoryio.add_area_cameras(path)`:
   `area_clusters`(태그 있는 설비·컨베이어를 반지름 5 m로 묶음 — 사용자 장면은 17구역, 설비에서 가장 가까운 카메라까지 가운데값 1.7 m) → `<Camera>` 칸의 기존 카메라 뒤·`Current` 앞에
   `GXW NN - 구역 이름`(OrbitCamera, 보는 점 = 구역 가운데 y 1, 카메라 = 보는 점 + (-2, +8, -6))을 넣는다. 기존 번호는 안 바뀌고, 다시 누르면 'GXW ' 것을 지우고 새로 만든다. 백업·다시 읽어 확인은 wire_controls와 같다.
-  **Factory IO가 이렇게 넣은 카메라를 받아들이는지는 PC에서 확인 전.**
+  **사용자 PC에서 확인: Factory IO가 이렇게 넣은 카메라를 받아들이고 태그로 전환된다 — 첫 번호는 1**(설정 `fio_cam_base` 기본값을 1로 바꿈). 그런데 "해당 설비를 잘 볼 수 있는 구도와는 거리가 멀다" —
+  비스듬히 보니 카메라와 설비 사이의 높은 구조물(창고 랙)에 가렸다 → `CAM_OFFSET = (0, 12, -2.5)`(거의 바로 위에서). 예전 구도의 카메라는 [구역마다 카메라 만들기]를 다시 눌러야 바뀐다. **새 구도가 보기 좋은지는 PC에서 확인 전.**
   **배치도는 누를 때 확대를 바꾸지 않는다**(사용자: "zoom은 유저가 정한 것에서 임의로 바뀌지 않도록") — 목록의 줄을 누르면 그 설비가 가운데 오게 옮기기만 하고, 배치도에서 누르면 그대로.
   **화면·배치도가 가운데**(사용자: "화면과 배치도를 메인으로 두는 게 직관적"): `#sceneDlg` = `.sc-main`(Factory IO 화면 + 큰 배치도, 창 높이를 채움) | `.sc-side`(장면 고르기 · 입출력 목록 `details.sc-box` · 공정 설계 · 결과).
   단계는 표가 아니라 카드(`.sp-step`). 배치도에서 설비를 누르면 배치도도 그 설비로 다가간다. **카메라 태그가 안 이어진 장면**(사용자 PC에서 "눌러도 화면 변화가 없다" — 원인이 이것, 그리고 Factory IO 창이 최소화돼 있었다):
@@ -99,6 +100,9 @@
   2단계 = 장면 파일(.factoryio)의 설비 형식 배우기(사용자가 장면 파일 쌍을 보내기로 함), 3단계 = AI가 장면을 만들고 고치기. Factory IO는 열린 장면을 밖에서 못 고친다 → 파일을 고쳐 다시 여는 방식뿐):
   Windows ctypes로 Factory IO 창을 찍는다 — `find_window`(프로세스의 가장 큰 보이는 창, 없으면 제목) → `PrintWindow(PW_RENDERFULLCONTENT)`, 온통 검으면 화면에서 BitBlt → HALFTONE으로 줄여 JPEG(Pillow, 없으면 PNG).
   **사용자 PC에서 확인: 화면이 잘 나온다**(2026-11-19 — 처음 판은 ctypes 함수를 사전의 열쇠로 써서 TypeError, 고친 뒤 됨). 리눅스에서는 tests/test_fioview.py의 가짜 user32·gdi32로 코드 경로만 돌린다. 
+  **연속 영상**(사용자: "화면 표현이 렉이 좀 걸리는데 부드럽게"): `fiostream.py` — 127.0.0.1의 임의 포트에 MJPEG(multipart/x-mixed-replace) 서버(주소에 켤 때마다 새 토큰, 초당 `FPS` 15장, 붙은 화면이 있을 때만 찍음).
+  `fioview.grab_fast`(창을 2초 기억 `window()`, 줄이지 않고 읽어 Pillow로 줄여 JPEG). API `fio_stream(max_w)` → {ok, url}(Windows + Pillow가 아니면 ok False → 화면은 예전처럼 `fio_view` 한 장씩) · `fio_view_info`(창이 있는지·크기 — 영상 중에는 2초마다 이것만).
+  화면: `fioStreamSrc(img, w)`(폭 160 단위)·`fioStreamStop(img)` — `#fvImg`·`#scImg` 둘 다. 창을 닫거나 앱이 안 보이면 끊는다. **실제 Windows에서 얼마나 부드러운지는 확인 전**(리눅스에서는 가짜 API·진짜 HTTP로만 시험).
   **창에서 Factory IO 조작**(사용자: "그 화면으로 컨트롤은 안 되나" → 둘 다 진행): ① 단추 `#fvBar` — 실행/정지·일시정지·리셋·카메라 번호 = Factory IO의 제어 태그
   (`factoryio.CONTROL_TAGS`: FACTORY I/O (Run)·(Pause)·(Reset) 코일, (Camera Position) Holding Register, 상태는 (Running)·(Paused) — **장면의 드라이버에서 주소에 이어져 있어야** 켜진다, 아니면 `#fvWhy`에 이유. Time Scale은 센서 쪽이라 못 쓴다).
   API `fio_controls`(survey로 주소 찾기 — 느려서 창 열 때·[↻]만) · `fio_ctl_state`(1.5초마다) · `fio_control(action, value)`: 그 주소가 PLC 장치에 매핑돼 있으면 장치에 쓰고, 아니면 직접 쓰고 `FactoryIOLink.extra`에도 둔다
