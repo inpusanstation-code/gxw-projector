@@ -795,7 +795,8 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .aw-tail.ok { color: #0B6B6B; }
 
 /* 옮기는 설비(푸셔·집게·분류기·멈춤) — 흐름과 다른 색(자주) */
-.sc-map .route .hd { pointer-events: none; }
+.sc-map .route .hd { pointer-events: auto; cursor: pointer; } .sc-map .route .hd line, .sc-map .route .hd path { pointer-events: none; }
+.sc-map .route .hd:hover circle, .sc-map .route .hd.sel circle { stroke: #111; stroke-width: 0.16; opacity: 1; }
 .sc-map .route .hd circle { fill: #B5179E; stroke: #fff; stroke-width: 0.08; opacity: 0.9; }
 .sc-map .route .hd.sorter circle { fill: #fff; stroke: #B5179E; stroke-width: 0.16; } .sc-map .route .hd.sorter text { fill: #8E1280; }
 .sc-map .route .hd.stop circle { fill: #6D597A; }
@@ -804,3 +805,14 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sc-map .route .hd path { fill: #B5179E; }
 .aw-key.hd { background: #B5179E; } .aw-stat.hd { border-color: #B5179E; color: #8E1280; }
 .aw-line.hd > b { color: #8E1280; } .aw-chip.hd { border-color: #B5179E; }
+
+/* 옮기는 설비 설정 창 */
+.hd-pop { position: fixed; z-index: 9995; width: 370px; max-width: calc(100vw - 12px); max-height: calc(100vh - 12px); overflow: auto; background: #fff; border: 1px solid #B5179E; border-radius: 8px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25); padding: 9px 11px; font-size: 0.86rem; }
+.hd-pop button { font: inherit; border: 1px solid #B7BCC4; background: #fff; border-radius: 4px; height: 24px; padding: 0 8px; cursor: pointer; white-space: nowrap; }
+.hd-pop button:hover:not(:disabled) { border-color: var(--accent); }
+.hp-head { display: flex; align-items: center; gap: 7px; }
+.hp-kind { background: #B5179E; color: #fff; border-radius: 10px; padding: 0 8px; font-size: 0.8rem; font-weight: 700; } .hp-kind.stop { background: #6D597A; }
+.hp-sec { border-top: 1px solid var(--line); margin-top: 7px; padding-top: 6px; }
+.hp-sec > label { display: block; color: var(--muted); font-weight: 600; font-size: 0.8rem; margin-bottom: 3px; }
+.hp-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; } .hp-row.end { justify-content: flex-end; margin-top: 9px; }
+.hp-dev { display: flex; align-items: center; gap: 5px; padding: 2px 0; } .hp-dev > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

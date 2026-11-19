@@ -549,9 +549,10 @@ async function scAuto(emitter, apply) {
   sel.parentElement.hidden = (r?.starts || []).length < 2;
   if (!r?.ok) { if (apply && r?.error) { why.hidden = false; why.innerHTML = `<div class="warn">${esc(r.error)}</div>`; } return; }
   SC.route = { ...r.route, branches: r.branches || [], spans: r.spans || [], feeders: r.feeders || [], handlers: r.handlers || [], loose: r.loose || [], stop: (r.why || [])[2] || "" };
+  if (apply) { const keep = SC.spec?.ui; SC.spec = r.spec; if (keep) SC.spec.ui = keep; $("#scGoal").value = ""; scMarkPicks(); }
+  hdApplyUi();
   SCMAP.setRoute(SC.route);
   scRenderBranches();
-  if (apply) { SC.spec = r.spec; $("#scGoal").value = ""; scMarkPicks(); }
   scRenderSpec();                                             // '늘 켜 둘 설비'를 줄마다 묶으려면 경로가 있어야 한다
   scRenderFlow(apply);
 }
@@ -569,7 +570,7 @@ function scRenderFlow(open) {
   const P = SC.layout?.parts || [], names = Object.fromEntries(Object.values(SC.tags || {}).flat().map((x) => [x.device, x.name]));
   const endName = R.end != null && P[R.end] ? (P[R.end].tags?.[0]?.name || "Remover") : "";
   const emName = P[R.emitter]?.tags?.[0]?.name || "Emitter";
-  const hands = R.handlers || [];
+  const hands = R.handlers || [], hidden = (R.handlersAll || []).length - hands.length;
   const feeders = R.feeders || [], loose = (R.loose || []).flatMap((x) => x.devices.map((d) => ({ d, part: x.part })));
   box.innerHTML = `<div class="aw-head"><b>앱이 잡은 흐름</b><span class="aw-stat">본 흐름 설비 ${R.parts.length}개</span><span class="aw-stat">단계 ${SC.spec?.steps?.length || 0}개</span>${(SC.spec?.lines || []).length ? `<span class="aw-stat fd">따로 도는 병렬 줄 ${SC.spec.lines.length}개</span>` : ""}`
     + (feeders.length ? `<span class="aw-stat fd">병렬 시작점 ${feeders.length}곳</span>` : "") + ((R.branches || []).length ? `<span class="aw-stat br">분기점 ${R.branches.length}곳</span>` : "")
@@ -580,13 +581,19 @@ function scRenderFlow(open) {
         + feeders.map((f, n) => `<div class="aw-line"><b>시작 ${n + 2}</b><div class="aw-path">${scPathChips([f.emitter, ...f.parts])}<span class="aw-tail">${f.joins != null ? `→ <button class="aw-chip join" data-gopart="${f.joins}">${esc(scPartName(f.joins))}</button>에서 본 흐름에 합류`
             : f.end != null ? "→ 본 흐름과 만나지 않고 Remover까지" : "→ 본 흐름과 만나지 않음"}</span>
             <span class="aw-tail ${f.line != null ? "ok" : ""}">${f.line != null ? `· 따로 도는 단계 ${f.steps}개 (아래 병렬 줄 ${f.line + 1})` : "· 센서가 모자라 단계 없이 늘 돕니다"}</span></div></div>`).join("") + `</details>` : "")
-    + (hands.length ? `<details class="aw-sec"><summary><i class="aw-key hd"></i>옮기는 설비 ${hands.length}개 — ${Object.entries(hands.reduce((m, h) => ((m[h.label] = (m[h.label] || 0) + 1), m), {})).map(([k, v]) => `${k} ${v}`).join(" · ")} (불량 제거·옮겨 싣기·갈라 보내기)</summary>`
-        + hands.map((h) => `<div class="aw-line hd"><b>${esc(h.label)}</b><div class="aw-path"><button class="aw-chip hd" data-gopart="${h.part}" title="배치도와 화면을 이 설비로">${esc(h.name)}</button><span class="aw-tail">${esc(h.line)}의 <button class="aw-chip" data-gopart="${h.at}">${esc(scPartName(h.at))}</button> 곁${h.to ? (h.kind === "pusher" ? " — 줄 밖으로 밀어냄" : " — 줄과 오가며 옮김") : ""}</span>
-            ${h.devices.length ? `<span class="aw-tail">· ${h.devices.slice(0, 4).map((d) => esc(d.device) + " " + esc(d.name.split(" | ").pop())).join(", ")}${h.devices.length > 4 ? " …" : ""}</span><button class="sp-mini" data-hdrule="${h.part}" title="'늘 보는 분류'에 한 줄을 넣는다 — 어떤 조건일 때 이 설비를 움직일지 거기서 고른다">분류에 넣기</button>` : ""}</div></div>`).join("") + `</details>` : "")
+    + (hands.length || hidden ? `<details class="aw-sec"><summary><i class="aw-key hd"></i>옮기는 설비 ${hands.length}개 — ${Object.entries(hands.reduce((m, h) => ((m[h.label] = (m[h.label] || 0) + 1), m), {})).map(([k, v]) => `${k} ${v}`).join(" · ")} (불량 제거·옮겨 싣기·갈라 보내기)</summary>`
+        + hands.map((h) => `<div class="aw-line hd"><b>${esc(h.label)}</b><div class="aw-path"><button class="aw-chip hd" data-hdopen="${h.part}" title="이 설비를 고르고 설정한다 (배치도에서 눌러도 된다)">${esc(h.name)}</button><span class="aw-tail">${esc(h.line)}의 <button class="aw-chip" data-gopart="${h.at}">${esc(scPartName(h.at))}</button> 곁${h.to ? (h.kind === "pusher" ? " — 줄 밖으로 밀어냄" : " — 줄과 오가며 옮김") : ""}</span>
+            ${h.devices.length ? `<span class="aw-tail">· ${h.devices.slice(0, 4).map((d) => esc(d.device) + " " + esc(d.name.split(" | ").pop())).join(", ")}${h.devices.length > 4 ? " …" : ""}</span><button class="sp-mini" data-hdrule="${h.part}" title="'늘 보는 분류'에 한 줄을 넣는다 — 어떤 조건일 때 이 설비를 움직일지 거기서 고른다">분류에 넣기</button>` : ""}</div></div>`).join("")
+        + (hidden ? `<div class="sp-hint">흐름에서 뺀 설비 ${hidden}개 <button class="sp-mini" data-hdback>되돌리기</button></div>` : "") + `<div class="sp-hint">배치도에서 자주색 설비를 누르면 방향·움직이는 조건을 정하고 [잠깐 켜기]로 움직여 볼 수 있습니다.</div></details>` : "")
     + (loose.length ? `<details class="aw-sec"><summary><i class="aw-key warn"></i>자동으로 정하지 못한 설비 ${loose.length}개 — 분류 방향·가공 시작·되돌리기 (쓰려면 단계에 넣거나 [흐름 고치기]에 적으세요)</summary>
         <div class="aw-path">${loose.map((x) => `<button class="aw-chip" data-gopart="${x.part}" title="배치도와 화면을 이 설비로">${esc(x.d)} ${esc(names[x.d] || "")}</button>`).join("")}</div></details>` : "")
     + `<div class="sp-hint">배치도: 주황 = 본 흐름, 청록 = 병렬 시작점, 점선 = 분기, 자주 = 옮기는 설비(화살표 = 옮기는 방향). 이름을 누르면 배치도와 Factory IO 화면이 그 설비로 갑니다. 다른 점은 아래 [흐름 고치기]에 말로 적거나 단계를 직접 고치세요.</div>`;
 }
+document.addEventListener("click", (e) => {
+  const o = e.target.closest("#scAutoWhy [data-hdopen]");
+  if (o) { const r = o.getBoundingClientRect(); scGoPart(+o.dataset.hdopen); hdOpen(+o.dataset.hdopen, r.left - 380, r.bottom); return; }
+  if (e.target.closest("#scAutoWhy [data-hdback]")) { for (const k of Object.keys(SC.spec.ui?.hd || {})) if (SC.spec.ui.hd[k].off) delete SC.spec.ui.hd[k]; hdApplyUi(); SCMAP.setRoute(SC.route); scRenderFlow(true); }
+});
 document.addEventListener("click", (e) => {                 // 옮기는 설비 → '늘 보는 분류'에 한 줄(조건은 사용자가 고른다). 켤 설비는 그 설비의 첫 액추에이터를 넣어 두고 고치게 한다
   const b = e.target.closest("#scAutoWhy [data-hdrule]"); if (!b) return;
   const h = (SC.route?.handlers || []).find((x) => x.part === +b.dataset.hdrule); if (!h) return;
@@ -596,6 +603,72 @@ document.addEventListener("click", (e) => {                 // 옮기는 설비 
   row?.scrollIntoView({ block: "center", behavior: "smooth" }); row?.classList.add("flash"); setTimeout(() => row?.classList.remove("flash"), 2500);
   toast(`'늘 보는 분류'에 ${h.name}을(를) 넣었습니다 — 어떤 조건일 때 움직일지, 켤 설비가 맞는지 고르세요`, false, 7000);
 });
+/* 옮기는 설비(푸셔·집게·분류기·멈춤)를 배치도에서 눌러 고르고 설정한다 — 작은 창 `.hd-pop`:
+   방향(앱이 자리로 어림한 것 — 90° 돌리기·뒤집기·없애기) · 액추에이터 [잠깐 켜기](무엇이 움직이는지 Factory IO에서 본다) · 이 설비를 움직이는 '늘 보는 분류'(넣기·그 줄로 가기) · 흐름에서 빼기.
+   사용자가 고친 방향과 뺀 설비는 설계의 `ui.hd`(설비 번호 → {to} | {off})에 두어 장면과 같이 저장되고, 흐름을 다시 잡아도 입힌다(hdApplyUi). */
+function hdApplyUi() {
+  const ui = SC.spec?.ui?.hd || {}, R = SC.route;
+  if (!R) return;
+  R.handlersAll ||= R.handlers || [];
+  R.handlers = R.handlersAll.filter((h) => !ui[h.part]?.off).map((h) => (ui[h.part] && "to" in ui[h.part] ? { ...h, to: ui[h.part].to, edited: true } : h));
+}
+function hdSetUi(part, v) { ((SC.spec.ui ||= {}).hd ||= {})[part] = { ...(SC.spec.ui.hd[part] || {}), ...v }; hdApplyUi(); SCMAP.setRoute(SC.route); scRenderFlow(true); }
+function hdRules(h) { const devs = new Set(h.devices.map((d) => d.device)); return (SC.spec.rules || []).map((r, j) => ({ r, j })).filter((x) => (x.r.outs || []).some((d) => devs.has(d))); }
+function hdCondText(c) {
+  const nm = (d) => `${d} ${(spName(d) || "").split(" | ").pop()}`;
+  return !c?.type ? "조건 없음" : c.type === "on" ? (c.dev ? `${nm(c.dev)} 켜지면` : "센서를 고르세요") : c.type === "off" ? (c.dev ? `${nm(c.dev)} 꺼지면` : "센서를 고르세요") : c.type === "cmp" ? `${c.dev || "?"} ${c.op || "="} ${c.value ?? "?"}` : "";
+}
+function hdOpen(part, x, y) {
+  const h = (SC.route?.handlers || []).find((q) => q.part === part); if (!h) return;
+  MAPVIEW.hdSel = part; SCMAP.setRoute(SC.route);
+  scSelectPart(part, { center: false, filter: true });        // 입출력 목록을 이 설비 것만 · 화면도 가까운 카메라로
+  $(".hd-pop")?.remove();
+  const m = document.createElement("div"); m.className = "hd-pop"; m.dataset.part = part;
+  ($("dialog[open]") || document.body).appendChild(m);
+  const paint = () => {
+    const cur = (SC.route.handlers || []).find((q) => q.part === part);
+    if (!cur) { close(); return; }
+    const ins = (SC.layout.parts[part]?.tags || []).filter((t) => t.table === "inputs" || t.table === "input_registers");
+    const addr = Object.fromEntries((SC.tags?.outputs || []).map((o) => [o.device, o.addr])), rules = hdRules(cur);
+    m.innerHTML = `<div class="hp-head"><span class="hp-kind ${cur.kind}">${esc(cur.label)}</span><b>${esc(cur.name)}</b><span class="grow"></span><button data-hp="close" title="닫기">✕</button></div>
+      <div class="sp-hint">${esc(cur.line)}의 ${esc(scPartName(cur.at))} 곁 · ${esc(cur.prefab || "")}</div>
+      <div class="hp-sec"><label>옮기는 방향</label><span>${cur.to ? (cur.kind === "picker" ? "줄과 오가며 옮김" : "화살표 쪽으로 보냄") : "없음"}${cur.edited ? " (고침)" : " (앱이 자리로 어림)"}</span>
+        <div class="hp-row"><button data-hp="rot" title="화살표를 90° 돌린다">↻ 90° 돌리기</button><button data-hp="flip" title="화살표를 반대쪽으로">뒤집기</button><button data-hp="none" title="방향 화살표를 없앤다">없애기</button>${cur.edited ? `<button data-hp="auto" title="앱이 어림한 방향으로">처음대로</button>` : ""}</div></div>
+      <div class="hp-sec"><label>액추에이터 ${cur.devices.length}개</label>${cur.devices.length ? cur.devices.map((d) => `<div class="hp-dev"><span title="${esc(d.name)}"><b>${esc(d.device)}</b> ${esc(d.name.split(" | ").pop())}</span><span class="grow"></span>${addr[d.device] != null ? `<button data-hp="pulse" data-addr="${addr[d.device]}" title="Factory IO에서 1.5초 켰다 끈다 — 무엇이 움직이는지 본다">잠깐 켜기</button>` : ""}<button data-hp="rule" data-dev="${esc(d.device)}" title="'늘 보는 분류'에 이 액추에이터를 켜는 줄을 넣는다">조건 넣기</button></div>`).join("") : `<div class="sp-hint">이어진 액추에이터가 없습니다.</div>`}</div>
+      ${ins.length ? `<div class="hp-sec"><label>센서 ${ins.length}개</label><div class="sp-hint">${ins.map((t) => `${esc(t.device)} ${esc(t.name.split(" | ").pop())}`).join(" · ")}</div></div>` : ""}
+      <div class="hp-sec"><label>언제 움직이나 — 늘 보는 분류</label>${rules.length ? rules.map(({ r, j }) => `<div class="hp-dev"><span>${esc(hdCondText(r.when))} → ${esc((r.outs || []).join(", "))}</span><span class="grow"></span><button data-hp="gorule" data-j="${j}" title="설계의 그 줄에서 조건과 켤 설비를 고친다">고치기</button><button data-hp="delrule" data-j="${j}" title="이 줄을 지운다">×</button></div>`).join("")
+        : `<div class="sp-hint">아직 없습니다 — 위 [조건 넣기]로 넣고, 어떤 센서·값일 때 움직일지 고르세요. 단계 안에서만 움직이게 하려면 그 단계의 '켤 설비'나 '분류 기준'에 넣으면 됩니다.</div>`}</div>
+      <div class="hp-row end"><button data-hp="off" title="이 설비를 흐름 표시에서 뺀다(설계의 '옮기는 설비' 묶음에서 되돌릴 수 있다)">흐름에서 빼기</button></div>`;
+    const r = m.getBoundingClientRect();
+    m.style.left = Math.max(6, Math.min(x + 14, innerWidth - r.width - 6)) + "px"; m.style.top = Math.max(6, Math.min(y - 20, innerHeight - r.height - 6)) + "px";
+  };
+  const close = () => { m.remove(); document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", key, true); if (MAPVIEW.hdSel === part) { MAPVIEW.hdSel = null; SCMAP.setRoute(SC.route); } };
+  const away = (e) => { if (!m.contains(e.target) && !e.target.closest?.(".hd")) close(); };
+  const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); close(); } };
+  m.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-hp]"); if (!b) return;
+    const cur = (SC.route.handlers || []).find((q) => q.part === part), act = b.dataset.hp;
+    if (act === "close") return close();
+    if (act === "rot" || act === "flip") {
+      const v = cur.to ? [cur.to[0] - cur.x, cur.to[1] - cur.z] : [1.6, 0];
+      const w = act === "rot" ? [-v[1], v[0]] : [-v[0], -v[1]];
+      hdSetUi(part, { to: [+(cur.x + w[0]).toFixed(2), +(cur.z + w[1]).toFixed(2)], off: false });
+    } else if (act === "none") hdSetUi(part, { to: null, off: false });
+    else if (act === "auto") { delete SC.spec.ui.hd[part]; hdApplyUi(); SCMAP.setRoute(SC.route); scRenderFlow(true); }
+    else if (act === "off") { hdSetUi(part, { off: true }); return close(); }
+    else if (act === "pulse") { b.disabled = true; const r = await api("scene_pulse", +b.dataset.addr, 1.5); if (r?.ok) toast("1.5초 켰습니다 — Factory IO 화면에서 무엇이 움직이는지 보세요"); b.disabled = false; return; }
+    else if (act === "rule") { (SC.spec.rules ||= []).push({ when: { type: "on", dev: "" }, outs: [b.dataset.dev] }); scRenderSpec(); hdGoRule(SC.spec.rules.length - 1); }
+    else if (act === "gorule") hdGoRule(+b.dataset.j);
+    else if (act === "delrule") { SC.spec.rules.splice(+b.dataset.j, 1); scRenderSpec(); }
+    paint();
+  });
+  paint();
+  setTimeout(() => { document.addEventListener("pointerdown", away, true); document.addEventListener("keydown", key, true); }, 0);
+}
+function hdGoRule(j) {
+  const row = $$("#scSpec .sp-row.sort")[j];
+  row?.scrollIntoView({ block: "center", behavior: "smooth" }); row?.classList.add("flash"); setTimeout(() => row?.classList.remove("flash"), 2500);
+}
 function scGoPart(i) { if (SC.layout?.parts?.[i]) scSelectPart(i, { center: true, filter: false }); }
 function scGoDev(dev) { const q = dev && SCMAP.partOf(dev); if (q) scGoPart(q.i); return !!q; }
 document.addEventListener("click", (e) => {
@@ -783,7 +856,7 @@ class LayoutMap {
         const head = (px, py, sx) => `<path d="M${px} ${py}L${px - sx * ux * 0.55 - uy * 0.3} ${py - sx * uy * 0.55 + ux * 0.3}L${px - sx * ux * 0.55 + uy * 0.3} ${py - sx * uy * 0.55 - ux * 0.3}z"/>`;
         arrow = `<line x1="${x}" y1="${y}" x2="${tx2}" y2="${ty2}"/>${head(tx2, ty2, 1)}${h.kind === "picker" ? head(x, y, -1) : ""}`;
       }
-      return `<g class="hd ${h.kind}" data-gopart="${h.part}"><title>${esc(h.label)} — ${esc(h.name)} (${esc(h.line)})</title>${arrow}<circle cx="${x}" cy="${y}" r="0.62"/><text x="${x}" y="${y + 0.24}">${h.label[0]}</text></g>`;
+      return `<g class="hd ${h.kind}${MAPVIEW.hdSel === h.part ? " sel" : ""}" data-hd="${h.part}"><title>${esc(h.label)} — ${esc(h.name)} (${esc(h.line)}) · 눌러서 설정</title>${arrow}<circle cx="${x}" cy="${y}" r="0.62"/><text x="${x}" y="${y + 0.24}">${h.label[0]}</text></g>`;
     }).join("");
     g.innerHTML = feed + side + hand + `<polyline points="${pts.map((q) => q.join(",")).join(" ")}"/>${arrows}${tx(pts[0], "시작")}${r.end != null ? tx(pts[pts.length - 1], "끝") : ""}`;
   }
@@ -871,8 +944,9 @@ class LayoutMap {
       }
       const was = drag; drag = null; svg.classList.remove("drag");
       if (!was || was.moved) return;
-      const el = document.elementFromPoint(e.clientX, e.clientY), part = el?.closest?.(".part"), cam = el?.closest?.(".cam");
-      if (cam && svg.contains(cam)) this.cb.onCam?.(+cam.dataset.cam);
+      const el = document.elementFromPoint(e.clientX, e.clientY), part = el?.closest?.(".part"), cam = el?.closest?.(".cam"), hd = el?.closest?.(".hd");
+      if (hd && svg.contains(hd) && this.cb.onHandler) this.cb.onHandler(+hd.dataset.hd, e);
+      else if (cam && svg.contains(cam)) this.cb.onCam?.(+cam.dataset.cam);
       else if (part && svg.contains(part)) this.cb.onPart?.(+part.dataset.part);
       else { this.clear(); this.cb.onBlank?.(); }
     });
@@ -1166,6 +1240,7 @@ const SCMAP = new LayoutMap($("#scMap"), {
   onMenu: (ev) => mapMenu(SCMAP, ev, SC.path, $("#scCamBar")._afterWire),
   onCamMove: (i, x, z) => camMoved(SCMAP, i, x, z, SC.path),
   onCamAim: (x, z) => camAim(SCMAP, x, z),
+  onHandler: (part, e) => hdOpen(part, e.clientX, e.clientY),
   onBlank: () => { $$("#scTags .io").forEach((x) => (x.hidden = false)); },
 });
 function scRenderMap() {
