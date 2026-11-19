@@ -745,3 +745,21 @@ def test_dragging_a_camera_moves_only_where_it_stands(tmp_path, monkeypatch):
         assert r["ok"] and (r["cx"], r["cz"]) == (1.0, 2.0) and not api.scene_camera_edit(str(p), {"op": "move", "name": "x", "cx": 1, "cz": 2})["ok"]
     finally:
         api.shutdown()
+
+
+def test_eight_directions_are_saved_45_degrees_apart_for_live_switching(tmp_path):
+    import math
+    from gxw_ladder import factoryio
+    assert factoryio.view_offset(1, 1.0, 4) == (6.0, 8.0, -2.0) and factoryio._n_views(True) == 4 and factoryio._n_views(8) == 8 and factoryio._n_views(0) == 0
+    offs = [factoryio.view_offset(k, 1.0, 8) for k in range(8)]
+    assert all(abs(math.hypot(o[0], o[2]) - math.hypot(2, 6)) < 1e-3 and o[1] == 8.0 for o in offs)       # 같은 거리·높이로 한 바퀴
+    ang = sorted(math.degrees(math.atan2(o[2], o[0])) % 360 for o in offs)
+    assert all(abs((b - a) - 45) < 0.01 for a, b in zip(ang, ang[1:]))
+    p = tmp_path / "L.factoryio"
+    p.write_bytes(b"\xef\xbb\xbf" + LAYOUT_XML.encode("utf-8"))
+    r = factoryio.add_area_cameras(p, views=8)
+    area = r["cameras"][0].split(" - ", 1)[1]
+    assert r["cameras"] == [f"GXW 01{v} - {area}" for v in ("", "b", "c", "d", "e", "f", "g", "h", "t")] and r["added"] == 9
+    cams = [c for c in factoryio.read_layout(p)["cameras"] if c["name"].startswith("GXW ")]
+    assert len({(c["cx"], c["cz"]) for c in cams}) == 9 and len({(c["x"], c["z"]) for c in cams}) == 1    # 보는 점은 하나, 서 있는 자리는 아홉
+    assert factoryio.add_camera(p, 1, 1, "x", views=8)["added"] == 9

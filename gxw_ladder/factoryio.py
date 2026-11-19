@@ -502,6 +502,8 @@ def area_clusters(layout: dict, radius: float = 5.0) -> list[dict]:
 
 # 사용자: "아직 다른 설비에 가려져서 선택한 설비가 잘 보이지 않는다 — 카메라를 더 만들거나, 구도를 컨트롤할 수 있게" →
 #  ① 네 방향(CAM_OFFSET을 90°씩 돌린 것) 가운데 **높은 설비에 덜 가리는 쪽**을 구역의 기본 카메라로 고른다(`best_view`)
+#  (그 뒤: views는 방향 수 — 화면은 8을 보낸다(45°씩, b~h). 배치도에서 카메라 점을 끌면 끄는 쪽에 가장 가까운 저장 카메라로 **그 자리에서** 바뀐다 —
+#   사용자: "각도를 옮기는 것뿐인데 새로고침까지 해야 하나?" → 열린 장면의 카메라는 밖에서 못 움직이니, 미리 촘촘히 저장해 두고 전환한다.)
 #  ② views=True면 나머지 세 방향과 위에서 본 것도 같이 저장한다(이름 'GXW 03b - …' b·c·d = 90°·180°·270° 돈 것, t = 위) → 화면에서 [보는 방향]으로 바로 바꾼다
 #     (Factory IO의 카메라를 밖에서 마음대로 움직일 길은 없다 — 저장된 카메라끼리 바꾸는 것뿐이라 미리 여러 개를 넣어 둔다)
 #  ③ radius(구역 크기)를 줄이면 카메라가 많아져 설비에 더 가깝고, dist로 거리를 정한다.
@@ -512,11 +514,24 @@ VIEW_KEYS = ("", "b", "c", "d")          # CAM_OFFSET을 0·90·180·270° 돌�
 TOP_OFFSET = (0.0, 13.0, -1.0)           # 't' = 거의 바로 위에서
 
 
-def view_offset(k: int, dist: float = 1.0) -> tuple[float, float, float]:
+def view_offset(k: int, dist: float = 1.0, n: int = 4) -> tuple[float, float, float]:
+    """CAM_OFFSET을 k × (360/n)° 돌린 것 — n = 한 바퀴를 몇 방향으로 나누는가(4 = 90°씩, 8 = 45°씩)"""
+    import math
     x, y, z = CAM_OFFSET
-    for _ in range(k % 4):
-        x, z = -z, x
-    return (x * dist, y * dist, z * dist)
+    t = 2 * math.pi * (k % n) / n
+    c, sn = math.cos(t), math.sin(t)
+    return (round((x * c - z * sn) * dist, 4), y * dist, round((x * sn + z * c) * dist, 4))
+
+
+def _n_views(views) -> int:
+    """views 값 → 방향 수: False·0 = 하나만, True = 4, 숫자 = 그 수(4~12)"""
+    if views is True:
+        return 4
+    try:
+        n = int(views or 0)
+    except (TypeError, ValueError):
+        return 0
+    return 0 if n < 2 else max(4, min(12, n))
 
 
 def view_blocked(layout: dict, cx: float, cz: float, off: tuple[float, float, float]) -> float:
@@ -537,12 +552,12 @@ def view_blocked(layout: dict, cx: float, cz: float, off: tuple[float, float, fl
     return score
 
 
-def best_view(layout: dict, cx: float, cz: float, dist: float = 1.0) -> int:
-    """네 방향 가운데 가장 덜 가리는 것(같으면 원래 방향 먼저)"""
-    return min(range(4), key=lambda k: (round(view_blocked(layout, cx, cz, view_offset(k, dist)), 3), k))
+def best_view(layout: dict, cx: float, cz: float, dist: float = 1.0, n: int = 4) -> int:
+    """n 방향 가운데 가장 덜 가리는 것(같으면 원래 방향 먼저)"""
+    return min(range(n), key=lambda k: (round(view_blocked(layout, cx, cz, view_offset(k, dist, n)), 3), k))
 
 
-def add_area_cameras(path: str | Path, radius: float = 5.0, dist: float = 1.0, views: bool = False) -> dict:
+def add_area_cameras(path: str | Path, radius: float = 5.0, dist: float = 1.0, views=False) -> dict:
     """장면 파일에 구역마다 카메라를 넣는다 → {added, areas, backup, path, cameras}. 전에 넣은 것(이름이 'GXW '로 시작)은 지우고 다시 만든다.
     views=True면 구역마다 다섯 개(기본 + 90°씩 돈 셋 + 위). 그 줄들만 고치고 원본은 백업. 고친 뒤 다시 읽어 기존 카메라·태그가 그대로인지 확인하고, 어긋나면 ValueError(파일은 그대로)."""
     radius, dist = max(1.5, min(12.0, float(radius))), max(0.4, min(2.5, float(dist)))
@@ -567,11 +582,12 @@ def add_area_cameras(path: str | Path, radius: float = 5.0, dist: float = 1.0, v
     fmt = lambda v: f"{v:.2f}".rstrip("0").rstrip(".")  # noqa: E731
     made: list[tuple[str, dict, tuple[float, float, float]]] = []      # (이름, 구역, 보는 점에서 카메라까지)
     for c in clusters:
-        k0 = best_view(before_lay, c["x"], c["z"], dist)
-        made.append((c["name"], c, view_offset(k0, dist)))
-        if views:
+        nv = _n_views(views) or 4                              # 방향 여럿이면 그 수로 나눈 것 가운데서, 아니면 네 방향 가운데서 덜 가리는 쪽
+        k0 = best_view(before_lay, c["x"], c["z"], dist, nv)
+        made.append((c["name"], c, view_offset(k0, dist, nv)))
+        if _n_views(views):
             head, tail = c["name"].split(" - ", 1)
-            made += [(f"{head}{VIEW_KEYS[j]} - {tail}", c, view_offset(k0 + j, dist)) for j in (1, 2, 3)]
+            made += [(f"{head}{chr(ord('a') + j)} - {tail}", c, view_offset(k0 + j, dist, nv)) for j in range(1, nv)]
             made.append((f"{head}t - {tail}", c, tuple(v * dist for v in TOP_OFFSET)))
     new = "".join(
         f'{ind}<CameraPosition Name="{name}" Type="OrbitCamera">{nl}{ind}  <Data>{nl}'
@@ -643,7 +659,7 @@ def _camera_edit(path: str | Path, change) -> dict:
     return {"backup": str(backup), "path": str(p), "before": before_lay["cameras"], "after": after_lay["cameras"]}
 
 
-def add_camera(path: str | Path, x: float, z: float, label: str = "", dist: float = 1.0, views: bool = False) -> dict:
+def add_camera(path: str | Path, x: float, z: float, label: str = "", dist: float = 1.0, views=False) -> dict:
     """(x, z)(미터)를 보는 카메라를 넣는다 → {added, cameras, backup, path}. 방향은 best_view(덜 가리는 쪽), views면 다섯 개."""
     import re
     x, z, dist = float(x), float(z), max(0.4, min(2.5, float(dist)))
@@ -651,10 +667,11 @@ def add_camera(path: str | Path, x: float, z: float, label: str = "", dist: floa
     used = [int(m.group(1)) for c in lay["cameras"] if (m := re.match(rf"{re.escape(MY_PREFIX)}(\d+)", c["name"]))]
     head = f"{MY_PREFIX}{max(used, default=0) + 1:02d}"
     label = re.sub(r"\s+", " ", str(label or "")).strip()[:40].replace('"', "'").replace("<", "(").replace(">", ")").replace("&", "+") or "camera"
-    k0 = best_view(lay, x, z, dist)
-    made = [(f"{head} - {label}", view_offset(k0, dist))]
-    if views:
-        made += [(f"{head}{VIEW_KEYS[j]} - {label}", view_offset(k0 + j, dist)) for j in (1, 2, 3)]
+    nv = _n_views(views) or 4
+    k0 = best_view(lay, x, z, dist, nv)
+    made = [(f"{head} - {label}", view_offset(k0, dist, nv))]
+    if _n_views(views):
+        made += [(f"{head}{chr(ord('a') + j)} - {label}", view_offset(k0 + j, dist, nv)) for j in range(1, nv)]
         made.append((f"{head}t - {label}", tuple(v * dist for v in TOP_OFFSET)))
     fmt = lambda v: f"{v:.2f}".rstrip("0").rstrip(".")  # noqa: E731
 

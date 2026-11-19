@@ -980,7 +980,7 @@ class Api:
             return {"ok": False, "error": "어느 장면 파일인지 알 수 없습니다 — [Factory IO 장면에서 래더 만들기] 창에서 장면을 고른 뒤 하세요"}
         try:
             o = opts if isinstance(opts, dict) else {}             # {radius 구역 크기(m), dist 거리 배율, views 방향 여럿}
-            return {"ok": True, **factoryio.add_area_cameras(path, float(o.get("radius") or 5.0), float(o.get("dist") or 1.0), bool(o.get("views")))}
+            return {"ok": True, **factoryio.add_area_cameras(path, float(o.get("radius") or 5.0), float(o.get("dist") or 1.0), o.get("views"))}
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         except OSError as e:
@@ -1000,7 +1000,7 @@ class Api:
                 return {"ok": True, **factoryio.remove_camera(path, o.get("name"))}
             if o.get("op") == "move":                        # 배치도에서 카메라 자리(검은 점)를 끌어 옮김
                 return {"ok": True, **factoryio.move_camera(path, o.get("name"), float(o["cx"]), float(o["cz"]))}
-            return {"ok": True, **factoryio.add_camera(path, float(o["x"]), float(o["z"]), o.get("label") or "", float(o.get("dist") or 1.0), bool(o.get("views")))}
+            return {"ok": True, **factoryio.add_camera(path, float(o["x"]), float(o["z"]), o.get("label") or "", float(o.get("dist") or 1.0), o.get("views"))}
         except (ValueError, KeyError, TypeError) as e:
             return {"ok": False, "error": str(e) if isinstance(e, ValueError) else "카메라를 둘 자리를 알 수 없습니다"}
         except OSError as e:
