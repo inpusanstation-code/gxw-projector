@@ -560,7 +560,19 @@ $("#recent").addEventListener("click", async (e) => {
    파이썬(ladder.layout_rung)이 격자 좌표를 준다: contact(x,y,i,w) · hline(x,y,w) · vline(x,y1,y2) · coil(x,y,i).
    GX Works2처럼: 흰 바탕·가는 선, 왼쪽 여백에 스텝 번호, 장치 이름은 접점 위, 출력은 오른쪽 레일에 붙은 ( Y0 ) / [SET  M3 ],
    비교 접점은 [= D4 K4] 3칸, 회로 설명문은 초록 글, 클릭 = 파란 커서, 더블클릭 = 비트 ON/OFF(장치 테스트). */
-const CW = 78, RH = 50, LEFT = 54, TOPPAD = 8, OUTC = 3, MINCOLS = 9, STMT_H = 20;
+const CW = 78, RH = 60, LEFT = 54, TOPPAD = 8, OUTC = 3, MINCOLS = 9, STMT_H = 20;
+/* 한 칸(행) 안의 세로 배치 — 모든 글자가 칸(=선택 상자) 안에 들어오게 한 곳에서 정한다.
+   y = 선 높이. 위로: 장치 설명(CMT) → 장치 이름(DEV) → 기호(±9) → 아래: 모니터 값(MVAL). */
+const MID = 0.6, CELL_UP = RH * MID - 1, CELL_DN = RH * (1 - MID) - 1;   // 선택 상자 = [y-CELL_UP, y+CELL_DN]
+const CMT_DY = -24, DEV_DY = -13, TXT_DY = 4, MVAL_DY = 18;
+const textW = (s, px) => [...s].reduce((w, ch) => w + (ch.charCodeAt(0) > 0x2e7f ? px : px * 0.6), 0);
+const fit = (s, maxW, px = 11) => {                     // 너비(px)에 맞게 자르기(한글은 2칸)
+  s = String(s ?? "");
+  if (textW(s, px) <= maxW) return s;
+  while (s && textW(s + "…", px) > maxW) s = s.slice(0, -1);
+  return s + "…";
+};
+const cellHit = (x, y, w) => svgEl("rect", { class: "hit", x, y: y - CELL_UP, width: w, height: CELL_UP + CELL_DN });
 const CMP_RE = /^(LD|AND|OR)(D|E|ED|\$)?(=|<>|>=|<=|>|<)$/;
 const isCmp = (op) => CMP_RE.test(op);
 const svgEl = (tag, attrs, text) => {
@@ -592,18 +604,18 @@ function drawContact(ins, i, x, y, w) {
   const g = svgEl("g", { class: "el contact" + (ins.known === false ? " unknown" : ""), "data-i": i ?? "" });
   if (/^(LDI|ANI|ORI)$/.test(ins.op)) g.dataset.neg = "1";
   const W = w * CW;
-  g.append(svgEl("rect", { class: "hit", x, y: y - 24, width: W, height: 40 }));
+  g.append(cellHit(x, y, W));
   if (isCmp(ins.op)) {                                   // [= D4 K4]
     const [, , typ = "", c] = ins.op.match(CMP_RE);
     g.dataset.dev = "";
     g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: x + 6, y2: y }), svgEl("line", { class: "wire", x1: x + W - 6, y1: y, x2: x + W, y2: y }));
     g.append(svgEl("rect", { class: "mon", x: x + 6, y: y - 9, width: W - 12, height: 18, opacity: 0 }));
     g.append(bracket(x + 6, y, false), bracket(x + W - 6, y, true));
-    g.append(svgEl("text", { class: "mn", x: x + 12, y: y + 4 }, typ + c));
+    g.append(svgEl("text", { class: "mn", x: x + 12, y: y + TXT_DY }, typ + c));
     ins.args.forEach((a, k) => {
       const cx = x + W * (0.45 + 0.33 * k);
-      g.append(svgEl("text", { class: "op", x: cx, y: y + 4, "text-anchor": "middle" }, a));
-      const m = mval(a, cx, y + 19); if (m) g.append(m);
+      g.append(svgEl("text", { class: "op", x: cx, y: y + TXT_DY, "text-anchor": "middle" }, fit(a, W * 0.3)));
+      const m = mval(a, cx, y + MVAL_DY); if (m) g.append(m);
     });
     return g;
   }
@@ -612,7 +624,7 @@ function drawContact(ins, i, x, y, w) {
     g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: x + CW, y2: y }));
     if (op === "INV") g.append(svgEl("line", { class: "pin", x1: cx - 6, y1: y + 7, x2: cx + 6, y2: y - 7 }));
     else g.append(svgEl("text", { class: "edge", x: cx, y: y - 4, "text-anchor": "middle" }, /P$/.test(op) ? "↑" : "↓"));
-    if (ins.args[0]) g.append(svgEl("text", { class: "dev", x: cx, y: y - 14, "text-anchor": "middle" }, ins.args[0]));
+    if (ins.args[0]) g.append(svgEl("text", { class: "dev", x: cx, y: y + DEV_DY, "text-anchor": "middle" }, fit(ins.args[0], CW - 6)));
     return g;
   }
   const dev = ins.args[0] || "";
@@ -623,37 +635,37 @@ function drawContact(ins, i, x, y, w) {
   if (/^(LDI|ANI|ORI)$|PI$|FI$/.test(op)) g.append(svgEl("line", { class: "pin", x1: cx - 6, y1: y + 8, x2: cx + 6, y2: y - 8 }));
   if (/^(LD|AND|OR)PI?$/.test(op)) g.append(svgEl("text", { class: "edge", x: cx, y: y + 4, "text-anchor": "middle" }, "↑"));
   if (/^(LD|AND|OR)FI?$/.test(op)) g.append(svgEl("text", { class: "edge", x: cx, y: y + 4, "text-anchor": "middle" }, "↓"));
-  g.append(svgEl("text", { class: "dev", x: cx, y: y - 13, "text-anchor": "middle" }, dev));
+  g.append(svgEl("text", { class: "dev", x: cx, y: y + DEV_DY, "text-anchor": "middle" }, fit(dev, CW - 6)));
   const nm = devName(dev);
-  if (nm) g.append(svgEl("text", { class: "cmt", x: cx, y: y - 25, "text-anchor": "middle" }, nm.length > 12 ? nm.slice(0, 11) + "…" : nm));
-  if (/^(T|ST|C)\d+$/i.test(dev)) { const m = mval(dev, cx, y + 19); if (m) g.append(m); }
+  if (nm) g.append(svgEl("text", { class: "cmt", x: cx, y: y + CMT_DY, "text-anchor": "middle" }, fit(nm, CW - 6, 10)));
+  if (/^(T|ST|C)\d+$/i.test(dev)) { const m = mval(dev, cx, y + MVAL_DY); if (m) g.append(m); }
   return g;
 }
 function drawOutput(ins, i, x, railR, y) {
   const g = svgEl("g", { class: "el coil" + (ins.known === false ? " unknown" : ""), "data-i": i ?? "" });
-  g.append(svgEl("rect", { class: "hit", x, y: y - 22, width: railR - x, height: 38 }));
+  g.append(cellHit(x, y, railR - x));
   if (ins.op === "OUT") {                                 // ( Y22 ) — 레일에 붙음, 설정값(K8)은 위 오른쪽
     const dev = ins.args[0] || "", lx = railR - CW * 1.05;
     g.dataset.dev = /^(T|ST|C)\d/i.test(dev) ? "" : dev;
     g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: lx, y2: y }));
     g.append(svgEl("path", { class: "cbar", d: `M${lx + 4} ${y - 9} Q${lx - 3} ${y} ${lx + 4} ${y + 9} M${railR - 9} ${y - 9} Q${railR - 2} ${y} ${railR - 9} ${y + 9}` }));
-    g.append(svgEl("text", { class: "dev", x: lx + 8, y: y + 4 }, dev));
-    if (ins.args[1]) g.append(svgEl("text", { class: "kval", x: railR - 4, y: y - 13, "text-anchor": "end" }, ins.args.slice(1).join(" ")));
+    g.append(svgEl("text", { class: "dev", x: lx + 8, y: y + TXT_DY }, fit(dev, railR - lx - 20)));
+    if (ins.args[1]) g.append(svgEl("text", { class: "kval", x: railR - 4, y: y + DEV_DY, "text-anchor": "end" }, fit(ins.args.slice(1).join(" "), CW - 8, 10)));
     const nm = devName(dev);
-    if (nm) g.append(svgEl("text", { class: "cmt", x: lx + 8, y: y - 13 }, nm.length > 14 ? nm.slice(0, 13) + "…" : nm));
-    if (/^(T|ST|C)\d+$/i.test(dev)) { const m = mval(dev, lx + 8, y + 18, "start"); if (m) g.append(m); }
+    if (nm) g.append(svgEl("text", { class: "cmt", x: railR - 4, y: y + CMT_DY, "text-anchor": "end" }, fit(nm, railR - x - 8, 10)));
+    if (/^(T|ST|C)\d+$/i.test(dev)) { const m = mval(dev, lx + 8, y + MVAL_DY, "start"); if (m) g.append(m); }
     return g;
   }
   g.dataset.dev = "";                                     // [SET  M3 ] / [MOV K1 D100 ] / [END ]
   const bx = x + 4, ex = railR - 3;
   g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: bx, y2: y }));
   g.append(bracket(bx, y, false), bracket(ex, y, true));
-  g.append(svgEl("text", { class: "mn", x: bx + 7, y: y + 4 }, ins.op));
+  g.append(svgEl("text", { class: "mn", x: bx + 7, y: y + TXT_DY }, ins.op));
   const args = ins.args, s0 = bx + Math.max(CW * 0.85, 9 + ins.op.length * 7.5), step = (ex - 6 - s0) / Math.max(args.length, 1);
   args.forEach((a, k) => {
     const cx = s0 + step * (k + 0.5);
-    g.append(svgEl("text", { class: "op", x: cx, y: y + 4, "text-anchor": "middle" }, a.length > 14 ? a.slice(0, 13) + "…" : a));
-    const m = mval(a, cx, y + 19); if (m) g.append(m);
+    g.append(svgEl("text", { class: "op", x: cx, y: y + TXT_DY, "text-anchor": "middle" }, fit(a, step - 6)));
+    const m = mval(a, cx, y + MVAL_DY); if (m) g.append(m);
   });
   return g;
 }
