@@ -262,6 +262,12 @@
   → 화면 `sceneSetAfter` = 알림 + `fioRefresh(true, false)`(Factory IO를 다시 열어 연결·실행까지). QA 수정안과 설계 고치기 카드에 "Factory IO 장면 설정 N개"(`sceneSetHTML` — 설비·항목(`SET_KO`)·예전 → 새 값·이유),
   **위치·방향·동작 방식(OperatingMode)은 고치지 않는다** — AI가 '직접 해야 하는 것'(cannot)에 무엇을 어디로 옮기라고 적는다. [되돌리기]는 래더·설계만 되돌린다(장면 설정은 백업 파일로).
   tests/test_factoryio.py(읽기·정리·쓰기 — BOM·줄바꿈 보존). **고친 장면이 Factory IO에서 잘 열리고 값이 먹는지는 PC에서 확인 전.**
+  **QA 범위 = 배치도에서 고른 설비, Ctrl+클릭으로 여러 개를 차례로**(사용자: "qa 할때 범위는 배치도를 기준으로 유저가 선택한 설비를 기준으로 하게 하고 ctrl 좌클릭으로 복수의 설비를 선택하여 순차적으로 qa를 진행"):
+  `LayoutMap`이 `cb.onPart(i, e)`로 클릭 이벤트를 넘긴다 → `qaPickPart(i, e)`: 그냥 누르면 `QA.queue = [i]`, **Ctrl(⌘)+클릭은 줄에 더하기·빼기**(누른 순서 = 진행 순서, 지금 하던 설비는 그대로). `qaQueueGo(n)` → `QA.target = {part, passes, fixes, …}`.
+  지금 설비의 범위 `qaPartScope(r, i)` = 그 설비의 장치를 쓰는 단계들(`zones[].steps[].devs` — 가장 많이 쓰는 줄) → 구역과 같은 모양 {l, z{name, from, to, steps, devs, tags, rules, always, unused}}이라 판별(`qaTrack`)·단계표·[AI에게 고치게]를 같이 쓴다.
+  단계가 아니라 '늘 보는 분류'·'늘 켜 둘 설비'로만 움직이는 설비(`qa_state`의 `rules[{text, devs}]`·`always`)는 그 규칙을 보여 주고 판별은 사용자가, 아무 데도 안 쓰이면 "설계가 이 설비를 쓰지 않습니다 → [이 설비를 쓰게 AI에게 고치게]".
+  `qaTargetProblem`(설비): 장치·쓰는 단계·규칙 + "이 설비와 이 설비를 쓰는 단계·분류 규칙·이 설비의 장면 설정만". 화면: "지금 QA하는 설비 (2/3): 이름" + 차례 칩 `.qa2-queue [data-qaq]`(누르면 건너뜀, 됐다 ✓ `QA.doneParts`),
+  [✔ 됐다 — 다음 설비 [이름]로], 배치도에는 고른 설비마다 차례 번호 고리("▶1"·"2"·"✓3" — `setFocus(parts, 글 배열)`). 구역 칩을 누르면 설비 줄을 비우고 구역 단위(예전 방식).
 - `trial.py` — **자동 시운전**(사용자: "돌려 보고 시작→끝 확인해서 고치기 되풀이도 만들어줘"): `Trial`(스레드) 한 번의 흐름 = ① 처음 상태로(FACTORY I/O (Run) 태그가 이어져 있으면 껐다 켜서 장면 리셋 + PLC 0, 없으면 이어서 돌리고 그렇게 적음)
   ② PLC RUN + 시작 버튼을 0.5초 대신 누름(PLC의 그 입력을 잠깐 강제) ③ `fixer.Recorder`의 기록에서 **시작 지점 센서가 켜진 뒤 끝 지점 센서가 켜지면 성공**, 제한 시간이 지나면 실패
   ④ 실패면 `fixer.propose(…, record_since=t0, images=화면 캡처)`(문제 글 = 목표·본 것·리셋 여부·공정 설계 글) → 수정안을 `Api.fix_apply`로 **확인 없이 바로 적용** → 다음 번. 마지막 번에는 AI를 안 부른다.

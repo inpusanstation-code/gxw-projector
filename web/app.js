@@ -879,8 +879,8 @@ class LayoutMap {
       const [x, y] = this.xy(p.x, p.z);
       return `<circle class="mark ${cls}" cx="${x}" cy="${y}" r="0.75"/><text class="marktx ${cls}" x="${x + 0.9}" y="${y + 0.2}">${text}</text>`;
     };
-    const foc = (this.focus || []).map((i) => { const p = this.L?.parts[i]; if (!p) return ""; const [x, y] = this.xy(p.x, p.z);
-      return `<circle class="mark ask" cx="${x}" cy="${y}" r="0.95"/><text class="marktx ask" x="${x + 1.05}" y="${y - 0.55}">${esc(this.focusTx || "")}</text>`; }).join("");
+    const foc = (this.focus || []).map((i, n) => { const p = this.L?.parts[i]; if (!p) return ""; const [x, y] = this.xy(p.x, p.z);
+      return `<circle class="mark ask" cx="${x}" cy="${y}" r="0.95"/><text class="marktx ask" x="${x + 1.05}" y="${y - 0.55}">${esc(Array.isArray(this.focusTx) ? (this.focusTx[n] ?? "") : (this.focusTx || ""))}</text>`; }).join("");
     g.innerHTML = mark(this.marks.start, "start", "시작") + mark(this.marks.end, "end", "끝") + foc;
   }
   setFocus(parts, text = "") { this.focus = parts || []; this.focusTx = text; this.setMarks(this.marks); }   // AI의 질문이 말하는 설비들 → 자주색 고리
@@ -963,7 +963,7 @@ class LayoutMap {
       const camFirst = MAPVIEW.camShow === "full";             // 카메라를 흐리게 둔 동안은 그 아래의 설비가 먼저 눌린다
       if (hd && this.cb.onHandler) this.cb.onHandler(+hd.dataset.hd, e);
       else if (cam && (camFirst || !part)) this.cb.onCam?.(+cam.dataset.cam);
-      else if (part) this.cb.onPart?.(+part.dataset.part);
+      else if (part) this.cb.onPart?.(+part.dataset.part, e);
       else if (cam) this.cb.onCam?.(+cam.dataset.cam);
       else { this.clear(); this.cb.onBlank?.(); }
     });
@@ -2241,7 +2241,7 @@ function fvSend(ev) {
 }
 /* Factory IO 화면 창의 배치도: 이 프로젝트에 이어진 장면(매핑의 scene)의 설비 위치. 설비를 누르면 그 입출력(이 프로젝트의 PLC 장치)이 나오고,
    장치를 누르면 래더에서 그 장치를 쓰는 자리로, [이 설비로 묻기·고치기]는 AI 해설 패널에 '가리킨 설비'로 넘긴다. Factory IO는 가까운 저장 카메라로. */
-const FVMAP = new LayoutMap($("#fvMap"), { onPart: (i) => { fvPart(i); if (typeof qaPickPart === "function") qaPickPart(i); }, onCam: (i) => fioCamera(i), onBlank: () => fvPart(null),
+const FVMAP = new LayoutMap($("#fvMap"), { onPart: (i, e) => { fvPart(i); if (typeof qaPickPart === "function") qaPickPart(i, e); }, onCam: (i) => fioCamera(i), onBlank: () => fvPart(null),
   onMenu: (ev) => mapMenu(FVMAP, ev, FV.layout?.path || "", $("#fvCamBar")._afterWire),
   onCamMove: (i, x, z) => camMoved(FVMAP, i, x, z, FV.layout?.path || ""), onCamAim: (x, z) => camAim(FVMAP, x, z) });
 const FV_PART_HINT = "설비를 누르면 그 입출력과, 래더에서 쓰이는 자리를 볼 수 있습니다.";
@@ -2582,7 +2582,7 @@ $("#trialBtn").addEventListener("click", trialOpen);
      ③ 줄 표 — 줄마다 한 줄: ●진행 ⏸멈춤 …대기 · 몇 단계 · 무엇을 기다리는지 · 몇 초째 (누르면 배치도·화면이 그 센서로)
    수정안은 해설 목록의 카드가 아니라 ②에 뜬다(QA.fix). [자동 적용]이 켜져 있으면 수정안이 오는 대로 적용하고 처음부터 다시 돌린다.
    ②는 내용이 바뀔 때만 다시 그린다(펼친 것·누르는 중인 단추가 날아가지 않게) — ③만 매번. */
-const QA = { on: false, timer: null, st: null, pre: null, stallSec: +(lsGet("gx_qa_stall") || 25), fix: { state: "idle" }, html: {}, target: null, solved: {} };
+const QA = { on: false, timer: null, st: null, pre: null, stallSec: +(lsGet("gx_qa_stall") || 25), fix: { state: "idle" }, html: {}, target: null, solved: {}, queue: [], qi: 0, doneParts: {} };
 function qaWaitText(w) {
   if (!w) return "—";
   if (w.type === "time") return `${w.sec}초 지나기`;
@@ -2603,38 +2603,87 @@ function qaProblem(l) {
    QA.target = {li(줄), name(구역 이름), occ(같은 이름 가운데 몇 번째), passes(고른 뒤·마지막 수정 뒤 이 구역을 통과한 횟수), fixes(이 구역에 적용한 수정 수), prevK, prevDone}
    구역은 단계가 끼워지면 번호가 바뀌므로 이름으로 다시 찾는다. 통과 = 줄의 단계가 이 구역 안(또는 앞)에서 구역 끝을 넘어감(마지막 구역은 완료 횟수가 늘어남). */
 function qaZoneKey(li, z, zones) { return `${li}|${z.name}|${zones.filter((x) => x.name === z.name).indexOf(z)}`; }
+/* QA 범위 = 배치도에서 고른 설비(사용자: "qa 할때 범위는 배치도를 기준으로 유저가 선택한 설비를 기준으로 하게 하고 ctrl 좌클릭으로 복수의 설비를 선택하여 순차적으로 qa를 진행"):
+   QA.queue = 고른 설비 번호(누른 순서) · QA.qi = 지금 몇 번째. 그냥 누르면 그 설비 하나, Ctrl+클릭은 줄에 더하기/빼기. 지금 설비의 범위는 '그 설비의 장치를 쓰는 단계들' —
+   구역과 같은 모양({l, z{name, from, to, steps, devs}})으로 만들어 아래 판별·단계표·AI에게 줄 글을 같이 쓴다. 단계가 아니라 늘 보는 분류·늘 켜 둘 설비로만 움직이면 z.rules·z.always, 아무 데도 안 쓰이면 z.unused. */
+function qaPartName(i) { const q = FVMAP.L?.parts?.[i]; return q ? (q.group || (q.tags?.[0]?.name || "").split(" | ")[0] || q.prefab) : `설비 ${i}`; }
+function qaPartScope(r, i) {
+  const q = FVMAP.L?.parts?.[i]; if (!q || !r?.lines) return null;
+  const D = new Set(q.tags.map((t) => t.device).filter(Boolean));
+  const tags = q.tags.filter((t) => t.device).map((t) => `${t.device}=${(t.name || "").split(" | ").pop()}`);
+  let best = null;
+  r.lines.forEach((l, li) => { const st = (l.zones || []).flatMap((z) => z.steps).filter((x) => (x.devs || []).some((d) => D.has(d))); if (st.length && (!best || st.length > best.st.length)) best = { l, li, st }; });
+  const rules = (r.rules || []).filter((x) => x.devs.some((d) => D.has(d))).map((x) => x.text), always = (r.always || []).filter((d) => D.has(d));
+  const z = { name: qaPartName(i), part: i, prefab: q.prefab, tags, devs: [...D], steps: best ? best.st : [], from: best ? Math.min(...best.st.map((x) => x.k)) : 0, to: best ? Math.max(...best.st.map((x) => x.k)) : 0,
+              rules, always, unused: !best && !rules.length && !always.length };
+  return { l: best ? best.l : null, li: best ? best.li : -1, z, zi: best ? best.l.zones.findIndex((zz) => zz.from <= z.to && z.to <= zz.to) : -1 };
+}
 function qaTargetZone(r) {
-  const t = QA.target, l = t && r?.lines?.[t.li]; if (!l) return null;
+  const t = QA.target; if (!t) return null;
+  if (t.part != null) return qaPartScope(r, t.part);
+  const l = r?.lines?.[t.li]; if (!l) return null;
   const same = (l.zones || []).filter((z) => z.name === t.name), z = same[t.occ] || same[0];
-  return z ? { l, z, zi: l.zones.indexOf(z) } : null;
+  return z ? { l, li: t.li, z, zi: l.zones.indexOf(z) } : null;
+}
+function qaQueueGo(n) {                                      // 줄의 n번째 설비를 지금 QA하는 것으로
+  QA.qi = Math.max(0, Math.min(n, QA.queue.length - 1));
+  const i = QA.queue[QA.qi]; if (i == null) { QA.target = null; qaPaint(); return; }
+  if (QA.target?.part !== i) {
+    const x = qaPartScope(QA.st, i);
+    QA.target = { part: i, passes: 0, fixes: 0, prevK: x?.l ? x.l.k : 0, prevDone: x?.l ? x.l.done : 0 };
+    if (["ready", "error", "applied"].includes(QA.fix.state)) QA.fix = { state: "idle" };
+  }
+  qaPaint();
 }
 function qaSetTarget(li, zi, quiet) {
   const l = QA.st?.lines?.[li], z = l?.zones?.[zi]; if (!z) return;
+  QA.queue = []; QA.qi = 0;
   QA.target = { li, name: z.name, occ: l.zones.filter((x) => x.name === z.name).indexOf(z), passes: 0, fixes: 0, prevK: l.k, prevDone: l.done };
   if (["ready", "error", "applied"].includes(QA.fix.state)) QA.fix = { state: "idle" };
   if (!quiet) { const q = z.dev && FVMAP.partOf(z.dev); if (q) { FVMAP.select(q.i, true); fvPart(q.i, true); } }
   qaPaint();
 }
 function qaTrack(r) {                                        // 통과 세기(0.7초마다)
-  const t = QA.target, x = qaTargetZone(r); if (!x) return;
-  const { l, z } = x, last = l.zones[l.zones.length - 1] === z;
+  const t = QA.target, x = qaTargetZone(r); if (!x || !x.l) return;
+  const { l, z } = x, last = z.to === l.n;
   if ((t.prevK <= z.to && l.k > z.to && t.prevK >= 1) || (last && l.done > t.prevDone)) t.passes++;
   t.prevK = l.k; t.prevDone = l.done;
 }
-function qaPickPart(i) {                                     // 배치도에서 설비를 눌렀다 → 그 설비를 쓰는 구역을 목표로(지금 목표 구역의 설비면 그대로)
-  if (!QA.on || !QA.st?.lines) return;
-  const devs = new Set((FVMAP.L?.parts?.[i]?.tags || []).map((t) => t.device).filter(Boolean)); if (!devs.size) return;
-  const cur = qaTargetZone(QA.st); if (cur && cur.z.devs.some((d) => devs.has(d))) return;
-  for (let li = 0; li < QA.st.lines.length; li++) { const zi = (QA.st.lines[li].zones || []).findIndex((z) => z.devs.some((d) => devs.has(d))); if (zi >= 0) { qaSetTarget(li, zi, true); return; } }
+function qaPickPart(i, e) {                                  // 배치도에서 설비를 눌렀다: 그냥 = 그 설비 하나 / Ctrl(⌘)+클릭 = QA할 줄에 더하기·빼기(누른 순서대로 진행)
+  if (!QA.on || !QA.st?.lines || !FVMAP.L?.parts?.[i]) return;
+  if (!(FVMAP.L.parts[i].tags || []).some((t) => t.device)) { toast("이 설비에는 이어진 입출력이 없어 QA할 것이 없습니다", true, 4000); return; }
+  if (e?.ctrlKey || e?.metaKey) {
+    const at = QA.queue.indexOf(i), cur = QA.queue[QA.qi];
+    if (at >= 0) QA.queue.splice(at, 1); else QA.queue.push(i);
+    const keep = QA.queue.indexOf(cur);                       // 지금 하던 설비는 그대로(뺀 것이 지금 것이면 그 자리의 다음 것)
+    qaQueueGo(keep >= 0 ? keep : Math.min(QA.qi, QA.queue.length - 1));
+  } else { QA.queue = [i]; qaQueueGo(0); }
 }
 function qaNextZone() {                                      // 됐다 → 이 구역을 '해결'로 표시하고 다음 구역으로(줄의 끝이면 다음 줄의 첫 구역)
+  if (QA.queue.length) {                                     // 고른 설비 줄: 지금 것을 '됐다'로 표시하고 다음 설비로
+    QA.doneParts[QA.queue[QA.qi]] = true;
+    if (QA.qi + 1 < QA.queue.length) { qaQueueGo(QA.qi + 1); const q = FVMAP.L?.parts?.[QA.queue[QA.qi]]; if (q) { FVMAP.select(q.i, true); fvPart(q.i); } return; }
+    toast(`고른 설비 ${QA.queue.length}개를 모두 봤습니다 — 배치도에서 다음에 볼 설비를 고르세요`, false, 7000);
+    QA.queue = []; QA.qi = 0; QA.target = null; qaPaint(); return;
+  }
   const x = qaTargetZone(QA.st); if (!x) return;
   QA.solved[qaZoneKey(QA.target.li, x.z, x.l.zones)] = true;
   if (x.zi + 1 < x.l.zones.length) return qaSetTarget(QA.target.li, x.zi + 1);
   const li = QA.target.li + 1; if (QA.st.lines[li]?.zones?.length) return qaSetTarget(li, 0);
   QA.target = null; qaPaint(); toast("마지막 구역까지 왔습니다 — 남은 구역은 구역 칩을 눌러 고르세요", false, 6000);
 }
-function qaTargetProblem(x, note) {                          // AI에게 줄 글: 이 구역만
+function qaTargetProblem(x, note) {                          // AI에게 줄 글: 이 구역(또는 이 설비)만
+  if (x.z.part != null) {
+    const { l, z } = x, inZone = l && z.from <= l.k && l.k <= z.to;
+    return `사용자가 지금 QA하는 설비: [${z.name}] (${z.prefab}) — 장치: ${z.tags.join(", ")}.\n`
+      + (z.steps.length ? `이 설비를 쓰는 단계(${l.name}):\n` + z.steps.map((st) => `  ${st.k}단계 [${st.name}]: 켜는 것 ${st.outs.join(", ") || "없음"} → ${st.wait} 다음 단계`).join("\n") + "\n" : "이 설비의 장치를 쓰는 단계는 없다.\n")
+      + (z.rules.length ? `이 설비가 걸린 '늘 보는 분류': ${z.rules.join(" / ")}\n` : "") + (z.always.length ? `운전 중 늘 켜 두는 장치: ${z.always.join(", ")}\n` : "")
+      + (z.unused ? "지금 설계는 이 설비를 전혀 쓰지 않는다 — 이 설비가 제 일을 하도록 설계에 넣어라(흐름이 멈추지 않게).\n" : "")
+      + (l ? (inZone ? qaProblem(l) : `지금 ${l.name}은 ${l.k}단계에 있다.`) + "\n" : "")
+      + (QA.target.fixes ? `이 설비에는 이미 수정을 ${QA.target.fixes}번 적용했고, 그 뒤 이 설비의 단계를 통과한 횟수는 ${QA.target.passes}번이다.\n` : "")
+      + `**이 설비와, 이 설비를 쓰는 단계·분류 규칙·이 설비의 장면 설정만** 고친다. 다른 설비·다른 줄은 건드리지 말 것(사용자가 설비마다 차례로 고친다).`
+      + (note ? `\n사용자가 본 것: ${note}` : "");
+  }
   const { l, z } = x, nx = l.zones[x.zi + 1], inZone = z.from <= l.k && l.k <= z.to;
   return `사용자가 지금 QA하는 구역: ${l.name}의 [${z.name}] 구역 (${z.from}~${z.to}단계).\n`
     + z.steps.map((st) => `  ${st.k}단계 [${st.name}]: 켜는 것 ${st.outs.join(", ") || "없음"} → ${st.wait} 다음 단계`).join("\n") + "\n"
@@ -2675,24 +2724,37 @@ function qaNowHTML(r) {
   const x = qaTargetZone(r);
   if (!x) {                                                  // 아직 구역을 안 골랐다 → 고르게 한다(멈춘 곳이 있으면 맨 앞 것을 권한다)
     const l = stalls[0], z = l && qaZone(l);
-    return applied + box("todo", "①", "풀어 갈 구역을 고르세요",
-      `<div class="qa2-sub">아래 줄의 <b>구역 칩</b>이나 <b>배치도의 설비</b>를 누르면 그 구역이 '지금 푸는 구역'이 됩니다. 한 구역씩 고치고, 돌려 보고, 되면 다음으로 넘어갑니다.</div>`
+    return applied + box("todo", "①", "QA할 설비를 고르세요",
+      `<div class="qa2-sub"><b>배치도에서 QA할 설비를 누르세요.</b> <b>Ctrl+클릭</b>으로 여러 개를 고르면 누른 순서대로 하나씩 진행합니다(다시 Ctrl+클릭하면 뺌). 아래 줄의 구역 칩을 누르면 구역 단위로도 볼 수 있습니다.</div>`
       + (l ? `<div class="qa2-acts"><button class="btn primary" data-qapick="${r.lines.indexOf(l)}.${l.zones.indexOf(z)}">추천: ${esc(l.name)} · ${esc(z?.name || "")} 구역부터 (지금 멈춰 있음)</button>${stalls.length > 1 ? `<span class="qa2-sub">멈춘 줄 ${stalls.length}개 가운데 맨 앞</span>` : ""}</div>`
            : (r.lines[0]?.zones?.length ? `<div class="qa2-acts"><button class="btn primary" data-qapick="0.0">${esc(r.lines[0].name)} · ${esc(r.lines[0].zones[0].name)} 구역부터</button></div>` : "")));
   }
-  const { l, z } = x, t = QA.target, inZone = z.from <= l.k && l.k <= z.to, stall = inZone && qaStalled(l), nx = l.zones[x.zi + 1];
+  const isPart = x.z.part != null, nq = QA.queue.length;
+  const queue = isPart && nq ? `<div class="qa2-queue">${QA.queue.map((pi, n) => `${n ? `<i class="qa2-arr">›</i>` : ""}<span class="qa2-z ${n === QA.qi ? "now" : QA.doneParts[pi] ? "done" : "todo"}" data-qaq="${n}" title="누르면 이 설비로">${n + 1}. ${esc(qaPartName(pi))}${QA.doneParts[pi] ? " ✓" : ""}</span>`).join("")}<span class="qa2-sub">Ctrl+클릭으로 더하기·빼기</span></div>` : "";
+  const nextBtn = (hot) => `<button class="btn ${hot ? "primary" : ""}" data-qanext title="이 설비를 '됐다'로 표시하고 다음으로 넘어간다">✔ 됐다 — ${isPart ? (QA.qi + 1 < nq ? `다음 설비 [${esc(qaPartName(QA.queue[QA.qi + 1]))}]로` : "끝") : "다음 구역으로"}</button>`;
+  if (isPart && !x.l) {                                      // 단계가 쓰지 않는 설비: 늘 보는 분류·늘 켜 둘 설비로만 움직이거나, 아예 안 쓰임
+    const z0 = x.z;
+    return applied + box(z0.unused ? "todo" : "wait", z0.unused ? "①" : "▶", `지금 QA하는 설비${nq > 1 ? ` (${QA.qi + 1}/${nq})` : ""}: ${esc(z0.name)}`, queue
+      + `<div class="qa2-state ${z0.unused ? "stall" : "idle"}">${z0.unused ? "지금 설계는 이 설비를 쓰지 않습니다 — 움직이지 않습니다" : "이 설비는 단계가 아니라 아래 규칙으로 움직입니다 — 되는지는 Factory IO 화면을 보고 판단하세요"}</div>`
+      + (z0.rules.length ? `<div class="qa2-lab">늘 보는 분류</div><div class="qa2-text">${z0.rules.map((t2) => esc(t2)).join("\n")}</div>` : "")
+      + (z0.always.length ? `<div class="qa2-sub">운전 중 늘 켜 두는 장치: ${z0.always.map((d) => esc(d)).join(", ")}</div>` : "")
+      + `<div class="qa2-sub">장치: ${z0.tags.map((t2) => esc(t2)).join(" · ")}</div>
+         <div class="qa2-acts"><button class="btn primary" data-qafixone>${z0.unused ? "이 설비를 쓰게 AI에게 고치게" : "이 설비를 AI에게 고치게"}</button><button class="btn" data-qareset>처음부터 다시 돌려 보기</button>${nextBtn(false)}</div>
+         <div class="qa2-sub">Factory IO에서 본 것·바라는 동작을 아래 칸에 적고 누르세요(예: 가벼운 부품이 와도 푸셔가 안 민다).</div>`);
+  }
+  const { l, z } = x, t = QA.target, inZone = z.from <= l.k && l.k <= z.to, stall = inZone && qaStalled(l), nx = isPart ? null : l.zones[x.zi + 1];
   const state = stall ? ["stall", `⏸ ${l.k}단계에서 멈춰 있습니다 — ${esc(qaWaitText(l.wait))}를 기다리는데 오지 않습니다`]
     : inZone ? ["go", `● 이 구역을 지나는 중 (${l.k}단계)`]
     : l.k === 0 ? ["idle", "… 부품이 시작 지점에 오기를 기다리는 중"] : l.k < z.from ? ["idle", `… 부품이 아직 앞 구역에 있습니다 (${l.k}단계)`] : ["idle", "이 구역을 지나갔습니다"];
-  const verdict = t.passes ? ["ok", `✔ ${t.fixes ? "고친 뒤 " : ""}이 구역을 ${t.passes}번 통과했습니다${nx ? ` → 다음 구역 [${esc(nx.name)}]에 닿음` : " (끝 지점까지)"}`]
+  const verdict = t.passes ? ["ok", `✔ ${t.fixes ? "고친 뒤 " : ""}이 구역을 ${t.passes}번 통과했습니다${nx ? ` → 다음 구역 [${esc(nx.name)}]에 닿음` : isPart ? " (이 설비의 단계를 지나감)" : " (끝 지점까지)"}`]
     : t.fixes ? (stall ? ["bad", `✖ 수정 ${t.fixes}번 적용 뒤에도 아직 멈춥니다 — 본 것을 적고 다시 고치게 하세요`] : ["wait", `수정 ${t.fixes}번 적용 — 통과하는지 지켜보는 중…`]) : null;
-  return applied + box(stall ? "todo" : t.passes ? "ok" : "wait", stall ? "①" : t.passes ? "✔" : "▶", `지금 푸는 구역: ${esc(l.name)} · ${esc(z.name)}`,
-    `<div class="qa2-state ${state[0]}">${state[1]}</div>${verdict ? `<div class="qa2-verdict ${verdict[0]}">${verdict[1]}</div>` : ""}
+  return applied + box(stall ? "todo" : t.passes ? "ok" : "wait", stall ? "①" : t.passes ? "✔" : "▶", isPart ? `지금 QA하는 설비${nq > 1 ? ` (${QA.qi + 1}/${nq})` : ""}: ${esc(z.name)} <span class="qa2-sub">${esc(l.name)} ${z.from === z.to ? z.from : `${z.from}~${z.to}`}단계</span>` : `지금 푸는 구역: ${esc(l.name)} · ${esc(z.name)}`,
+    queue + `<div class="qa2-state ${state[0]}">${state[1]}</div>${verdict ? `<div class="qa2-verdict ${verdict[0]}">${verdict[1]}</div>` : ""}
      <table class="qa2-steps"><tbody>${z.steps.map((st) => `<tr class="${st.k === l.k ? (stall ? "cur stall" : "cur") : ""}"><td>${st.k}</td><td>${st.outs.map((o) => esc(o)).join("<br>") || `<span class="qa2-sub">켜는 것 없음</span>`}</td><td>→ ${esc(st.wait)}</td></tr>`).join("")}</tbody></table>
-     <div class="qa2-acts"><button class="btn ${stall || !t.passes ? "primary" : ""}" data-qafixone title="이 구역만 AI에게 주고 설계를 고치게 한다 — 아래 칸에 Factory IO에서 본 것을 적어 두면 같이 보낸다">이 구역을 AI에게 고치게</button>
+     <div class="qa2-acts"><button class="btn ${stall || !t.passes ? "primary" : ""}" data-qafixone title="이 구역만 AI에게 주고 설계를 고치게 한다 — 아래 칸에 Factory IO에서 본 것을 적어 두면 같이 보낸다">${isPart ? "이 설비를 AI에게 고치게" : "이 구역을 AI에게 고치게"}</button>
        <button class="btn" data-qareset title="단계를 0으로, Factory IO를 처음 상태로 돌려 이 구역이 되는지 다시 본다">처음부터 다시 돌려 보기</button>
-       <button class="btn ${t.passes && !stall ? "primary" : ""}" data-qanext title="이 구역을 해결로 표시하고 다음 구역으로 넘어간다">✔ 됐다 — 다음 구역${nx ? ` [${esc(nx.name)}]` : ""}으로</button></div>
-     <div class="qa2-sub">Factory IO에서 본 것(예: 부품이 기계 앞에 서 있다 / 집게가 안 내려온다)을 아래 칸에 적고 [이 구역을 AI에게 고치게]. 다른 구역은 아래 칩이나 배치도에서 고릅니다.</div>`);
+       ${isPart ? nextBtn(t.passes && !stall) : `<button class="btn ${t.passes && !stall ? "primary" : ""}" data-qanext title="이 구역을 해결로 표시하고 다음 구역으로 넘어간다">✔ 됐다 — 다음 구역${nx ? ` [${esc(nx.name)}]` : ""}으로</button>`}</div>
+     <div class="qa2-sub">Factory IO에서 본 것(예: 부품이 기계 앞에 서 있다 / 집게가 안 내려온다)을 아래 칸에 적고 ${isPart ? "[이 설비를 AI에게 고치게]. 다른 설비는 배치도에서 누르고, Ctrl+클릭으로 차례에 더합니다" : "[이 구역을 AI에게 고치게]. 다른 구역은 아래 칩에서, 설비 단위로는 배치도에서 고릅니다"}.</div>`);
 }
 function qaPaint() {
   const box = $("#qaBoard"), r = QA.st; box.hidden = !QA.on; $("#tutorPane").classList.toggle("qa-on", QA.on);
@@ -2721,7 +2783,8 @@ function qaPaint() {
   }).join("");
   qaSet(".qa2-lines", zrows);
   const wait = (r?.lines || []).map((l) => l.wait?.dev && FVMAP.partOf(l.wait.dev)?.i).filter((i) => i != null);
-  if (FVMAP.L && JSON.stringify(wait) !== JSON.stringify(FVMAP.focus || [])) FVMAP.setFocus(wait, "대기");      // 배치도에 줄마다 기다리는 센서를 고리로
+  const foc = QA.queue.length ? QA.queue : wait, ftx = QA.queue.length ? QA.queue.map((pi, n) => (n === QA.qi ? `▶${n + 1}` : QA.doneParts[pi] ? `✓${n + 1}` : `${n + 1}`)) : "대기";
+  if (FVMAP.L && JSON.stringify([foc, ftx]) !== JSON.stringify([FVMAP.focus || [], FVMAP.focusTx])) FVMAP.setFocus(foc, ftx);      // 배치도: 고른 설비에 차례 번호(없으면 줄마다 기다리는 센서에 "대기")
 }
 async function qaTick() {
   clearTimeout(QA.timer); if (!QA.on) return;
@@ -2731,7 +2794,7 @@ async function qaTick() {
 }
 async function qaStart() {
   if (!P.proj) { toast("먼저 프로젝트를 여세요"); return; }
-  QA.on = true; QA.st = null; QA.pre = null; QA.fix = { state: "idle" }; QA.target = null; QA.solved = {}; $("#qaBtn").classList.add("on"); $("#qaTb").classList.add("on");
+  QA.on = true; QA.st = null; QA.pre = null; QA.fix = { state: "idle" }; QA.target = null; QA.solved = {}; QA.queue = []; QA.qi = 0; QA.doneParts = {}; $("#qaBtn").classList.add("on"); $("#qaTb").classList.add("on");
   await openTutor(); qaPaint();
   fvToggle(true); fvMapToggle(true);                          // Factory IO 화면 + 배치도
   const r = await api("qa_start");
@@ -2799,12 +2862,13 @@ $("#qaBoard").addEventListener("pointerdown", (e) => {        // 줄 표는 0.7�
   else if (e.target.closest("[data-qarestart]")) qaStart();
   else if (e.target.closest("[data-qafixone]")) {
     const x = qaTargetZone(QA.st); if (!x) return;
-    const note = $("#tutorInput").value.trim(), inZone = x.z.from <= x.l.k && x.l.k <= x.z.to;
-    if (!note && !(inZone && qaStalled(x.l))) { toast("이 구역은 지금 멈춰 있지 않습니다 — 무엇이 잘못됐는지 아래 칸에 적고 다시 누르세요", true, 6000); $("#tutorInput").focus(); return; }
+    const note = $("#tutorInput").value.trim(), inZone = x.l && x.z.from <= x.l.k && x.l.k <= x.z.to;
+    if (!note && !(inZone && qaStalled(x.l)) && !x.z.unused) { toast(`${x.z.part != null ? "이 설비" : "이 구역"}는 지금 멈춰 있지 않습니다 — 무엇이 잘못됐는지 아래 칸에 적고 다시 누르세요`, true, 6000); $("#tutorInput").focus(); return; }
     $("#tutorInput").value = ""; syncClear($("#tutorInput"));
-    qaFixAsk(qaTargetProblem(x, note), `${x.l.name} · ${x.z.name} 구역` + (note ? ` · 본 것: ${note}` : ""));
+    qaFixAsk(qaTargetProblem(x, note), (x.z.part != null ? `설비 ${x.z.name}` : `${x.l.name} · ${x.z.name} 구역`) + (note ? ` · 본 것: ${note}` : ""));
   }
   else if (e.target.closest("[data-qanext]")) qaNextZone();
+  else if (e.target.closest("[data-qaq]")) { qaQueueGo(+e.target.closest("[data-qaq]").dataset.qaq); const q = FVMAP.L?.parts?.[QA.queue[QA.qi]]; if (q) { FVMAP.select(q.i, true); fvPart(q.i); } }
   else if (e.target.closest("[data-qapick]")) { const [a, b2] = e.target.closest("[data-qapick]").dataset.qapick.split("."); qaSetTarget(+a, +b2); }
   else if (e.target.closest("[data-qazone]")) { const [a, b2] = e.target.closest("[data-qazone]").dataset.qazone.split("."); qaSetTarget(+a, +b2); }
   else if (e.target.closest("[data-qafixall]")) qaFixAll();

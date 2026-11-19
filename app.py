@@ -956,12 +956,19 @@ class Api:
                 z = zones[-1]
                 z["to"] = j
                 z["devs"] += [d for d in s2["outs"] + ([s2["until"]["dev"]] if s2["until"].get("dev") else []) if d not in z["devs"]]
-                z["steps"].append({"k": j, "name": s2["name"], "outs": [nice(d) for d in s2["outs"]], "wait": wait_text(s2["until"])})
+                z["steps"].append({"k": j, "name": s2["name"], "outs": [nice(d) for d in s2["outs"]], "wait": wait_text(s2["until"]),
+                                   "devs": s2["outs"] + ([s2["until"]["dev"]] if s2["until"].get("dev") else []) + [x["dev"] for x in s2.get("sets") or []]
+                                   + [d for so in s2.get("sort") or [] for d in so["outs"] + ([so["when"]["dev"]] if so["when"].get("dev") else [])]})
             for z in zones:
                 z["state"] = "now" if z["from"] <= k <= z["to"] else ("done" if far[q] > z["to"] else "todo")
             out["lines"].append({"name": "본 흐름" if q == 0 else (sq.get("name") or f"병렬 줄 {q}"), "k": k, "n": n, "zones": zones, "step": st["name"] if st else ("부품을 기다리는 중" if k == 0 else "끝남"),
                                  "wait": wait, "outs": [dev(d) for d in (st["outs"] if st else [])], "secs": round(now - seen[q][1], 1), "done": int(rd(sd["done"]) or 0)})
         out["emitters"] = [dev(x["device"]) for x in sc["tags"].get("outputs") or [] if x.get("device") and x.get("part") == "Emitter"]
+        nice2 = lambda d: names.get(d, d).replace(" | ", " · ")                 # noqa: E731
+        out["rules"] = [{"text": (f"{nice2(r2['when']['dev'])} " + ({"on": "켜지면", "off": "꺼지면"}.get(r2["when"]["type"]) or f"{r2['when'].get('op')} {r2['when'].get('value')}이면"))
+                                 + " → " + ", ".join(nice2(d) for d in r2["outs"]),
+                         "devs": r2["outs"] + ([r2["when"]["dev"]] if r2["when"].get("dev") else [])} for r2 in norm.get("rules") or []]
+        out["always"] = list(norm.get("always_on") or [])
         out.update(design=True, m0=bool(rd(flowgen.M_RUN)), scene=Path(scene).stem)
         return out
 
