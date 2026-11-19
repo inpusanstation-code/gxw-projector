@@ -500,6 +500,7 @@
 :root[data-theme="dark"][data-dark="warm"] .sc-map .route polyline.br.on { stroke: #84C397; }
 :root[data-theme="dark"][data-dark="warm"] .sc-map .route .brdot { fill: #26211D; stroke: #D9A278; }
 :root[data-theme="dark"][data-dark="warm"] .sp-step.flash { outline: 2px solid #D1955C; }
+:root[data-theme="dark"][data-dark="warm"] .sp-row.flash { outline: 2px solid #D1955C; }
 :root[data-theme="dark"][data-dark="warm"] .sc-map .route polyline.fd { stroke: #8EDADA; }
 :root[data-theme="dark"][data-dark="warm"] .sc-map .route text.fdtx { fill: #9DDFDF; }
 /* ================ gray — 부드러운 회색 ================ */
@@ -996,6 +997,7 @@
 :root[data-theme="dark"][data-dark="gray"] .sc-map .route polyline.br.on { stroke: #86BA95; }
 :root[data-theme="dark"][data-dark="gray"] .sc-map .route .brdot { fill: #2B2B2B; stroke: #CD9F7B; }
 :root[data-theme="dark"][data-dark="gray"] .sp-step.flash { outline: 2px solid #C49364; }
+:root[data-theme="dark"][data-dark="gray"] .sp-row.flash { outline: 2px solid #C49364; }
 :root[data-theme="dark"][data-dark="gray"] .sc-map .route polyline.fd { stroke: #8DCFCF; }
 :root[data-theme="dark"][data-dark="gray"] .sc-map .route text.fdtx { fill: #9BD5D5; }
 /* ================ navy — 깊은 밤 ================ */
@@ -1492,6 +1494,7 @@
 :root[data-theme="dark"][data-dark="navy"] .sc-map .route polyline.br.on { stroke: #84C898; }
 :root[data-theme="dark"][data-dark="navy"] .sc-map .route .brdot { fill: #151C28; stroke: #E0A476; }
 :root[data-theme="dark"][data-dark="navy"] .sp-step.flash { outline: 2px solid #D99758; }
+:root[data-theme="dark"][data-dark="navy"] .sp-row.flash { outline: 2px solid #D99758; }
 :root[data-theme="dark"][data-dark="navy"] .sc-map .route polyline.fd { stroke: #8EE0E0; }
 :root[data-theme="dark"][data-dark="navy"] .sc-map .route text.fdtx { fill: #9FE5E5; }
 /* ================ forest — 숲 ================ */
@@ -1988,6 +1991,7 @@
 :root[data-theme="dark"][data-dark="forest"] .sc-map .route polyline.br.on { stroke: #84BF96; }
 :root[data-theme="dark"][data-dark="forest"] .sc-map .route .brdot { fill: #1D2620; stroke: #D5A078; }
 :root[data-theme="dark"][data-dark="forest"] .sp-step.flash { outline: 2px solid #CC945E; }
+:root[data-theme="dark"][data-dark="forest"] .sp-row.flash { outline: 2px solid #CC945E; }
 :root[data-theme="dark"][data-dark="forest"] .sc-map .route polyline.fd { stroke: #8DD6D6; }
 :root[data-theme="dark"][data-dark="forest"] .sc-map .route text.fdtx { fill: #9CDCDC; }
 /* ================ contrast — 고대비 ================ */
@@ -2484,5 +2488,6 @@
 :root[data-theme="dark"][data-dark="contrast"] .sc-map .route polyline.br.on { stroke: #82D89B; }
 :root[data-theme="dark"][data-dark="contrast"] .sc-map .route .brdot { fill: #0D0D0D; stroke: #F4AA71; }
 :root[data-theme="dark"][data-dark="contrast"] .sp-step.flash { outline: 2px solid #F19B49; }
+:root[data-theme="dark"][data-dark="contrast"] .sp-row.flash { outline: 2px solid #F19B49; }
 :root[data-theme="dark"][data-dark="contrast"] .sc-map .route polyline.fd { stroke: #90F1F1; }
 :root[data-theme="dark"][data-dark="contrast"] .sc-map .route text.fdtx { fill: #A7F4F4; }

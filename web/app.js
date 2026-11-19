@@ -529,7 +529,7 @@ function scShowScene(r) {
   SC.tags = r.scene.tags;
   SC.spec = r.spec && Array.isArray(r.spec.steps) ? r.spec : spDefault(SC.tags);       // 저장해 둔 설계가 있으면 그대로
   for (const st of SC.spec.steps) { st.outs ||= []; st.sets ||= []; st.sort ||= []; st.until ||= { type: "on", dev: "" }; }
-  SC.spec.always_on ||= [];
+  SC.spec.always_on ||= []; SC.spec.rules ||= [];
   if (typeof SC.spec.note === "string" && !$("#scGoal").value) $("#scGoal").value = SC.spec.note;
   scRenderSpec();
   SC.layout = r.layout; SC.camBase = r.cam_base || 0; SC.camTag = r.cam_tag !== false; MAPVIEW.cam = -1; MAPVIEW.camWarned = false;
@@ -563,12 +563,12 @@ function scRenderBranches() {
   box.hidden = !SC.route;
   if (!SC.route) return;
   const names = Object.fromEntries((SC.tags?.outputs || []).map((x) => [x.device, x.name]));
-  box.innerHTML = `<b>분기점</b> <span class="sp-hint">— 본 흐름(주황 선)에서 갈라지는 곳입니다. 배치도에 점선으로 그려집니다. 앱이 못 찾은 곳은 배치도에서 그 컨베이어를 <b>우클릭 → 분기로 넣기</b>.</span>`
+  box.innerHTML = `<b>분기점</b> <span class="sp-hint">— 줄(본 흐름·병렬 줄)에서 갈라지는 곳입니다. 배치도에 점선으로 그려집니다. <b>앱이 못 찾은 곳은 배치도에서 그 컨베이어를 우클릭 → [여기서 갈라지는 분기로 넣기]</b>, 잘못 잡힌 것은 ×로 뺍니다.</span>`
     + (list.length ? "" : `<div class="sp-hint">찾은 분기점이 없습니다.</div>`)
-    + list.map((b, n) => `<div class="sc-branch${b.on ? " on" : ""}" data-br="${n}"><div><b>분기 ${n + 1}</b> · ${esc(b.from_name)}에서 갈라져 → ${esc(b.text)} <span class="sp-hint">(${esc(b.stop)})</span></div>
-      <div class="sp-row"><label>보내는 태그</label><select data-brtag>${`<option value="">— 고르기 —</option>` + b.tags.map((t) => `<option value="${esc(t.device)}" ${(b.tag ?? b.guess) === t.device ? "selected" : ""}>${esc(t.device)} ${esc(t.name)}</option>`).join("")}</select>
-        <span class="sp-hint">${b.tags.length ? "갈라지는 설비가 이 분기 쪽으로 보낼 때 켜는 것" : "갈라지는 설비에 방향 태그가 없습니다 — 조건만 정하면 됩니다"}</span><span class="grow"></span>
-        ${b.on ? `<span class="okc">설계에 넣음 — ${b.step + 1}단계의 분류 기준에서 조건을 고르세요</span>` : `<button class="btn small" data-bradd>설계에 넣기</button>`}${b.user ? `<button class="sp-mini" data-brdel title="이 분기를 목록에서 뺀다">×</button>` : ""}</div>
+    + list.map((b, n) => `<div class="sc-branch${b.on ? " on" : ""}" data-br="${n}"><div><b>분기 ${n + 1}</b>${b.line ? ` <span class="sp-hint">[${esc(b.line)}]</span>` : ""} · ${b.from != null ? `${esc(b.from_name)}에서 갈라져` : "갈라지는 곳을 못 찾음"} → ${esc(b.text)} <span class="sp-hint">(${esc(b.stop)})</span></div>
+      <div class="sp-row"><label>보내는 태그</label><select data-brtag>${`<option value="">— 없음 / 고르기 —</option>` + b.tags.map((t) => `<option value="${esc(t.device)}" ${(b.tag ?? b.guess) === t.device ? "selected" : ""}>${esc(t.device)} ${esc(t.name)}</option>`).join("")}</select>
+        <span class="sp-hint">${b.tags.length ? "갈라지는 설비가 이 분기 쪽으로 보낼 때 켜는 것" : "갈라지는 설비에 방향 태그가 없습니다 — 넣은 뒤 '늘 보는 분류'에서 켤 설비를 고르세요"}</span><span class="grow"></span>
+        ${b.on ? `<span class="okc">설계에 넣음 — 위 '늘 보는 분류'에서 조건을 고르세요</span>` : `<button class="btn small" data-bradd>설계에 넣기</button>`}<button class="sp-mini" data-brdel title="이 분기를 목록에서 뺀다(잘못 잡혔을 때)">×</button></div>
       <div class="sp-hint">켜 둘 컨베이어: ${b.runs.map((d) => `${esc(d)} ${esc((names[d] || "").split(" | ")[0])}`).join(", ") || "없음"}</div></div>`).join("");
 }
 $("#scBranches").addEventListener("change", (e) => {
@@ -580,22 +580,22 @@ $("#scBranches").addEventListener("click", (e) => {
   const n = +row.dataset.br, b = SC.route.branches[n];
   if (e.target.closest("[data-brdel]")) { SC.route.branches.splice(n, 1); SCMAP.setRoute(SC.route); scRenderBranches(); return; }
   if (!e.target.closest("[data-bradd]")) return;
-  const tag = b.tag ?? b.guess, k = Math.min(b.step ?? 0, SC.spec.steps.length - 1), st = SC.spec.steps[k];
-  if (b.tags.length && !tag) { toast("이 분기 쪽으로 보낼 때 켜는 태그를 고르세요", true); return; }
+  const tag = b.tag ?? b.guess;
   for (const d of b.runs) if (!SC.spec.always_on.includes(d)) SC.spec.always_on.push(d);       // 분기 쪽 컨베이어는 운전 중 늘 돌린다
-  (st.sort ||= []).push({ when: { type: "on", dev: "" }, outs: tag ? [tag] : [] });
-  b.on = true; b.step = k;
+  (SC.spec.rules ||= []).push({ when: { type: "on", dev: "" }, outs: tag ? [tag] : [] });      // 어느 단계에서나 보는 분류 — 조건은 사용자가 고른다
+  b.on = true;
   scRenderSpec(); scRenderBranches(); SCMAP.setRoute(SC.route);
-  const card = $$("#scSpec .sp-step")[k]; card?.scrollIntoView({ block: "center", behavior: "smooth" }); card?.classList.add("flash"); setTimeout(() => card?.classList.remove("flash"), 2500);
-  toast(`${k + 1}단계에 분류 기준을 넣었습니다 — 어떤 조건일 때 이 분기로 보낼지 고르세요`, false, 7000);
+  const rows = $$("#scSpec .sp-row.sort"), row2 = rows[SC.spec.rules.length - 1];
+  row2?.scrollIntoView({ block: "center", behavior: "smooth" }); row2?.classList.add("flash"); setTimeout(() => row2?.classList.remove("flash"), 2500);
+  toast("'늘 보는 분류'에 넣었습니다 — 어떤 조건일 때 이 분기로 보낼지 고르세요", false, 7000);
 });
-async function scBranchAt(part) {                           // 배치도에서 짚은 설비를 분기의 첫 설비로
-  if (!SC.route) { toast("먼저 [흐름 자동으로 잡기]로 본 흐름을 잡으세요", true); return; }
+async function scBranchAt(part) {                           // 배치도에서 짚은 설비를 분기의 첫 설비로 — 본 흐름·병렬 줄·다른 분기 어디서 갈라지든
+  if (!SC.route) { toast("먼저 [흐름 자동으로 잡기]로 흐름을 잡으세요", true); return; }
   const r = await api("scene_spec_branch", SC.path, SC.route, part);
   if (!r?.ok) return;
-  const b = r.branch, at = SC.route.parts.indexOf(b.from);
-  b.user = true; b.step = Math.max(0, SC.spec.steps.findIndex((st, k) => at <= (SC.route.spans?.[k]?.[1] ?? -1)));
-  SC.route.branches = [...(SC.route.branches || []).filter((x) => x.first !== b.first), b];
+  const b = r.branch;
+  b.user = true; b.line = "직접 짚음";
+  SC.route.branches = [...(SC.route.branches || []), b];
   SCMAP.setRoute(SC.route); scRenderBranches();
   $("#scBranches").scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
@@ -622,7 +622,7 @@ $("#scFixBtn").addEventListener("click", async () => {
   SC.specBefore = JSON.parse(JSON.stringify(SC.spec));
   SC.spec = r.result.spec;
   for (const st of SC.spec.steps) { st.outs ||= []; st.sets ||= []; st.sort ||= []; st.until ||= { type: "on", dev: "" }; }
-  SC.spec.always_on ||= [];
+  SC.spec.always_on ||= []; SC.spec.rules ||= [];
   scRenderSpec(); scMarkPicks();
   $("#scFixUndo").hidden = false; $("#scFix").value = "";
   out.innerHTML = `<b>AI가 고친 것</b><div style="white-space:pre-wrap">${esc(r.result.summary || "(설명 없음)")}</div><div class="sp-hint">위 설계에 반영했습니다. 더 고칠 점이 있으면 이어서 적으세요. 마음에 안 들면 [고치기 전으로].</div>`;
@@ -1053,7 +1053,8 @@ function mapMenu(map, ev, scene, after) {
     toast(`${r.cameras[0]} 을(를) 장면 파일에 넣었습니다 — 다 넣은 뒤 [⟳ Factory IO 새로 고침]을 누르면 Factory IO에 반영됩니다`, false, 9000);
     MAPVIEW.cam = -1; after?.();
   } }];
-  if (map === SCMAP && part && SC.route && !SC.route.parts.includes(part.i) && (part.kind === "conveyor" || /Sorter|Turntable|Transfer/.test(part.prefab)))
+  const inLine = (i) => SC.route.parts.includes(i) || [...(SC.route.feeders || []), ...(SC.route.branches || [])].some((x) => (x.parts || []).includes(i));
+  if (map === SCMAP && part && SC.route && !inLine(part.i) && (part.kind === "conveyor" || /Sorter|Turntable|Transfer/.test(part.prefab)))
     items.unshift({ label: `여기서 갈라지는 분기로 넣기 — ${(part.tags?.[0]?.name || part.prefab).split(" | ")[0]}`, run: () => scBranchAt(part.i) });
   if (cam && cam.name.startsWith("MY ")) items.push({ label: `카메라 지우기: ${cam.name}`, run: async () => {
     if (!confirm(`${cam.name} 카메라를 장면 파일에서 지웁니다(방향 카메라도 같이). 원본은 백업으로 남습니다.\n\n지우면 그 뒤 카메라의 번호가 당겨지므로, Factory IO에서 장면을 다시 열기 전에는 카메라 전환이 어긋날 수 있습니다.`)) return;
@@ -1208,7 +1209,7 @@ const spGet = (path) => path.split(".").reduce((o, k) => o?.[k], SC.spec);
 function spSet(path, v) { const ks = path.split("."), last = ks.pop(); const o = ks.reduce((x, k) => x[k], SC.spec); o[last] = v; }
 function spDefault(tags) {
   const only = (part) => { const l = (tags.inputs || []).filter((x) => x.part === part); return l.length === 1 ? l[0].device : ""; };   // 버튼이 하나뿐일 때만 미리 고른다(여럿이면 사용자가)
-  return { start_btn: only("StartPushButton"), stop_btn: only("StopPushButton"), stop_nc: true, auto_start: false, start: "", end: "", repeat: true, always_on: [],
+  return { start_btn: only("StartPushButton"), stop_btn: only("StopPushButton"), stop_nc: true, auto_start: false, start: "", end: "", repeat: true, always_on: [], rules: [],
            steps: [{ name: "", outs: [], sets: [], until: { type: "on", dev: "" }, sort: [] }] };
 }
 function spOpts(table, sel, none = "—") {
@@ -1239,6 +1240,8 @@ function scRenderSpec() {
     <div class="sp-row"><label title="부품이 도착하면 한 사이클이 시작되는 센서 — 비우면 운전하자마자 1단계">시작 지점 <select data-sp="start">${spOpts("inputs", sp.start, "없음 (바로 1단계)")}</select></label>
       <label title="공정이 끝났다고 볼 센서 — 켜질 때마다 완료 횟수(D210)를 셉니다">끝 지점 <select data-sp="end">${spOpts("inputs", sp.end, "없음")}</select></label>${chk("repeat", "마지막 단계 뒤 처음으로 되풀이")}</div>
     <div class="sp-row"><label>운전 중 늘 켜 둘 설비</label>${spChips("always_on")}<span class="sp-hint">예: Emitter, 늘 도는 컨베이어. FACTORY I/O (Run)은 알아서 늘 켭니다.</span></div>
+    ${(sp.rules ||= []).map((r, j) => `<div class="sp-row sort"><label title="운전 중 어느 단계에서나 이 조건이 맞으면 켠다 — 분기점의 분류기, 병렬로 도는 줄의 설비">늘 보는 분류 ${j + 1}</label>${spCond(`rules.${j}.when`, false)} → 켤 설비 ${spChips(`rules.${j}.outs`)}<span class="grow"></span><button class="sp-mini" data-spdel="rules.${j}">×</button></div>`).join("")}
+    <div class="sp-row"><button class="sp-mini" data-spnew="rule" title="단계와 상관없이, 운전 중 조건이 맞을 때마다 켤 설비 — 분기점에서 한쪽으로 보내는 분류기 같은 것">＋ 늘 보는 분류 기준</button><span class="sp-hint">분기점처럼 순서와 상관없이 "이 조건이면 이쪽으로"를 정할 때.</span></div>
     ${sp.steps.map((st, k) => `<div class="sp-step">
       <div class="sp-row"><span class="n">${k + 1}</span><input type="text" class="nm" data-sp="steps.${k}.name" value="${esc(st.name || "")}" placeholder="단계 이름 (예: 이송)"><span class="grow"></span>
         <button class="sp-mini" data-spnew="sort" data-k="${k}" title="이 단계에서 조건에 따라 다른 설비를 켠다">＋ 분류 기준</button><button class="sp-mini" data-spmove="${k}" data-d="-1" ${k ? "" : "disabled"}>↑</button><button class="sp-mini" data-spmove="${k}" data-d="1" ${k < sp.steps.length - 1 ? "" : "disabled"}>↓</button><button class="sp-mini" data-spdel="steps.${k}" ${sp.steps.length > 1 ? "" : "disabled"} title="이 단계 지우기">×</button></div>
@@ -1267,6 +1270,7 @@ $("#scSpec").addEventListener("click", (e) => {
   else if (b.dataset.spdel) spStructural(() => { const ks = b.dataset.spdel.split("."), i = +ks.pop(); spGet(ks.join(".")).splice(i, 1); });
   else if (b.dataset.spmove) spStructural(() => { const k = +b.dataset.spmove, d = +b.dataset.d, a = SC.spec.steps; [a[k], a[k + d]] = [a[k + d], a[k]]; });
   else if (b.dataset.spnew === "step") spStructural(() => SC.spec.steps.push({ name: "", outs: [], sets: [], until: { type: "on", dev: "" }, sort: [] }));
+  else if (b.dataset.spnew === "rule") spStructural(() => (SC.spec.rules ||= []).push({ when: { type: "on", dev: "" }, outs: [] }));
   else if (b.dataset.spnew === "sort") spStructural(() => (SC.spec.steps[+b.dataset.k].sort ||= []).push({ when: { type: "on", dev: "" }, outs: [] }));
   else if (b.dataset.spnew === "set") spStructural(() => (SC.spec.steps[+b.dataset.k].sets ||= []).push({ dev: "", value: 0 }));
 });

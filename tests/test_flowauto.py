@@ -135,13 +135,15 @@ def test_branch_points_are_found_and_followed_until_they_join_or_end():
     r = flowauto.suggest(scene, lay)
     b = r["branches"][0]
     assert (b["from"], b["first"], b["parts"], b["joins"], b["end"]) == (2, 7, [7, 14], 5, None) and "합류" in b["stop"]
-    assert b["runs"] == ["Y29", "Y30"] and [t["device"] for t in b["tags"]] == ["Y22"] and b["step"] == 0     # 분류기의 방향 태그(Drive rollers는 뺀다), 그 분기점을 지나는 1단계
-    assert any("분기점 1곳" in w for w in r["why"]) and r["spans"] == [(0, 2), (2, 4)]
+    assert b["runs"] == ["Y29", "Y30"] and [t["device"] for t in b["tags"]] == ["Y22"] and b["line"] == "본 흐름"       # 분류기의 방향 태그(Drive rollers는 뺀다)
+    assert any("분기점 1곳" in w for w in r["why"]) and r["spans"] == [(0, 2), (2, 4)] and r["spec"]["rules"] == []
     # 사용자가 짚은 설비에서 시작하는 분기: 본 흐름에 없는 컨베이어만
     assert flowauto.branch(lay, tr["parts"], 7)["from"] == 2 and flowauto.branch(lay, tr["parts"], 14) is None and flowauto.branch(lay, tr["parts"], 3) is None and flowauto.branch(lay, tr["parts"], 9) is None
     far = part(16, "BeltConveyor4M", 40, 40, length=4, tags=[("Far | Run", "outputs", "Y31")])
     lay["parts"].append(far)
     assert flowauto.branch(lay, tr["parts"], 16) is None                         # 본 흐름에서 먼 것은 분기가 아니다
+    loose = flowauto.branch(lay, tr["parts"], 16, None, loose=True)              # 사용자가 짚은 것은 받아 준다(갈라지는 곳은 모름)
+    assert loose["from"] is None and loose["parts"] == [16] and loose["tags"] == []
 
 
 def test_branch_tag_is_guessed_from_names_that_match():
@@ -149,5 +151,47 @@ def test_branch_tag_is_guessed_from_names_that_match():
     lay["parts"][2]["tags"] = [{"name": "Sort | To reject line", "table": "outputs", "device": "Y22", "addr": 0}, {"name": "Sort | To main", "table": "outputs", "device": "Y2C", "addr": 0},
                                {"name": "Sort | Drive rollers", "table": "outputs", "device": "Y23", "addr": 0}]
     lay["parts"][7]["tags"][0]["name"] = "Reject | Run"
-    b = flowauto.branches(lay, flowauto.trace(lay, lay["parts"][0]))[0]
+    tr = flowauto.trace(lay, lay["parts"][0])
+    b = flowauto.branches(lay, [("본 흐름", tr["parts"], tr["alts"])])[0]
     assert b["guess"] == "Y22" and "Reject" in b["text"]                         # 'Reject' 컨베이어 쪽 → 'To reject line'
+
+
+def test_branches_on_a_parallel_line_and_branches_of_branches_are_found():
+    scene, lay = world()
+    P = lay["parts"]
+    # 둘째 줄(위쪽, z = -10): Emitter → U1(→) → 분류기 → U2(→) … 분류기에서 아래로 D1(↓) → 거기서 또 옆으로 D2(→)
+    P += [part(14, "Emitter", 0, -10, tags=[("Up | Emit", "outputs", "Y40")]),
+          part(15, "BeltConveyor4M", 2, -10, length=4, tags=[("U1 | Run", "outputs", "Y41")]),
+          part(16, "PopUpWheelSorter", 4.5, -10, tags=[("USort | To side", "outputs", "Y42")]),
+          part(17, "BeltConveyor4M", 7, -10, length=4, tags=[("U2 | Run", "outputs", "Y43")]),
+          part(18, "BeltConveyor4M", 4.5, -7.5, 0.0, 1.0, 4, tags=[("Side | Run", "outputs", "Y44")]),
+          part(19, "PopUpWheelSorter", 4.5, -5.0, tags=[("Side2 | Left", "outputs", "Y45")]),
+          part(20, "BeltConveyor4M", 4.5, -2.5, 0.0, 1.0, 4, tags=[("Down | Run", "outputs", "Y46")]),
+          part(21, "BeltConveyor4M", 7, -5.0, 1.0, 0.0, 4, tags=[("Off | Run", "outputs", "Y47")])]
+    scene["tags"]["outputs"] += [{"device": t["device"], "name": t["name"], "addr": 100 + k, "part": q["prefab"]} for k, (q, t) in enumerate((q, t) for q in P[14:] for t in q["tags"])]
+    r = flowauto.suggest(scene, lay)
+    assert r["route"]["emitter"] == 0 and r["feeders"][0]["parts"] == [15, 16, 17]
+    got = {(b["line"], b["from"], b["first"]) for b in r["branches"]}
+    assert ("시작 2", 16, 18) in got                                              # 병렬 줄의 분류기에서 갈라지는 분기
+    side = next(b for b in r["branches"] if b["first"] == 18)
+    assert side["parts"][:2] == [18, 19] and side["guess"] == "Y42"                # 'Side' 컨베이어 쪽 → 'To side'
+    assert any(b["line"].startswith("분기") and b["from"] == 19 for b in r["branches"])    # 분기에서 또 갈라지는 것
+    mine = flowauto.branch(lay, r["route"]["parts"] + r["feeders"][0]["parts"], 18)       # 사용자가 병렬 줄 옆의 컨베이어를 짚어도 된다
+    assert mine and mine["from"] == 16
+
+
+def test_rules_turn_an_output_on_in_any_step_and_only_while_running():
+    scene, lay = world()
+    sp = flowauto.suggest(scene, lay)["spec"]
+    sp["rules"] = [{"when": {"type": "on", "dev": "X3"}, "outs": ["Y22"]}]
+    n = flowgen.normalize(sp, scene)
+    assert n["rules"] == [{"when": {"type": "on", "dev": "X3"}, "outs": ["Y22"]}] and "늘 보는 분류" in flowgen.spec_text(n, scene)
+    il = flowgen.build_il(n, scene)["il"].splitlines()
+    k = il.index("OUT Y22")
+    assert il[k - 3:k] == ["LD M0", "AND X3", "AND M0"]
+    sp["rules"] = [{"when": {"type": "on", "dev": ""}, "outs": ["Y22"]}]
+    with pytest.raises(flowgen.SpecError, match="늘 보는 분류 1"):
+        flowgen.normalize(sp, scene)
+    sp["rules"] = [{"when": {"type": "time", "sec": 3}, "outs": ["Y22"]}]
+    with pytest.raises(flowgen.SpecError):
+        flowgen.normalize(sp, scene)

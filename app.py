@@ -835,12 +835,13 @@ class Api:
         try:
             sc = factoryio.read_scene(path)
             lay = factoryio.read_layout(path, sc)
-            main = [int(i) for i in (route or {}).get("parts") or []]
-            b = flowauto.branch(lay, main, int(part))
+            r = route or {}                                  # 이미 잡은 줄 전부: 본 흐름 + 병렬 줄 + 다른 분기
+            main = [int(i) for i in r.get("parts") or []] + [int(i) for x in (r.get("feeders") or []) + (r.get("branches") or []) for i in x.get("parts") or []]
+            b = flowauto.branch(lay, main, int(part), None, loose=True)
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"분기를 따라가지 못했습니다 ({type(e).__name__}: {e})"}
         if not b:
-            return {"ok": False, "error": "그 설비는 분기로 넣을 수 없습니다 — 본 흐름(주황 선)에 없는 컨베이어를, 본 흐름 가까이에서 갈라지는 것으로 고르세요"}
+            return {"ok": False, "error": "그 설비는 분기로 넣을 수 없습니다 — 이미 어느 줄에 들어 있거나, 컨베이어·분류기가 아닙니다"}
         return {"ok": True, "branch": b}
 
     def scene_spec_revise(self, req):

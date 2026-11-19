@@ -759,5 +759,6 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sc-map .route .brdot { fill: #fff; stroke: #B45309; stroke-width: 0.14; }
 .sc-map .route text.brtx { font-size: 0.75px; }
 .sp-step.flash { outline: 2px solid #E8780C; outline-offset: 2px; }
+.sp-row.flash { outline: 2px solid #E8780C; outline-offset: 2px; }
 .sc-map .route polyline.fd { stroke: #0E8A8A; stroke-width: 0.22; opacity: 0.85; }
 .sc-map .route text.fdtx { fill: #0B6B6B; font-size: 0.8px; }

@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 10
+VERSION = 11
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -164,6 +164,7 @@ The design JSON:
  "auto_start": true to run without a start button (required when start_btn is ""),
  "start": sensor device where a part arrives and a cycle begins ("" = go straight to step 1), "end": sensor device where the process is complete (or ""),
  "repeat": true to start over after the last step, "always_on": [actuator devices kept on while running],
+ "rules": [{"when": a condition like a step's "until" but not "time", "outs": [actuator devices to turn on WHENEVER the condition holds while running, in any step]}],
  "steps": [{"name": short text, "outs": [actuator devices on during this step], "sets": [{"dev": analog output device, "value": integer}],
             "until": {"type": "on"|"off", "dev": sensor} or {"type": "time", "sec": seconds} or {"type": "cmp", "dev": analog sensor, "op": "="|"<>"|">"|">="|"<"|"<=", "value": integer},
             "sort": [{"when": a condition like "until" but not "time", "outs": [actuator devices to turn on in this step when the condition holds]}]}],
@@ -173,6 +174,7 @@ Rules:
 - Use only devices that appear in the scene's tag list, exactly as written (X.. sensors, Y.. actuators, D.. analog). Never invent a device or an address.
 - Steps run top to bottom, one at a time; each step needs an "until". A conveyor that must keep moving across several steps is listed in each of them, or in "always_on".
 - A conveyor with two tags (Run / Reverse, + / -) moves toward its layout direction with the first; use the other only when the user wants the opposite way.
+- Use "rules" for things that do not belong to one step: a diverter at a branch point, or equipment on a parallel line fed by another emitter (those lines run all the time, outside the step sequence).
 - Change only what the user asks for and what that change requires. Keep everything else as it is.
 - If the request cannot be done with this scene's devices, leave the design unchanged and say why in "summary".
 

@@ -10,6 +10,7 @@
   steps[{name, outs(이 단계 동안 켤 설비 — 양방향 컨베이어는 +/− 태그 가운데 가는 방향의 것), sets[{dev, value}](아날로그 출력 값),
          until{type on|off|time|cmp, dev, sec, op, value}(다음 단계로 넘어가는 조건),
          sort[{when{…}, outs}](분류 기준: 이 단계에서 조건이 맞으면 켤 설비)}]
+  rules[{when{on|off|cmp}, outs}](운전 중 **어느 단계에서나** 조건이 맞으면 켤 설비 — 분기점의 분류기처럼 순서와 상관없이 보는 것. 병렬로 도는 줄의 분기에 쓴다)
   note(자유 설명 — AI로 만들 때만 쓴다)
 
 `build_il` = 규칙으로(AI 없이): 단계 번호 D200 하나로 도는 순서 회로. 스캔 처음에 D201로 복사해 두고 넘어가는 조건은 D201로 본다(한 스캔에 한 단계만).
@@ -98,6 +99,14 @@ def normalize(spec, scene: dict) -> dict:
            "auto_start": bool(spec.get("auto_start")), "start": sensor("start", "시작 지점"), "end": sensor("end", "끝 지점"),
            "repeat": bool(spec.get("repeat", True)), "always_on": _outs(spec.get("always_on"), dv, "늘 켜 둘 설비"),
            "note": str(spec.get("note") or "")[:3000], "steps": []}
+    out["rules"] = []
+    for j, r in enumerate(spec.get("rules") or [], 1):
+        when = _cond(r.get("when"), dv, f"늘 보는 분류 {j}", False)
+        ro = _outs(r.get("outs"), dv, f"늘 보는 분류 {j}")
+        if when and ro:
+            out["rules"].append({"when": when, "outs": ro})
+        elif when or ro:
+            raise SpecError(f"늘 보는 분류 {j}: 조건과 켤 설비를 둘 다 정하세요")
     if not out["start_btn"] and not out["auto_start"]:
         raise SpecError("시작 버튼을 고르거나 '시작 버튼 없이 바로 운전'을 체크하세요")
     steps = spec.get("steps") or []
@@ -160,6 +169,8 @@ def spec_text(spec: dict, scene: dict) -> str:
                    + (f", 정지 버튼 {nm(spec['stop_btn'])}{'(평소 ON인 B접점)' if spec['stop_nc'] else ''}으로 멈춘다" if spec["stop_btn"] else ""))
     if spec["always_on"]:
         out.append("운전 중 늘 켜 둘 설비: " + ", ".join(nm(d) for d in spec["always_on"]))
+    for r in spec.get("rules") or []:
+        out.append(f"운전 중 늘 보는 분류: {_cond_text(r['when'], names)} {', '.join(nm(d) for d in r['outs'])}을 켠다(어느 단계에서나)")
     out.append("시작 지점: " + (f"{nm(spec['start'])}에 부품이 오면 한 사이클을 시작한다(그때까지 0단계에서 기다린다)" if spec["start"] else "따로 없음 — 운전하면 바로 1단계"))
     for k, s in enumerate(spec["steps"], 1):
         line = f"{k}단계" + (f" [{s['name']}]" if s["name"] else "") + ": "
@@ -246,6 +257,10 @@ def build_il(spec: dict, scene: dict) -> dict:
         for r in s["sort"]:
             for d in r["outs"]:
                 sorted_terms.setdefault(d, []).append((k, r["when"]))
+    rule_terms: dict[str, list[dict]] = {}
+    for r in spec.get("rules") or []:
+        for d in r["outs"]:
+            rule_terms.setdefault(d, []).append(r["when"])
     for d in dv["outputs"]:                                   # 장면의 주소 순
         nm = dv["outputs"][d].replace('"', "'")
         if d in run_tags:
@@ -256,7 +271,7 @@ def build_il(spec: dict, scene: dict) -> dict:
             add(f'NOTE "출력 {nm}: 운전 중 늘"')
             L += [f"LD {M_RUN}", f"OUT {d}"]
             continue
-        if d not in plain and d not in sorted_terms:
+        if d not in plain and d not in sorted_terms and d not in rule_terms:
             continue
         add(f'NOTE "출력 {nm}"')
         first = True
@@ -266,9 +281,12 @@ def build_il(spec: dict, scene: dict) -> dict:
         for k, when in sorted_terms.get(d, []):
             L += [f"LD= {D_STEP} K{k}", _cond_il(when, k)] + ([] if first else ["ORB"])
             first = False
+        for when in rule_terms.get(d, []):                    # 어느 단계에서나: 운전 중 AND 조건
+            L += [f"LD {M_RUN}", _cond_il(when, 0)] + ([] if first else ["ORB"])
+            first = False
         L += [f"AND {M_RUN}", f"OUT {d}"]
     add("END")
-    used = set(spec["always_on"]) | set(plain) | set(sorted_terms) | set(run_tags)
+    used = set(spec["always_on"]) | set(plain) | set(sorted_terms) | set(rule_terms) | set(run_tags)
     idle = [f"{d}({dv['outputs'][d]})" for d in dv["outputs"] if d not in used]
     return {"il": "\n".join(L), "names": names, "idle": idle,
             "summary": "공정 설계대로 규칙으로 만든 순서 회로입니다 (AI를 쓰지 않음).\n" + spec_text(spec, scene)
