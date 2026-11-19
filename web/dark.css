@@ -449,6 +449,8 @@
 :root[data-theme="dark"][data-dark="warm"] .trial-round.failed { border-color: #958040; }
 :root[data-theme="dark"][data-dark="warm"] .trial-end.success { color: #94D7AC; }
 :root[data-theme="dark"][data-dark="warm"] .trial-end.bad { color: var(--bad); }
+:root[data-theme="dark"][data-dark="warm"] .sc-camstat { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .sc-camstat.bad { color: #E4BC8C; background: #645418; border: 1px solid #958040; }
 /* ================ gray — 부드러운 회색 ================ */
 /* ---- common.css ---- */
 :root[data-theme="dark"][data-dark="gray"] { --paper: #3A3A3A; --surface: #2B2B2B; --surface-2: #363636; --ink: #BBC2CE; --muted: #90949D; --faint: #6B707C; --line: #4C4C4C; --accent: #8FB0DC; --accent-soft: #3A4350; --warn: #D2BC79; --warn-soft: #756727; --ok: #90CBB6; --ok-soft: #355446; --bad: #B57972; --bad-soft: #573128; }
@@ -892,6 +894,8 @@
 :root[data-theme="dark"][data-dark="gray"] .trial-round.failed { border-color: #907E4A; }
 :root[data-theme="dark"][data-dark="gray"] .trial-end.success { color: #92CCA8; }
 :root[data-theme="dark"][data-dark="gray"] .trial-end.bad { color: var(--bad); }
+:root[data-theme="dark"][data-dark="gray"] .sc-camstat { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .sc-camstat.bad { color: #D9B68C; background: #685923; border: 1px solid #907E4A; }
 /* ================ navy — 깊은 밤 ================ */
 /* ---- common.css ---- */
 :root[data-theme="dark"][data-dark="navy"] { --paper: #212C3E; --surface: #151C28; --surface-2: #1D2738; --ink: #C6CEDB; --muted: #9398A4; --faint: #676E7E; --line: #2E3E5A; --accent: #7CB2FF; --accent-soft: #1F3354; --warn: #E6CA73; --warn-soft: #796715; --ok: #91DBC1; --ok-soft: #294F3E; --bad: #C4756B; --bad-soft: #52251A; }
@@ -1335,6 +1339,8 @@
 :root[data-theme="dark"][data-dark="navy"] .trial-round.failed { border-color: #9B833A; }
 :root[data-theme="dark"][data-dark="navy"] .trial-end.success { color: #94DCAF; }
 :root[data-theme="dark"][data-dark="navy"] .trial-end.bad { color: var(--bad); }
+:root[data-theme="dark"][data-dark="navy"] .sc-camstat { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .sc-camstat.bad { color: #EBC08C; background: #675412; border: 1px solid #9B833A; }
 /* ================ forest — 숲 ================ */
 /* ---- common.css ---- */
 :root[data-theme="dark"][data-dark="forest"] { --paper: #2A382F; --surface: #1D2620; --surface-2: #26332A; --ink: #C0D4CA; --muted: #909F98; --faint: #677A71; --line: #3B4F41; --accent: #9FCB8E; --accent-soft: #2E4130; --warn: #DAC176; --warn-soft: #71621E; --ok: #90D1BB; --ok-soft: #2D4D3F; --bad: #BA766E; --bad-soft: #4F2920; }
@@ -1778,6 +1784,8 @@
 :root[data-theme="dark"][data-dark="forest"] .trial-round.failed { border-color: #917D42; }
 :root[data-theme="dark"][data-dark="forest"] .trial-end.success { color: #93D3AB; }
 :root[data-theme="dark"][data-dark="forest"] .trial-end.bad { color: var(--bad); }
+:root[data-theme="dark"][data-dark="forest"] .sc-camstat { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .sc-camstat.bad { color: #E0BA8C; background: #61521A; border: 1px solid #917D42; }
 /* ================ contrast — 고대비 ================ */
 /* ---- common.css ---- */
 :root[data-theme="dark"][data-dark="contrast"] { --paper: #212121; --surface: #0D0D0D; --surface-2: #1B1B1B; --ink: #D5DCE8; --muted: #949BAB; --faint: #606A7F; --line: #393939; --accent: #FFC94D; --accent-soft: #4A3B10; --warn: #FBD86E; --warn-soft: #766103; --ok: #94EBCC; --ok-soft: #1B4432; --bad: #D66E61; --bad-soft: #45170C; }
@@ -2221,3 +2229,5 @@
 :root[data-theme="dark"][data-dark="contrast"] .trial-round.failed { border-color: #A68627; }
 :root[data-theme="dark"][data-dark="contrast"] .trial-end.success { color: #98ECB7; }
 :root[data-theme="dark"][data-dark="contrast"] .trial-end.bad { color: var(--bad); }
+:root[data-theme="dark"][data-dark="contrast"] .sc-camstat { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .sc-camstat.bad { color: #FCCB90; background: #5E4A02; border: 1px solid #A68627; }

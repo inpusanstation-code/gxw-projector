@@ -378,7 +378,12 @@ def test_layout_gives_positions_in_metres_with_tags_and_saved_cameras(tmp_path, 
         sc = factoryio.read_scene(p)
         monkeypatch.setattr(factoryio, "survey", lambda s, scene_path=None, folder=None: {"scene": sc, "server": {"host": "127.0.0.1", "port": 1}, "scene_guess": True})
         monkeypatch.setattr(factoryio, "read_control_state", lambda *a: {})
-        assert api.scene_camera(1)["ok"] and wrote[-1] == ("holding_registers", 1, 1)
+        r = api.scene_camera(1)
+        assert r["ok"] and wrote[-1] == ("holding_registers", 1, 1)
+        assert (r["wrote"], r["addr"], r["running"], r["can_run"]) == (1, 1, None, False)             # 무엇을 어디에 썼는지 (실행 여부는 Running 태그가 없어 모름)
+        monkeypatch.setattr(factoryio, "read_control_state", lambda *a: {"running": False, "camera": 1})
+        assert api.scene_camera(1)["running"] is False
+        monkeypatch.setattr(factoryio, "read_control_state", lambda *a: {})
         api._settings.update(fio_cam_base=1)
         assert api.scene_camera(0)["ok"] and wrote[-1] == ("holding_registers", 1, 1)
         assert not api.scene_camera("x")["ok"]

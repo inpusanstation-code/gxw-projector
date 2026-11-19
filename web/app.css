@@ -690,3 +690,6 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sc-camwarn li { margin: 1px 0; }
 .sc-wire { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
 .sc-wire span { font-weight: 400; }
+.sc-camstat { flex-basis: 100%; font-size: 0.8rem; color: var(--muted); }
+.sc-camstat.bad { color: #8A4B00; background: #FFF6D6; border: 1px solid #E6CF8A; border-radius: 3px; padding: 2px 6px; }
+.sc-camstat[hidden] { display: none; }

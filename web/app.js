@@ -621,7 +621,10 @@ class LayoutMap {
     const p = this.L?.parts[i]; if (!p) return null;
     this.sel = i;
     $$(".part", this.svg).forEach((el) => el.classList.toggle("sel", +el.dataset.part === i));
-    if (center) { const [x, y] = this.xy(p.x, p.z), w = Math.min(this.full[2], 16), h = w * this.full[3] / this.full[2]; this.vb = [x - w / 2, y - h / 2, w, h]; this.view(); }
+    if (center) {                                            // 그 설비가 가운데 오게 옮기기만 한다 — 확대는 사용자가 정한 그대로
+      const [x, y] = this.xy(p.x, p.z);
+      this.vb = [x - this.vb[2] / 2, y - this.vb[3] / 2, this.vb[2], this.vb[3]]; this.view();
+    }
     return p;
   }
   clear() { this.sel = null; $$(".part.sel", this.svg).forEach((x) => x.classList.remove("sel")); }
@@ -666,14 +669,23 @@ function camBarHTML(L, base, camTag = true) {
     ? `<span class="sp-hint">저장된 카메라</span>` + L.cameras.map((c, i) => `<button data-cam="${i}" class="${MAPVIEW.cam === i ? "cur" : ""}" title="Factory IO 화면을 이 카메라로">${esc(c.name)}</button>`).join("")
       + `<span class="grow"></span><label title="입출력이나 설비를 누르면 가장 가까운 저장 카메라로 Factory IO 화면을 바꾼다"><input type="checkbox" data-camauto ${lsGet("gx_cam_auto") === "0" ? "" : "checked"}> 누르면 전환</label>`
       + `<label title="Factory IO가 카메라를 0부터 세는지 1부터 세는지 — 엉뚱한 카메라로 가면 바꿔 보세요">첫 번호 <select data-cambase><option value="0" ${base ? "" : "selected"}>0</option><option value="1" ${base ? "selected" : ""}>1</option></select></label>`
+      + `<span class="sc-camstat" hidden></span>`
     : `<span class="sp-hint">이 장면에는 저장된 카메라가 없습니다 — Factory IO에서 카메라 위치를 저장해 두면 여기서 전환할 수 있습니다.</span>`);
 }
 const camAuto = () => lsGet("gx_cam_auto") !== "0";
-async function fioCamera(i, quiet) {                        // Factory IO를 저장된 카메라 i로 (quiet = 설비를 눌러 따라가는 전환: 같은 카메라면 안 보냄, 실패는 한 번만 알림)
+async function fioCamera(i, quiet) {                        // Factory IO를 저장된 카메라 i로 (quiet = 설비를 눌러 따라가는 전환: 같은 카메라면 안 보냄)
   if (i < 0 || (i === MAPVIEW.cam && quiet)) return;
-  let r = null; try { r = await window.pywebview.api.scene_camera(i); } catch (e) { /* 아래에서 알림 */ }
-  if (r?.ok) { MAPVIEW.cam = i; $$(".sc-cambar [data-cam], .sc-map .cam").forEach((b) => b.classList.toggle("cur", +b.dataset.cam === i)); }
-  else if (!quiet) toast(r?.error || "카메라를 바꾸지 못했습니다", true, 7000);       // 설비를 눌러 따라가는 전환은 조용히 — 이유는 배치도 아래에 늘 적혀 있다
+  let r = null; try { r = await window.pywebview.api.scene_camera(i); } catch (e) { /* 아래에서 적는다 */ }
+  const name = $(`.sc-cambar button[data-cam="${i}"]`)?.textContent || `카메라 ${i}`;
+  let msg, bad = false;
+  if (r?.ok) {
+    MAPVIEW.cam = i; $$(".sc-cambar [data-cam], .sc-map .cam").forEach((b) => b.classList.toggle("cur", +b.dataset.cam === i));
+    msg = `${esc(name)} 보냄 (Holding Reg ${r.addr} ← ${r.wrote})`;
+    if (r.running === false) { bad = true; msg += ` — <b>Factory IO가 실행 중이 아닙니다.</b> 실행(▶) 중일 때만 카메라가 바뀝니다.` + (r.can_run ? ` <button class="sp-mini" data-camrun>▶ Factory IO 실행</button>` : " Factory IO에서 ▶를 누르세요."); }
+    else if (r.running == null) msg += " — Factory IO가 실행(▶) 중이어야 바뀝니다";
+    else msg += " · 화면이 엉뚱한 카메라로 갔으면 [첫 번호]를 바꿔 보세요";
+  } else { bad = true; msg = esc(r?.error || "카메라를 바꾸지 못했습니다"); if (!quiet) toast(r?.error || "카메라를 바꾸지 못했습니다", true, 7000); }
+  $$(".sc-camstat").forEach((el) => { el.innerHTML = msg; el.classList.toggle("bad", bad); el.hidden = false; });
 }
 /* 장면 파일에 제어 태그 이어 주기(파이썬 factoryio.wire_controls) — 고친 뒤 Factory IO에서 장면을 다시 열어야 한다 */
 async function wireControls(path, after) {
@@ -687,6 +699,11 @@ async function wireControls(path, after) {
 }
 function camBarBind(el) {
   el.addEventListener("click", (e) => { if (e.target.closest("[data-wire]")) wireControls(el.dataset.scene || "", el._afterWire); });
+  el.addEventListener("click", async (e) => {
+    if (!e.target.closest("[data-camrun]")) return;
+    const r = await api("fio_control", "run", true);
+    if (r?.ok) { const c = MAPVIEW.cam; MAPVIEW.cam = -1; setTimeout(() => fioCamera(c < 0 ? 0 : c), 900); }       // 실행된 뒤 같은 카메라를 다시 보낸다
+  });
   el.addEventListener("click", (e) => { const b = e.target.closest("button[data-cam]"); if (b) fioCamera(+b.dataset.cam); });
   el.addEventListener("change", async (e) => {
     if ("camauto" in e.target.dataset) { lsSet("gx_cam_auto", e.target.checked ? "1" : "0"); $$("[data-camauto]").forEach((x) => (x.checked = e.target.checked)); }
@@ -695,7 +712,7 @@ function camBarBind(el) {
 }
 /* 공정 설계 창의 배치도 */
 const SCMAP = new LayoutMap($("#scMap"), {
-  onPart: (i) => scSelectPart(i, { center: true }), onCam: (i) => fioCamera(i),
+  onPart: (i) => scSelectPart(i), onCam: (i) => fioCamera(i),             // 배치도에서 누른 것은 이미 보이는 자리 — 화면을 옮기지 않는다
   onBlank: () => { $$("#scTags .io").forEach((x) => (x.hidden = false)); },
 });
 function scRenderMap() {

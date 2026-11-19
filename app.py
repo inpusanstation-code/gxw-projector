@@ -894,7 +894,13 @@ class Api:
             n = int(index) + int(self._settings.get().get("fio_cam_base", 0))
         except (TypeError, ValueError):
             return {"ok": False, "error": "카메라 번호가 잘못됐습니다"}
-        return self.fio_control("camera", n)
+        r = self.fio_control("camera", n)
+        if r.get("ok"):                                      # 무엇을 어디에 썼는지, Factory IO가 실행 중인지 — 화면이 안 바뀔 때 이유를 알 수 있게
+            st = self.fio_ctl_state().get("state") or {}
+            run = st.get("running", st.get("run"))
+            r.update(wrote=n, addr=self._fio_ctl["ctl"]["camera"]["addr"], running=None if run is None else bool(run),
+                     readback=st.get("camera"), can_run="run" in self._fio_ctl["ctl"])
+        return r
 
     def scene_scenes(self):
         """이 PC의 장면 파일 목록(최근 저장 순) — 고르기 쉽게"""
