@@ -461,3 +461,84 @@ def wire_controls(path: str | Path) -> dict:
     for x in added:
         x["addr"] = ctl[x["what"]]["addr"]
     return {"added": added, "backup": str(backup), "path": str(p)}
+
+
+# ---------------------------------------------------------------- 구역마다 저장 카메라 만들기
+# 사용자: "카메라를 누르면 카메라 구도로 바뀌는데, 배치도 아이템을 누르면 아무 반응이 없다" — 저장된 카메라가 5개뿐이라 대부분의 설비가 같은 카메라에 속했다.
+# Factory IO의 카메라를 밖에서 아무 곳으로나 보낼 길은 없고(Camera Position 태그 = 저장된 카메라 번호), 그래서 **가까이 보는 카메라를 구역마다 만들어 장면에 저장**해 둔다.
+# 사용자가 보낸 장면에서 본 모양(4칸·6칸 들여쓰기 그대로 따른다):
+#   <CameraPosition Name="01 - Machining" Type="OrbitCamera"><Data><CameraPosition X Y Z /><PivotPosition X Y Z /></Data></CameraPosition>   … 맨 끝이 Name="Current"
+# 번호는 파일의 순서(Current 빼고 0부터)라서 새 카메라는 **기존 카메라들 뒤, Current 앞**에 넣는다 — 기존 번호가 안 바뀐다.
+# **Factory IO가 이렇게 넣은 카메라를 목록에 보여 주고 태그로 전환되는지는 사용자 PC에서 확인이 필요하다.**
+CAM_PREFIX = "GXW "
+CAM_OFFSET = (-2.0, 8.0, -6.0)          # 보는 점에서 카메라까지(미터) — 기존 카메라들처럼 z가 작은 쪽 위에서 내려다본다
+
+
+def area_clusters(layout: dict, radius: float = 5.0) -> list[dict]:
+    """태그가 있는 설비·컨베이어를 가까운 것끼리 묶는다(반지름 radius m) → [{x, z, n, name}] 왼쪽부터"""
+    import math
+    out: list[dict] = []
+    for q in sorted((q for q in layout["parts"] if q["kind"] != "scenery"), key=lambda q: (q["x"], q["z"])):
+        for c in out:
+            if math.hypot(c["x"] - q["x"], c["z"] - q["z"]) <= radius:
+                c["n"] += 1
+                c["x"] += (q["x"] - c["x"]) / c["n"]
+                c["z"] += (q["z"] - c["z"]) / c["n"]
+                c["groups"].append(q["group"] or q["prefab"])
+                break
+        else:
+            out.append({"x": q["x"], "z": q["z"], "n": 1, "groups": [q["group"] or q["prefab"]]})
+    for k, c in enumerate(out, 1):
+        top = max(dict.fromkeys(c["groups"]), key=c["groups"].count)      # 가장 많은 구역 이름 — 같으면 먼저 나온 것(실행할 때마다 달라지지 않게)
+        c["name"] = f"{CAM_PREFIX}{k:02d} - {top}"[:60].replace('"', "'").replace("<", "(").replace(">", ")").replace("&", "+")
+        del c["groups"]
+    return out
+
+
+def add_area_cameras(path: str | Path, radius: float = 5.0) -> dict:
+    """장면 파일에 구역마다 카메라를 넣는다 → {added, backup, path, cameras}. 전에 넣은 것(이름이 'GXW '로 시작)은 지우고 다시 만든다.
+    그 줄들만 고치고 원본은 백업. 고친 뒤 다시 읽어 기존 카메라·태그가 그대로인지 확인하고, 어긋나면 ValueError(파일은 그대로)."""
+    import re
+    import time as _t
+    p = Path(path)
+    raw = p.read_bytes()
+    bom = raw[:3] == b"\xef\xbb\xbf"
+    text = raw[3:].decode("utf-8") if bom else raw.decode("utf-8")
+    a, b = text.find("<Camera>"), text.find("</Camera>")
+    if a < 0 or b < 0:
+        raise ValueError("이 장면 파일에는 카메라 칸이 없습니다 — Factory IO에서 카메라 위치를 하나 저장한 뒤 다시 하세요")
+    before_scene, before_lay = read_scene(p), read_layout(p)
+    clusters = area_clusters(before_lay, radius)
+    if not clusters:
+        raise ValueError("배치를 알 수 있는 설비가 없어 카메라를 만들지 못했습니다")
+    block = text[a:b]
+    nl = "\r\n" if "\r\n" in block else "\n"
+    block = re.sub(rf'[ \t]*<CameraPosition Name="{re.escape(CAM_PREFIX)}[^"]*" Type="[^"]*">.*?</CameraPosition>{nl}', "", block, flags=re.S)   # 전에 넣은 것
+    m = re.search(r'([ \t]*)<CameraPosition Name="', block)
+    ind = m.group(1) if m else "    "
+    fmt = lambda v: f"{v:.2f}".rstrip("0").rstrip(".")  # noqa: E731
+    new = "".join(
+        f'{ind}<CameraPosition Name="{c["name"]}" Type="OrbitCamera">{nl}{ind}  <Data>{nl}'
+        f'{ind}    <CameraPosition X="{fmt(c["x"] + CAM_OFFSET[0])}" Y="{fmt(1 + CAM_OFFSET[1])}" Z="{fmt(c["z"] + CAM_OFFSET[2])}" />{nl}'
+        f'{ind}    <PivotPosition X="{fmt(c["x"])}" Y="1" Z="{fmt(c["z"])}" />{nl}{ind}  </Data>{nl}{ind}</CameraPosition>{nl}' for c in clusters)
+    cur = re.search(r'[ \t]*<CameraPosition Name="Current"', block)
+    at = cur.start() if cur else len(block.rstrip(" \t"))
+    block = block[:at] + new + block[at:]
+    data = (b"\xef\xbb\xbf" if bom else b"") + (text[:a] + block + text[b:]).encode("utf-8")
+    tmp = p.with_name(p.name + ".camtmp")
+    tmp.write_bytes(data)
+    try:
+        after_scene, after_lay = read_scene(tmp), read_layout(tmp)
+        strip = lambda sc: {t: [(x["addr"], x["key"]) for x in sc["tags"][t]] for t in TABLES}  # noqa: E731
+        old_cams = [c for c in before_lay["cameras"] if not c["name"].startswith(CAM_PREFIX)]
+        if strip(after_scene) != strip(before_scene) or len(after_lay["parts"]) != len(before_lay["parts"]):
+            raise ValueError("고친 파일에서 예전 내용이 달라져 저장하지 않았습니다 (원본은 그대로입니다)")
+        if after_lay["cameras"][:len(old_cams)] != old_cams or len(after_lay["cameras"]) != len(old_cams) + len(clusters):
+            raise ValueError("고친 파일의 카메라 목록이 예상과 달라 저장하지 않았습니다 (원본은 그대로입니다)")
+        backup = p.with_name(p.name + ".bak-" + _t.strftime("%Y%m%d-%H%M%S"))
+        backup.write_bytes(raw)
+        tmp.replace(p)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return {"added": len(clusters), "backup": str(backup), "path": str(p), "cameras": [c["name"] for c in clusters]}

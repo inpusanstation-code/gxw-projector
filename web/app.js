@@ -669,19 +669,22 @@ function camBarHTML(L, base, camTag = true) {
     ? `<span class="sp-hint">저장된 카메라</span>` + L.cameras.map((c, i) => `<button data-cam="${i}" class="${MAPVIEW.cam === i ? "cur" : ""}" title="Factory IO 화면을 이 카메라로">${esc(c.name)}</button>`).join("")
       + `<span class="grow"></span><label title="입출력이나 설비를 누르면 가장 가까운 저장 카메라로 Factory IO 화면을 바꾼다"><input type="checkbox" data-camauto ${lsGet("gx_cam_auto") === "0" ? "" : "checked"}> 누르면 전환</label>`
       + `<label title="Factory IO가 카메라를 0부터 세는지 1부터 세는지 — 엉뚱한 카메라로 가면 바꿔 보세요">첫 번호 <select data-cambase><option value="0" ${base ? "" : "selected"}>0</option><option value="1" ${base ? "selected" : ""}>1</option></select></label>`
+      + `<button class="sp-mini" data-camgen title="설비를 가까운 것끼리 묶어 구역마다 저장 카메라를 만들어 장면 파일에 넣는다 — 배치도에서 설비를 누르면 그 구역으로 화면이 간다 (원본은 백업)">구역마다 카메라 만들기</button>`
       + `<span class="sc-camstat" hidden></span>`
     : `<span class="sp-hint">이 장면에는 저장된 카메라가 없습니다 — Factory IO에서 카메라 위치를 저장해 두면 여기서 전환할 수 있습니다.</span>`);
 }
 const camAuto = () => lsGet("gx_cam_auto") !== "0";
 async function fioCamera(i, quiet) {                        // Factory IO를 저장된 카메라 i로 (quiet = 설비를 눌러 따라가는 전환: 같은 카메라면 안 보냄)
-  if (i < 0 || (i === MAPVIEW.cam && quiet)) return;
+  if (i < 0) return;
+  const same = i === MAPVIEW.cam && quiet;                   // 이 설비에 가장 가까운 저장 카메라가 지금 것과 같다 — 그래도 다시 보내고, 왜 안 움직이는지 적는다
   const scene = $("#sceneDlg").open ? SC.path : (FV.layout?.path || "");          // 지금 보고 있는 장면의 태그 주소를 쓴다(추측하지 않게)
   let r = null; try { r = await window.pywebview.api.scene_camera(i, scene || null); } catch (e) { /* 아래에서 적는다 */ }
   const name = $(`.sc-cambar button[data-cam="${i}"]`)?.textContent || `카메라 ${i}`;
   let msg, bad = false;
   if (r?.ok) {
     MAPVIEW.cam = i; $$(".sc-cambar [data-cam], .sc-map .cam").forEach((b) => b.classList.toggle("cur", +b.dataset.cam === i));
-    msg = `${esc(name)} 보냄 (Holding Reg ${r.addr} ← ${r.wrote})`;
+    msg = same ? `이 설비에 가장 가까운 저장 카메라는 지금 보고 있는 <b>${esc(name)}</b>입니다 — 그래서 화면이 그대로입니다. 설비 가까이로 가게 하려면 [구역마다 카메라 만들기]`
+      : `${esc(name)} 보냄 (Holding Reg ${r.addr} ← ${r.wrote})`;
     if (r.running === false) { bad = true; msg += ` — <b>Factory IO가 실행 중이 아닙니다.</b> 실행(▶) 중일 때만 카메라가 바뀝니다.` + (r.can_run ? ` <button class="sp-mini" data-camrun>▶ Factory IO 실행</button>` : " Factory IO에서 ▶를 누르세요."); }
     else if (r.running == null) msg += " — Factory IO가 실행(▶) 중이어야 바뀝니다";
     else msg += " · 화면이 엉뚱한 카메라로 갔으면 [첫 번호]를 바꿔 보세요";
@@ -698,7 +701,17 @@ async function wireControls(path, after) {
   alert(`장면 파일에 이어 주었습니다:\n\n${list}\n\n이제 Factory IO에서 이 장면을 저장하지 말고 다시 여세요(FILE → Open). 그다음 DRIVERS 화면에서 Modbus TCP/IP Server를 CONNECT 하면 됩니다.\n\n백업: ${r.backup}`);
   after?.();
 }
+/* 구역마다 저장 카메라 만들기(파이썬 factoryio.add_area_cameras) — 고친 뒤 Factory IO에서 장면을 다시 열어야 한다 */
+async function areaCameras(path, after) {
+  if (!confirm("설비를 가까운 것끼리 묶어, 구역마다 가까이 보는 카메라를 장면 파일에 저장합니다.\n배치도에서 설비를 누르면 그 구역 카메라로 Factory IO 화면이 갑니다.\n\n· 기존 카메라는 그대로 두고 그 뒤에 'GXW 01 - …' 이름으로 넣습니다(다시 누르면 새로 만듭니다).\n· 원본은 같은 폴더에 백업으로 남습니다.\n· Factory IO에서 그 장면이 열려 있으면, 고친 뒤 저장하지 말고 장면을 다시 여세요.\n\n계속할까요?")) return;
+  const r = await api("scene_add_cameras", path || null);
+  if (!r?.ok) return;
+  alert(`카메라 ${r.added}개를 장면 파일에 넣었습니다.\n\n이제 Factory IO에서 이 장면을 저장하지 말고 다시 여세요(FILE → Open). 그다음 DRIVERS 화면에서 CONNECT, ▶ 실행.\n\n백업: ${r.backup}`);
+  MAPVIEW.cam = -1;
+  after?.();
+}
 function camBarBind(el) {
+  el.addEventListener("click", (e) => { if (e.target.closest("[data-camgen]")) areaCameras(el.dataset.scene || "", el._afterWire); });
   el.addEventListener("click", (e) => { if (e.target.closest("[data-wire]")) wireControls(el.dataset.scene || "", el._afterWire); });
   el.addEventListener("click", async (e) => {
     if (!e.target.closest("[data-camrun]")) return;

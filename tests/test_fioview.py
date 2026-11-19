@@ -533,3 +533,40 @@ def test_control_tags_come_from_the_scene_in_use_not_a_guess(tmp_path, monkeypat
         assert "camera" in c["controls"] and c["scene_path"] == str(p)
     finally:
         api.shutdown()
+
+
+def test_area_cameras_are_added_after_the_saved_ones_and_regenerated_not_duplicated(tmp_path, monkeypatch):
+    from gxw_ladder import factoryio
+    p = tmp_path / "L.factoryio"
+    p.write_bytes(b"\xef\xbb\xbf" + LAYOUT_XML.encode("utf-8"))
+    before = p.read_bytes()
+    lay0 = factoryio.read_layout(p)
+    cl = factoryio.area_clusters(lay0)
+    assert len(cl) == 1 and cl[0]["n"] == 2 and cl[0]["name"] == "GXW 01 - IN Feed" and round(cl[0]["x"], 1) == 11.0        # 컨베이어(10, 23.5)와 센서(12, 24)가 한 구역
+    r = factoryio.add_area_cameras(p)
+    assert r["added"] == 1 and Path(r["backup"]).read_bytes() == before
+    text = p.read_bytes().decode("utf-8-sig")
+    assert p.read_bytes()[:3] == b"\xef\xbb\xbf"
+    cams = factoryio.read_layout(p)["cameras"]
+    assert [c["name"] for c in cams] == ["01 - Line", "02 - Far", "GXW 01 - IN Feed"]                # 기존 번호(0, 1)는 그대로, 새 것은 그 뒤
+    assert text.index('Name="GXW 01') < text.index('Name="Current"') and '<PivotPosition X="11" Y="1" Z="23.75" />' in text
+    assert '<CameraPosition X="9" Y="9" Z="17.75" />' in text                                              # 보는 점에서 (-2, +8, -6)
+    assert factoryio.add_area_cameras(p)["added"] == 1 and len(factoryio.read_layout(p)["cameras"]) == 3   # 다시 해도 겹치지 않는다
+    assert factoryio.read_scene(p)["tags"]["outputs"][0]["name"] == "IN Feed | Run"
+    bad = tmp_path / "NoCam.factoryio"
+    bad.write_text('<FactoryIO><Object><Proxy PrefabName="X"><Position X="1" Y="1" Z="1" /></Proxy></Object></FactoryIO>', encoding="utf-8")
+    with pytest.raises(ValueError, match="카메라 칸"):
+        factoryio.add_area_cameras(bad)
+    app = pytest.importorskip("app")
+    monkeypatch.setattr(app, "DATA", tmp_path)
+    monkeypatch.setattr(app, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(app, "MAPS", tmp_path / "maps")
+    monkeypatch.setattr(app, "EDITS", tmp_path / "edits")
+    api = app.Api()
+    api._mcp.file = tmp_path / "mcp.json"
+    try:
+        r = api.scene_add_cameras(str(p))
+        assert r["ok"] and r["cameras"] == ["GXW 01 - IN Feed"] and len(api.scene_info(str(p))["layout"]["cameras"]) == 3
+        assert "카메라 칸" in api.scene_add_cameras(str(bad))["error"] and not api.scene_add_cameras(None)["ok"]
+    finally:
+        api.shutdown()
