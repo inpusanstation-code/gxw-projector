@@ -853,3 +853,35 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sc-ask h5 { margin-top: 0; }
 .sc-q { display: grid; grid-template-columns: 1fr minmax(120px, 220px); gap: 3px 10px; align-items: center; padding: 5px 0; border-top: 1px dashed var(--line); }
 .sc-q label { grid-column: 1; } .sc-q [data-qa] { grid-column: 2; width: 100%; } .sc-q .sp-hint { grid-column: 1 / -1; }
+
+/* 질문이 말하는 곳 */
+.sc-q label[data-qshow] { cursor: pointer; } .sc-q label[data-qshow]:hover { text-decoration: underline; }
+.sc-q.cur { background: #F4ECFB; box-shadow: inset 3px 0 0 #8E3FC7; padding-left: 8px; }
+.sc-qwhere { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.sc-qline { font-size: 11px; padding: 1px 7px; border-radius: 9px; background: #EADCF7; color: #5B2488; white-space: nowrap; }
+.sc-map .mark.ask { stroke: #8E3FC7; stroke-width: 0.16; stroke-dasharray: 0.3 0.18; }
+.sc-map .marktx.ask { fill: #8E3FC7; font-weight: 700; }
+
+/* 결과: 판정 카드 · 흐름도 · 단계표 */
+.sc-verdict { border: 1px solid var(--line); border-left: 5px solid #14803C; border-radius: 6px; padding: 8px 11px; margin: 8px 0; }
+.sc-verdict.warn { border-left-color: #D98A00; } .sc-verdict.bad { border-left-color: #C5221F; }
+.vd-head { font-size: 1.05rem; font-weight: 700; margin-bottom: 5px; } .vd-head .sp-hint { font-weight: 400; }
+.vd-row { display: flex; gap: 8px; padding: 5px 0; border-top: 1px dashed var(--line); }
+.vd-ic { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: #DDF3E4; color: #14803C; }
+.vd-row.warn .vd-ic { background: #FFE9C2; color: #9A5B00; } .vd-row.idle .vd-ic { background: #E8EAED; color: #5F6368; }
+.vd-body > div { margin-top: 3px; line-height: 1.7; }
+.does-run { margin: 6px 0; }
+.does-line { border-top: 1px dashed var(--line); padding: 7px 0; }
+.does-name { font-weight: 700; margin-bottom: 4px; }
+.does-flow { display: flex; flex-wrap: wrap; gap: 3px 2px; align-items: center; }
+.fl-arrow { color: #E07F00; font-weight: 700; padding: 0 1px; }
+.aw-chip.fl-start { border-color: #14803C; background: #E6F6EB; } .aw-chip.fl-end { border-color: #C5221F; background: #FDECEC; }
+.does-steps { margin-top: 5px; } .does-steps > summary { cursor: pointer; color: var(--accent); }
+.sc-steps { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 0.86rem; }
+.sc-steps th, .sc-steps td { border: 1px solid var(--line); padding: 3px 6px; text-align: left; vertical-align: top; }
+.sc-steps th { background: #F3F5F8; } .sc-steps td:first-child { width: 42px; text-align: center; white-space: nowrap; }
+.sc-steps .st-wait td { background: #FAFAFA; color: var(--muted); }
+.sc-steps .st-bad td { background: #FFF6E3; } .st-warn { color: #9A5B00; font-weight: 600; white-space: nowrap; }
+.sc-steps tr.flash td { background: #FFE08A; }
+.st-name { font-weight: 600; margin-bottom: 2px; }
+.un-area { border-top: 1px dashed var(--line); padding: 4px 0; line-height: 1.8; }

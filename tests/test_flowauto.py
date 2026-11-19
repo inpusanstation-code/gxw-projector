@@ -281,5 +281,15 @@ def test_a_sensor_on_the_neighbouring_conveyor_is_not_taken_into_this_line():
 def test_questions_from_ai_are_cleaned():
     q = flowauto._questions([{"q": "무게 기준?", "kind": "number", "default": 500, "hint": "D3"}, {"q": "어느 쪽?", "kind": "choice", "choices": ["왼쪽", "오른쪽"], "default": "왼쪽"},
                              {"q": "선택지가 하나", "kind": "choice", "choices": ["a"]}, {"q": "  "}, "x", {"q": "종류 모름", "kind": "zzz"}] + [{"q": f"q{i}"} for i in range(9)])
-    assert len(q) == 8 and q[0] == {"q": "무게 기준?", "kind": "number", "choices": [], "default": "500", "hint": "D3"} and q[1]["choices"] == ["왼쪽", "오른쪽"]
+    assert len(q) == 8 and q[0] == {"q": "무게 기준?", "kind": "number", "choices": [], "default": "500", "hint": "D3", "devs": [], "areas": []} and q[1]["choices"] == ["왼쪽", "오른쪽"]
     assert q[2]["kind"] == "text" and q[3]["kind"] == "text" and flowauto._questions(None) == []
+
+
+def test_questions_say_which_devices_and_areas_they_are_about():
+    scene = {"tags": {"inputs": [{"device": "X4", "name": "QC | At scale"}, {"device": "X5", "name": "QC 2 | At scale"}],
+                      "outputs": [{"device": "Y43", "name": "QC | Pusher"}, {"device": "YCD", "name": "QC 2 | Pusher"}, {"device": "Y82", "name": "WH Table | Turn"}],
+                      "input_registers": [{"device": "D3", "name": "QC | Weight"}]}}
+    q = flowauto._questions([{"q": "QC와 QC 2에서 무게(D3, D39)가 얼마 미만이면 불량?", "hint": "y43/YCD 가운데", "devs": ["X4", "Y999", 7]},
+                             {"q": "WH Table이 회전한 뒤 어느 쪽?", "hint": "WH Table Y82 / Y83"}], scene)
+    assert q[0]["devs"] == ["X4", "D3", "Y43", "YCD"] and q[0]["areas"] == ["QC", "QC 2"]            # 장면에 없는 D39·Y999는 빠진다
+    assert q[1]["devs"] == ["Y82"] and q[1]["areas"] == ["WH Table"]

@@ -536,7 +536,7 @@ def _ask_ops(llm, system: str, user: str, spec: dict, scene: dict, images=None) 
         new = _fill(apply_ops(spec, ops))
         flowgen.normalize(new, scene)                                         # 장면에 없는 장치·빠진 값이면 SpecError
         return {"spec": new, "ops": ops[:60], "cause": str(raw.get("cause") or "")[:1500], "summary": str(raw.get("summary") or "")[:2000], "cannot": str(raw.get("cannot") or "")[:3000],
-                "questions": _questions(raw.get("questions"))}
+                "questions": _questions(raw.get("questions"), scene)}
 
     vision = ""
     kw = {"max_tokens": 6000, "temperature": 0.2, "timeout": 240}
@@ -553,8 +553,16 @@ def _ask_ops(llm, system: str, user: str, spec: dict, scene: dict, images=None) 
         return {**take(llm.chat_json(system, again, max_tokens=6000, temperature=0.1, timeout=240, history=hist)), "asked_again": True, "vision": vision}
 
 
-def _questions(qs) -> list[dict]:
-    """AI가 사용자에게 묻는 것(답 하나로 그 설비를 채울 수 있는 것) → [{q, kind number|choice|text, choices, default, hint}] 많아야 8개"""
+def _questions(qs, scene: dict | None = None) -> list[dict]:
+    """AI가 사용자에게 묻는 것(답 하나로 그 설비를 채울 수 있는 것) → [{q, kind number|choice|text, choices, default, hint, devs, areas}] 많아야 8개.
+    devs·areas = 그 질문이 말하는 장치·구역(화면이 배치도에서 짚어 준다): AI가 적은 devs + 질문·힌트 글에 나오는 장치 이름(Y43, D3)과 구역 이름('QC 2', 'WH Table') — **이 장면에 있는 것만**."""
+    known, groups = {}, set()
+    for rows in ((scene or {}).get("tags") or {}).values():
+        for t in rows:
+            if t.get("device"):
+                known[str(t["device"]).upper()] = t["device"]
+            if " | " in str(t.get("name") or ""):
+                groups.add(t["name"].split(" | ")[0].strip())
     out = []
     for x in qs if isinstance(qs, list) else []:
         if not isinstance(x, dict) or not str(x.get("q") or "").strip():
@@ -563,7 +571,21 @@ def _questions(qs) -> list[dict]:
         choices = [str(c)[:80] for c in (x.get("choices") or []) if str(c).strip()][:6] if kind == "choice" else []
         if kind == "choice" and len(choices) < 2:
             kind, choices = "text", []
-        out.append({"q": str(x["q"]).strip()[:240], "kind": kind, "choices": choices, "default": "" if x.get("default") is None else str(x["default"])[:80], "hint": str(x.get("hint") or "")[:240]})
+        q, hint = str(x["q"]).strip()[:240], str(x.get("hint") or "")[:240]
+        text = q + " \n " + hint
+        devs = []
+        for d in [str(d) for d in (x.get("devs") if isinstance(x.get("devs"), list) else [])] + re.findall(r"(?<![A-Za-z0-9])[XYDxyd][0-9A-Fa-f]{1,4}(?![A-Za-z0-9])", text):
+            d = known.get(d.strip().upper())
+            if d and d not in devs:
+                devs.append(d)
+        areas, rest = [], text
+        for g in sorted((g for g in groups if g), key=len, reverse=True):     # 긴 이름부터('QC 2'가 'QC'보다 먼저) — 찾은 자리는 지워 짧은 이름이 또 걸리지 않게
+            m = re.search(r"(?<![A-Za-z0-9])" + re.escape(g) + r"(?![A-Za-z0-9])", rest)
+            if m:
+                areas.append((text.find(g), g))
+                rest = re.sub(r"(?<![A-Za-z0-9])" + re.escape(g) + r"(?![A-Za-z0-9])", lambda mm: " " * len(mm.group()), rest)
+        out.append({"q": q, "kind": kind, "choices": choices, "default": "" if x.get("default") is None else str(x["default"])[:80], "hint": hint,
+                    "devs": devs[:12], "areas": [g for _, g in sorted(areas)][:8]})
     return out[:8]
 
 

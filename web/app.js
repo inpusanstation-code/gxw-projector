@@ -878,8 +878,11 @@ class LayoutMap {
       const [x, y] = this.xy(p.x, p.z);
       return `<circle class="mark ${cls}" cx="${x}" cy="${y}" r="0.75"/><text class="marktx ${cls}" x="${x + 0.9}" y="${y + 0.2}">${text}</text>`;
     };
-    g.innerHTML = mark(this.marks.start, "start", "시작") + mark(this.marks.end, "end", "끝");
+    const foc = (this.focus || []).map((i) => { const p = this.L?.parts[i]; if (!p) return ""; const [x, y] = this.xy(p.x, p.z);
+      return `<circle class="mark ask" cx="${x}" cy="${y}" r="0.95"/><text class="marktx ask" x="${x + 1.05}" y="${y - 0.55}">${esc(this.focusTx || "")}</text>`; }).join("");
+    g.innerHTML = mark(this.marks.start, "start", "시작") + mark(this.marks.end, "end", "끝") + foc;
   }
+  setFocus(parts, text = "") { this.focus = parts || []; this.focusTx = text; this.setMarks(this.marks); }   // AI의 질문이 말하는 설비들 → 자주색 고리
   live(live) {                                               // 켜진 센서·움직이는 설비를 초록으로
     if (!this.L) return;
     $$(".part", this.svg).forEach((el) => {
@@ -1485,13 +1488,52 @@ $("#scPick").addEventListener("click", async () => scShowScene(await api("scene_
 function scQuestionsHTML(ai) {
   const qs = ai?.questions || [];
   if (!qs.length && !ai?.cannot) return "";
-  return `<div class="sc-ask"><h5>AI가 묻는 것 — 답하면 그만큼 더 채웁니다</h5>`
-    + (qs.length ? qs.map((q, i) => `<div class="sc-q" data-q="${i}"><label>${esc(q.q)}</label>${q.kind === "choice"
+  return `<div class="sc-ask"><h5>AI가 묻는 것 — 답하면 그만큼 더 채웁니다 <span class="sp-hint">질문이나 [📍 어디?]를 누르면 배치도와 화면이 그 설비로 갑니다</span></h5>`
+    + (qs.length ? qs.map((q, i) => { const w = scQWhere(q); return `<div class="sc-q" data-q="${i}"><label ${w.parts.length ? `data-qshow title="누르면 배치도에 이 질문의 설비 ${w.parts.length}개를 표시하고 그리로 간다"` : ""}>${esc(q.q)}</label>${q.kind === "choice"
         ? `<select data-qa><option value="">— 고르기 —</option>${q.choices.map((c) => `<option ${c === q.default ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`
         : `<input data-qa type="${q.kind === "number" ? "number" : "text"}" value="${esc(q.default || "")}" placeholder="${q.kind === "number" ? "값" : "답"}">`}
-        ${q.hint ? `<span class="sp-hint">${esc(q.hint)}</span>` : ""}</div>`).join("") : `<div class="sp-hint">따로 묻는 것은 없습니다. 아래 '채우지 못한 것'을 보고 '추가 설명'에 적어 다시 만들거나, 기본값으로 맡길 수 있습니다.</div>`)
+        <div class="sc-qwhere">${w.parts.length ? `<button class="btn small" data-qshow title="배치도에 이 질문의 설비를 모두 표시하고 첫 설비로 간다">📍 어디?</button>` : `<span class="sp-hint">배치도에서 짚을 설비를 찾지 못했습니다</span>`}
+          ${w.lines.map((l) => `<span class="sc-qline">${esc(l)}</span>`).join("")}
+          ${w.chips.map((c) => `<button class="aw-chip" data-gopart="${c.part}" title="${esc(c.title)} — 누르면 배치도와 화면이 이 설비로">${esc(c.text)}</button>`).join("")}</div>
+        ${q.hint ? `<span class="sp-hint">${esc(q.hint)}</span>` : ""}</div>`; }).join("") : `<div class="sp-hint">따로 묻는 것은 없습니다. 아래 '채우지 못한 것'을 보고 '추가 설명'에 적어 다시 만들거나, 기본값으로 맡길 수 있습니다.</div>`)
     + `<div class="sc-res-acts">${qs.length ? `<button class="btn primary small" data-qsend title="답을 '추가 설명'에 붙여 AI가 그 설비들을 채우게 한다 (비워 둔 질문은 건너뜀)">답을 주고 다시 채우기</button>` : ""}<button class="btn small" data-qauto title="정해지지 않은 것은 AI가 권한 값·합리적인 기본값으로 정해서 채운다 — 정한 값은 결과에 알려 준다">기본값으로 알아서 채우게 하기</button>
       <span class="sp-hint">미리 채워진 값은 AI가 권한 값입니다. 채운 설계는 위에 반영되고 [고치기 전으로]로 되돌릴 수 있습니다.</span></div></div>`;
+}
+/* 질문 하나가 말하는 곳(사용자: "질문이 어디의 어떤 설비와 흐름을 두고 이야기하는 건지 직관적으로 … 해당 질문을 누르거나 별도의 버튼을"):
+   q.devs(장치) → 그 설비, q.areas(구역 이름) → 그 구역의 설비들 → {parts(배치도에 표시할 설비 번호), chips(누르면 그 설비로), lines(어느 줄: 본 흐름·시작 N·분기 N)} */
+function scLineOf(i) {
+  const R = SC.route, P = SC.layout?.parts; if (!R || !P?.[i]) return "";
+  const lines = [["본 흐름", R.parts || []], ...(R.feeders || []).map((f, n) => [`시작 ${n + 2}`, [f.emitter, ...(f.parts || [])]]), ...(R.branches || []).map((b, n) => [`분기 ${n + 1}`, b.parts || []])];
+  for (const [name, ps] of lines) if (ps.includes(i)) return name;
+  const h = (R.handlersAll || R.handlers || []).find((x) => x.part === i); if (h?.line) return h.line;
+  let best = "", bd = 1.6;                                   // 센서·줄 곁의 설비: 1.6 m 안에서 가장 가까운 줄의 설비
+  for (const [name, ps] of lines) for (const k of ps) { const q = P[k]; if (!q) continue; const d = Math.hypot(q.x - P[i].x, q.z - P[i].z) - (q.len || 0) / 2; if (d < bd) { bd = d; best = name; } }
+  return best;
+}
+function scQWhere(q) {
+  const P = SC.layout?.parts || [], parts = [], chips = [], lines = [];
+  const add = (i) => { if (!parts.includes(i)) parts.push(i); const l = scLineOf(i); if (l && !lines.includes(l)) lines.push(l); };
+  for (const d of q.devs || []) {
+    const p = SCMAP.partOf(d); if (!p) continue;
+    add(p.i); chips.push({ part: p.i, text: `${d} ${spName(d).slice(0, 24)}`, title: `${d} ${spName(d)}` });
+  }
+  for (const a of q.areas || []) {
+    const ps = P.filter((p) => p.tags.some((t) => (t.name || "").split(" | ")[0].trim() === a));
+    if (!ps.length) continue;
+    if (ps.some((p) => parts.includes(p.i))) continue;         // 그 구역의 장치를 이미 짚었으면 구역 전체를 또 표시하지 않는다
+    ps.forEach((p) => add(p.i));
+    chips.push({ part: ps[0].i, text: `구역 ${a}` + (ps.length > 1 ? ` (설비 ${ps.length})` : ""), title: `구역 ${a}` });
+  }
+  return { parts, chips: chips.slice(0, 14), lines };
+}
+function scQShow(el) {                                       // 그 질문의 설비를 배치도에 모두 표시(자주색 고리 + 질문 번호)하고 첫 설비로 — 확대는 그대로
+  const n = +el.dataset.q, q = SC.lastAi?.questions?.[n]; if (!q) return;
+  const w = scQWhere(q); if (!w.parts.length) return;
+  $$("#scResult .sc-q.cur").forEach((x) => x.classList.remove("cur")); el.classList.add("cur");
+  SCMAP.setFocus(w.parts, `Q${n + 1}`);
+  scSelectPart(w.parts[0], { center: true, filter: false });
+  const box = SCMAP.svg.getBoundingClientRect(), out = w.parts.filter((i) => { const c = $(`.part[data-part="${i}"]`, SCMAP.svg)?.getBoundingClientRect(); return c && (c.right < box.left || c.left > box.right || c.bottom < box.top || c.top > box.bottom); }).length;
+  toast(`질문 ${n + 1}: 배치도에 설비 ${w.parts.length}개를 표시했습니다` + (w.lines.length ? ` — ${w.lines.join(" · ")}` : "") + (out ? ` (${out}개는 지금 보이는 범위 밖 — 이름을 누르면 그리로 갑니다)` : ""), false, 6000);
 }
 function scAnswer(auto) {
   const qs = SC.lastAi?.questions || [], goal = $("#scGoal"), add = [];
@@ -1500,6 +1542,78 @@ function scAnswer(auto) {
   if (!add.length) { toast("답을 하나 이상 적으세요", true); return; }
   goal.value = (goal.value.trim() ? goal.value.trim() + "\n" : "") + add.join("\n"); syncClear(goal);
   scGenerate("ai");
+}
+/* ---- 결과를 사람이 읽게(사용자: "잘된다는 건지 안 된다는 건지 알 수가 없네 … 단계표나 이미지, 흐름도 등을 활용해서 최대한 직관적으로") ----
+   scVerdictHTML = 판정 카드: 움직이는 줄 · 멈출 수 있는 곳 · 움직이지 않는 설비.  scDoesHTML = 줄마다 흐름도(구역 → 구역) + 단계표.
+   '멈출 수 있는 곳'은 앱이 설계와 배치만 보고 아는 것 하나뿐이다: **기다리는 센서가 달린 설비에 액추에이터가 있는데 래더가 그 가운데 아무것도 안 켠다**(예: 리프트의 위치 센서를 기다리는데 리프트를 안 움직임).
+   실제로 끝까지 가는지는 돌려 봐야 안다 — 카드에 그렇게 적는다. */
+function scArea(dev) { return (spName(dev) || dev).split(" | ")[0].trim(); }
+function scTagShort(dev) { const n = spName(dev) || ""; return n.includes(" | ") ? n.split(" | ").slice(1).join(" | ") : n; }
+function scSpecLines(spec) { return [{ name: "본 흐름", start: spec.start, end: spec.end, repeat: spec.repeat, steps: spec.steps || [] }, ...(spec.lines || []).map((l, n) => ({ ...l, name: l.name || `병렬 줄 ${n + 1}`, steps: l.steps || [] }))]; }
+function scSpecUsed(spec) {
+  const u = new Set(spec.always_on || []);
+  const eat = (st) => { (st.outs || []).forEach((d) => u.add(d)); (st.sets || []).forEach((x) => u.add(x.dev)); (st.sort || []).forEach((x) => (x.outs || []).forEach((d) => u.add(d))); };
+  scSpecLines(spec).forEach((l) => l.steps.forEach(eat)); (spec.rules || []).forEach((r) => (r.outs || []).forEach((d) => u.add(d)));
+  return u;
+}
+function scStalls(spec) {                                    // [{line, k(1부터), dev, part, idle[장치]}]
+  const used = scSpecUsed(spec), out = [];
+  scSpecLines(spec).forEach((l, n) => l.steps.forEach((st, k) => {
+    const d = st.until?.dev, q = d && (st.until.type === "on" || st.until.type === "off") ? SCMAP.partOf(d) : null; if (!q) return;
+    const acts = q.tags.filter((t) => (t.table === "outputs" || t.table === "holding_registers") && t.device).map((t) => t.device);
+    if (acts.length && !acts.some((a) => used.has(a))) out.push({ line: l.name, n, k: k + 1, dev: d, part: q.i, idle: acts });
+  }));
+  return out;
+}
+function scUntilText(u) {
+  if (!u?.type) return "조건 없음";
+  if (u.type === "time") return `${u.sec}초 뒤`;
+  if (u.type === "cmp") return `${u.dev} ${scTagShort(u.dev)} ${u.op} ${u.value}`;
+  return `${scArea(u.dev)} · ${scTagShort(u.dev) || u.dev} ${u.type === "on" ? "켜지면" : "꺼지면"}`;
+}
+function scGoChip(dev, text, cls = "") { const q = SCMAP.partOf(dev); return `<button class="aw-chip ${cls}" ${q ? `data-gopart="${q.i}"` : "disabled"} title="${esc(dev)} ${esc(spName(dev))}${q ? " — 누르면 배치도와 화면이 이 설비로" : ""}">${esc(text)}</button>`; }
+function scVerdictHTML(p, c) {
+  const spec = SC.spec, lines = scSpecLines(spec).filter((l) => l.steps.length), stalls = scStalls(spec), idle = (c.silent || []).length;
+  const areas = new Set((c.silent || []).map(scArea));
+  const row = (cls, icon, head, body) => `<div class="vd-row ${cls}"><span class="vd-ic">${icon}</span><div><b>${head}</b>${body ? `<div class="vd-body">${body}</div>` : ""}</div></div>`;
+  const overall = c.errors.length ? ["bad", "래더에 고쳐야 할 것이 있습니다"] : stalls.length ? ["warn", `돌아가지만 ${stalls.length}군데에서 멈출 수 있습니다`] : ["ok", "설계대로 도는 래더입니다"];
+  return `<div class="sc-verdict ${overall[0]}"><div class="vd-head">${overall[1]} <span class="sp-hint">— 앱이 설계와 배치를 보고 미리 판단한 것입니다. 부품이 실제로 끝까지 가는지는 Factory IO에서 돌려 봐야 압니다([프로젝트로 열기] → 실행, 안 맞으면 [설계 고치기]).</span></div>`
+    + row("ok", "✔", `순서대로 움직이는 줄 ${lines.length}개`, lines.map((l) => `<div>${esc(l.name)} — <b>${l.steps.length}단계</b>: ${l.start ? scGoChip(l.start, scArea(l.start)) : "?"} → ${l.end ? scGoChip(l.end, scArea(l.end)) : "?"}${l.repeat === false ? "" : " · 되풀이"}</div>`).join("")
+        + `<div class="sp-hint">늘 켜 두는 설비 ${(spec.always_on || []).length}개${(spec.rules || []).length ? ` · 늘 보는 분류 ${(spec.rules || []).length}개` : ""}</div>`)
+    + (stalls.length ? row("warn", "⚠", `멈출 수 있는 곳 ${stalls.length}군데`, stalls.map((x) => `<div>${esc(x.line)} <b>${x.k}단계</b>가 ${scGoChip(x.dev, `${scArea(x.dev)} · ${scTagShort(x.dev)}`)}를 기다리는데, 그 설비(${x.idle.map((a) => esc(`${a} ${scTagShort(a)}`)).join(", ")})를 래더가 움직이지 않습니다 <button class="btn small" data-vdstep="${x.n}.${x.k}">단계표에서 보기</button></div>`).join("")
+        + `<div class="sp-hint">그 설비를 움직이는 단계를 설계에 넣거나, 아래 질문에 답해 AI가 채우게 하세요.</div>`) : row("ok", "✔", "기다리는 센서의 설비를 안 움직여서 멈추는 곳은 찾지 못했습니다", ""))
+    + (idle ? row("idle", "○", `움직이지 않는 설비 ${idle}개 (구역 ${areas.size}곳)`, `<div class="sp-hint">이 설비들이 꼭 있어야 부품이 지나가는 것은 아닙니다(뚜껑 조립·불량 분류·창고 저장 같은 일을 안 할 뿐). 아래 '움직이지 않는 설비'에서 구역별로 봅니다.</div>`) : row("ok", "✔", "장면의 모든 액추에이터를 씁니다", ""))
+    + `</div>`;
+}
+function scDoesHTML(spec, text) {
+  const stalls = scStalls(spec), bad = new Set(stalls.map((x) => `${x.n}.${x.k}`));
+  const lines = scSpecLines(spec).filter((l) => l.steps.length || l.start);
+  const flow = (l) => { const seq = []; const push = (d) => { if (!d) return; const a = scArea(d); if (seq.length && seq[seq.length - 1].a === a) return; seq.push({ a, d }); };
+    push(l.start); l.steps.forEach((st) => push(st.until?.dev && st.until.type !== "cmp" ? st.until.dev : null)); push(l.end);
+    return seq.map((x, i) => (i ? `<span class="fl-arrow">→</span>` : "") + scGoChip(x.d, x.a, i === 0 ? "fl-start" : i === seq.length - 1 ? "fl-end" : "")).join(""); };
+  const outs = (st) => [...(st.outs || []).map((d) => scGoChip(d, `${scArea(d)} · ${scTagShort(d)}`)), ...(st.sets || []).map((x) => scGoChip(x.dev, `${scArea(x.dev)} = ${x.value}`)),
+    ...(st.sort || []).map((x) => `<span class="sp-hint">(${esc(scUntilText(x.when))}: ${(x.outs || []).map((d) => esc(scTagShort(d) || d)).join(", ")})</span>`)].join(" ") || `<span class="sp-hint">아무것도 켜지 않고 기다림</span>`;
+  const table = (l, n) => `<table class="sc-steps"><thead><tr><th>단계</th><th>이 단계에서 켜는 설비</th><th>다음 단계로 넘어가는 때</th></tr></thead><tbody>`
+    + `<tr class="st-wait"><td>대기</td><td><span class="sp-hint">부품을 기다림</span></td><td>${l.start ? scGoChip(l.start, scUntilText({ type: "on", dev: l.start })) : "시작 지점 없음"}</td></tr>`
+    + l.steps.map((st, k) => `<tr data-strow="${n}.${k + 1}" class="${bad.has(`${n}.${k + 1}`) ? "st-bad" : ""}"><td><b>${k + 1}</b></td><td>${st.name && !/→/.test(st.name) ? `<div class="st-name">${esc(st.name)}</div>` : ""}${outs(st)}</td>
+        <td>${st.until?.dev ? scGoChip(st.until.dev, scUntilText(st.until)) : esc(scUntilText(st.until))}${bad.has(`${n}.${k + 1}`) ? ` <span class="st-warn" title="이 센서가 달린 설비를 래더가 움직이지 않습니다">⚠ 멈출 수 있음</span>` : ""}</td></tr>`).join("")
+    + `<tr class="st-wait"><td>끝</td><td colspan="2">${l.end ? `${scGoChip(l.end, `${scArea(l.end)} · ${scTagShort(l.end)}`)}가 켜질 때마다 완료 1개를 셉니다` : "끝 지점 없음"} · ${l.repeat === false ? "한 번만" : "처음으로 돌아가 되풀이"}</td></tr></tbody></table>`;
+  const always = new Map(); (spec.always_on || []).forEach((d) => { const a = scArea(d); (always.get(a) || always.set(a, []).get(a)).push(d); });
+  const n = scSpecLines(spec);
+  return `<details class="sc-unused sc-does" open><summary><b>이 래더가 하는 일</b> <span class="sp-hint">— 줄 ${lines.length}개. 이름을 누르면 배치도와 화면이 그 설비로 갑니다</span></summary>`
+    + `<div class="does-run">${spec.auto_start || !spec.start_btn ? "켜면 바로 운전합니다" : `${scGoChip(spec.start_btn, scTagShort(spec.start_btn) || spec.start_btn)}을 누르면 운전`}${spec.stop_btn ? ` · ${scGoChip(spec.stop_btn, scTagShort(spec.stop_btn) || spec.stop_btn)}로 정지` : ""}</div>`
+    + lines.map((l) => { const k = n.findIndex((x) => x.name === l.name); return `<div class="does-line"><div class="does-name">${esc(l.name)} <span class="sp-hint">${l.steps.length}단계</span></div><div class="does-flow">${flow(l)}</div>
+        <details class="does-steps" data-stline="${k}"><summary>단계표 보기 (${l.steps.length}단계)</summary>${table(l, k)}</details></div>`; }).join("")
+    + (always.size ? `<details class="does-steps"><summary>운전 중 늘 켜 두는 설비 ${(spec.always_on || []).length}개 (구역 ${always.size}곳)</summary>${[...always.entries()].map(([a, ds]) => `<div class="un-area"><b>${esc(a)}</b> ${ds.map((d) => scGoChip(d, scTagShort(d) || d)).join(" ")}</div>`).join("")}</details>` : "")
+    + ((spec.rules || []).length ? `<details class="does-steps"><summary>단계와 상관없이 늘 보는 분류 ${(spec.rules || []).length}개</summary>${spec.rules.map((r) => `<div class="un-area">${esc(scUntilText(r.when))} → ${(r.outs || []).map((d) => scGoChip(d, `${scArea(d)} · ${scTagShort(d)}`)).join(" ")}</div>`).join("")}</details>` : "")
+    + (text ? `<details class="does-steps"><summary>글로 보기 (장치 번호 포함)</summary><div style="white-space:pre-wrap">${esc(text)}</div></details>` : "")
+    + `</details>`;
+}
+function scIdleHTML(silent, names) {                         // 움직이지 않는 설비: 구역별로
+  if (!silent?.length) return "";
+  const by = new Map(); silent.forEach((d) => { const a = (names[d] || d).split(" | ")[0].trim(); (by.get(a) || by.set(a, []).get(a)).push(d); });
+  return `<details class="sc-unused"><summary><b>움직이지 않는 설비 ${silent.length}개</b> <span class="sp-hint">— 구역 ${by.size}곳. 쓰려면 설계의 단계·늘 보는 분류에 넣거나 질문에 답해 AI가 채우게 하세요 (눌러서 보기)</span></summary>`
+    + [...by.entries()].sort((a, b) => b[1].length - a[1].length).map(([a, ds]) => `<div class="un-area"><b>${esc(a)}</b> <span class="sp-hint">${ds.length}</span> ${ds.map((d) => scGoChip(d, (names[d] || "").split(" | ").slice(1).join(" | ") || d)).join(" ")}</div>`).join("") + `</details>`;
 }
 /* 안 쓴 액추에이터: 같은 이유끼리 묶어 접어 둔다(장면이 크면 150줄이 넘는다 — 사용자: "AI로 래더 만들기 했더니 이런 게 잔뜩 뜨는데") */
 function scUnusedHTML(unused) {
@@ -1524,7 +1638,7 @@ async function scGenerate(mode) {
   while (r?.ok && id) { r = await window.pywebview.api.scene_generate_poll(id); if (r?.state !== "working") break; await new Promise((res) => setTimeout(res, 700)); }
   $("#scRule").disabled = $("#scMake").disabled = false; b.textContent = label;
   if (!r?.ok || r.state === "error") { box.innerHTML = `<div class="bad">${esc(r?.error || "만들지 못했습니다")}</div>`; box.scrollIntoView({ block: "nearest" }); return; }
-  const p = r.plan, c = p.check; SC.job = id; SC.lastAi = p.ai || null;
+  const p = r.plan, c = p.check; SC.job = id; SC.lastAi = p.ai || null; SCMAP.setFocus([]);
   if (p.design) {                                            // AI가 채운 설계 — 화면의 설계도 그것으로(저장도 파이썬이 했다). 배치도에서 고친 방향 같은 것은 그대로
     const ui = SC.spec?.ui; SC.specBefore = JSON.parse(JSON.stringify(SC.spec)); SC.spec = spFill(p.design); if (ui) SC.spec.ui = ui;
     scRenderSpec(); scMarkPicks(); $("#scFixUndo").hidden = false; if (SC.route) scRenderFlow(false);
@@ -1536,14 +1650,15 @@ async function scGenerate(mode) {
   box.innerHTML = `<div class="sc-res-head">${c.errors.length ? `<span class="bad">검사에 걸린 것이 있습니다 (${c.errors.length})</span>` : `<span class="okc">검사 통과</span>`} · <b>${how}</b> · ${c.steps}스텝${p.asked_again || p.ai?.asked_again ? " · AI에게 한 번 되물어 고친 결과" : ""} · ${c.gxw_ok ? ".gxw로 저장 가능" : ".gxw 저장은 확인 필요"}</div>`
     + (p.notes.length ? `<div class="sc-res-note ${p.ai_failed ? "bad" : ""}">${esc(p.notes.join("\n"))}${p.ai_failed && /로그인/.test(p.notes.join(" "))
         ? `<div class="sc-res-acts"><button class="btn small" data-clilogin title="구독 플랜으로 쓰는 명령줄 도구의 로그인 창을 연다 — 데스크톱 앱의 로그인과는 따로다">로그인 창 열기</button><button class="btn small" data-scretry>다시 AI로 만들기</button><span class="sp-hint">로그인 창에서 로그인을 마친 뒤 [다시 AI로 만들기]</span></div>` : ""}</div>` : "")
+    + (p.by !== "ai" && SC.spec ? scVerdictHTML(p, c) : "")
     + (p.ai?.summary ? `<h5>AI가 설계에 채운 것</h5><div style="white-space:pre-wrap">${esc(p.ai.summary)}</div><div class="sp-hint">위 공정 설계에도 반영했습니다 — 마음에 안 들면 [고치기 전으로]. 돌려 본 뒤에는 해설 패널의 [설계 고치기]로 이어서 다듬습니다.</div>` : "")
     + scQuestionsHTML(p.ai)
     + (p.ai?.cannot ? `<details class="sc-unused" ${p.ai.questions?.length ? "" : "open"}><summary><b>AI가 채우지 못한 것</b> <span class="sp-hint">— 설비별 이유 (눌러서 보기)</span></summary><div class="warn" style="white-space:pre-wrap">${esc(p.ai.cannot)}</div></details>` : "")
     + (c.errors.length ? `<h5>고쳐야 하는 것</h5><div class="bad">${esc(c.errors.join("\n"))}</div>` : "")
     + (other.length ? `<h5>참고</h5><div class="warn">${esc(other.join("\n"))}</div>` : "")
-    + (c.silent?.length ? `<details class="sc-unused"><summary><b>래더가 쓰지 않는 액추에이터 ${c.silent.length}개</b> <span class="sp-hint">— 이 설비들은 움직이지 않습니다. 쓰려면 설계의 단계·늘 보는 분류에 넣거나 [AI로 흐름 고치기]에 적으세요 (눌러서 보기)</span></summary><div class="un-list">${c.silent.map((d) => `<span>${esc(d)} ${esc(names[d] || "")}</span>`).join("")}</div></details>` : "")
+    + scIdleHTML(c.silent, names)
     + scUnusedHTML(c.unused)
-    + (p.summary ? `<details class="sc-unused"><summary><b>이 래더가 하는 일</b> <span class="sp-hint">— 설계를 글로 푼 것 ${lines}줄 (눌러서 보기)</span></summary><div style="white-space:pre-wrap">${esc(p.summary)}</div></details>` : "")
+    + (p.by !== "ai" && SC.spec ? scDoesHTML(SC.spec, p.summary) : p.summary ? `<details class="sc-unused"><summary><b>이 래더가 하는 일</b> <span class="sp-hint">— ${lines}줄 (눌러서 보기)</span></summary><div style="white-space:pre-wrap">${esc(p.summary)}</div></details>` : "")
     + `<details class="sc-unused"><summary><b>명령 목록</b> <span class="sp-hint">— ${ilLines}줄 (눌러서 보기)</span></summary><pre>${esc(p.il)}</pre></details>`;
   $("#scOpen").disabled = !p.il;
   box.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -1553,6 +1668,12 @@ $("#scResult").addEventListener("click", async (e) => {
   if (e.target.closest("[data-clilogin]")) { const r = await api("cli_login", S.settings?.cli_tool || "claude"); if (r?.ok !== false) toast(r?.note || "로그인 창을 열었습니다 — 로그인을 마친 뒤 다시 만드세요", false, 9000); }
   else if (e.target.closest("[data-scretry]")) scGenerate("ai");
   else if (e.target.closest("[data-qsend]")) scAnswer(false);
+  else if (e.target.closest("[data-vdstep]")) {              // 판정 카드의 [단계표에서 보기] → 그 줄의 단계표를 펴고 그 줄로
+    const [n, k] = e.target.closest("[data-vdstep]").dataset.vdstep.split("."), d = $(`#scResult .does-steps[data-stline="${n}"]`); if (!d) return;
+    d.open = true; d.closest(".sc-does").open = true;
+    const tr = $(`[data-strow="${n}.${k}"]`, d); tr?.scrollIntoView({ block: "center", behavior: "smooth" }); tr?.classList.add("flash"); setTimeout(() => tr?.classList.remove("flash"), 1600);
+  }
+  else if (e.target.closest("[data-qshow]")) scQShow(e.target.closest(".sc-q"));
   else if (e.target.closest("[data-qauto]")) scAnswer(true);
 });
 $("#scRule").addEventListener("click", () => scGenerate("rule"));

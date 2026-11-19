@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 16
+VERSION = 17
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -243,7 +243,8 @@ Reply with JSON only:
  "questions": [up to 8 things to ASK the user, each answerable with ONE value, so that the next round can fill that equipment:
    {"q": "한국어 질문 — 구체적으로 (예: QC에서 무게(D3)가 얼마 미만이면 불량으로 밀어낼까요?)",
     "kind": "number" | "choice" | "text", "choices": ["..."] (only for choice, 2~6 short options),
-    "default": the value you would pick (always give one when you can), "hint": "어느 설비·장치에 쓰이는지 한 줄"}]}
+    "default": the value you would pick (always give one when you can), "hint": "어느 설비·장치에 쓰이는지 한 줄",
+    "devs": ["Y43", "D3"] (EVERY device of this scene the question is about — sensors and actuators, exact device names; the app shows them on the layout map so the user sees which equipment you mean)}]}
 Paths use the positions in the design JSON you were given, counted from 0 ("lines.0.steps.2.outs"). Edits apply in order: when you insert or remove several items in the same list, list them from the HIGHEST index to the lowest.
 
 About the user's request:
