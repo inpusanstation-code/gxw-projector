@@ -787,6 +787,49 @@ async function fioCamera(i, quiet) {                        // Factory IO를 저
   } else { bad = true; msg = esc(r?.error || "카메라를 바꾸지 못했습니다"); if (!quiet) toast(r?.error || "카메라를 바꾸지 못했습니다", true, 7000); }
   $$(".sc-camstat").forEach((el) => { el.innerHTML = msg; el.classList.toggle("bad", bad); el.hidden = false; });
 }
+/* Factory IO 새로 고침(파이썬 fiorefresh.py): 닫기 → 장면 다시 열기 → Modbus 서버 → 앱 연결 → 실행 → 확인. 진행은 떠 있는 카드 #fioRefresh에(0.5초마다 fio_refresh_poll).
+   끝나면 장면 정보·제어 태그·배치도를 다시 읽는다. reopen false = Factory IO는 그대로 두고 연결·실행·확인만. */
+const FR = { timer: 0 };
+const FR_ICON = { wait: "·", run: "…", ok: "✓", skip: "–", fail: "!" };
+function fioRefreshPaint(v) {
+  let el = $("#fioRefresh");
+  if (!el) { el = document.createElement("div"); el.id = "fioRefresh"; el.className = "fio-refresh-card"; }
+  const host = $("dialog[open]") || document.body;           // 열린 창 위에 보이게
+  if (el.parentElement !== host) host.appendChild(el);
+  const busy = v.state === "running";
+  el.innerHTML = `<div class="fr-head"><b>Factory IO 새로 고침</b><span class="grow"></span>${busy ? `<span class="fr-sec">${Math.round(v.sec)}초</span><button data-frstop>멈춤</button>` : `<button data-frclose title="닫기">✕</button>`}</div>`
+    + (v.need ? `<div class="fr-need">${esc(v.need)}</div>` : "")
+    + `<ol class="fr-steps">` + v.steps.map((s) => `<li class="${s.state}"><i>${FR_ICON[s.state] || ""}</i><span><b>${esc(s.title)}</b>${s.note ? ` — ${esc(s.note)}` : ""}</span></li>`).join("") + `</ol>`
+    + (busy ? "" : `<div class="fr-sum ${v.state}">${esc(v.summary || "")}</div>`
+      + (v.state === "failed" ? `<div class="fr-again"><button data-fragain="0" title="Factory IO는 그대로 두고 연결·실행·확인만 다시">연결만 다시</button><button data-fragain="1">처음부터 다시</button></div>` : ""));
+}
+async function fioRefreshWatch() {
+  clearTimeout(FR.timer);
+  let r = null; try { r = await window.pywebview.api.fio_refresh_poll(); } catch (e) { /* 다음에 */ }
+  const v = r?.refresh;
+  if (!v) return;
+  fioRefreshPaint(v);
+  if (v.state === "running") { FR.timer = setTimeout(fioRefreshWatch, 500); return; }
+  MAPVIEW.cam = -1;                                          // 끝났다 — 다시 읽는다
+  if ($("#sceneDlg").open) $("#scCamBar")._afterWire?.();
+  if (!$("#fioView").hidden) { $("#fvCamBar")._afterWire?.(); fvTick(); }
+  if (v.state === "done") setTimeout(() => { if ($("#fioRefresh .fr-sum.done")) $("#fioRefresh")?.remove(); }, 6000);
+}
+async function fioRefresh(reopen = true, ask = true) {
+  const path = $("#sceneDlg").open ? SC.path : (FV.layout?.path || "");
+  if (reopen && ask && lsGet("gx_fr_ok") !== "1") {
+    if (!confirm("Factory IO를 닫고 장면을 다시 엽니다.\n\n· Factory IO에서 저장하지 않은 변경은 사라집니다(장면 파일에 넣은 제어 태그·카메라는 파일에 있으므로 그대로 반영됩니다).\n· 그다음 Modbus 서버가 뜨면 앱 연결 → 실행(▶) → 연동 확인까지 자동으로 합니다.\n· 드라이버가 저절로 연결되지 않으면 DRIVERS의 CONNECT만 한 번 눌러 주면 이어집니다.\n\n계속할까요? (다음부터는 묻지 않습니다)")) return;
+    lsSet("gx_fr_ok", "1");
+  }
+  const r = await api("fio_refresh_start", { path, reopen });
+  if (r?.ok) { fioRefreshPaint(r.refresh); fioRefreshWatch(); }
+}
+document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-fiorefresh]")) fioRefresh();
+  else if (e.target.closest("[data-frstop]")) window.pywebview.api.fio_refresh_stop();
+  else if (e.target.closest("[data-frclose]")) $("#fioRefresh")?.remove();
+  else if (e.target.closest("[data-fragain]")) fioRefresh(e.target.closest("[data-fragain]").dataset.fragain === "1", false);
+});
 /* 장면 파일에 제어 태그 이어 주기(파이썬 factoryio.wire_controls) — 고친 뒤 Factory IO에서 장면을 다시 열어야 한다 */
 async function wireControls(path, after) {
   if (!confirm("장면 파일을 고쳐 Factory IO 제어 태그(카메라·실행·일시정지·리셋)를 빈 주소에 이어 줍니다.\n\n· 원본은 같은 폴더에 백업으로 남습니다.\n· Factory IO에서 그 장면이 열려 있으면, 고친 뒤 저장하지 말고 장면을 다시 여세요(저장하면 도로 덮입니다).\n\n계속할까요?")) return;
@@ -794,7 +837,7 @@ async function wireControls(path, after) {
   if (!r?.ok) return;
   if (!r.added.length) { toast("이을 태그가 없습니다 — 이미 모두 이어져 있습니다"); after?.(); return; }
   const list = r.added.map((x) => `${x.name} → ${x.table === "outputs" ? "Coil" : x.table === "inputs" ? "Input" : "Holding Reg"} ${x.addr}`).join("\n");
-  alert(`장면 파일에 이어 주었습니다:\n\n${list}\n\n이제 Factory IO에서 이 장면을 저장하지 말고 다시 여세요(FILE → Open). 그다음 DRIVERS 화면에서 Modbus TCP/IP Server를 CONNECT 하면 됩니다.\n\n백업: ${r.backup}`);
+  if (confirm(`장면 파일에 이어 주었습니다:\n\n${list}\n\nFactory IO에는 장면을 다시 열어야 반영됩니다(저장하지 말고).\n지금 [Factory IO 새로 고침]으로 다시 열고 연결·실행까지 할까요?\n\n백업: ${r.backup}`)) fioRefresh(true, false);
   after?.();
 }
 /* 배치도 우클릭 메뉴(파이썬 factoryio.add_camera·remove_camera): 그 자리(설비 위면 그 설비)를 보는 카메라를 장면 파일에 넣는다 — 이름 'MY 01 - …'.
@@ -824,14 +867,14 @@ function mapMenu(map, ev, scene, after) {
     if (label == null) return;
     const r = await api("scene_camera_edit", scene || null, { op: "add", x: at.x, z: at.z, label, dist: o.dist, views: o.views });
     if (!r?.ok) return;
-    toast(`${r.cameras[0]} 을(를) 장면 파일에 넣었습니다 — Factory IO에서 저장하지 말고 장면을 다시 열어야 쓸 수 있습니다 (더 넣은 뒤 한 번만 다시 열면 됩니다)`, false, 9000);
+    toast(`${r.cameras[0]} 을(를) 장면 파일에 넣었습니다 — 다 넣은 뒤 [⟳ Factory IO 새로 고침]을 누르면 Factory IO에 반영됩니다`, false, 9000);
     MAPVIEW.cam = -1; after?.();
   } }];
   if (cam && cam.name.startsWith("MY ")) items.push({ label: `카메라 지우기: ${cam.name}`, run: async () => {
     if (!confirm(`${cam.name} 카메라를 장면 파일에서 지웁니다(방향 카메라도 같이). 원본은 백업으로 남습니다.\n\n지우면 그 뒤 카메라의 번호가 당겨지므로, Factory IO에서 장면을 다시 열기 전에는 카메라 전환이 어긋날 수 있습니다.`)) return;
     const r = await api("scene_camera_edit", scene || null, { op: "remove", name: cam.name });
     if (!r?.ok) return;
-    toast(`${r.removed.length}개를 지웠습니다 — Factory IO에서 저장하지 말고 장면을 다시 여세요`, false, 7000);
+    toast(`${r.removed.length}개를 지웠습니다 — [⟳ Factory IO 새로 고침]을 누르면 Factory IO에 반영됩니다`, false, 7000);
     MAPVIEW.cam = -1; after?.();
   } });
   else if (cam) items.push({ note: "이 카메라는 원래 장면에 있던 것이거나 구역 카메라라 여기서 지우지 않습니다" });
@@ -847,7 +890,7 @@ async function areaCameras(path, after) {
     + "· 기존 카메라는 그대로 두고 그 뒤에 'GXW 01 - …' 이름으로 넣습니다(다시 누르면 새로 만듭니다).\n· 원본은 같은 폴더에 백업으로 남습니다.\n· Factory IO에서 그 장면이 열려 있으면, 고친 뒤 저장하지 말고 장면을 다시 여세요.\n\n계속할까요?")) return;
   const r = await api("scene_add_cameras", path || null, o);
   if (!r?.ok) return;
-  alert(`${r.areas}구역, 카메라 ${r.added}개를 장면 파일에 넣었습니다.\n\n이제 Factory IO에서 이 장면을 저장하지 말고 다시 여세요(FILE → Open). 그다음 DRIVERS 화면에서 CONNECT, ▶ 실행.\n\n백업: ${r.backup}`);
+  if (confirm(`${r.areas}구역, 카메라 ${r.added}개를 장면 파일에 넣었습니다.\n\nFactory IO에는 장면을 다시 열어야 반영됩니다(저장하지 말고).\n지금 [Factory IO 새로 고침]으로 다시 열고 연결·실행까지 할까요?\n\n백업: ${r.backup}`)) fioRefresh(true, false);
   MAPVIEW.cam = -1; MAPVIEW.dirs = {};
   after?.();
 }

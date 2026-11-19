@@ -310,6 +310,7 @@
     <button id="fvPause" data-ctl="pause" title="일시정지 / 계속 (FACTORY I/O (Pause) 태그)">⏸ 일시정지</button>
     <button id="fvReset" data-ctl="reset" title="리셋 (FACTORY I/O (Reset) 태그를 잠깐 켠다)">⟲ 리셋</button>
     <label id="fvCamBox" title="Factory IO에 저장해 둔 카메라 번호로 전환 (FACTORY I/O (Camera Position) 태그)">카메라 <input type="number" id="fvCam" min="0" max="99" value="0"></label>
+    <button class="fio-refresh" data-fiorefresh title="Factory IO를 닫고 이 프로젝트의 장면을 다시 연 뒤, Modbus 서버가 뜨면 앱 연결 → 실행(▶) → 연동 확인까지 한 번에 한다">⟳ 새로 고침</button>
     <span class="fv-state" id="fvState"></span><span class="grow"></span>
     <label class="fv-mouse" title="이 창에서 한 클릭·끌기·휠을 Factory IO 창에 전달한다(실험). Factory IO가 받아 주지 않으면 아무 일도 안 일어난다 — 그때는 Factory IO 창에서 직접 조작"><input type="checkbox" id="fvMouse"> 마우스 조작(실험)</label>
     <button id="fvMapBtn" title="이 프로젝트에 이어진 장면의 배치도를 같이 본다 — 설비를 눌러 그 자리의 래더로 가거나 AI에게 그 설비에 대해 묻고 고친다">배치도</button>
@@ -562,6 +563,7 @@
     <div class="sc-view"><img id="scImg" alt="Factory IO 화면" hidden draggable="false"><p id="scImgMsg">Factory IO 화면을 찾는 중…</p></div>
     <div class="sc-mapbox" id="scMapBox" hidden>
       <div class="sc-mapbar"><b>배치도</b><span class="sp-hint">위에서 본 그림 · 휠 = 확대, 끌기 = 이동, 설비를 누르면 그 입출력만, 우클릭 = 그 자리에 카메라 추가</span><span class="grow"></span>
+        <button class="sp-mini fio-refresh" data-fiorefresh title="Factory IO를 닫고 이 장면을 다시 연 뒤, Modbus 서버가 뜨면 앱 연결 → 실행(▶) → 연동 확인까지 한 번에 한다 — 장면 파일을 고친 뒤(제어 태그·카메라) 누르세요">⟳ Factory IO 새로 고침</button>
         <button class="sp-mini" id="scMapRot" title="배치도를 90° 돌린다 (Factory IO에서 보는 방향과 맞추기)">돌리기</button><button class="sp-mini" id="scMapFlip" title="좌우를 뒤집는다">뒤집기</button><button class="sp-mini" id="scMapFit" title="전체 보기">전체</button></div>
       <svg id="scMap" class="sc-map" xmlns="http://www.w3.org/2000/svg"></svg>
       <div class="sc-cambar" id="scCamBar"></div>

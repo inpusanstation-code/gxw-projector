@@ -46,6 +46,7 @@ import updater
 import llm
 import prompts
 import tutor
+import fiorefresh
 import fixer
 import scenegen
 import trial
@@ -94,6 +95,7 @@ DEFAULTS = {
     "fio_port": 502,
     "fio_unit": 1,
     "scan_ms": 20,
+    "fio_exe": "",                              # Factory IO 실행 파일(새로 고침이 닫기 전에 알아내 적어 둔다 — 꺼져 있을 때 다시 켜려고)
     "ai_vision": True,                          # 해설·문제 고치기에 Factory IO 화면 캡처를 함께 보낸다(그림을 읽는 모델만 — 못 받으면 그림 없이)
     "fio_cam_first": 0,                         # 저장된 카메라의 첫 번호 — 0이 맞다(사용자 PC의 두 화면으로 확인: 5를 보내면 파일의 여섯째 카메라). 예전 열쇠 fio_cam_base(1로 잘못 맞춰 둔 값)는 버린다
     "fix_auto": False,                          # 문제 고치기: AI의 수정안을 확인 없이 바로 적용(기본은 확인 후 적용)
@@ -172,6 +174,7 @@ class Api:
         self._fio_pid_at, self._fio_pid_val, self._fio_view_logged = 0.0, None, False
         self._stream = None                          # Factory IO 화면의 연속 영상 서버(fiostream.Stream) — 처음 쓸 때 켠다
         self._trial = None                           # 자동 시운전(trial.Trial) — 한 번에 하나
+        self._refresh = None                         # Factory IO 새로 고침(fiorefresh.Refresh) — 한 번에 하나
         self._scene_jobs = {}                        # 장면에서 래더 만들기 작업(scene_generate)
         self._fio_srv, self._fio_srv_at = None, 0.0   # 응답하는 Factory IO Modbus 서버(15초 기억)
         self._fio_ctl = None                         # 제어 태그 주소(fio_controls가 채움)
@@ -719,6 +722,22 @@ class Api:
                                               + (f" ({r.get('error')})" if r.get("error") else "")}
         self._trial = trial.Trial(self, c).start()
         return {"ok": True, "cfg": {k: v for k, v in c.items() if k != "spec_text"}}
+
+    def fio_refresh_start(self, req=None):
+        """Factory IO 새로 고침: 장면 다시 열기 → Modbus 서버 → 앱 연결 → 실행 → 확인(fiorefresh.py). req = {path, reopen}. 화면은 fio_refresh_poll로 묻는다."""
+        if self._refresh and self._refresh.state == "running":
+            return {"ok": False, "error": "새로 고침이 이미 돌고 있습니다"}
+        self._refresh = fiorefresh.Refresh(self, req if isinstance(req, dict) else {})
+        self._refresh.start()
+        return {"ok": True, "refresh": self._refresh.view()}
+
+    def fio_refresh_poll(self):
+        return {"ok": True, "refresh": self._refresh.view() if self._refresh else None}
+
+    def fio_refresh_stop(self):
+        if self._refresh:
+            self._refresh.stop.set()
+        return {"ok": True}
 
     def trial_poll(self):
         if not self._trial:
@@ -1844,6 +1863,8 @@ class Api:
             self._trial.stop.set()
         if self._stream:
             self._stream.stop()
+        if self._refresh:
+            self._refresh.stop.set()
         self._rec.stop()
         self._mcp.stop()
         self.opc_stop()

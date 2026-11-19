@@ -112,6 +112,13 @@
   API `trial_info`(고를 센서 = 매핑의 inputs, 장면에 저장한 공정 설계의 시작·끝·시작 버튼과 그 글, 리셋 가능 여부) · `trial_start`(연결이 없으면 `_fio_server`의 포트로 `fio_connect`) · `trial_poll` · `trial_stop` · `trial_revert`.
   화면: 해설 패널 아래 [자동 시운전…](`trialOpen` — 설정 카드 → `trialWatch`가 0.5초마다 그림, 시작하면 Factory IO 화면 창을 띄움). tests/test_trial.py는 가짜 AI + PLC 입력을 써 주는 공장 흉내(실패 → 고침 → 성공 → 되돌리기).
   **실제 Factory IO로는 아직 못 돌려 봤다.**
+- `fiorefresh.py` — **Factory IO 새로 고침**(사용자: "설정 바꾸거나 새로운 파일 열 때마다 factory io 가서 다시 파일 열고, modbus 연결하고 재생 누르고 앱 연동 확인하는 과정이 너무 번거롭다 — 새로고침 버튼 하나로"):
+  `Refresh`(스레드) 차례 `STEPS` = scene(어느 장면 · `set_modbus_server_driver` = 장면의 CurrentDriver를 32로, 그 값만·백업) → close(taskkill /F — 저장 안 함) → open(`Ops.launch`: 기억한 실행 파일 + 장면 경로, 없으면 `os.startfile` → 창이 뜰 때까지)
+  → driver(`find_server`가 응답할 때까지 최대 5분 — 15초가 지나도 없으면 `need`에 "DRIVERS → CONNECT를 눌러 주세요", 누르면 이어진다) → link(`fio_connect`) → run(`fio_control("run", True)` + Running 확인) → check.
+  API `fio_refresh_start({path, reopen})`·`fio_refresh_poll`·`fio_refresh_stop`. 실행 파일 경로는 닫기 전에 알아내 설정 `fio_exe`에. Windows에 손대는 일은 `Ops`(시험은 가짜 — tests/test_fiorefresh.py).
+  화면: `[data-fiorefresh]` 단추(공정 설계 창 배치도 줄 · Factory IO 화면 창) → 진행 카드 `#fioRefresh`(`fioRefreshPaint`, 실패면 [연결만 다시](reopen false)·[처음부터 다시]). 제어 태그 이어 주기·구역 카메라 만들기 뒤에는 바로 새로 고침할지 묻는다.
+  **확인 못 한 것(설명서 사이트가 이 환경에서 안 열림 · 실제 Factory IO로 못 돌려 봄)**: ① 실행 파일에 장면 경로를 넘기면 그 장면이 열리는가 ② CurrentDriver=32로 저장된 장면을 열면 드라이버가 저절로 CONNECT 되는가
+  (장면 파일에는 자동 연결 값이 없다 — 포트 504도 장면이 아니라 Factory IO 설정에 있다) ③ CONNECT 단추를 밖에서 누를 길. 사용자 PC에서 알게 되면 여기 적을 것.
 - `gxw_ladder/fioview.py` — **Factory IO 화면 보기 + AI의 눈**(사용자: "factory io화면도 앱으로 보면서 … 자동으로 공장 구축·수정·개선" — 3단계 계획의 1단계.
   2단계 = 장면 파일(.factoryio)의 설비 형식 배우기(사용자가 장면 파일 쌍을 보내기로 함), 3단계 = AI가 장면을 만들고 고치기. Factory IO는 열린 장면을 밖에서 못 고친다 → 파일을 고쳐 다시 여는 방식뿐):
   Windows ctypes로 Factory IO 창을 찍는다 — `find_window`(프로세스의 가장 큰 보이는 창, 없으면 제목) → `PrintWindow(PW_RENDERFULLCONTENT)`, 온통 검으면 화면에서 BitBlt → HALFTONE으로 줄여 JPEG(Pillow, 없으면 PNG).
