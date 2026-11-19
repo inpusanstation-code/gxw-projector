@@ -163,7 +163,9 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   명령 목록 화면은 `ILF`(app.js, `#ilFind`·`#ilFindCount`): 같은 규칙(`insMatch`) + 숫자만 = 그 스텝, 설명문은 글 일부. 줄을 거르지 않고 노랑 표시·이동, 줄 클릭 = 거기서부터.
   워치 표는 `WTF`(app.js, `#wtFind`·`#wtFindCount`): 장치 정확히(T1 → TS1·TN1, C1 → CS1·CN1) · 코멘트 일부. 워치를 마지막으로 눌렀으면 Ctrl+F가 워치 칸으로(`ctrlF`, `lastPane`).
 - **다크 모드**(사용자: "앱 다크모드도"): 설정 `theme` light|dark|system → `applyTheme`(common.js)이 `html[data-theme]`를 정한다. 색은 `web/dark.css` —
-  **`python tools/make_dark.py`가 common.css·app.css에서 만든다**(색 든 선언을 `:root[data-theme="dark"]` 아래에 다시 쓰고 색상은 두고 밝기만 뒤집음, 반투명 검정 그림자는 그대로, `KEEP`의 선택자는 건너뜀).
+  **`python tools/make_dark.py`가 common.css·app.css에서 만든다**(색 든 선언을 `:root[data-theme="dark"]` 아래에 다시 쓰고 밝기를 뒤집음, 반투명 검정 그림자는 그대로, `KEEP`의 선택자는 건너뜀).
+  **따뜻한 다크**(사용자: "칙칙하다 — 부드럽고 따뜻하게"): 무채색·푸른 회색(색 폭 < `NEUTRAL_C`)은 갈색빛(`WARM_HUE`)으로 숯색 바탕·크림색 글, 옅은 하늘색 바탕과 화면 장식 파랑(`BLUE` 색상 범위 — 단추·제목·커서·선택)은 호박색,
+  빨강·초록·노랑은 그 색 그대로 채도만 낮춤. `OVERRIDE`: `--accent` 호박색, `--mon`(모니터 '켜짐')은 GX Works2처럼 부드러운 파랑.
   CSS에서 색을 고치면 다시 돌릴 것(tests/test_dark.py가 어긋나면 걸린다). 색은 JS·HTML에 직접 쓰지 않는다(다크 모드에서 안 바뀐다). 보기 메뉴 [다크 모드]·설정 → 화면 → 화면 색.
 - 설정 창은 넓게 두 단(`.set-cols` — `section.set-sec` 단위로 나뉜다. 사용자: "세로로 너무 기니 가로를 늘려").
 - 도구 모음 오른쪽(해설 패널 바로 위): `#pyBtn`(래더 옆 pymodbus 코드 창 `codeToggle` — `gxw_ladder/pycode.py`) · `#tutorBtn`(AI 해설). 코드 창(`.code-*`)은 제 색을 따로 가져 make_dark의 `KEEP`으로 건너뛴다.
