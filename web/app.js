@@ -1598,7 +1598,7 @@ function scVerdictHTML(p, c) {
   const spec = SC.spec, lines = scSpecLines(spec).filter((l) => l.steps.length), stalls = scStalls(spec), idle = (c.silent || []).length;
   const areas = new Set((c.silent || []).map(scArea));
   const row = (cls, icon, head, body) => `<div class="vd-row ${cls}"><span class="vd-ic">${icon}</span><div><b>${head}</b>${body ? `<div class="vd-body">${body}</div>` : ""}</div></div>`;
-  const overall = c.errors.length ? ["bad", "래더에 고쳐야 할 것이 있습니다"] : stalls.length ? ["warn", `돌아가지만 ${stalls.length}군데에서 멈출 수 있습니다`] : ["ok", "설계대로 도는 래더입니다"];
+  const overall = c.errors.length ? ["bad", "래더에 고쳐야 할 것이 있습니다"] : p.ai_failed ? ["bad", "AI가 설계를 채우지 못했습니다 — 아래는 AI 없이 만든 기본 래더입니다(컨베이어만 움직이고 가공기·집게·분류는 없습니다)"] : stalls.length ? ["warn", `돌아가지만 ${stalls.length}군데에서 멈출 수 있습니다`] : ["ok", "설계대로 도는 래더입니다"];
   return `<div class="sc-verdict ${overall[0]}"><div class="vd-head">${overall[1]} <span class="sp-hint">— 앱이 설계와 배치를 보고 미리 판단한 것입니다. 부품이 실제로 끝까지 가는지는 Factory IO에서 돌려 봐야 압니다([프로젝트로 열기] → 실행, 안 맞으면 [설계 고치기]).</span></div>`
     + row("ok", "✔", `순서대로 움직이는 줄 ${lines.length}개`, lines.map((l) => `<div>${esc(l.name)} — <b>${l.steps.length}단계</b>: ${l.start ? scGoChip(l.start, scArea(l.start)) : "?"} → ${l.end ? scGoChip(l.end, scArea(l.end)) : "?"}${l.repeat === false ? "" : " · 되풀이"}</div>`).join("")
         + `<div class="sp-hint">늘 켜 두는 설비 ${(spec.always_on || []).length}개${(spec.rules || []).length ? ` · 늘 보는 분류 ${(spec.rules || []).length}개` : ""}</div>`)
@@ -1654,10 +1654,14 @@ async function scGenerate(mode) {
   const spec = mode === "rule" || spFilled() ? SC.spec : null;             // 설계를 안 채웠으면 AI는 태그 이름과 추가 설명만으로
   $("#scRule").disabled = $("#scMake").disabled = true; b.innerHTML = `<span class="spin"></span> ${mode === "rule" ? "래더를 만드는 중…" : "AI가 래더를 쓰는 중…"}`; $("#scOpen").disabled = true;
   box.hidden = false; box.innerHTML = mode === "rule" ? `<span class="spin"></span> 공정 설계를 검사하고 래더로 만듭니다…`
-    : `<span class="spin"></span> ${spec ? "AI가 공정 설계의 빠진 곳(가공기·집게·분류기·푸셔 …)을 채우고, 그 설계로 래더를 만들어 검사합니다" : "AI가 장면의 입출력으로 래더를 쓰고, 시뮬레이터와 .gxw 쓰기 검사를 합니다"}. 1~2분 걸릴 수 있습니다…`;
+    : `<span class="spin"></span> ${spec ? "AI가 공정 설계의 빠진 곳(가공기·집게·분류기·푸셔 …)을 채우고, 그 설계로 래더를 만들어 검사합니다" : "AI가 장면의 입출력으로 래더를 쓰고, 시뮬레이터와 .gxw 쓰기 검사를 합니다"}. 큰 장면은 몇 분 걸립니다(최대 15분까지 기다림) — <b id="scWait">0초</b> 지남`;
   let r = await api("scene_generate", { path: SC.path, goal: $("#scGoal").value, spec, mode });
-  const id = r?.id;
-  while (r?.ok && id) { r = await window.pywebview.api.scene_generate_poll(id); if (r?.state !== "working") break; await new Promise((res) => setTimeout(res, 700)); }
+  const id = r?.id, t0 = Date.now();
+  while (r?.ok && id) {
+    r = await window.pywebview.api.scene_generate_poll(id); if (r?.state !== "working") break;
+    const sec = Math.round((Date.now() - t0) / 1000), w = $("#scWait"); if (w) w.textContent = sec >= 60 ? `${Math.floor(sec / 60)}분 ${sec % 60}초` : `${sec}초`;
+    await new Promise((res) => setTimeout(res, 700));
+  }
   $("#scRule").disabled = $("#scMake").disabled = false; b.textContent = label;
   if (!r?.ok || r.state === "error") { box.innerHTML = `<div class="bad">${esc(r?.error || "만들지 못했습니다")}</div>`; box.scrollIntoView({ block: "nearest" }); return; }
   const p = r.plan, c = p.check; SC.job = id; SC.lastAi = p.ai || null; SCMAP.setFocus([]);
@@ -1665,13 +1669,12 @@ async function scGenerate(mode) {
     const ui = SC.spec?.ui; SC.specBefore = JSON.parse(JSON.stringify(SC.spec)); SC.spec = spFill(p.design); SC.spec.ui = { ...(ui || {}), ...(p.design.ui || {}) };
     scRenderSpec(); scMarkPicks(); $("#scFixUndo").hidden = false; if (SC.route) scRenderFlow(false);
   }
-  const how = p.by === "design" ? `AI가 설계를 채우고(${p.ai?.ops || 0}군데), 그 설계로 만든 래더` : p.by === "rule" ? (mode === "ai" ? "공정 설계 그대로 만든 래더 (AI는 반영되지 않음)" : "공정 설계대로 만든 래더 (AI 없이)") : "AI가 쓴 래더";
+  const how = p.ai_failed ? "AI 채우기 실패 — 공정 설계 그대로 만든 기본 래더" : p.by === "design" ? `AI가 설계를 채우고(${p.ai?.ops || 0}군데), 그 설계로 만든 래더` : p.by === "rule" ? (mode === "ai" ? "공정 설계 그대로 만든 래더 (AI는 반영되지 않음)" : "공정 설계대로 만든 래더 (AI 없이)") : "AI가 쓴 래더";
   const names = Object.fromEntries((SC.tags?.outputs || []).map((x) => [x.device, x.name]));
   const other = (c.warnings || []).filter((w) => !w.startsWith("래더가 쓰지 않는 액추에이터"));
   const lines = (p.summary || "").split("\n").length, ilLines = (p.il || "").split("\n").length;
-  box.innerHTML = `<div class="sc-res-head">${c.errors.length ? `<span class="bad">검사에 걸린 것이 있습니다 (${c.errors.length})</span>` : `<span class="okc">검사 통과</span>`} · <b>${how}</b> · ${c.steps}스텝${p.asked_again || p.ai?.asked_again ? " · AI에게 한 번 되물어 고친 결과" : ""} · ${c.gxw_ok ? ".gxw로 저장 가능" : ".gxw 저장은 확인 필요"}</div>`
-    + (p.notes.length ? `<div class="sc-res-note ${p.ai_failed ? "bad" : ""}">${esc(p.notes.join("\n"))}${p.ai_failed && /로그인/.test(p.notes.join(" "))
-        ? `<div class="sc-res-acts"><button class="btn small" data-clilogin title="구독 플랜으로 쓰는 명령줄 도구의 로그인 창을 연다 — 데스크톱 앱의 로그인과는 따로다">로그인 창 열기</button><button class="btn small" data-scretry>다시 AI로 만들기</button><span class="sp-hint">로그인 창에서 로그인을 마친 뒤 [다시 AI로 만들기]</span></div>` : ""}</div>` : "")
+  box.innerHTML = `<div class="sc-res-head">${c.errors.length ? `<span class="bad">검사에 걸린 것이 있습니다 (${c.errors.length})</span>` : `<span class="okc">${p.ai_failed ? "문법 검사만 통과" : "검사 통과"}</span>`} · <b>${how}</b> · ${c.steps}스텝${p.asked_again || p.ai?.asked_again ? " · AI에게 한 번 되물어 고친 결과" : ""} · ${c.gxw_ok ? ".gxw로 저장 가능" : ".gxw 저장은 확인 필요"}</div>`
+    + (p.notes.length ? `<div class="sc-res-note ${p.ai_failed ? "bad" : ""}">${esc(p.notes.join("\n"))}${p.ai_failed ? `<div class="sc-res-acts">${/로그인/.test(p.notes.join(" ")) ? `<button class="btn small" data-clilogin title="구독 플랜으로 쓰는 명령줄 도구의 로그인 창을 연다 — 데스크톱 앱의 로그인과는 따로다">로그인 창 열기</button>` : ""}<button class="btn primary small" data-scretry>다시 AI로 만들기</button><span class="sp-hint">${/시간/.test(p.notes.join(" ")) ? "큰 장면은 AI가 답하는 데 몇 분 걸립니다 — 이제 15분까지 기다립니다." : ""} 아래는 AI 없이 만든 기본 래더(컨베이어를 센서에서 센서로만)입니다.</span></div>` : ""}</div>` : "")
     + (p.by !== "ai" && SC.spec ? scVerdictHTML(p, c) : "")
     + (p.ai?.summary ? `<details class="sc-unused sc-ailist" open><summary><b>AI가 설계에 채운 것</b> <span class="sp-hint">— ${scAiItems(p.ai.summary).length}가지. 설비 이름·장치를 누르면 배치도와 화면이 그리로 갑니다</span></summary>${scAiListHTML(p.ai.summary, "did")}<div class="sp-hint">위 공정 설계에도 반영했습니다 — 마음에 안 들면 [고치기 전으로]. 돌려 본 뒤에는 해설 패널의 [설계 고치기]로 이어서 다듬습니다.</div></details>` : "")
     + scQuestionsHTML(p.ai)

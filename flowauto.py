@@ -542,7 +542,8 @@ def _ask_ops(llm, system: str, user: str, spec: dict, scene: dict, images=None) 
                 "questions": _questions(raw.get("questions"), scene)}
 
     vision = ""
-    kw = {"max_tokens": 6000, "temperature": 0.2, "timeout": 240}
+    # 설비를 최대한 쓰게 한 뒤로 답이 길어졌다(큰 장면에서 구독 CLI가 4분을 넘겨 "응답 시간이 초과됐습니다" — 사용자 화면) → 15분까지 기다린다
+    kw = {"max_tokens": 12000, "temperature": 0.2, "timeout": 900}
     try:
         raw = llm.chat_json(system, user + (prompts.SHOT_NOTE if images else ""), images=images, **kw) if images else llm.chat_json(system, user, **kw)
         vision = (getattr(llm, "vision_error", "") or "") if images else ""
@@ -553,7 +554,7 @@ def _ask_ops(llm, system: str, user: str, spec: dict, scene: dict, images=None) 
     except flowgen.SpecError as e:
         hist = [{"role": "user", "content": user}, {"role": "assistant", "content": json.dumps(raw, ensure_ascii=False)[:20000]}]
         again = f"그 고침은 설계에 입힐 수 없거나 검사에 걸렸습니다: {e}\n이 장면에 있는 장치만 쓰고, path는 위 JSON의 자리 그대로, 같은 JSON 모양으로 다시 내 주세요."
-        return {**take(llm.chat_json(system, again, max_tokens=6000, temperature=0.1, timeout=240, history=hist)), "asked_again": True, "vision": vision}
+        return {**take(llm.chat_json(system, again, max_tokens=12000, temperature=0.1, timeout=900, history=hist)), "asked_again": True, "vision": vision}
 
 
 def _questions(qs, scene: dict | None = None) -> list[dict]:
