@@ -566,7 +566,15 @@ class Api:
         kind = "coils" if bit else "registers"
 
         def put(v):
-            if dev:
+            if dev and action == "run":
+                # 실행(Run) 태그가 PLC 장치에 매핑돼 있고 래더가 그 장치를 늘 켠다(flowgen·scenegen이 만든 래더: `LD M999 / ORI M999 / OUT …`) — 그냥 쓰면 다음 스캔에 래더가 도로 켜서
+                # Factory IO가 멈추지 않는다(사용자: "처음부터 다시를 누르면 재시작되게 해야 하는 거 아니냐"). 끌 때는 **강제 OFF**로 붙잡고, 켤 때 강제를 푼다.
+                if v:
+                    self._rt.plc.unforce(dev)
+                    self._rt.plc.write(dev, True)
+                else:
+                    self._rt.plc.force(dev, False)
+            elif dev:
                 self._rt.plc.write(dev, v)
             else:
                 FactoryIOLink.extra[kind][x["addr"]] = v
@@ -879,7 +887,7 @@ class Api:
                 except Exception:  # noqa: BLE001
                     pass
         if reset:
-            time.sleep(0.7)
+            time.sleep(1.5)                                  # Factory IO가 멈추고 장면을 처음 상태로 되돌릴 시간
             reset = bool(self.fio_control("run", True).get("ok"))
         self._rt.running = True
         self._qa_seen = {}                                   # 통과한 구역(_qa_far)은 그대로 둔다 — 다시 돌려도 앞에서 풀어 놓은 구역은 '통과'로 남는다

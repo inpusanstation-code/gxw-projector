@@ -280,6 +280,9 @@
   상황판 머리·'지금 할 일'의 단추는 `click`으로 받는다(`qaBoardAct` — 예전엔 전부 `pointerdown`; 사용자 PC에서 안 눌린 원인은 확인하지 못했다 — 미리보기에서는 둘 다 됐다), 계속 다시 그리는 `.qa2-lines`만 `pointerdown`.
   **Factory IO 화면 창 — 배치도만 · 높이 조절**(사용자: "이것도 배치도만 보게 할 수 있도록 만들고, 크기 조절도 가능하게"): [화면] `#fvVidBtn`(`fvVideo` — 끄면 `#fioView.novid`: 영상을 숨기고 찍지도 않으며 배치도가 창을 채움, `gx_fio_vid`) ·
   배치도와 영상 사이 `#fvSplit`을 끌어 배치도 높이(`fvMapHeight`, `gx_fio_maph`, 두 번 누르면 처음대로). 창은 98vw × 96vh까지.
+  **[처음부터 다시]가 Factory IO를 못 멈추던 원인**(사용자: "처음부터 다시를 누르면 재시작되게 해야 하는 거 아니냐"): Run 태그가 PLC 장치에 매핑돼 있으면 `fio_control("run", False)`는 그 장치에 0을 쓰는데,
+  flowgen·scenegen이 만든 래더는 그 장치를 **늘 켠다**(`LD M999 / ORI M999 / OUT`) → 다음 스캔에 도로 켜져 Factory IO가 멈추지 않았다(자동 시운전의 리셋·화면 창의 [정지]도 같은 문제).
+  고침: `fio_control`의 run은 매핑된 장치면 끌 때 `plc.force(dev, False)`로 붙잡고, 켤 때 `unforce` + 쓰기. `qa_restart`는 끄고 1.5초 뒤 켠다. **실제 Factory IO에서 장면이 처음 상태로 돌아가는지는 PC에서 확인 전.**
 - `trial.py` — **자동 시운전**(사용자: "돌려 보고 시작→끝 확인해서 고치기 되풀이도 만들어줘"): `Trial`(스레드) 한 번의 흐름 = ① 처음 상태로(FACTORY I/O (Run) 태그가 이어져 있으면 껐다 켜서 장면 리셋 + PLC 0, 없으면 이어서 돌리고 그렇게 적음)
   ② PLC RUN + 시작 버튼을 0.5초 대신 누름(PLC의 그 입력을 잠깐 강제) ③ `fixer.Recorder`의 기록에서 **시작 지점 센서가 켜진 뒤 끝 지점 센서가 켜지면 성공**, 제한 시간이 지나면 실패
   ④ 실패면 `fixer.propose(…, record_since=t0, images=화면 캡처)`(문제 글 = 목표·본 것·리셋 여부·공정 설계 글) → 수정안을 `Api.fix_apply`로 **확인 없이 바로 적용** → 다음 번. 마지막 번에는 AI를 안 부른다.

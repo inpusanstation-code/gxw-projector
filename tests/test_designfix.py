@@ -88,6 +88,22 @@ def test_design_fix_rebuilds_the_ladder_saves_the_design_and_can_be_undone(scene
         api.scene_spec_save(str(scene_path), SPEC)
         assert api.design_info()["has"] and api.design_info()["steps"] == 2 and not api.design_fix_start({"problem": ""})["ok"]
         api._rt.plc.write("D200", 1)                                                    # 1단계에서 멈춰 있다
+        # 실행(Run) 태그가 래더가 늘 켜는 PLC 장치에 매핑돼 있어도 [처음부터 다시]가 Factory IO를 멈출 수 있게: 끌 때는 강제 OFF, 켤 때 풀기
+        from gxw_ladder import factoryio as _f
+        sent = []
+        monkeypatch.setattr(_f, "write_control", lambda *a2: sent.append(a2))
+        monkeypatch.setattr(app.Api, "fio_controls", lambda self: {"ok": True})
+        dev0, addr0 = next(iter(api._rt.mapping["outputs"].items()))
+        api._fio_ctl = {"server": {"host": "127.0.0.1", "port": 1}, "ctl": {"run": {"table": "outputs", "addr": addr0}}}
+        assert api.fio_control("run", False)["ok"] and dev0 in api._rt.plc.forced and not api._rt.plc.read(dev0)
+        api._rt.plc.write(dev0, True)
+        assert not api._rt.plc.read(dev0)                                               # 래더가 켜려 해도 강제가 붙잡는다
+        assert api.fio_control("run", True)["ok"] and dev0 not in api._rt.plc.forced and api._rt.plc.read(dev0)
+        r0 = api.qa_restart()
+        assert r0 == {"ok": True, "reset": True} and dev0 not in api._rt.plc.forced and api._rt.plc.read(dev0)
+        api._fio_ctl = None
+        api._rt.running = False
+        api._rt.plc.write("D200", 1)
         q = api.qa_state()                                                              # QA 상황판: 줄마다 지금 단계·기다리는 것
         assert api.qa_restart() == {"ok": True, "reset": False} and api._rt.plc.read("D200") == 0 and api.qa_state()["lines"][0]["k"] == 0     # 처음부터 다시(Factory IO 없음 → 단계만)
         api._rt.running = False
