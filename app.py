@@ -174,6 +174,7 @@ class Api:
         self._scene_jobs = {}                        # 장면에서 래더 만들기 작업(scene_generate)
         self._fio_srv, self._fio_srv_at = None, 0.0   # 응답하는 Factory IO Modbus 서버(15초 기억)
         self._fio_ctl = None                         # 제어 태그 주소(fio_controls가 채움)
+        self._ctl_scene = ""                         # 공정 설계 창에서 마지막으로 고른 장면 파일
         self._fixes, self._fix_undo = {}, []         # 수정안 id → {state, plan, …} / 되돌리기 더미
         self._tutor_notes, self._tutor_rev = [], 0   # 앱 밖 AI가 보낸 해설 (tutor_note)
         self._ui_rev = 0         # AI(조작 창구)가 뭔가 바꾸면 올린다 → 화면이 plc_state에서 보고 다시 읽는다
@@ -486,14 +487,15 @@ class Api:
         """Factory IO 제어 태그(Run·Pause·Reset·카메라)가 이 장면에서 어느 주소에 이어져 있는지 + 지금 상태.
         장면 조사(프로세스·포트·장면 파일)는 느리므로 화면 창을 열 때와 [↻]에서만 부른다 — 결과는 기억해 두고 fio_control이 쓴다."""
         from gxw_ladder import factoryio
-        saved = (self._rt.mapping.get("scene") or "") if self._rt else ""
+        # 어느 장면의 태그 주소를 쓸지: 이 프로젝트에 이어 둔 장면 → 방금 공정 설계 창에서 고른 장면 → 그래도 없으면 추측
+        saved = ((self._rt.mapping.get("scene") or "") if self._rt else "") or self._ctl_scene
         try:
             sv = factoryio.survey(self._settings.get(), saved or None)
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"Factory IO를 조사하지 못했습니다 ({type(e).__name__}: {e})"}
         sc, server = sv.get("scene"), sv.get("server")
         ctl = factoryio.controls(sc)
-        self._fio_ctl = {"server": server, "ctl": ctl}
+        self._fio_ctl = {"server": server, "ctl": ctl, "scene": (sc or {}).get("path") or ""}
         why = ("" if server else "Factory IO의 Modbus 서버가 응답하지 않습니다 — FILE → DRIVERS → Modbus TCP/IP Server → CONNECT") or \
               ("" if sc else "장면 파일을 찾지 못했습니다") or \
               ("" if any(k in ctl for k in ("run", "pause", "reset", "camera")) else
@@ -760,6 +762,9 @@ class Api:
             sc = factoryio.read_scene(path)
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"장면 파일을 읽지 못했습니다 ({type(e).__name__}: {e})"}
+        self._ctl_scene = str(path)                          # 공정 설계 창에서 고른 장면 — 실행·리셋·카메라 태그 주소는 이 파일에서
+        if (self._fio_ctl or {}).get("scene") != str(path):
+            self._fio_ctl = None
         try:
             layout = factoryio.read_layout(path, sc)         # 위에서 본 배치(설비 위치·저장된 카메라) — 못 읽어도 나머지는 된다
         except Exception:  # noqa: BLE001
@@ -877,12 +882,30 @@ class Api:
             return {"ok": False, "error": f"장면 파일을 고치지 못했습니다 — Factory IO가 그 파일을 잡고 있으면 장면을 닫고 다시 하세요 ({e})"}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"장면 파일을 고치지 못했습니다 ({type(e).__name__}: {e})"}
-        self._fio_ctl = None                                 # 제어 태그 주소를 다시 조사하게
+        self._fio_ctl, self._ctl_scene = None, str(path)     # 제어 태그 주소를 이 장면에서 다시 읽게
         return {"ok": True, **r}
 
-    def scene_camera(self, index):
+    def _ctl_use(self, path):
+        """제어 태그 주소를 이 장면 파일에서 읽어 둔다(추측하지 않는다) — 이미 그 장면이면 그대로"""
+        import os
+        from gxw_ladder import factoryio
+        path = str(path)
+        cur = self._fio_ctl or {}
+        if cur.get("scene") and os.path.normcase(cur["scene"]) == os.path.normcase(path) and cur.get("server"):
+            return
+        self._ctl_scene = path
+        self._fio_ctl = {"server": self._fio_server(), "ctl": factoryio.controls(factoryio.read_scene(path)), "scene": path}
+
+    def scene_camera(self, index, path=None):
         """Factory IO를 저장된 카메라로 전환(FACTORY I/O (Camera Position) 태그) — index = 장면 파일의 카메라 순서(0부터) + 설정 fio_cam_base.
-        제어 태그 주소는 처음 한 번 조사한다(fio_controls)."""
+        path = 지금 보고 있는 장면 파일(공정 설계 창·배치도) — 주면 그 파일의 태그 주소를 쓴다. 안 주면 fio_controls가 정한 장면."""
+        if path:
+            try:
+                self._ctl_use(path)
+            except Exception as e:  # noqa: BLE001
+                return {"ok": False, "error": f"장면 파일을 읽지 못했습니다 ({type(e).__name__}: {e})"}
+            if not self._fio_ctl["server"]:
+                return {"ok": False, "error": "Factory IO의 Modbus 서버가 응답하지 않습니다 — DRIVERS 화면에서 Modbus TCP/IP Server를 CONNECT 하세요"}
         if self._fio_ctl is None:
             r = self.fio_controls()
             if not r.get("ok"):

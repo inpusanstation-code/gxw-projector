@@ -67,6 +67,10 @@
   사용자가 보여 준 CONFIGURATION 화면: I/O Points의 Digital Inputs / Digital Outputs / Register Inputs / Register Outputs = Offset·Count(= 파일의 BitInput/BitOutput/NumericInput/NumericOutput Offset·Count), I/O Config는 Write Digital = Inputs · Read Digital = Coils · Write Register = Input Registers · Read Register = Holding Registers, 포트 504.
   **사용자 PC에서 확인: 이어 준 장면이 Factory IO에서 잘 열린다**(센서 83 → 85). 그런데 "배치도에서 눌러도 화면 변화가 없다" — 그때 Factory IO는 편집 모드였다(실행 중이 아니면 드라이버 값이 안 먹는 것으로 보인다, 확인 전).
   그래서 `scene_camera`가 `wrote`·`addr`·`running`(Running 태그가 이어져 있으면)·`can_run`을 돌려주고, 배치도 아래 `.sc-camstat`에 "○○ 보냄 (Holding Reg 13 ← 0)"과 실행 중이 아니면 그 사실 + [▶ Factory IO 실행]을 늘 보여 준다(조용히 실패하지 않게).
+  **진짜 원인은 장면 추측이었다**(사용자: "등록해도 이러고 재생 버튼 눌러놔도 이러는데" — DRIVERS에는 Holding Reg 13 = Camera Position인데 앱은 "이어져 있지 않다"):
+  `scene_camera` → `fio_controls` → `survey`가 장면을 **추측**했고, 이 장면은 CurrentDriver=0('없음')으로 저장돼 있어 추측(`modbus_server`인 것만)에서 빠졌다.
+  고침: `scene_camera(index, path)`는 **지금 보고 있는 장면 파일**에서 태그 주소를 읽는다(`_ctl_use`), `fio_controls`는 매핑의 scene → 공정 설계 창에서 마지막으로 고른 장면(`_ctl_scene`) → 추측 순,
+  `survey(…, scene_path)`는 지정한 파일을 장면 폴더 목록에 없어도·드라이버가 '없음'이어도 그대로 읽는다. **제어 태그 주소는 추측한 장면에서 가져오지 말 것.**
   **배치도는 누를 때 확대를 바꾸지 않는다**(사용자: "zoom은 유저가 정한 것에서 임의로 바뀌지 않도록") — 목록의 줄을 누르면 그 설비가 가운데 오게 옮기기만 하고, 배치도에서 누르면 그대로.
   **화면·배치도가 가운데**(사용자: "화면과 배치도를 메인으로 두는 게 직관적"): `#sceneDlg` = `.sc-main`(Factory IO 화면 + 큰 배치도, 창 높이를 채움) | `.sc-side`(장면 고르기 · 입출력 목록 `details.sc-box` · 공정 설계 · 결과).
   단계는 표가 아니라 카드(`.sp-step`). 배치도에서 설비를 누르면 배치도도 그 설비로 다가간다. **카메라 태그가 안 이어진 장면**(사용자 PC에서 "눌러도 화면 변화가 없다" — 원인이 이것, 그리고 Factory IO 창이 최소화돼 있었다):

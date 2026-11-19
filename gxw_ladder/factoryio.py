@@ -239,7 +239,13 @@ def survey(settings: dict | None = None, scene_path: str | None = None, folder: 
     proc, server, live = find_server(s)
     scenes = rank_scenes(live, folder)
     chosen, scene = None, None
-    if scene_path:
+    if scene_path and Path(str(scene_path)).is_file():       # 장면을 지정했으면 그 파일을 그대로 읽는다 — 장면 폴더의 후보 목록에 없어도, 드라이버가 '없음'으로 저장돼 있어도
+        try:
+            sc0 = read_scene(scene_path)
+            chosen = {**scene_summary(sc0), "mtime": sc0["mtime"], **score_scene(sc0, live)}
+        except (OSError, ValueError, ET.ParseError):
+            chosen = None
+    elif scene_path:
         chosen = next((x for x in scenes if os.path.normcase(x["path"]) == os.path.normcase(str(scene_path))), None)
     if chosen is None:
         chosen = next((x for x in scenes if x["modbus_server"] and x["fits"] is not False), None)

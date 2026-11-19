@@ -675,7 +675,8 @@ function camBarHTML(L, base, camTag = true) {
 const camAuto = () => lsGet("gx_cam_auto") !== "0";
 async function fioCamera(i, quiet) {                        // Factory IO를 저장된 카메라 i로 (quiet = 설비를 눌러 따라가는 전환: 같은 카메라면 안 보냄)
   if (i < 0 || (i === MAPVIEW.cam && quiet)) return;
-  let r = null; try { r = await window.pywebview.api.scene_camera(i); } catch (e) { /* 아래에서 적는다 */ }
+  const scene = $("#sceneDlg").open ? SC.path : (FV.layout?.path || "");          // 지금 보고 있는 장면의 태그 주소를 쓴다(추측하지 않게)
+  let r = null; try { r = await window.pywebview.api.scene_camera(i, scene || null); } catch (e) { /* 아래에서 적는다 */ }
   const name = $(`.sc-cambar button[data-cam="${i}"]`)?.textContent || `카메라 ${i}`;
   let msg, bad = false;
   if (r?.ok) {

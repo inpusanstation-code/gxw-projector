@@ -500,3 +500,36 @@ def test_wire_controls_adds_only_the_missing_tags_and_keeps_the_rest(tmp_path, m
         assert "Modbus" in api.scene_wire_controls(str(bad))["error"] and not api.scene_wire_controls(None)["ok"]
     finally:
         api.shutdown()
+
+
+def test_control_tags_come_from_the_scene_in_use_not_a_guess(tmp_path, monkeypatch):
+    """사용자 PC에서: DRIVERS에는 카메라 태그가 이어져 있는데 앱은 '이어져 있지 않다'고 했다 — 장면을 추측했고, 드라이버가 '없음'으로 저장된 그 장면은 추측에서 빠졌다"""
+    from gxw_ladder import factoryio
+    p = tmp_path / "L.factoryio"
+    p.write_text(LAYOUT_XML, encoding="utf-8")                  # CurrentDriver="0" — 추측으로는 안 뽑힌다
+    monkeypatch.setattr(factoryio, "find_process", lambda: {"running": True, "pid": 1, "ports": []})
+    monkeypatch.setattr(factoryio, "read_live", lambda *a, **k: {"inputs": [False] * 16, "outputs": [False] * 16, "input_registers": [0] * 8, "holding_registers": [0] * 8})
+    sv = factoryio.survey({}, str(p), folder=tmp_path / "empty")                # 장면 폴더에 없어도 지정한 파일을 읽는다
+    assert sv["scene"]["name"] == "L" and sv["scene_guess"] is False and "camera" in factoryio.controls(sv["scene"])
+    assert factoryio.survey({}, None, folder=tmp_path / "empty")["scene"] is None
+    app = pytest.importorskip("app")
+    monkeypatch.setattr(app, "DATA", tmp_path)
+    monkeypatch.setattr(app, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(app, "MAPS", tmp_path / "maps")
+    monkeypatch.setattr(app, "EDITS", tmp_path / "edits")
+    wrote = []
+    monkeypatch.setattr(factoryio, "write_control", lambda *a: wrote.append(a[3:]))
+    monkeypatch.setattr(factoryio, "read_control_state", lambda *a: {})
+    api = app.Api()
+    api._mcp.file = tmp_path / "mcp.json"
+    try:
+        api._fio_ctl = {"server": {"host": "h", "port": 1}, "ctl": {}, "scene": "다른 장면"}     # 앞서 추측한(틀린) 장면이 남아 있어도
+        r = api.scene_camera(1, str(p))
+        assert r["ok"] and wrote[-1] == ("holding_registers", 1, 1) and api._fio_ctl["scene"] == str(p)
+        api._fio_ctl = None
+        assert api.scene_info(str(p))["ok"] and api._ctl_scene == str(p)
+        monkeypatch.setattr(factoryio, "scene_dir", lambda: tmp_path / "empty", raising=False)
+        c = api.fio_controls()                                                    # 화면 창의 단추도 방금 고른 장면에서
+        assert "camera" in c["controls"] and c["scene_path"] == str(p)
+    finally:
+        api.shutdown()
