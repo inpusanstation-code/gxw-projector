@@ -1480,6 +1480,27 @@ $("#scSpec").addEventListener("click", (e) => {
 const spFilled = () => !!SC.spec?.steps?.some((s) => (s.outs || []).length || s.until?.dev || s.until?.sec);
 $("#scList").addEventListener("change", async (e) => scShowScene(await api("scene_info", e.target.value)));
 $("#scPick").addEventListener("click", async () => scShowScene(await api("scene_pick")));
+/* AI가 묻는 것(파이썬 flowauto._questions): 답 하나로 그 설비를 채울 수 있는 질문들 → 답을 '추가 설명'에 "답: 질문 → 답" 줄로 붙여 다시 채우게 한다.
+   사용자: (실제 AI의 '채우지 못한 것'을 보고) "이젠 이런다" — 글로만 나오면 답할 길이 없다. [기본값으로 알아서]는 AI가 권한 값·합리적인 기본값으로 정하게 한다(정한 값은 알려 준다). */
+function scQuestionsHTML(ai) {
+  const qs = ai?.questions || [];
+  if (!qs.length && !ai?.cannot) return "";
+  return `<div class="sc-ask"><h5>AI가 묻는 것 — 답하면 그만큼 더 채웁니다</h5>`
+    + (qs.length ? qs.map((q, i) => `<div class="sc-q" data-q="${i}"><label>${esc(q.q)}</label>${q.kind === "choice"
+        ? `<select data-qa><option value="">— 고르기 —</option>${q.choices.map((c) => `<option ${c === q.default ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`
+        : `<input data-qa type="${q.kind === "number" ? "number" : "text"}" value="${esc(q.default || "")}" placeholder="${q.kind === "number" ? "값" : "답"}">`}
+        ${q.hint ? `<span class="sp-hint">${esc(q.hint)}</span>` : ""}</div>`).join("") : `<div class="sp-hint">따로 묻는 것은 없습니다. 아래 '채우지 못한 것'을 보고 '추가 설명'에 적어 다시 만들거나, 기본값으로 맡길 수 있습니다.</div>`)
+    + `<div class="sc-res-acts">${qs.length ? `<button class="btn primary small" data-qsend title="답을 '추가 설명'에 붙여 AI가 그 설비들을 채우게 한다 (비워 둔 질문은 건너뜀)">답을 주고 다시 채우기</button>` : ""}<button class="btn small" data-qauto title="정해지지 않은 것은 AI가 권한 값·합리적인 기본값으로 정해서 채운다 — 정한 값은 결과에 알려 준다">기본값으로 알아서 채우게 하기</button>
+      <span class="sp-hint">미리 채워진 값은 AI가 권한 값입니다. 채운 설계는 위에 반영되고 [고치기 전으로]로 되돌릴 수 있습니다.</span></div></div>`;
+}
+function scAnswer(auto) {
+  const qs = SC.lastAi?.questions || [], goal = $("#scGoal"), add = [];
+  if (auto) add.push("정해지지 않은 것은 기본값으로 알아서 정해서 채워 줘(정한 값은 알려 줘).");
+  else $$("#scResult .sc-q").forEach((el) => { const v = $("[data-qa]", el).value.trim(), q = qs[+el.dataset.q]; if (v && q) add.push(`답: ${q.q} → ${v}`); });
+  if (!add.length) { toast("답을 하나 이상 적으세요", true); return; }
+  goal.value = (goal.value.trim() ? goal.value.trim() + "\n" : "") + add.join("\n"); syncClear(goal);
+  scGenerate("ai");
+}
 /* 안 쓴 액추에이터: 같은 이유끼리 묶어 접어 둔다(장면이 크면 150줄이 넘는다 — 사용자: "AI로 래더 만들기 했더니 이런 게 잔뜩 뜨는데") */
 function scUnusedHTML(unused) {
   const ent = Object.entries(unused || {});
@@ -1503,7 +1524,7 @@ async function scGenerate(mode) {
   while (r?.ok && id) { r = await window.pywebview.api.scene_generate_poll(id); if (r?.state !== "working") break; await new Promise((res) => setTimeout(res, 700)); }
   $("#scRule").disabled = $("#scMake").disabled = false; b.textContent = label;
   if (!r?.ok || r.state === "error") { box.innerHTML = `<div class="bad">${esc(r?.error || "만들지 못했습니다")}</div>`; box.scrollIntoView({ block: "nearest" }); return; }
-  const p = r.plan, c = p.check; SC.job = id;
+  const p = r.plan, c = p.check; SC.job = id; SC.lastAi = p.ai || null;
   if (p.design) {                                            // AI가 채운 설계 — 화면의 설계도 그것으로(저장도 파이썬이 했다). 배치도에서 고친 방향 같은 것은 그대로
     const ui = SC.spec?.ui; SC.specBefore = JSON.parse(JSON.stringify(SC.spec)); SC.spec = spFill(p.design); if (ui) SC.spec.ui = ui;
     scRenderSpec(); scMarkPicks(); $("#scFixUndo").hidden = false; if (SC.route) scRenderFlow(false);
@@ -1516,7 +1537,8 @@ async function scGenerate(mode) {
     + (p.notes.length ? `<div class="sc-res-note ${p.ai_failed ? "bad" : ""}">${esc(p.notes.join("\n"))}${p.ai_failed && /로그인/.test(p.notes.join(" "))
         ? `<div class="sc-res-acts"><button class="btn small" data-clilogin title="구독 플랜으로 쓰는 명령줄 도구의 로그인 창을 연다 — 데스크톱 앱의 로그인과는 따로다">로그인 창 열기</button><button class="btn small" data-scretry>다시 AI로 만들기</button><span class="sp-hint">로그인 창에서 로그인을 마친 뒤 [다시 AI로 만들기]</span></div>` : ""}</div>` : "")
     + (p.ai?.summary ? `<h5>AI가 설계에 채운 것</h5><div style="white-space:pre-wrap">${esc(p.ai.summary)}</div><div class="sp-hint">위 공정 설계에도 반영했습니다 — 마음에 안 들면 [고치기 전으로]. 돌려 본 뒤에는 해설 패널의 [설계 고치기]로 이어서 다듬습니다.</div>` : "")
-    + (p.ai?.cannot ? `<h5>AI가 채우지 못한 것 — 직접 정해 주세요</h5><div class="warn" style="white-space:pre-wrap">${esc(p.ai.cannot)}</div>` : "")
+    + scQuestionsHTML(p.ai)
+    + (p.ai?.cannot ? `<details class="sc-unused" ${p.ai.questions?.length ? "" : "open"}><summary><b>AI가 채우지 못한 것</b> <span class="sp-hint">— 설비별 이유 (눌러서 보기)</span></summary><div class="warn" style="white-space:pre-wrap">${esc(p.ai.cannot)}</div></details>` : "")
     + (c.errors.length ? `<h5>고쳐야 하는 것</h5><div class="bad">${esc(c.errors.join("\n"))}</div>` : "")
     + (other.length ? `<h5>참고</h5><div class="warn">${esc(other.join("\n"))}</div>` : "")
     + (c.silent?.length ? `<details class="sc-unused"><summary><b>래더가 쓰지 않는 액추에이터 ${c.silent.length}개</b> <span class="sp-hint">— 이 설비들은 움직이지 않습니다. 쓰려면 설계의 단계·늘 보는 분류에 넣거나 [AI로 흐름 고치기]에 적으세요 (눌러서 보기)</span></summary><div class="un-list">${c.silent.map((d) => `<span>${esc(d)} ${esc(names[d] || "")}</span>`).join("")}</div></details>` : "")
@@ -1530,6 +1552,8 @@ $("#scMake").addEventListener("click", () => scGenerate("ai"));
 $("#scResult").addEventListener("click", async (e) => {
   if (e.target.closest("[data-clilogin]")) { const r = await api("cli_login", S.settings?.cli_tool || "claude"); if (r?.ok !== false) toast(r?.note || "로그인 창을 열었습니다 — 로그인을 마친 뒤 다시 만드세요", false, 9000); }
   else if (e.target.closest("[data-scretry]")) scGenerate("ai");
+  else if (e.target.closest("[data-qsend]")) scAnswer(false);
+  else if (e.target.closest("[data-qauto]")) scAnswer(true);
 });
 $("#scRule").addEventListener("click", () => scGenerate("rule"));
 $("#scOpen").addEventListener("click", async () => {

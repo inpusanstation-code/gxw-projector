@@ -266,3 +266,20 @@ def test_a_parallel_line_joins_another_parallel_line_instead_of_following_it():
     by = {f["emitter"]: f for f in r["feeders"]}
     assert by[14]["parts"] == [15, 16, 17] and by[14]["end"] == 18
     assert by[19]["parts"] == [20] and by[19]["joins"] == 16 and by[19]["joins_line"] == "시작 2" and any("시작 2에 합류" in w for w in r["why"])
+
+
+def test_a_sensor_on_the_neighbouring_conveyor_is_not_taken_into_this_line():
+    scene, lay = world()
+    lay["parts"] += [part(14, "BeltConveyor4M", 7, 1.1, length=4, tags=[("Lids | Run", "outputs", "Y60")]),                 # B(z = 0) 바로 옆(1.1 m)의 다른 컨베이어
+                     part(15, "DiffusePhotoelectricSensor", 7.5, 0.9, tags=[("Lids | Lid at place", "inputs", "X30")])]     # 그 컨베이어의 센서 — B에서도 1 m 안이다
+    scene["tags"]["inputs"].append({"device": "X30", "name": "Lids | Lid at place", "addr": 60, "part": "DiffusePhotoelectricSensor"})
+    scene["tags"]["outputs"].append({"device": "Y60", "name": "Lids | Run", "addr": 61, "part": "BeltConveyor4M"})
+    r = flowauto.suggest(scene, lay)
+    assert 15 not in r["route"]["sensors"] and "X30" not in str(r["spec"]["steps"])
+
+
+def test_questions_from_ai_are_cleaned():
+    q = flowauto._questions([{"q": "무게 기준?", "kind": "number", "default": 500, "hint": "D3"}, {"q": "어느 쪽?", "kind": "choice", "choices": ["왼쪽", "오른쪽"], "default": "왼쪽"},
+                             {"q": "선택지가 하나", "kind": "choice", "choices": ["a"]}, {"q": "  "}, "x", {"q": "종류 모름", "kind": "zzz"}] + [{"q": f"q{i}"} for i in range(9)])
+    assert len(q) == 8 and q[0] == {"q": "무게 기준?", "kind": "number", "choices": [], "default": "500", "hint": "D3"} and q[1]["choices"] == ["왼쪽", "오른쪽"]
+    assert q[2]["kind"] == "text" and q[3]["kind"] == "text" and flowauto._questions(None) == []

@@ -165,7 +165,7 @@ def generate(api, llm, scene_path: str, goal: str = "", spec=None) -> dict:
             if plan["check"]["errors"]:
                 raise ValueError("채운 설계로 만든 래더가 검사에 걸렸습니다: " + " / ".join(plan["check"]["errors"][:3]))
             plan["by"], plan["design"] = "design", r["spec"]
-            plan["ai"] = {"summary": r["summary"], "ops": len(r["ops"]), "cannot": r["cannot"], "asked_again": r["asked_again"]}
+            plan["ai"] = {"summary": r["summary"], "ops": len(r["ops"]), "cannot": r["cannot"], "asked_again": r["asked_again"], "questions": r.get("questions") or []}
             plan["notes"] = ([] if r["ops"] else ["AI가 설계에 더할 것을 찾지 못해, 설계 그대로 만들었습니다."])
             return plan
         except (ValueError, LLMError) as e:                  # AI가 못 채웠다 → 설계 그대로(돌아가는 것이 먼저다)

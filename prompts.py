@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 15
+VERSION = 16
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -239,8 +239,17 @@ Reply with JSON only:
    {"op": "insert", "path": "steps", "index": 7, "value": {step}}    insert into a list before index
    {"op": "remove", "path": "always_on.3"}                           delete one list item
  ],
- "cannot": "채우지 못한 설비와 이유 — 사용자가 정해 줘야 하는 것 (한국어, 없으면 빈 글)"}
+ "cannot": "채우지 못한 설비와 이유 (한국어, 없으면 빈 글) — 아래 questions로 물은 것은 짧게만",
+ "questions": [up to 8 things to ASK the user, each answerable with ONE value, so that the next round can fill that equipment:
+   {"q": "한국어 질문 — 구체적으로 (예: QC에서 무게(D3)가 얼마 미만이면 불량으로 밀어낼까요?)",
+    "kind": "number" | "choice" | "text", "choices": ["..."] (only for choice, 2~6 short options),
+    "default": the value you would pick (always give one when you can), "hint": "어느 설비·장치에 쓰이는지 한 줄"}]}
 Paths use the positions in the design JSON you were given, counted from 0 ("lines.0.steps.2.outs"). Edits apply in order: when you insert or remove several items in the same list, list them from the HIGHEST index to the lowest.
+
+About the user's request:
+- Lines that start with "답:" are the user's answers to questions you asked in an earlier round ("답: <question> → <answer>"). Use them and fill that equipment now. Do not ask the same thing again.
+- If the request says to decide by yourself with defaults ("기본값으로 알아서"), pick sensible defaults for whatever is undecided (thresholds, which way to route, short fixed times for pick-and-place moves), fill the equipment with them, and state every value you chose in "summary" so the user can correct it. Ask only what truly cannot be defaulted.
+- The design you receive may already contain what you added in an earlier round — keep it, add to it.
 """
 
 SCENEGEN_SYSTEM = """You write a Mitsubishi MELSEC (Q series) ladder program, as an instruction list, that controls a Factory IO scene.

@@ -57,6 +57,11 @@
   머리 줄(무엇으로 만들었는지) · AI가 채운 것 · 채우지 못한 것 · 접는 묶음(래더가 쓰지 않는 액추에이터 · 이 래더가 하는 일 · 명령 목록).
   같이 고친 자동 설계의 잘못 둘: ① `_sensors`가 **부품을 보는 센서만**(`PRESENCE` — prefab에 Sensor·LightArray) 고른다 — 예전엔 푸셔의 Extended·집게의 Item detected·위치 결정기의 at limit까지 '다음 단계 조건'으로 넣어 거기서 영영 멈추는 설계가 나왔다.
   ② 병렬 줄은 길게 이어지는 것부터 잡고, **이미 잡은 다른 병렬 줄에 닿아도 합류**(`line_of`, `feeders[].joins_line`) — 예전엔 팔레트 공급 2가 둘째 셀의 줄을 끝까지 따라가 같은 컨베이어를 두 줄이 맡았다.
+  **실제 AI(구독 Claude CLI)로 돌린 결과**(사용자: "너로 로그인해서 AI래더 만들기 하니까 이젠 이런다" — 5군데 채움(가공기 두 대 Start → Busy, 표시등) + 긴 '채우지 못한 것'): AI가 한 일은 맞았고 고친 것은 둘.
+  ① **센서는 가장 가까운 컨베이어의 것**(`_sensors`: `carriers` 가운데 가장 가까운 설비가 이 줄(`route`)에 없으면 옆줄의 센서라 뺀다) — AI가 짚어 줌: 베이스 줄이 1.1 m 옆 뚜껑 컨베이어의 'Lid at place'를 기다려 멈추는 설계였다.
+  ② **AI가 묻고 사용자가 답하는 고리**: `DESIGN_FILL_SYSTEM`의 답에 `questions[{q, kind number|choice|text, choices, default, hint}]`(답 하나로 그 설비를 채울 수 있는 것, `flowauto._questions`가 다듬어 많아야 8개) → `plan["ai"]["questions"]`
+  → 화면 `scQuestionsHTML`(`.sc-ask` — 미리 채워진 값은 AI가 권한 값) → [답을 주고 다시 채우기] `scAnswer(false)` = '추가 설명'(`#scGoal`)에 "답: 질문 → 답" 줄을 붙여 `scGenerate("ai")`,
+  [기본값으로 알아서 채우게 하기] `scAnswer(true)` = "정해지지 않은 것은 기본값으로 알아서 …" 한 줄(프롬프트가 이 두 가지 글을 안다 — 정한 값은 summary에 적게). '채우지 못한 것'은 질문이 있으면 접어 둔다. **이 고리는 가짜 AI로만 시험했다.**
 - `flowgen.py` — **공정 설계 → 래더**(사용자: "유저가 정한 시작과 끝지점, 유저가 정한 흐름을 바탕으로 컨베이어 방향·분류 기준 등을 세부 설정하고 그걸 바탕으로 래더를 자동으로 짜는 과정이 선행돼야" —
   장면 파일만으로는 AI가 시작·끝을 모른다). 설계 `spec`(모양은 모듈 머리말): start_btn·stop_btn(stop_nc)·auto_start · start(부품이 오는 센서)·end(완료 센서)·repeat · always_on ·
   steps[{name, outs(그 단계 동안 켤 설비 — **방향은 +/− 태그 가운데 가는 쪽을 고르는 것**), sets[{dev, value}](아날로그 출력), until{on|off|time|cmp}, sort[{when, outs}](분류 기준)}] · note.

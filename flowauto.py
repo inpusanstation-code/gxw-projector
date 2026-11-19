@@ -221,8 +221,15 @@ def _sensors(layout: dict, route: list[int]) -> list[dict]:
     """경로 위의 센서를 지나가는 순서로 → [{part, dev, name, at(경로에서 몇 번째 설비), t}]"""
     parts = layout["parts"]
     out = []
+    in_route = set(route)
+    carriers = [q for q in parts if _is_conv(q) or q["prefab"] in PASS]       # 센서가 달릴 수 있는 설비 전부(이 줄 것이 아니어도)
     for p in parts:
         if _is_conv(p) or p["prefab"] in PASS or p["prefab"] in ("Emitter", "Remover"):
+            continue
+        # 센서는 **가장 가까운 컨베이어의 것**이다 — 그 컨베이어가 이 줄에 없으면 옆줄의 센서다. (실제 AI가 짚어 줌: 베이스 컨베이어 줄이 1.1 m 옆 뚜껑 컨베이어의
+        # 'Lid at place'를 기다려 멈춘다 — 예전엔 줄에서 1 m 안이면 누구 것이든 끌어왔다.)
+        home = min(carriers, key=lambda q: _seg_dist((p["x"], p["z"]), q), default=None)
+        if home is None or home["i"] not in in_route:
             continue
         if not PRESENCE.search(p["prefab"]):                  # 부품을 보는 센서만 — 푸셔의 Extended·집게의 Item detected·위치 결정기의 at limit 같은 설비 상태는 부품이 지나가도 안 켜진다
             continue                                          # (사용자의 Twin-Cell: 16단계가 'QC pusher | Extended'를 기다려 거기서 영영 멈추는 설계가 나왔다)
@@ -528,7 +535,8 @@ def _ask_ops(llm, system: str, user: str, spec: dict, scene: dict, images=None) 
         ops = raw.get("ops") or []
         new = _fill(apply_ops(spec, ops))
         flowgen.normalize(new, scene)                                         # 장면에 없는 장치·빠진 값이면 SpecError
-        return {"spec": new, "ops": ops[:60], "cause": str(raw.get("cause") or "")[:1500], "summary": str(raw.get("summary") or "")[:2000], "cannot": str(raw.get("cannot") or "")[:1200]}
+        return {"spec": new, "ops": ops[:60], "cause": str(raw.get("cause") or "")[:1500], "summary": str(raw.get("summary") or "")[:2000], "cannot": str(raw.get("cannot") or "")[:3000],
+                "questions": _questions(raw.get("questions"))}
 
     vision = ""
     kw = {"max_tokens": 6000, "temperature": 0.2, "timeout": 240}
@@ -543,6 +551,20 @@ def _ask_ops(llm, system: str, user: str, spec: dict, scene: dict, images=None) 
         hist = [{"role": "user", "content": user}, {"role": "assistant", "content": json.dumps(raw, ensure_ascii=False)[:20000]}]
         again = f"그 고침은 설계에 입힐 수 없거나 검사에 걸렸습니다: {e}\n이 장면에 있는 장치만 쓰고, path는 위 JSON의 자리 그대로, 같은 JSON 모양으로 다시 내 주세요."
         return {**take(llm.chat_json(system, again, max_tokens=6000, temperature=0.1, timeout=240, history=hist)), "asked_again": True, "vision": vision}
+
+
+def _questions(qs) -> list[dict]:
+    """AI가 사용자에게 묻는 것(답 하나로 그 설비를 채울 수 있는 것) → [{q, kind number|choice|text, choices, default, hint}] 많아야 8개"""
+    out = []
+    for x in qs if isinstance(qs, list) else []:
+        if not isinstance(x, dict) or not str(x.get("q") or "").strip():
+            continue
+        kind = x.get("kind") if x.get("kind") in ("number", "choice", "text") else "text"
+        choices = [str(c)[:80] for c in (x.get("choices") or []) if str(c).strip()][:6] if kind == "choice" else []
+        if kind == "choice" and len(choices) < 2:
+            kind, choices = "text", []
+        out.append({"q": str(x["q"]).strip()[:240], "kind": kind, "choices": choices, "default": "" if x.get("default") is None else str(x["default"])[:80], "hint": str(x.get("hint") or "")[:240]})
+    return out[:8]
 
 
 def handlers_text(hs: list[dict], layout: dict) -> str:
