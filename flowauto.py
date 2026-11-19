@@ -514,7 +514,7 @@ def _fill(sp: dict) -> dict:
     return sp
 
 
-def fix_design(llm, scene: dict, layout: dict, spec: dict, problem: str, observed: str = "", images=None) -> dict:
+def fix_design(llm, scene: dict, layout: dict, spec: dict, problem: str, observed: str = "", images=None, settings: str = "") -> dict:
     """돌려 본 뒤: 사용자가 본 문제 + 그때의 기록(observed)으로 설계를 고친다 → {spec(고친 설계), ops, cause, summary, cannot, asked_again, vision}.
     AI는 고칠 곳만 낸다(ops). 입힌 설계가 검사(flowgen.normalize)에 걸리면 그 오류를 주고 한 번 되묻는다. 고칠 것이 없으면 ops는 빈 목록."""
     import prompts
@@ -523,7 +523,7 @@ def fix_design(llm, scene: dict, layout: dict, spec: dict, problem: str, observe
         raise ValueError("어떤 문제가 있는지 적어 주세요")
     shown = {k: v for k, v in spec.items() if k not in ("ui", "note")}
     user = "\n\n".join(x for x in [scenegen.brief(scene), layout_brief(layout), "[지금 공정 설계(JSON) — path의 번호는 이 JSON의 자리(0부터)]\n" + json.dumps(shown, ensure_ascii=False, indent=1),
-                                     ("[돌려 본 기록]\n" + observed) if observed else "", "[사용자가 본 문제]\n" + str(problem).strip()[:3000]] if x)
+                                     settings, ("[돌려 본 기록]\n" + observed) if observed else "", "[사용자가 본 문제]\n" + str(problem).strip()[:3000]] if x)
 
     return _ask_ops(llm, prompts.DESIGN_FIX_SYSTEM, user, spec, scene, images)
 
@@ -539,7 +539,7 @@ def _ask_ops(llm, system: str, user: str, spec: dict, scene: dict, images=None, 
         new = _fill(apply_ops(spec, ops))
         flowgen.normalize(new, scene)                                         # 장면에 없는 장치·빠진 값이면 SpecError
         return {"spec": new, "ops": ops[:60], "cause": str(raw.get("cause") or "")[:1500], "summary": str(raw.get("summary") or "")[:2000], "cannot": str(raw.get("cannot") or "")[:3000],
-                "questions": _questions(raw.get("questions"), scene)}
+                "questions": _questions(raw.get("questions"), scene), "scene": raw.get("scene") if isinstance(raw.get("scene"), list) else []}
 
     vision = ""
     # 설비를 최대한 쓰게 한 뒤로 답이 길어졌다(큰 장면에서 구독 CLI가 4분을 넘겨 "응답 시간이 초과됐습니다" — 사용자 화면) → 15분까지 기다린다

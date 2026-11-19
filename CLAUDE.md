@@ -252,6 +252,16 @@
   '지금 할 일' = "지금 푸는 구역: 줄 · 구역" + 상태(멈춤/지나는 중/부품 대기) + **판별**(`qaTrack`이 0.7초마다: 줄의 단계가 구역 끝을 넘으면 `passes`++ — "✔ 고친 뒤 N번 통과 → 다음 구역에 닿음" / "✖ 수정 N번 뒤에도 멈춤" / "지켜보는 중")
   + 그 구역의 단계표(`zones[].steps` — 켜는 설비 · 넘어가는 때, 지금 단계 강조) + [이 구역을 AI에게 고치게](`qaTargetProblem` — 이 구역의 단계 글·지금 상황·이미 적용한 수정 수·"이 구역만"·사용자가 적은 '본 것'; 멈춰 있지 않으면 본 것을 적어야 보낸다)
   · [처음부터 다시 돌려 보기] · [✔ 됐다 — 다음 구역으로](`qaNextZone` — `QA.solved`에 표시(칩에 ✓), 다음 구역·다음 줄). 적용하면 `fixes`++·`passes` 0.
+  **QA에서 Factory IO 장면의 설정도 넣는다**(사용자: "factory IO 쪽도 수정되게 못하나?" → "앱이 설비 위치는 못 움직이니까 위치 이동은 유저가 하고, 설정이나 분류 기준 같은 것들은 유저랑 AI가 QA하면서 자동으로 값들을 설정하고 입력하게"):
+  `factoryio.read_settings(path)` = 고칠 수 있는 설정 {items[{id E1·S3, key(Proxy Key), kind, prefab, name, values, parts, bases}], part_names, base_names} — 장면 파일의
+  `<Emitter MinTimeToEmit MaxTimeToEmit UpTo RandomPartPosition RandomPartOrientation><Bases …/><Parts …/></Emitter>`와 `<Sensor Range="…"/>`(Base-Lid-Main에서 확인).
+  뜻은 **설명서에서 확인**(docs.factoryio.com/manual/parts/emitter): Min/Max Time = 내보내는 간격(둘 다 0 = 자리가 비는 대로) · **Up to = 내보낼 총 개수(0 = 장면 한도 500까지)** · 받침·부품을 여럿 고르면 무작위. 센서 한계는 /manual/parts/sensors(Diffuse 0~1.6 m 등 → `RANGE_MAX`).
+  **사용자 장면의 Emitter가 모두 `UpTo="1"`이었다 — "emitter에서 아이템들이 한꺼번에 나오질 않는다"의 원인으로 보인다(하나 내고 끝). PC에서 UpTo 0으로 바꿔 확인할 것.**
+  `settings_text`(AI에게) → `DESIGN_FIX_SYSTEM`의 답에 `scene[{id, field, value, why}]` → `clean_setting_changes`(아는 id·필드·범위 안·지금과 다른 값만; Parts·Bases는 파일에 나온 이름만; 한계를 모르는 센서는 지금 값의 두 배까지)
+  → `plan["scene"]`·`job["scene_changes"]`, `can_apply`는 설계 ops나 장면 설정이 있으면 → `design_fix_apply`가 래더·설계 뒤에 `write_settings`(그 속성 값만 고침 — 시험 장면에서 바뀐 줄 = 고친 값의 줄뿐, 백업·다시 읽어 태그·설비 확인) → 답의 `scene{changed, backup}`
+  → 화면 `sceneSetAfter` = 알림 + `fioRefresh(true, false)`(Factory IO를 다시 열어 연결·실행까지). QA 수정안과 설계 고치기 카드에 "Factory IO 장면 설정 N개"(`sceneSetHTML` — 설비·항목(`SET_KO`)·예전 → 새 값·이유),
+  **위치·방향·동작 방식(OperatingMode)은 고치지 않는다** — AI가 '직접 해야 하는 것'(cannot)에 무엇을 어디로 옮기라고 적는다. [되돌리기]는 래더·설계만 되돌린다(장면 설정은 백업 파일로).
+  tests/test_factoryio.py(읽기·정리·쓰기 — BOM·줄바꿈 보존). **고친 장면이 Factory IO에서 잘 열리고 값이 먹는지는 PC에서 확인 전.**
 - `trial.py` — **자동 시운전**(사용자: "돌려 보고 시작→끝 확인해서 고치기 되풀이도 만들어줘"): `Trial`(스레드) 한 번의 흐름 = ① 처음 상태로(FACTORY I/O (Run) 태그가 이어져 있으면 껐다 켜서 장면 리셋 + PLC 0, 없으면 이어서 돌리고 그렇게 적음)
   ② PLC RUN + 시작 버튼을 0.5초 대신 누름(PLC의 그 입력을 잠깐 강제) ③ `fixer.Recorder`의 기록에서 **시작 지점 센서가 켜진 뒤 끝 지점 센서가 켜지면 성공**, 제한 시간이 지나면 실패
   ④ 실패면 `fixer.propose(…, record_since=t0, images=화면 캡처)`(문제 글 = 목표·본 것·리셋 여부·공정 설계 글) → 수정안을 `Api.fix_apply`로 **확인 없이 바로 적용** → 다음 번. 마지막 번에는 AI를 안 부른다.

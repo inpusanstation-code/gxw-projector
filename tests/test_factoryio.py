@@ -181,3 +181,36 @@ def test_write_project_without_app(tmp_path):
     assert s["recent"][0]["path"] == str(p) and s["recent"][1]["path"] == "old.gxw" and s["fio_port"] == 504 and s["theme"] == "dark"
     m = json.loads((tmp_path / "maps" / newproject.map_file_name(str(p), p.stem)).read_text(encoding="utf-8"))
     assert m["inputs"] == {"X0": 0} and m["names"] == {"X0": "시작"}
+
+
+def test_scene_settings_are_read_cleaned_and_written_without_touching_anything_else(tmp_path):
+    extra = f"""<Object><Proxy PrefabName="Emitter" Key="{K}e1"><Position X="1" Y="0" Z="2" /></Proxy><BinaryOutput Name="IN | Emit" Key="{K}b1" />
+    <Emitter MinTimeToEmit="1" MaxTimeToEmit="1" UpTo="1" RandomPartPosition="False" RandomPartOrientation="False">
+      <Bases />
+      <Parts RawMaterialBlue="True" />
+    </Emitter></Object>
+  <Object><Proxy PrefabName="DiffusePhotoelectricSensor" Key="{K}e2" /><BinaryInput Name="IN | Seen" Key="{K}b2" /><Sensor Range="0.7" /></Object>
+  <Object><Proxy PrefabName="Remover" Key="{K}e3" /><Remover><Bases Pallet="True" /><Parts RawMaterialBlue="True" RawMaterialGreen="True" /></Remover></Object>
+  <Drivers """
+    p = tmp_path / "S.factoryio"
+    p.write_bytes(b"\xef\xbb\xbf" + scene_xml().replace("<Drivers ", extra, 1).replace("\n", "\r\n").encode("utf-8"))
+    st = factoryio.read_settings(p)
+    assert [(i["id"], i["kind"], i["name"]) for i in st["items"]] == [("E1", "emitter", "IN | Emit"), ("S1", "sensor", "비전")][:1] + [(i["id"], i["kind"], i["name"]) for i in st["items"]][1:]
+    em = st["items"][0]
+    assert em["values"]["UpTo"] == "1" and em["parts"] == ["RawMaterialBlue"] and em["bases"] == [] and "RawMaterialGreen" in st["part_names"] and st["base_names"] == ["Pallet"]
+    sid = next(i["id"] for i in st["items"] if i["name"] == "IN | Seen")
+    assert "UpTo 1" in factoryio.settings_text(st) and "한계 1.6 m" in factoryio.settings_text(st)
+    ch = factoryio.clean_setting_changes(st, [{"id": "e1", "field": "UpTo", "value": 0, "why": "하나만 나온다"}, {"id": "E1", "field": "UpTo", "value": 9999}, {"id": "E1", "field": "Position", "value": 1},
+                                              {"id": "E1", "field": "RandomPartPosition", "value": False}, {"id": "E1", "field": "Parts", "value": ["RawMaterialGreen", "Banana"]},
+                                              {"id": sid, "field": "Range", "value": 5}, {"id": sid, "field": "Range", "value": 1.2}, {"id": "Z9", "field": "UpTo", "value": 0}, "x"])
+    assert [(c["id"], c["field"], c["old"], c["new"]) for c in ch] == [("E1", "UpTo", "1", "0"), ("E1", "Parts", "RawMaterialBlue", "RawMaterialGreen"), (sid, "Range", "0.7", "1.2")]
+    before = p.read_bytes()
+    w = factoryio.write_settings(p, ch)
+    after = p.read_bytes()
+    assert w["changed"] == 3 and Path(w["backup"]).read_bytes() == before and after[:3] == b"\xef\xbb\xbf" and after.count(b"\r\n") == before.count(b"\r\n")
+    a, b = before.decode("utf-8-sig").split("\r\n"), after.decode("utf-8-sig").split("\r\n")
+    assert len(a) == len(b) and sum(x != y for x, y in zip(a, b)) == 3 and 'UpTo="0"' in after.decode("utf-8-sig") and '<Parts RawMaterialGreen="True" />' in after.decode("utf-8-sig")
+    assert '<Parts RawMaterialBlue="True" RawMaterialGreen="True" />' in after.decode("utf-8-sig")            # Remover의 것은 그대로
+    assert factoryio.read_settings(p)["items"][0]["values"]["UpTo"] == "0" and factoryio.read_scene(p)["tags"] == factoryio.read_scene(Path(w["backup"]))["tags"]
+    with pytest.raises(ValueError):
+        factoryio.write_settings(p, factoryio.clean_setting_changes(factoryio.read_settings(p), [{"id": "E1", "field": "MinTimeToEmit", "value": 30}]))      # 최소가 최대보다 길다

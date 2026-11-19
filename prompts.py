@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 19
+VERSION = 20
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -206,9 +206,15 @@ Reply with JSON only:
    {"op": "insert", "path": "steps", "index": 7, "value": {step}}    insert into a list before index
    {"op": "remove", "path": "always_on.3"}                           delete one list item
  ],
- "cannot": "설계로는 고칠 수 없는 것이 있으면 무엇이고 왜인지 (없으면 빈 글)"}
+ "scene": [changes to the Factory IO SCENE SETTINGS, only for items listed under "[Factory IO 장면의 설정 …]" (omit or [] when none):
+   {"id": "E1", "field": "UpTo", "value": 0, "why": "한국어 한 줄"}],
+ "cannot": "설계와 장면 설정으로도 고칠 수 없는 것 — 특히 **사용자가 Factory IO에서 직접 옮겨야 하는 설비·센서**(무엇을 어디로, 왜)를 여기에 (없으면 빈 글)"}
 Paths use the positions in the design JSON you were given, counted from 0 ("lines.0.steps.2.outs"). Because edits apply in order, when you insert or remove several items in the same list, list them from the HIGHEST index to the lowest.
 If nothing in the design needs to change, return "ops": [] and explain in "cause"/"cannot".
+Scene settings you may change (the app writes them into the scene file and reopens Factory IO — so use them only when the design alone cannot fix it):
+- Emitter: "MinTimeToEmit"/"MaxTimeToEmit" = seconds between emissions (random between them; equal = constant; both 0 = as soon as the emitter volume is free). "UpTo" = the TOTAL number of items the emitter will ever emit (0 = no limit, up to the scene maximum of 500). An emitter with UpTo 1 emits ONE item and then nothing more — if parts stop coming after the first one, set UpTo to 0. "Parts"/"Bases" = list of names to emit (several = random pick), only from the names listed. "RandomPartPosition"/"RandomPartOrientation" = true/false.
+- Sensor "Range" = sensing distance in metres (keep within the limit shown for that kind). Raise it when the record shows parts passing without the sensor turning on; lower it when it sees the neighbouring lane.
+- The app CANNOT move or rotate equipment. If a sensor or unit is in the wrong place, say exactly what the user should move in "cannot".
 Lines in the user's description that start with "답:" ("답: <question> → <answer>") are SETTINGS the user now decides — values the AI had assumed when the design was first filled (sorting thresholds, routes, times, whether to run a side line). Change the design so that each one takes the answered value (edit the matching "rules"/"sort" condition, step or time); these need no recorded evidence.
 """
 

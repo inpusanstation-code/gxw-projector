@@ -983,3 +983,6 @@ img.cam-drag { cursor: grab; touch-action: none; user-select: none; } img.cam-dr
 .qa2-steps tr.cur td { background: #E6F6EB; } .qa2-steps tr.cur.stall td { background: #FFEFC9; }
 .qa2-z.target { outline: 2px solid #1A5FB4; outline-offset: 1px; }
 .qa2-z.solved::after { content: " ✓"; font-weight: 700; }
+
+.qa2-set-t { width: 100%; border-collapse: collapse; margin-top: 3px; background: #fff; font-size: 0.92em; }
+.qa2-set-t td { border: 1px solid var(--line); padding: 3px 6px; vertical-align: top; } .qa2-set-t td.v { white-space: nowrap; } .qa2-set-t s { color: var(--muted); }

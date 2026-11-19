@@ -756,7 +756,13 @@ class Api:
                 sc = factoryio.read_scene(scene)
                 norm = flowgen.normalize(spec, sc)
                 now = "\n".join(str(i) for i in self._loaded.instructions)
-                r = flowauto.fix_design(self._llm(), sc, factoryio.read_layout(scene, sc), spec, problem, self._design_observed(norm), images=self._fio_shot())
+                try:                                         # 장면 설정(Emitter·센서 감지 거리) — AI가 값을 정하면 앱이 장면 파일에 넣는다
+                    st = factoryio.read_settings(scene)
+                except (OSError, ValueError):
+                    st = {"items": [], "part_names": [], "base_names": []}
+                r = flowauto.fix_design(self._llm(), sc, factoryio.read_layout(scene, sc), spec, problem, self._design_observed(norm), images=self._fio_shot(),
+                                        settings=factoryio.settings_text(st))
+                scene_changes = factoryio.clean_setting_changes(st, r.get("scene"))
                 built = scenegen.from_spec(self, scene, r["spec"])
                 before, after = flowgen.spec_text(norm, sc).splitlines(), flowgen.spec_text(built["spec"], sc).splitlines()
                 import difflib
@@ -766,9 +772,10 @@ class Api:
                 except Exception:  # noqa: BLE001
                     hand = False
                 errors = built["check"]["errors"]
-                job.update(state="ready", base=now, scene=scene, spec_old=spec, spec_new=r["spec"], il=built["il"], names=built["names"],
+                job.update(state="ready", base=now, scene=scene, spec_old=spec, spec_new=r["spec"], il=built["il"], names=built["names"], scene_changes=scene_changes,
                            plan={"cause": r["cause"], "summary": r["summary"], "cannot": r["cannot"], "ops": len(r["ops"]), "diff": diff, "errors": errors, "hand_edits": hand,
-                                 "can_apply": bool(r["ops"]) and not errors, "steps": built["check"]["steps"], "asked_again": r["asked_again"], "vision": r["vision"]})
+                                 "scene": [{k: v for k, v in c.items() if k != "key"} for c in scene_changes],
+                                 "can_apply": (bool(r["ops"]) or bool(scene_changes)) and not errors, "steps": built["check"]["steps"], "asked_again": r["asked_again"], "vision": r["vision"]})
             except (ValueError, llm.LLMError) as e:
                 job.update(state="error", error=str(e))
             except Exception as e:  # noqa: BLE001
@@ -811,7 +818,16 @@ class Api:
         self._fix_undo.append({"il": now, "edited": was_edited, "values": {}, "summary": job["plan"]["summary"], "spec": job["spec_old"], "scene": job["scene"]})
         del self._fix_undo[:-10]
         job["applied_at"] = time.time()
-        return {"ok": True, "steps": self._project_json()["step_total"], "can_undo": True}
+        out = {"ok": True, "steps": self._project_json()["step_total"], "can_undo": True, "scene": None}
+        if job.get("scene_changes"):                         # 장면 설정도 넣는다 — Factory IO가 다시 열어야 먹는다(화면이 새로 고침을 건다). 되돌리기는 백업 파일로
+            from gxw_ladder import factoryio
+            try:
+                w = factoryio.write_settings(job["scene"], job["scene_changes"])
+                out["scene"] = {"changed": w["changed"], "backup": w["backup"], "path": w["path"]}
+                self._qa_cache = None
+            except (OSError, ValueError) as e:
+                out["scene"] = {"changed": 0, "error": str(e)}
+        return out
 
     # ---------- QA 세션: 붙여 돌리면서 줄마다 지금 단계를 본다 ----------
     def qa_start(self):

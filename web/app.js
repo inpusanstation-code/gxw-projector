@@ -2425,6 +2425,7 @@ function designRender(body, r, id) {
   if (p.cause) h += `<h5>원인</h5><div class="tutor-a">${esc(p.cause)}</div>`;
   if (p.summary || p.diff.length) h += `<h5>설계에서 고칠 곳${p.ops ? ` (${p.ops}군데)` : ""}</h5>` + (p.summary ? `<div class="tutor-a">${esc(p.summary)}</div>` : "")
     + (p.diff.length ? `<details class="design-diffbox"><summary>바뀌는 줄 ${p.diff.length}개 보기 (－ 지워짐 · ＋ 새로)</summary><div class="design-diff">${p.diff.map((ln) => `<div class="${ln[0] === "+" ? "add" : "del"}">${esc(ln[0] === "+" ? "＋ " : "－ ")}${esc(ln.slice(1))}</div>`).join("")}</div></details>` : "");
+  h += sceneSetHTML(p.scene);
   if (p.cannot) h += `<h5>설계로는 못 고치는 것</h5><div class="tutor-a">${esc(p.cannot)} <span class="sp-hint">— 이런 것은 [문제 고치기]로 래더를 직접 고치거나 Factory IO 장면을 손봐야 합니다.</span></div>`;
   if (p.errors?.length) h += `<h5>걸린 것</h5><div class="tutor-a err">${esc(p.errors.join("\n"))}</div>`;
   if (p.hand_edits && p.can_apply) h += `<div class="fix-state bad">지금 래더에는 설계에 없는 수정(손으로 고쳤거나 [문제 고치기]로 넣은 것)이 있습니다 — 적용하면 설계에서 다시 만든 래더로 바뀌어 그 수정은 사라집니다([되돌리기]로 복구할 수 있습니다).</div>`;
@@ -2489,6 +2490,7 @@ $("#tutorList").addEventListener("click", async (e) => {
   if (!r?.ok) { acts.innerHTML = `<span class="fix-state bad">${esc(r?.error || "적용하지 못했습니다")}</span>`; return; }
   $("#fixUndo").disabled = false;
   acts.classList.remove("todo");
+  sceneSetAfter(r);
   acts.innerHTML = `<span class="fix-state ok">✔ 적용했습니다 — 설계를 고치고 래더를 다시 만들어 넣었습니다 (${r.steps}스텝).</span> <span class="sp-hint">단계가 끼워졌으면 지금 단계 번호가 어긋날 수 있습니다 →</span> <button class="btn small" data-qareset title="줄마다 단계를 0으로 돌리고 Factory IO를 껐다 켜서(장면이 처음 상태로) 처음부터 다시 돌린다">처음부터 다시 돌리기</button>`;
   fixRefresh();
 });
@@ -2658,10 +2660,11 @@ function qaNowHTML(r) {
     return box(p.can_apply ? "todo" : "bad", p.can_apply ? "②" : "✖", p.can_apply ? "AI의 수정안이 왔습니다 — 아직 적용 전입니다" : "AI가 적용할 수 있는 수정을 내지 못했습니다",
       (p.cause ? `<div class="qa2-lab">원인</div><div class="qa2-text">${esc(p.cause)}</div>` : "")
       + (p.summary ? `<div class="qa2-lab">고칠 것${p.ops ? ` (설계 ${p.ops}군데)` : ""}</div><div class="qa2-text">${esc(p.summary)}</div>` : "")
-      + (p.cannot ? `<div class="qa2-lab">설계로는 못 고치는 것</div><div class="qa2-text">${esc(p.cannot)}</div>` : "")
+      + sceneSetHTML(p.scene)
+      + (p.cannot ? `<div class="qa2-lab">직접 해야 하는 것 <span class="qa2-sub">— 설비·센서 위치는 Factory IO에서 옮겨야 합니다</span></div><div class="qa2-text">${esc(p.cannot)}</div>` : "")
       + (p.errors?.length ? `<div class="qa2-lab">걸린 것</div><div class="qa2-text bad">${esc(p.errors.join("\n"))}</div>` : "")
       + (p.hand_edits && p.can_apply ? `<div class="qa2-sub">지금 래더에 손으로 고친 것이 있으면 적용할 때 사라집니다([되돌리기]로 복구).</div>` : "")
-      + `<div class="qa2-acts">${p.can_apply ? `<button class="btn primary" data-qafixapply>적용하고 처음부터 다시 돌리기</button>` : ""}<button class="btn small" data-qafixdrop>${p.can_apply ? "버리기" : "닫기"}</button></div>`
+      + `<div class="qa2-acts">${p.can_apply ? `<button class="btn primary" data-qafixapply>${p.scene?.length ? "적용하고 Factory IO를 다시 열어 돌리기" : "적용하고 처음부터 다시 돌리기"}</button>` : ""}<button class="btn small" data-qafixdrop>${p.can_apply ? "버리기" : "닫기"}</button></div>`
       + (p.diff?.length ? `<details class="qa2-diff"><summary>바뀌는 줄 ${p.diff.length}개 보기</summary><div class="design-diff">${p.diff.map((ln) => `<div class="${ln[0] === "+" ? "add" : "del"}">${esc(ln[0] === "+" ? "＋ " : "－ ")}${esc(ln.slice(1))}</div>`).join("")}</div></details>` : ""));
   }
   if (!r) return box("wait", `<span class="spin"></span>`, "Factory IO에 붙이는 중…", "");
@@ -2745,6 +2748,20 @@ async function qaReset() {                                   // 줄마다 단계
   return true;
 }
 document.addEventListener("click", (e) => { if (e.target.closest("[data-qareset]") && !e.target.closest("#qaBoard")) qaReset(); });
+/* AI가 정한 Factory IO 장면 설정(Emitter 간격·개수·부품, 센서 감지 거리) — 적용하면 앱이 장면 파일에 넣고 Factory IO를 다시 연다(위치는 못 옮긴다 → '사용자가 옮길 것'은 cannot에) */
+const SET_KO = { MinTimeToEmit: "내보내는 간격(최소, 초)", MaxTimeToEmit: "내보내는 간격(최대, 초)", UpTo: "내보낼 총 개수(0 = 제한 없음)", Parts: "내보내는 부품", Bases: "받침(팔레트)", RandomPartPosition: "무작위 위치", RandomPartOrientation: "무작위 방향", Range: "감지 거리(m)" };
+function sceneSetHTML(list) {
+  if (!list?.length) return "";
+  return `<div class="qa2-lab">Factory IO 장면 설정 ${list.length}개 <span class="qa2-sub">— 적용하면 장면 파일에 넣고 Factory IO를 다시 엽니다(백업을 남김)</span></div><table class="qa2-set-t"><tbody>`
+    + list.map((c) => `<tr><td><b>${esc((c.name || c.id).split(" | ").join(" · "))}</b><div class="qa2-sub">${esc(SET_KO[c.field] || c.field)}</div></td><td class="v"><s>${esc(c.old || "없음")}</s> → <b>${esc(c.new || "없음")}</b></td><td class="qa2-sub">${esc(c.why || "")}</td></tr>`).join("") + `</tbody></table>`;
+}
+async function sceneSetAfter(r) {                            // design_fix_apply의 답에 장면 설정이 있었으면: 넣은 결과를 알리고 Factory IO를 다시 연다 → true(새로 고침을 걸었다)
+  const sc = r?.scene; if (!sc) return false;
+  if (sc.error || !sc.changed) { toast(`장면 설정은 넣지 못했습니다 — ${sc.error || "바꿀 것을 찾지 못함"}`, true, 9000); return false; }
+  toast(`Factory IO 장면 설정 ${sc.changed}개를 넣었습니다 — Factory IO를 다시 엽니다 (백업: ${sc.backup.split(/[\\/]/).pop()})`, false, 9000);
+  await fioRefresh(true, false);
+  return true;
+}
 /* 수정안을 상황판의 '지금 할 일'에서 받는다(해설 목록의 카드가 아니라) */
 async function qaFixAsk(problem, shown) {
   if (QA.fix.state === "asking" || Tutor.busy) return;
@@ -2762,7 +2779,8 @@ async function qaFixApply() {
   const f = QA.fix; if (f.state !== "ready" || !f.plan.can_apply) return;
   const r = await api("design_fix_apply", f.id);
   if (!r?.ok) { QA.fix = { ...f, state: "error", error: r?.error || "적용하지 못했습니다" }; qaPaint(); return; }
-  $("#fixUndo").disabled = false; await fixRefresh(); await qaReset();
+  $("#fixUndo").disabled = false; await fixRefresh();
+  if (!(await sceneSetAfter(r))) await qaReset();              // 장면 설정을 넣었으면 Factory IO를 다시 열고(새로 고침이 연결·실행까지), 아니면 그냥 처음부터
   if (QA.target) { QA.target.fixes++; QA.target.passes = 0; QA.target.prevK = 0; }
   QA.fix = { state: "applied", summary: f.plan.summary }; qaPaint();
 }

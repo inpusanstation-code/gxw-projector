@@ -726,3 +726,165 @@ def move_camera(path: str | Path, name: str, cx: float, cz: float) -> dict:
     if [c["name"] for c in r["after"]] != [c["name"] for c in r["before"]] or not got or abs(got.get("cx", 1e9) - cx) > 0.02 or abs(got.get("cz", 1e9) - cz) > 0.02:
         raise ValueError("카메라가 예상대로 고쳐지지 않았습니다 — 백업 파일로 되돌리세요: " + r["backup"])
     return {"name": name, "cx": cx, "cz": cz, "backup": r["backup"], "path": r["path"]}
+
+
+# ---------------------------------------------------------------- 설비 설정(Emitter·센서 감지 거리) 읽기·고치기
+# 사용자: "앱이 설비 위치는 못 움직이니까 위치 이동은 유저가 하고, 설정이나 분류 기준 같은 것들은 유저랑 AI가 QA하면서 자동으로 값들을 설정하고 입력하게"
+# 장면 파일에서 확인한 것(Base-Lid-Main): <Object> 안에 <Emitter MinTimeToEmit MaxTimeToEmit UpTo RandomPartPosition RandomPartOrientation><Bases …/><Parts …/></Emitter> · <Sensor Range="…"/>.
+# 뜻은 설명서(docs.factoryio.com/manual/parts/emitter): Max/Min Time = 내보내는 간격(둘 다 0이면 자리가 비는 대로), **Up to = 내보낼 총 개수(0이면 장면 한도 500까지)**,
+# 받침·부품은 여럿 고르면 무작위. 센서 Range는 설명서의 종류별 한계 안에서(Diffuse 0~1.6 m 등 — 한계는 `RANGE_MAX`, 모르는 종류는 지금 값의 두 배까지).
+# 위치·방향·동작 방식(OperatingMode)은 고치지 않는다.
+SETTING_FIELDS = {"emitter": {"MinTimeToEmit": ("num", 0, 600), "MaxTimeToEmit": ("num", 0, 600), "UpTo": ("int", 0, 500), "RandomPartPosition": ("bool",), "RandomPartOrientation": ("bool",),
+                              "Parts": ("names",), "Bases": ("names",)},
+                  "sensor": {"Range": ("num", 0.02, 10)}}
+RANGE_MAX = {"DiffusePhotoelectricSensor": 1.6, "CapacitiveSensor": 0.2, "InductiveSensor": 0.1}       # 설명서의 Sensing range
+
+
+def _objects(text: str):
+    import re
+    for m in re.finditer(r"<Object\b.*?</Object>", text, re.S):
+        pf = re.search(r'<Proxy PrefabName="([^"]+)" Key="([^"]+)"', m.group(0))
+        if pf:
+            yield m, pf.group(1), pf.group(2)
+
+
+def read_settings(path: str | Path) -> dict:
+    """장면의 고칠 수 있는 설정 → {items[{id(E1·S3), key, kind emitter|sensor, prefab, name, values{…}, parts[], bases[]}], part_names[], base_names[]}"""
+    import re
+    raw = Path(path).read_bytes()
+    text = raw[3:].decode("utf-8") if raw[:3] == b"\xef\xbb\xbf" else raw.decode("utf-8")
+    items, ne, ns, pn, bn = [], 0, 0, [], []
+    for el, into in (("Parts", pn), ("Bases", bn)):
+        for m in re.finditer(rf"<{el}\b([^>]*)/?>", text):
+            into += [a for a in re.findall(r'(\w+)="', m.group(1)) if a not in into]
+    for m, prefab, key in _objects(text):
+        t = m.group(0)
+        nm = re.search(r'<(?:Binary|Numeric|Float|Int)\w* Name="([^"]*)"', t)
+        name = nm.group(1) if nm else prefab
+        em = re.search(r"<Emitter\b([^>]*)>(.*?)</Emitter>", t, re.S)
+        if em:
+            ne += 1
+            at = dict(re.findall(r'(\w+)="([^"]*)"', em.group(1)))
+            on = lambda el: [a for a, v in re.findall(r'(\w+)="([^"]*)"', (re.search(rf"<{el}\b([^>]*)/?>", em.group(2)) or [None, ""])[1]) if v == "True"]  # noqa: E731
+            items.append({"id": f"E{ne}", "key": key, "kind": "emitter", "prefab": prefab, "name": name, "values": at, "parts": on("Parts"), "bases": on("Bases")})
+            continue
+        se = re.search(r'<Sensor\b[^>]*\bRange="([^"]*)"', t)
+        if se:
+            ns += 1
+            items.append({"id": f"S{ns}", "key": key, "kind": "sensor", "prefab": prefab, "name": name, "values": {"Range": se.group(1)}})
+    return {"items": items, "part_names": pn, "base_names": bn}
+
+
+def settings_text(st: dict) -> str:
+    """AI에게 줄 글: 고칠 수 있는 설정과 지금 값"""
+    rows = []
+    for it in st["items"]:
+        v = it["values"]
+        if it["kind"] == "emitter":
+            rows.append(f"  {it['id']} Emitter '{it['name']}': MinTimeToEmit {v.get('MinTimeToEmit')} · MaxTimeToEmit {v.get('MaxTimeToEmit')} · UpTo {v.get('UpTo')} · "
+                        f"Parts {it['parts'] or '없음'} · Bases {it['bases'] or '없음'} · RandomPartPosition {v.get('RandomPartPosition')} · RandomPartOrientation {v.get('RandomPartOrientation')}")
+        else:
+            rows.append(f"  {it['id']} {it['prefab']} '{it['name']}': Range {v.get('Range')}" + (f" (이 종류의 한계 {RANGE_MAX[it['prefab']]} m)" if it["prefab"] in RANGE_MAX else ""))
+    if not rows:
+        return ""
+    return ("[Factory IO 장면의 설정 — 앱이 값을 바꿀 수 있는 것(바꾸면 Factory IO가 장면을 다시 연다)]\n" + "\n".join(rows)
+            + f"\n  Parts에 쓸 수 있는 이름: {', '.join(st['part_names']) or '없음'} · Bases: {', '.join(st['base_names']) or '없음'}")
+
+
+def clean_setting_changes(st: dict, changes) -> list[dict]:
+    """AI가 낸 설정 변경을 검사해 정리 → [{id, key, name, kind, field, old, new, why}] (모르는 id·필드·범위 밖 값·지금과 같은 값은 버린다)"""
+    by = {it["id"]: it for it in st["items"]}
+    out = []
+    for c in changes if isinstance(changes, list) else []:
+        it = by.get(str((c or {}).get("id") or "").strip().upper()) if isinstance(c, dict) else None
+        spec = it and SETTING_FIELDS[it["kind"]].get(str(c.get("field") or ""))
+        if not spec:
+            continue
+        f, v = c["field"], c.get("value")
+        try:
+            if spec[0] == "bool":
+                new = "True" if (v is True or str(v).strip().lower() in ("true", "1", "yes", "on")) else "False"
+                old = it["values"].get(f, "")
+                if new == old:
+                    continue
+            elif spec[0] == "names":
+                allowed = st["part_names"] if f == "Parts" else st["base_names"]
+                names = [n for n in (v if isinstance(v, list) else str(v or "").replace(",", " ").split()) if n in allowed]
+                names = list(dict.fromkeys(names))
+                new, old = ", ".join(names), ", ".join(it["parts"] if f == "Parts" else it["bases"])
+                if sorted(names) == sorted(it["parts"] if f == "Parts" else it["bases"]):
+                    continue
+            else:
+                x = float(v)
+                hi = min(spec[2], RANGE_MAX.get(it["prefab"], spec[2])) if f == "Range" else spec[2]
+                if f == "Range" and it["prefab"] not in RANGE_MAX:
+                    hi = min(hi, max(2 * float(it["values"].get("Range") or 0), 0.2))        # 한계를 모르는 종류: 지금 값의 두 배까지만
+                if not spec[1] <= x <= hi:
+                    continue
+                new = str(int(x)) if spec[0] == "int" else (f"{x:.4f}".rstrip("0").rstrip(".") or "0")
+                old = it["values"].get(f, "")
+                if old and abs(float(old) - x) < 1e-6:
+                    continue
+        except (TypeError, ValueError):
+            continue
+        out.append({"id": it["id"], "key": it["key"], "name": it["name"], "kind": it["kind"], "field": f, "old": old, "new": new, "why": str(c.get("why") or "")[:300]})
+    return out[:40]
+
+
+def write_settings(path: str | Path, changes: list[dict]) -> dict:
+    """정리된 설정 변경(clean_setting_changes의 결과)을 장면 파일에 넣는다 — 그 속성 값만 고치고 나머지 글은 그대로. 백업을 남기고, 다시 읽어 태그·설비가 그대로인지 확인.
+    Factory IO가 열어 둔 장면에는 바로 안 먹는다 → 다시 열어야 한다(부르는 쪽이 새로 고침)."""
+    import re
+    import time as _t
+    p = Path(path)
+    raw = p.read_bytes()
+    bom = raw[:3] == b"\xef\xbb\xbf"
+    text = raw[3:].decode("utf-8") if bom else raw.decode("utf-8")
+    by: dict[str, list[dict]] = {}
+    for c in changes:
+        by.setdefault(c["key"], []).append(c)
+    parts, last, done = [], 0, []
+    for m, _prefab, key in _objects(text):
+        if key not in by:
+            continue
+        t = m.group(0)
+        for c in by[key]:
+            f, new = c["field"], c["new"]
+            if f in ("Parts", "Bases"):
+                names = [n for n in new.replace(",", " ").split() if n]
+                pat = re.compile(rf"<{f}\b[^>]*/>")
+                if not pat.search(t):
+                    raise ValueError(f"{c['name']}: 장면 파일에서 {f} 칸을 찾지 못했습니다")
+                t = pat.sub("<" + f + "".join(f' {n}="True"' for n in names) + " />", t, count=1)
+            else:
+                el = "Emitter" if c["kind"] == "emitter" else "Sensor"
+                pat = re.compile(rf'(<{el}\b[^>]*\b{f}=")[^"]*(")')
+                if not pat.search(t):
+                    raise ValueError(f"{c['name']}: 장면 파일에서 {f} 값을 찾지 못했습니다")
+                t = pat.sub(lambda mm: mm.group(1) + new + mm.group(2), t, count=1)
+            done.append(c)
+        mn, mx = re.search(r'<Emitter\b[^>]*\bMinTimeToEmit="([^"]*)"', t), re.search(r'<Emitter\b[^>]*\bMaxTimeToEmit="([^"]*)"', t)
+        if mn and mx and float(mn.group(1)) > float(mx.group(1)):
+            raise ValueError(f"{by[key][0]['name']}: 최소 간격({mn.group(1)}초)이 최대 간격({mx.group(1)}초)보다 깁니다")
+        parts.append(text[last:m.start()] + t)
+        last = m.end()
+    if not done:
+        raise ValueError("바꿀 설정을 장면 파일에서 찾지 못했습니다")
+    new_text = "".join(parts) + text[last:]
+    before_scene, before_lay = read_scene(p), read_layout(p)
+    tmp = p.with_name(p.name + ".settmp")
+    tmp.write_bytes((b"\xef\xbb\xbf" if bom else b"") + new_text.encode("utf-8"))
+    try:
+        after_scene, after_lay = read_scene(tmp), read_layout(tmp)
+        strip = lambda sc: {t: [(x["addr"], x["key"]) for x in sc["tags"][t]] for t in TABLES}  # noqa: E731
+        if strip(after_scene) != strip(before_scene) or len(after_lay["parts"]) != len(before_lay["parts"]):
+            raise ValueError("고친 파일에서 예전 내용이 달라져 저장하지 않았습니다 (원본은 그대로입니다)")
+        recent = sorted((b for b in p.parent.glob(p.name + ".bak-*") if _t.time() - b.stat().st_mtime < 600), key=lambda b: b.stat().st_mtime)
+        backup = recent[-1] if recent else p.with_name(p.name + ".bak-" + _t.strftime("%Y%m%d-%H%M%S"))
+        if not recent:
+            backup.write_bytes(raw)
+        tmp.replace(p)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return {"backup": str(backup), "path": str(p), "changed": len(done)}
