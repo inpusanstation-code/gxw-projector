@@ -494,3 +494,17 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .set-sec { break-inside: avoid; margin: 0 0 14px; }
 .set-sec > h3:first-child { margin-top: 0; }
 @media (max-width: 900px) { .set-cols { column-count: 1; } }
+/* ---------------- Factory IO 화면 (떠 있는 작은 창) ---------------- */
+#fioView { position: fixed; right: 18px; bottom: 44px; z-index: 40; width: 460px; height: 300px; min-width: 220px; min-height: 150px; max-width: 96vw; max-height: 90vh;
+  display: flex; flex-direction: column; background: #fff; border: 1px solid #7F8A99; box-shadow: 3px 4px 16px rgba(0,0,0,.35); resize: both; overflow: hidden; }
+#fioView[hidden] { display: none; }
+.fv-head { flex: none; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 8px; background: linear-gradient(#EEF1F5, #DDE2E8); border-bottom: 1px solid #B7BCC4; cursor: move; user-select: none; font-size: 0.9rem; }
+.fv-head small { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fv-head b { white-space: nowrap; }
+.fv-head select { font: inherit; font-size: 0.8rem; height: 20px; width: auto; flex: none; padding: 0 2px; }
+.fv-head button { width: 22px; height: 20px; border: 0; background: none; font-size: 1rem; cursor: pointer; }
+.fv-head button:hover { background: #E81123; color: #fff; }
+.fv-body { flex: 1; min-height: 0; display: grid; place-items: center; background: #23262B; }
+.fv-body img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+.fv-body p { color: #C9CDD3; font-size: 0.9rem; padding: 12px; text-align: center; margin: 0; }
+.vision-note { margin-top: 6px; font-size: 0.8rem; color: var(--muted); }

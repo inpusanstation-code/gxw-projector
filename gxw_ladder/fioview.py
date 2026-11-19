@@ -1,0 +1,179 @@
+"""Factory IO 화면 보기 — Factory IO 창을 찍어 앱에 보여 주고(보기 전용), 같은 그림을 AI에게 '눈'으로 준다.
+
+사용자: "factory io화면도 앱으로 보면서". Factory IO는 따로 도는 프로그램(Unity 창)이라 앱 안에 넣을 수는 없고, 창을 계속 찍는다.
+Windows에서만 된다(ctypes — user32·gdi32). 순서:
+  창 찾기(`find_window`: Factory IO 프로세스의 보이는 창 가운데 가장 큰 것, 없으면 제목에 'Factory I/O')
+  → 찍기(`_grab_bgra`: PrintWindow(PW_RENDERFULLCONTENT) — 다른 창에 가려 있어도 찍힌다. 온통 검으면 화면에서 그 자리를 BitBlt)
+  → 줄이기(StretchBlt HALFTONE) → JPEG(Pillow) / Pillow가 없으면 PNG(zlib).
+**이 파일의 Windows 쪽은 개발 환경(리눅스)에서 돌려 보지 못했다** — 인코딩·크기 계산만 시험이 있다. 실제 PC에서 확인되면 여기 적을 것.
+"""
+from __future__ import annotations
+
+import struct
+import sys
+import zlib
+
+WINDOWS = sys.platform == "win32"
+TITLE_HINTS = ("factory i/o", "factory io")
+
+
+class ViewError(Exception):
+    pass
+
+
+def fit(w: int, h: int, max_w: int) -> tuple[int, int]:
+    """가로를 max_w까지 줄인 크기(비율 유지, 키우지는 않음)"""
+    if w <= 0 or h <= 0:
+        raise ViewError("창 크기가 0입니다 — Factory IO 창이 최소화돼 있는지 확인하세요")
+    if w <= max_w:
+        return w, h
+    return max_w, max(1, round(h * max_w / w))
+
+
+def encode(bgra: bytes, w: int, h: int, quality: int = 72) -> tuple[bytes, str]:
+    """BGRA(위에서 아래로) → (바이트, MIME). Pillow가 있으면 JPEG, 없으면 PNG."""
+    if len(bgra) != w * h * 4:
+        raise ViewError(f"그림 크기가 맞지 않습니다 ({len(bgra)} ≠ {w}×{h}×4)")
+    try:
+        import io
+
+        from PIL import Image
+        out = io.BytesIO()
+        Image.frombuffer("RGB", (w, h), bgra, "raw", "BGRX", 0, 1).save(out, "JPEG", quality=quality)
+        return out.getvalue(), "image/jpeg"
+    except ImportError:
+        return _png(bgra, w, h), "image/png"
+
+
+def _png(bgra: bytes, w: int, h: int) -> bytes:
+    rgb = bytearray(w * h * 3)
+    rgb[0::3], rgb[1::3], rgb[2::3] = bgra[2::4], bgra[1::4], bgra[0::4]
+    stride = w * 3
+    raw = b"".join(b"\x00" + bytes(rgb[y * stride:(y + 1) * stride]) for y in range(h))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 1)) + chunk(b"IEND", b""))
+
+
+def is_blank(bgra: bytes) -> bool:
+    """온통 검은 그림인가(PrintWindow가 못 찍었을 때) — 군데군데만 본다"""
+    step = max(4, (len(bgra) // 4000) & ~3)
+    return not any(bgra[i] or bgra[i + 1] or bgra[i + 2] for i in range(0, len(bgra) - 3, step))
+
+
+# ---------------------------------------------------------------- Windows
+def _api():
+    import ctypes
+    from ctypes import wintypes as wt
+    u, g = ctypes.windll.user32, ctypes.windll.gdi32
+    H = ctypes.c_void_p
+    sig = {
+        u.IsWindowVisible: ([H], wt.BOOL), u.IsIconic: ([H], wt.BOOL), u.GetWindowTextLengthW: ([H], ctypes.c_int),
+        u.GetWindowTextW: ([H], ctypes.c_int), u.GetWindowThreadProcessId: ([H, ctypes.POINTER(wt.DWORD)], wt.DWORD),
+        u.GetClientRect: ([H, ctypes.POINTER(wt.RECT)], wt.BOOL), u.ClientToScreen: ([H, ctypes.POINTER(wt.POINT)], wt.BOOL),
+        u.GetDC: ([H], H), u.ReleaseDC: ([H, H], ctypes.c_int), u.PrintWindow: ([H, H, wt.UINT], wt.BOOL),
+        g.CreateCompatibleDC: ([H], H), g.CreateCompatibleBitmap: ([H, ctypes.c_int, ctypes.c_int], H), g.SelectObject: ([H, H], H),
+        g.DeleteObject: ([H], wt.BOOL), g.DeleteDC: ([H], wt.BOOL), g.SetStretchBltMode: ([H, ctypes.c_int], ctypes.c_int),
+        g.BitBlt: ([H, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, H, ctypes.c_int, ctypes.c_int, wt.DWORD], wt.BOOL),
+        g.StretchBlt: ([H, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, H, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.DWORD], wt.BOOL),
+        g.GetDIBits: ([H, H, wt.UINT, wt.UINT, ctypes.c_void_p, ctypes.c_void_p, wt.UINT], ctypes.c_int),
+    }
+    for fn, (args, res) in sig.items():
+        if fn is not u.GetWindowTextW:
+            fn.argtypes = args
+        fn.restype = res
+    u.GetWindowTextW.argtypes = [H, ctypes.c_wchar_p, ctypes.c_int]
+    return ctypes, wt, u, g
+
+
+def find_window(pid: int | None = None) -> dict | None:
+    """Factory IO 창: {hwnd, title, w, h}. pid를 알면 그 프로세스의 창, 모르면 제목으로."""
+    if not WINDOWS:
+        return None
+    ctypes, wt, u, _g = _api()
+    found = []
+    proto = ctypes.WINFUNCTYPE(wt.BOOL, ctypes.c_void_p, ctypes.c_void_p)
+
+    def each(hwnd, _l):
+        if not u.IsWindowVisible(hwnd):
+            return True
+        n = u.GetWindowTextLengthW(hwnd)
+        buf = ctypes.create_unicode_buffer(n + 1)
+        u.GetWindowTextW(hwnd, buf, n + 1)
+        owner = wt.DWORD()
+        u.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        title = buf.value
+        if (pid and owner.value == pid) or (not pid and any(t in title.lower() for t in TITLE_HINTS)):
+            rc = wt.RECT()
+            u.GetClientRect(hwnd, ctypes.byref(rc))
+            found.append({"hwnd": hwnd, "title": title, "w": rc.right - rc.left, "h": rc.bottom - rc.top, "min": bool(u.IsIconic(hwnd))})
+        return True
+
+    cb = proto(each)
+    u.EnumWindows.argtypes = [proto, ctypes.c_void_p]
+    u.EnumWindows(cb, None)
+    return max(found, key=lambda f: f["w"] * f["h"]) if found else None
+
+
+def _grab_bgra(hwnd, max_w: int) -> tuple[bytes, int, int]:
+    ctypes, wt, u, g = _api()
+    rc = wt.RECT()
+    u.GetClientRect(hwnd, ctypes.byref(rc))
+    w, h = rc.right - rc.left, rc.bottom - rc.top
+    tw, th = fit(w, h, max_w)
+    win = u.GetDC(hwnd)
+    if not win:
+        raise ViewError("Factory IO 창을 읽지 못했습니다")
+    full_dc = small_dc = full_bmp = small_bmp = None
+    try:
+        full_dc, small_dc = g.CreateCompatibleDC(win), g.CreateCompatibleDC(win)
+        full_bmp, small_bmp = g.CreateCompatibleBitmap(win, w, h), g.CreateCompatibleBitmap(win, tw, th)
+        g.SelectObject(full_dc, full_bmp)
+        g.SelectObject(small_dc, small_bmp)
+        g.SetStretchBltMode(small_dc, 4)                      # HALFTONE
+
+        def read() -> bytes:
+            g.StretchBlt(small_dc, 0, 0, tw, th, full_dc, 0, 0, w, h, 0x00CC0020)       # SRCCOPY
+            head = struct.pack("<IiiHHIIiiII", 40, tw, -th, 1, 32, 0, 0, 0, 0, 0, 0)    # BITMAPINFOHEADER, 위에서 아래로
+            info = ctypes.create_string_buffer(head, 40 + 12)
+            buf = ctypes.create_string_buffer(tw * th * 4)
+            if not g.GetDIBits(small_dc, small_bmp, 0, th, buf, info, 0):
+                raise ViewError("그림을 읽지 못했습니다 (GetDIBits)")
+            return buf.raw
+
+        ok = u.PrintWindow(hwnd, full_dc, 1 | 2)              # PW_CLIENTONLY | PW_RENDERFULLCONTENT
+        data = read() if ok else b""
+        if not ok or is_blank(data):                          # 못 찍었으면 화면에서 그 자리를 — 가려 있으면 가린 것이 찍힌다
+            pt = wt.POINT(0, 0)
+            u.ClientToScreen(hwnd, ctypes.byref(pt))
+            scr = u.GetDC(None)
+            try:
+                g.BitBlt(full_dc, 0, 0, w, h, scr, pt.x, pt.y, 0x00CC0020)
+            finally:
+                u.ReleaseDC(None, scr)
+            data = read()
+        return data, tw, th
+    finally:
+        for obj in (full_bmp, small_bmp):
+            if obj:
+                g.DeleteObject(obj)
+        for dc in (full_dc, small_dc):
+            if dc:
+                g.DeleteDC(dc)
+        u.ReleaseDC(hwnd, win)
+
+
+def grab(max_w: int = 960, pid: int | None = None, quality: int = 72) -> dict:
+    """한 장 찍기 → {data(바이트), mime, w, h, title}. 안 되면 ViewError(사용자에게 보일 글)."""
+    if not WINDOWS:
+        raise ViewError("Factory IO 화면 보기는 Windows에서만 됩니다")
+    win = find_window(pid) or (find_window(None) if pid else None)
+    if not win:
+        raise ViewError("Factory IO 창을 찾지 못했습니다 — Factory IO를 켜 두세요")
+    if win["min"]:
+        raise ViewError("Factory IO 창이 최소화돼 있습니다 — 창을 복원하세요(다른 창에 가려지는 것은 괜찮습니다)")
+    bgra, w, h = _grab_bgra(win["hwnd"], int(max_w))
+    data, mime = encode(bgra, w, h, quality)
+    return {"data": data, "mime": mime, "w": w, "h": h, "title": win["title"]}

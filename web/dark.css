@@ -328,3 +328,11 @@
 :root[data-theme="dark"] .fix-state.bad { color: var(--bad); }
 :root[data-theme="dark"] .tutor-tb.on { background: #1A365C; border-color: #416BA7; }
 :root[data-theme="dark"] .set-cols { column-rule: 1px solid var(--line); }
+:root[data-theme="dark"] #fioView { background: #1C1C1C; border: 1px solid #7E8998; box-shadow: 3px 4px 16px rgba(0,0,0,.35); }
+:root[data-theme="dark"] .fv-head { background: linear-gradient(#27313D, #364250); border-bottom: 1px solid #5B626F; }
+:root[data-theme="dark"] .fv-head small { color: var(--muted); }
+:root[data-theme="dark"] .fv-head button { border: 0; background: none; }
+:root[data-theme="dark"] .fv-head button:hover { background: #E34956; color: #1C1C1C; }
+:root[data-theme="dark"] .fv-body { background: #C9CDD3; }
+:root[data-theme="dark"] .fv-body p { color: #4E555F; }
+:root[data-theme="dark"] .vision-note { color: var(--muted); }

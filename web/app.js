@@ -59,6 +59,7 @@ const MENUS = () => [
     ["축소", "Ctrl+휠↓", () => setZoom(P.zoom - 0.1)],
     ["100%", "", () => setZoom(1)],
     "-",
+    ["Factory IO 화면 (작은 창)", "", () => fvToggle(), false, !$("#fioView").hidden],
     ["다크 모드", "", () => saveSettings({ theme: document.documentElement.dataset.theme === "dark" ? "light" : "dark" }), false, document.documentElement.dataset.theme === "dark"],
     ["pymodbus 코드 (래더 옆)", "Ctrl+Shift+P", () => codeToggle(), !P.proj, !$("#codePane").hidden],
     "-",
@@ -817,6 +818,7 @@ async function tutorRunFirst(card, req, rec) {
       if (!res.ok) { a.classList.add("err"); a.textContent = (res.error || "실패했습니다") + "\n→ 상태 막대의 AI 칩(또는 설정)에서 AI 연결을 확인하세요."; card.turns.pop(); }
       else if (first) a.textContent = "(빈 답변)";
       else card.ctxStep = tutorLinkify(a, card.ctxStep);       // 이 답이 말한 스텝을 다음 답의 문맥으로
+      if (res.ok && res.vision?.sent) a.insertAdjacentHTML("afterend", visionNote(res.vision));
     },
   };
 }
@@ -852,6 +854,52 @@ async function tutorIncoming() {                         // 앱 밖의 AI가 해
   const r = await api("tutor_topics"); if (r?.ok) { if ((r.notes || []).length < (Tutor.shown || 0)) Tutor.shown = 0; tutorNotes(r); }
   tutorButtons();
 }
+/* ---------------- Factory IO 화면 (떠 있는 작은 창) ----------------
+   파이썬(gxw_ladder/fioview.py)이 Factory IO 창을 찍어 주고, 열려 있는 동안 간격을 두고 다시 받는다(앞 장을 받은 뒤에 다음 장).
+   보기 전용. 같은 화면을 해설·문제 고치기 때 AI에게도 보낸다(설정 ai_vision). */
+const FV = { timer: 0, busy: false };
+function fvSave() {
+  const el = $("#fioView"), r = el.getBoundingClientRect();
+  lsSet("gx_fio_view", JSON.stringify({ open: !el.hidden, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), rate: $("#fvRate").value }));
+}
+async function fvTick() {
+  clearTimeout(FV.timer);
+  const el = $("#fioView");
+  if (el.hidden) return;
+  if (!document.hidden && !FV.busy) {
+    FV.busy = true;
+    try {
+      const r = await window.pywebview.api.fio_view(Math.round(el.clientWidth * Math.min(2, devicePixelRatio || 1)));
+      const img = $("#fvImg"), msg = $("#fvMsg");
+      if (r?.ok) { img.src = r.src; img.hidden = false; msg.hidden = true; $("#fvInfo").textContent = `${r.w}×${r.h}`; }
+      else { img.hidden = true; msg.hidden = false; msg.textContent = r?.error || "화면을 받지 못했습니다"; $("#fvInfo").textContent = ""; }
+    } catch (e) { /* 다음에 다시 */ }
+    FV.busy = false;
+  }
+  FV.timer = setTimeout(fvTick, $("#fioView img[hidden]") ? 2000 : +$("#fvRate").value);
+}
+function fvToggle(on) {
+  const el = $("#fioView"), show_ = on ?? el.hidden;
+  el.hidden = !show_; $("#fioBtn").classList.toggle("on", show_);
+  if (show_) fvTick(); else clearTimeout(FV.timer);
+  fvSave(); renderMenubar();
+}
+(() => {
+  let st = {}; try { st = JSON.parse(lsGet("gx_fio_view") || "{}"); } catch (e) { /* 처음 */ }
+  const el = $("#fioView");
+  if (st.w) Object.assign(el.style, { width: st.w + "px", height: st.h + "px" });
+  if (st.x != null) Object.assign(el.style, { left: Math.max(0, Math.min(innerWidth - 120, st.x)) + "px", top: Math.max(0, Math.min(innerHeight - 60, st.y)) + "px", right: "auto", bottom: "auto" });
+  if (st.rate) $("#fvRate").value = st.rate;
+  dragBy($(".fv-head", el), el);
+  el.addEventListener("mouseup", fvSave);
+  $("#fvRate").addEventListener("change", () => { fvSave(); fvTick(); });
+  $("#fvClose").addEventListener("click", () => fvToggle(false));
+  $("#fioBtn").addEventListener("click", () => fvToggle());
+  document.addEventListener("visibilitychange", () => !document.hidden && fvTick());
+  if (st.open) setTimeout(() => fvToggle(true), 800);
+})();
+const visionNote = (v) => !v?.sent ? "" : `<div class="vision-note">${v.error ? "Factory IO 화면은 AI가 받지 못했습니다 — " + esc(String(v.error).slice(0, 140)) : "Factory IO 화면 캡처도 함께 보았습니다"}</div>`;
+
 /* ---------------- 문제 고치기 ----------------
    Factory IO에서 본 문제를 적으면 AI가 기록(장치가 바뀐 순간)과 래더에서 원인을 찾아 회로 단위 수정안을 낸다(파이썬 fixer.py).
    기본은 전/후를 보고 [적용]. [자동 적용]이 켜져 있으면 바로 넣고, 몇 초 뒤 고쳐졌는지 확인해 안 됐으면 다시(최대 FIX_ROUNDS번). */
@@ -877,6 +925,7 @@ function fixRender(body, r, id) {
   if (p.scene_advice) h += `<h5>Factory IO 장면에서 직접 손볼 것</h5><div class="tutor-a">${esc(p.scene_advice)}</div>`;
   const warn = [...(p.errors || []), ...(p.problems || [])];
   if (warn.length) h += `<h5>걸린 것</h5><div class="tutor-a err">${esc(warn.join("\n"))}</div>`;
+  h += visionNote(p.vision);
   h += `<div class="fix-acts">${p.can_apply ? `<button class="btn primary small" data-fixapply="${id}">적용</button><button class="btn small" data-fixdrop>버리기</button>` : p.fixed === true ? "" : st("", p.errors?.length ? "검사에 걸려 적용할 수 없습니다" : "고칠 것을 내지 않았습니다 — 문제를 더 자세히 적거나 한 번 더 돌려 기록에 남겨 보세요")}</div>`;
   body.innerHTML = h;
   $$(".tutor-a", body).forEach((a) => !a.classList.contains("err") && tutorLinkify(a));
