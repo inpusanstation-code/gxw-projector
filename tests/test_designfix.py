@@ -133,6 +133,23 @@ def test_design_fix_rebuilds_the_ladder_saves_the_design_and_can_be_undone(scene
         u = api.fix_undo()
         assert u["ok"] and u["design"] and "\n".join(str(i) for i in api._loaded.instructions) == before and api._spec_load(str(scene_path))["steps"][0]["outs"] == []
         assert not api.design_fix_poll("nope")["ok"]
+        # ---- 자동 저장: 적용한 수정은 편집본으로 바로 저장되고(다시 열면 그대로), 되돌려 원래대로면 편집본이 지워진다
+        ef = api._edit_file(api._loaded)
+        assert not ef.exists()                                                          # 위에서 되돌려 원래 프로그램이다
+        assert api.apply_il(before + "\nLD M999\nOUT M998")["ok"] and ef.exists() and "OUT M998" in ef.read_text(encoding="utf-8")
+        proj_path = api._loaded.path
+        assert api.open_project(proj_path)["ok"] and "OUT M998" in "\n".join(str(i) for i in api._loaded.instructions) and api._project_json()["edited"]
+        assert api.revert_il()["ok"] and not ef.exists()
+        # ---- 같은 래더인 다른 파일을 열면(예: .gxw로 저장해 둔 것) 장면에서 만든 프로젝트의 매핑·장면 연결을 물려받는다
+        other = tmp_path / "copy_of_line.txt"
+        other.write_text(before + "\n", encoding="utf-8")
+        assert api.open_project(str(other))["ok"] and api._rt.mapping.get("scene") == str(scene_path) and api.design_info()["has"]
+        diff = tmp_path / "different.txt"
+        diff.write_text("LD X0\nOUT Y20\n", encoding="utf-8")
+        assert api.open_project(str(diff))["ok"] and not api._rt.mapping.get("scene")                  # 다른 래더는 물려받지 않는다
+        r2 = api.project_set_scene(str(scene_path))
+        assert r2["ok"] and api._rt.mapping.get("scene") == str(scene_path) and r2["has_design"]       # 손으로 잇기
+        assert api.open_project(proj_path)["ok"]
         # ---- QA에서 정하는 설정: AI가 임의로 정했던 것(ui.assumed)을 답으로 바꾼다 — 문제 글 없이 답만으로도
         api.scene_spec_save(str(scene_path), {**SPEC, "ui": {"hd": {}, "assumed": [{"q": "무게가 얼마 미만이면 불량?", "kind": "number", "default": "10"}, {"q": "뚜껑 라인도?", "kind": "choice", "default": "아니오"}]}})
         assert [a["default"] for a in api.design_info()["assumed"]] == ["10", "아니오"]

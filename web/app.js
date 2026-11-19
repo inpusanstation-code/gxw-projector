@@ -527,6 +527,12 @@ function scShowScene(r) {
   list.value = SC.path;
   scRenderIo(r.scene.tags);
   $("#scResult").hidden = true; $("#scOpen").disabled = true;
+  if (r.project) {                                           // 이 장면으로 만들어 둔 프로젝트가 있다 → 처음부터 다시 만들지 않고 이어서(사용자: "배치도를 매번 인식시켜서 처음부터 계속 해야 하잖아")
+    SC.resume = r.project; $("#scResult").hidden = false;
+    $("#scResult").innerHTML = `<div class="sc-resume"><b>이 장면으로 만들어 둔 프로젝트가 있습니다</b> — ${esc(r.project.name)}${r.project.edited ? " (고친 내용 자동 저장됨)" : ""}
+      <div class="sc-res-acts"><button class="btn primary" data-scresume="qa">이어서 열고 QA 계속</button><button class="btn" data-scresume="open">이어서 열기</button>
+      <span class="sp-hint">공정 설계도 저장돼 있습니다. 새로 만들려면 아래 [AI로 래더 만들기]·[설계대로 래더 만들기].</span></div></div>`;
+  }
   SC.tags = r.scene.tags;
   SC.spec = r.spec && Array.isArray(r.spec.steps) ? r.spec : spDefault(SC.tags);       // 저장해 둔 설계가 있으면 그대로
   for (const st of SC.spec.steps) { st.outs ||= []; st.sets ||= []; st.sort ||= []; st.until ||= { type: "on", dev: "" }; }
@@ -1782,6 +1788,11 @@ async function scOpenProject(qa) {                          // qa = 열고 바�
   }
 }
 $("#scOpen").addEventListener("click", () => scOpenProject(false));
+$("#scResult").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-scresume]"); if (!b || !SC.resume) return;
+  $("#sceneDlg").close(); await openPath(SC.resume.path); show("ladder");
+  if (b.dataset.scresume === "qa") qaStart();
+});
 $("#scOpenQa").addEventListener("click", () => scOpenProject(true));
 async function openPath(path) {
   const r = await api("open_project", path);
@@ -1801,7 +1812,7 @@ function refreshProject(project) {
   ps.hidden = (P.proj.programs || []).length < 2;
   ps.innerHTML = (P.proj.programs || []).map((n) => `<option ${n === P.proj.program ? "selected" : ""}>${esc(n)}</option>`).join("");
   $("#editedTag").hidden = !P.proj.edited;
-  $("#editedTag").textContent = P.proj.edited ? (P.proj.edit_saved ? "편집본" : "편집됨 · 저장 안 함") : "";
+  $("#editedTag").textContent = P.proj.edited ? (P.proj.edit_saved ? "편집본 · 자동 저장됨" : "편집됨 · 저장 안 함") : "";
   const n = P.proj.unknown?.length || 0;
   $("#suggestBtn").hidden = !n; $("#suggestCount").textContent = n ? String(n) : "";
   $("#devList").dataset.sig = "";
@@ -2269,6 +2280,7 @@ async function fvMapLoad() {
   $("#fvCamBar").dataset.scene = FV.layout?.path || "";
   $("#fvCamBar")._afterWire = () => { fvLoadCtl(); fvMapLoad(); };
   $("#fvPart").textContent = r?.ok ? FV_PART_HINT : (r?.error || "배치도를 읽지 못했습니다");
+  if (!r?.ok && P.proj) $("#fvPart").insertAdjacentHTML("beforeend", ` <button class="ask" data-fvscene title="이 프로젝트에 Factory IO 장면 파일(.factoryio)을 이어 준다 — 배치도·공정 설계·QA가 그 장면을 쓴다. 한 번 이으면 기억한다">장면 파일 잇기…</button>`);
   fvMapLive();
 }
 function fvPart(i) {
@@ -2289,6 +2301,12 @@ function tutorFocus(f) {                                    // 배치도에서 �
 }
 $("#tutorFocus").addEventListener("click", (e) => { if (e.target.closest("button")) tutorFocus(null); });
 $("#fvPart").addEventListener("click", async (e) => {
+  if (e.target.closest("[data-fvscene]")) {                   // 장면이 안 이어진 프로젝트(다른 데서 만든 .gxw 등)에 장면을 잇는다
+    const remap = confirm("I/O 매핑도 고르는 장면의 태그대로 바꿀까요?\n\n· [확인] 이 래더가 그 장면에서 만든 것(X0·Y20… 이 장면 주소 순)일 때\n· [취소] 매핑은 그대로 두고 장면만 잇기");
+    const r = await api("project_set_scene", null, remap);
+    if (r?.ok && !r.cancel) { toast(`장면을 이었습니다 — ${r.scene.split(/[\\/]/).pop()}` + (r.has_design ? " · 저장해 둔 공정 설계가 있어 QA·설계 고치기를 쓸 수 있습니다" : ""), false, 8000); fvLoadCtl(); fvMapLoad(); designCheck(); }
+    return;
+  }
   const tg = e.target.closest(".tg"), ask = e.target.closest("[data-fvask]");
   if (tg && !tg.classList.contains("no")) { const i = tutorIndex().byDev.get(devKey(tg.dataset.dev))?.[0]; if (i != null) tutorGoInstr(i); }
   if (ask && FV.part) {
@@ -2808,6 +2826,22 @@ function qaNowHTML(r) {
      <div class="qa2-sub qa2-how">아래 단추로: <b>①</b> 본 것을 적고 고치게 → <b>②</b> 수정안이 오면 적용하고 다시 돌리기 → 통과하면 <b>③</b> 됐다</div>
      <div class="qa2-sub">Factory IO에서 본 것(예: 부품이 기계 앞에 서 있다 / 집게가 안 내려온다)을 아래 칸에 적고 ${isPart ? "[이 설비를 AI에게 고치게]. 다른 설비는 배치도에서 누르고, Ctrl+클릭으로 차례에 더합니다" : "[이 구역을 AI에게 고치게]. 다른 구역은 아래 칩에서, 설비 단위로는 배치도에서 고릅니다"}.</div>`);
 }
+/* 하던 QA를 이어 가게: 고른 설비 차례·됐다 표시·지금 구역을 프로젝트마다 기억한다(localStorage) — 앱이 업데이트로 다시 켜져도 [QA 세션]을 누르면 그 자리에서 */
+function qaKey() { return "gx_qa_" + (P.proj?.title || ""); }
+function qaSave() {
+  if (!QA.on || !P.proj) return;
+  const t = QA.target, v = JSON.stringify({ queue: QA.queue, qi: QA.qi, doneParts: QA.doneParts, solved: QA.solved, zone: t && t.part == null ? { li: t.li, name: t.name, occ: t.occ } : null });
+  if (v !== QA.saved) { QA.saved = v; lsSet(qaKey(), v); }
+}
+function qaRestore() {
+  let v = null; try { v = JSON.parse(lsGet(qaKey()) || "null"); } catch (e) { /* 없음 */ }
+  if (!v || !QA.st?.lines) return;
+  const P2 = FVMAP.L?.parts || [];
+  QA.solved = v.solved || {}; QA.doneParts = v.doneParts || {};
+  QA.queue = (v.queue || []).filter((i) => P2[i]);
+  if (QA.queue.length) { qaQueueGo(Math.min(v.qi || 0, QA.queue.length - 1)); toast(`지난번 QA를 이어 갑니다 — 고른 설비 ${QA.queue.length}개 가운데 ${QA.qi + 1}번째`, false, 6000); }
+  else if (v.zone) { const l = QA.st.lines[v.zone.li], zi = (l?.zones || []).findIndex((z, n, a) => z.name === v.zone.name && a.filter((x) => x.name === z.name).indexOf(z) === (v.zone.occ || 0)); if (zi >= 0) { qaSetTarget(v.zone.li, zi, true); toast(`지난번 QA를 이어 갑니다 — ${l.name} · ${v.zone.name} 구역`, false, 6000); } }
+}
 function qaPaint() {
   const box = $("#qaBoard"), r = QA.st; box.hidden = !QA.on; $("#tutorPane").classList.toggle("qa-on", QA.on);
   if (!QA.on) return;
@@ -2853,13 +2887,13 @@ function qaPaint() {
 async function qaTick() {
   clearTimeout(QA.timer); if (!QA.on) return;
   const el = document.activeElement;
-  if (!document.hidden && !(el && el.matches?.("[data-qastall]"))) { try { const r = await window.pywebview.api.qa_state(); if (r?.ok) { QA.st = r; qaTrack(r); qaPaint(); } } catch (e) { /* 다음에 */ } }
+  if (!document.hidden && !(el && el.matches?.("[data-qastall]"))) { try { const r = await window.pywebview.api.qa_state(); if (r?.ok) { QA.st = r; if (!QA.restored && FVMAP.L) { QA.restored = true; qaRestore(); } qaTrack(r); qaPaint(); qaSave(); } } catch (e) { /* 다음에 */ } }
   QA.timer = setTimeout(qaTick, 700);
 }
 async function qaStart() {
   if (!P.proj) { toast("먼저 프로젝트를 여세요"); return; }
   QA.placeholder ??= $("#tutorInput").placeholder; $("#tutorInput").placeholder = "Factory IO에서 본 문제를 적으세요 — Enter = 고른 설비를 AI에게 고치게 (질문은 [끝내기] 뒤 AI 해설에서)";
-  QA.on = true; QA.st = null; QA.pre = null; QA.fix = { state: "idle" }; QA.target = null; QA.solved = {}; QA.queue = []; QA.qi = 0; QA.doneParts = {}; $("#qaBtn").classList.add("on"); $("#qaTb").classList.add("on");
+  QA.on = true; QA.st = null; QA.pre = null; QA.fix = { state: "idle" }; QA.target = null; QA.solved = {}; QA.queue = []; QA.qi = 0; QA.doneParts = {}; QA.restored = false; QA.saved = ""; $("#qaBtn").classList.add("on"); $("#qaTb").classList.add("on");
   await openTutor(); qaPaint();
   fvToggle(true); fvMapToggle(true);                          // Factory IO 화면 + 배치도
   const r = await api("qa_start");

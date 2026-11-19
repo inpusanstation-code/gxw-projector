@@ -1012,3 +1012,5 @@ img.cam-drag { cursor: grab; touch-action: none; user-select: none; } img.cam-dr
 #fioView.novid .fv-body, #fioView.novid .fv-hint, #fioView.novid .fv-split, #fioView:not(.withmap) .fv-split { display: none; }
 .fv-split { flex: none; height: 7px; cursor: ns-resize; background: #D5D9DF; border-top: 1px solid #B7BCC4; border-bottom: 1px solid #B7BCC4; }
 .fv-split:hover { background: #7FA3D6; }
+
+.sc-resume { border: 2px solid #14803C; background: #F2FAF4; border-radius: 7px; padding: 8px 11px; }

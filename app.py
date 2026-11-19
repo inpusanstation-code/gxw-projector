@@ -92,6 +92,7 @@ DEFAULTS = {
     # PLC / Factory IO
     "recent": [],                               # 최근 연 파일 [{"path", "title", "at"}]
     "reopen_last": True,                        # 켤 때 마지막 파일 다시 열기
+    "autosave": True,                           # 고친 프로그램(편집본)을 고칠 때마다 앱 데이터에 저장 — 다시 켜도 이어진다
     "fio_host": "127.0.0.1",
     "fio_port": 502,
     "fio_unit": 1,
@@ -683,6 +684,7 @@ class Api:
             if not r.get("ok"):
                 return r
             self._edited = u["edited"]
+            self._autosave_edit()
         for d, v in u["values"].items():
             self.plc_write(d, v)
         if u.get("spec") is not None and u.get("scene"):        # 설계 고치기를 되돌릴 때는 설계도 예전 것으로
@@ -1123,7 +1125,8 @@ class Api:
             layout = None
         return {"ok": True, "scene": {**factoryio.scene_summary(sc), "tags": sc["tags"], "notes": sc["notes"]}, "spec": self._spec_load(path), "layout": layout,
                 "cam_base": int(self._settings.get().get("fio_cam_first", 0)), "cam_tag": "camera" in factoryio.controls(sc),
-                "ai_label": self._llm().label, "template": str(scenegen.DEFAULT_TEMPLATE) if scenegen.DEFAULT_TEMPLATE.exists() else ""}
+                "ai_label": self._llm().label, "template": str(scenegen.DEFAULT_TEMPLATE) if scenegen.DEFAULT_TEMPLATE.exists() else "",
+                "project": self._scene_project(path)}
 
     def scene_spec_suggest(self, path, emitter=None):
         """공정 설계의 첫 안: Emitter가 있는 쪽을 시작으로, 컨베이어 방향을 따라 흐름을 잡는다(flowauto.suggest — AI 없이, 장면 파일의 배치만으로)"""
@@ -1456,6 +1459,7 @@ class Api:
                 self._edited = True
             except (OSError, ValueError):
                 pass
+        self._adopt_mapping(loaded)
         self.mb_server_stop()                           # 매핑이 프로젝트마다 달라 서버·슬레이브는 끈다
         with self._rt_lock:
             if self._rt:
@@ -1480,6 +1484,82 @@ class Api:
         rec.insert(0, {"path": str(path), "title": loaded.title, "at": time.strftime("%Y-%m-%d %H:%M")})
         self._settings.update(recent=rec[:10])
         return {"ok": True, "project": self._project_json(), "settings": self._settings.get(), "auto": self._auto}
+
+    def _scene_project(self, scene_path):
+        """이 장면에서 만들어 둔 프로젝트(가장 최근 것) → {path, name, edited} 또는 None — 공정 설계 창이 "하던 프로젝트 이어서 열기"를 보여 준다(매번 처음부터 만들지 않게)."""
+        try:
+            want = os.path.normcase(os.path.abspath(str(scene_path)))
+            for mf in sorted(MAPS.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:80]:
+                try:
+                    m = json.loads(mf.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if not m.get("scene") or os.path.normcase(os.path.abspath(str(m["scene"]))) != want:
+                    continue
+                proj = DATA / "projects" / (mf.stem.split("__")[0] + ".txt")
+                if proj.exists():
+                    return {"path": str(proj), "name": proj.stem, "edited": (EDITS / (mf.stem + ".il.txt")).exists()}
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+    def _adopt_mapping(self, loaded):
+        """매핑을 저장한 적 없는 파일(예: 앱에서 .gxw로 저장해 둔 것을 다시 연 것)이 **장면에서 만든 프로젝트와 같은 래더**면 그 프로젝트의 매핑(I/O·이름·장면 연결)을 물려받는다 —
+        사용자: "배치도를 매번 인식시켜서 처음부터 계속 해야 하잖아. gxw로 저장을 해도". 설명문(NOTE)은 빼고 명령이 모두 같을 때만(추측하지 않는다)."""
+        try:
+            f = self._map_file(loaded)
+            if f.exists():
+                return False
+            mine = [str(i) for i in loaded.instructions if not str(i).startswith("NOTE")]
+            for mf in sorted(MAPS.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:60]:
+                try:
+                    m = json.loads(mf.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if not m.get("scene"):
+                    continue
+                src = EDITS / (mf.stem + ".il.txt")
+                if not src.exists():
+                    src = DATA / "projects" / (mf.stem.split("__")[0] + ".txt")
+                if not src.exists():
+                    continue
+                try:
+                    theirs = [str(i) for i in parse_il_text(src.read_text(encoding="utf-8")) if not str(i).startswith("NOTE")]
+                except (OSError, ValueError):
+                    continue
+                if theirs == mine:
+                    MAPS.mkdir(parents=True, exist_ok=True)
+                    f.write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
+                    return True
+        except Exception:  # noqa: BLE001 — 못 찾으면 예전처럼 자동 매핑
+            pass
+        return False
+
+    def project_set_scene(self, path=None, remap=False):
+        """지금 프로젝트에 Factory IO 장면을 잇는다(배치도·설계·QA가 그 장면을 쓴다). path가 없으면 파일 창. remap이면 I/O 매핑도 그 장면의 태그대로 바꾼다."""
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        from gxw_ladder import factoryio
+        if not path:
+            try:
+                r = self._window.create_file_dialog(OPEN_DLG, file_types=("Factory IO 장면 (*.factoryio)", "모든 파일 (*.*)"))
+            except Exception as e:  # noqa: BLE001
+                return {"ok": False, "error": f"파일 창을 열지 못했습니다: {e}"}
+            if not r:
+                return {"ok": True, "cancel": True}
+            path = r[0] if isinstance(r, (list, tuple)) else r
+        try:
+            sc = factoryio.read_scene(path)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"장면 파일을 읽지 못했습니다 ({type(e).__name__}: {e})"}
+        m = {k: v for k, v in self._rt.mapping.items() if k != "factoryio"}
+        if remap:
+            sm = factoryio.scene_mapping(sc)
+            m = {**m, **{k: sm[k] for k in ("inputs", "outputs", "input_registers", "holding_registers") if k in sm}, "names": {**(sm.get("names") or {}), **(m.get("names") or {})}}
+        m["scene"] = str(path)
+        r = self.save_mapping(m)
+        self._qa_cache = None
+        return r | {"scene": str(path), "has_design": bool(self._spec_load(str(path)))} if r.get("ok") else r
 
     def new_project(self, name, il, scene_path=None, names=None, server=None):
         """AI가 만든 명령 목록을 새 프로젝트로 올리고 연다(data/projects). scene_path를 주면 그 Factory IO 장면의 태그로 매핑·이름을 채운다
@@ -1579,6 +1659,7 @@ class Api:
             return {"ok": False, "error": "명령이 하나도 없습니다"}
         self._swap_program(ins)
         self._edited = True
+        self._autosave_edit()
         if not self._map_file(self._loaded).exists():
             self._apply_mapping(self._mapping_for(self._loaded))
         return {"ok": True, "project": self._project_json(), "firsts": firsts,
@@ -1633,6 +1714,7 @@ class Api:
             return {"ok": False, "error": "명령이 하나도 없습니다"}
         self._swap_program(ins)
         self._edited = True
+        self._autosave_edit()
         if not self._map_file(self._loaded).exists():   # 매핑을 저장한 적 없으면 새 프로그램에 맞춰 자동으로
             self._apply_mapping(self._mapping_for(self._loaded))
         return {"ok": True, "project": self._project_json(), "check": self.check_il(text)}
@@ -1649,6 +1731,21 @@ class Api:
         if not self._map_file(self._loaded).exists():
             self._apply_mapping(self._mapping_for(self._loaded))
         return {"ok": True, "project": self._project_json()}
+
+    def _autosave_edit(self):
+        """고친 프로그램을 바로 앱 데이터에 저장한다(설정 autosave) — 사용자: "중간에 하던 작업이 저장이 안 되잖아. 굳이 gxw로 만들지 않아도 자동저장이 되도록".
+        앱이 업데이트로 다시 켜져도, 다음에 이 파일을 열어도 고친 그대로 이어진다. 원래 프로그램으로 돌아왔으면(되돌리기) 편집본을 지운다. 원본 .gxw는 건드리지 않는다."""
+        if not self._loaded or not self._settings.get().get("autosave", True):
+            return
+        try:
+            ef = self._edit_file(self._loaded)
+            if self._edited:
+                ef.parent.mkdir(parents=True, exist_ok=True)
+                ef.write_text("\n".join(str(i) for i in self._loaded.instructions) + "\n", encoding="utf-8")
+            elif ef.exists():
+                ef.unlink()
+        except OSError:
+            pass
 
     def save_edit(self):
         """편집본을 앱 데이터에 저장 — 다음에 이 파일을 열면 편집본으로 열린다. 원본 .gxw는 그대로."""
@@ -2129,6 +2226,15 @@ class Api:
             return {"ok": False, "error": f"쓰지 못했습니다 ({type(e).__name__}: {e})"}
         if not Path(str(out)).stem.isascii():
             res["notes"] = list(res.get("notes", [])) + ["파일 이름에 한글이 있습니다 — GX Works2에서 안 열리면 영문 이름으로 바꿔 보세요"]
+        try:                                                # 저장한 .gxw를 나중에 열어도 I/O 매핑·장면 연결(배치도·설계·QA)이 이어지게: 이 프로젝트의 매핑을 그 파일 몫으로도 둔다
+            src = self._map_file(self._loaded)
+            l2 = gxw_ladder.load_any(os.path.abspath(str(out)), program or None)
+            dst = self._map_file(l2)
+            if src.exists() and src != dst:
+                dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+                res["linked"] = True
+        except Exception:  # noqa: BLE001 — 못 붙여도 저장은 됐다(열 때 같은 래더면 _adopt_mapping이 잇는다)
+            pass
         return {"ok": True, **res}
 
     def training_csv(self):
