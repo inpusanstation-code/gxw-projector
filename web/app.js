@@ -654,7 +654,12 @@ class LayoutMap {
 }
 /* 저장된 카메라 단추 줄(배치도 아래) — 두 배치도가 같이 쓴다 */
 function camBarHTML(L, base, camTag = true) {
-  const warn = camTag ? "" : `<span class="sc-camwarn">Factory IO 화면이 따라 움직이게 하려면: Factory IO → FILE → DRIVERS → Modbus TCP/IP Server에서 <b>FACTORY I/O (Camera Position)</b>을 Holding Registers 칸에 끌어 놓고 장면을 저장하세요. 지금은 이 태그가 이어져 있지 않아 카메라를 바꿀 수 없습니다(배치도와 목록만 따라갑니다).</span>`;
+  const warn = camTag ? "" : `<details class="sc-camwarn"><summary>설비를 눌러도 Factory IO 화면이 안 따라옵니다 — 카메라 태그를 이어야 합니다 (누르면 방법)</summary>
+    <ol><li>Factory IO의 DRIVERS 화면 오른쪽 <b>ACTUATORS</b> 목록에서 <b>FACTORY I/O (Camera Position)</b>을 찾습니다(목록 아래쪽).</li>
+    <li>가운데 표의 <b>빈 Holding Reg 칸</b>에 끌어다 놓습니다.</li>
+    <li>빈 칸이 없으면: 오른쪽 위 <b>CONFIGURATION</b>에서 레지스터 출력(Holding Register) 개수를 1 늘리고 돌아오면 빈 칸이 하나 생깁니다.</li>
+    <li>장면을 저장(Ctrl+S)하고, 이 창에서 장면을 다시 고르면 이 안내가 사라집니다.</li></ol>
+    <div>지금은 이 태그가 이어져 있지 않아 카메라를 바꿀 수 없습니다. 배치도와 목록은 그대로 따라갑니다.</div></details>`;
   return warn + ((L?.cameras || []).length
     ? `<span class="sp-hint">저장된 카메라</span>` + L.cameras.map((c, i) => `<button data-cam="${i}" class="${MAPVIEW.cam === i ? "cur" : ""}" title="Factory IO 화면을 이 카메라로">${esc(c.name)}</button>`).join("")
       + `<span class="grow"></span><label title="입출력이나 설비를 누르면 가장 가까운 저장 카메라로 Factory IO 화면을 바꾼다"><input type="checkbox" data-camauto ${lsGet("gx_cam_auto") === "0" ? "" : "checked"}> 누르면 전환</label>`

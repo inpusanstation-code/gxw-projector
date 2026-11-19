@@ -685,3 +685,6 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .trial-round .tutor-a { margin-top: 3px; }
 .trial-end { margin-top: 6px; font-weight: 600; }
 .trial-end.success { color: #14803C; } .trial-end.bad { color: var(--bad); }
+.sc-camwarn > summary { cursor: pointer; font-weight: 600; }
+.sc-camwarn ol { margin: 4px 0 4px 1.3em; padding: 0; }
+.sc-camwarn li { margin: 1px 0; }
