@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 8
+VERSION = 9
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -182,3 +182,8 @@ Rules:
 def scenegen_user(brief, goal, allowed):
     g = goal.strip() if goal and goal.strip() else "(따로 없음 — 태그 이름과 설비 종류로 가장 자연스러운 공정을 정할 것)"
     return f"[ALLOWED]\n{' '.join(allowed)}\n\n[사용자가 바라는 공정]\n{g}\n\n[장면의 입출력]\n{brief}"
+
+
+def focus_note(focus):
+    """사용자가 배치도에서 가리킨 설비 — 질문·문제 글 끝에 붙인다"""
+    return f"\n\n[사용자가 배치도에서 가리킨 설비 — 질문은 이 설비(와 그 주변)에 대한 것이다]\n{focus}"

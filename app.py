@@ -403,6 +403,8 @@ class Api:
             else:
                 ctx = tutor.context(self, str(req.get("topic") or "process"), req.get("rung"), str(req.get("device") or ""))
                 user = prompts.tutor_user(req.get("topic"), ctx, str(req.get("question") or "")[:2000])
+            if req.get("focus"):                             # 배치도에서 가리킨 설비
+                user += prompts.focus_note(str(req["focus"])[:600])
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         qid = uuid.uuid4().hex[:10]
@@ -568,6 +570,8 @@ class Api:
         problem = str((prev or {}).get("problem") or req.get("problem") or "").strip()[:3000]
         if not problem:
             return {"ok": False, "error": "어떤 문제가 있는지 적으세요 (예: 상자가 푸셔 앞에서 안 멈추고 지나간다)"}
+        if req.get("focus") and not prev:                    # 배치도에서 가리킨 설비 — 문제 글에 붙여 둔다(확인 때도 따라간다)
+            problem += prompts.focus_note(str(req["focus"])[:600])
         fid = uuid.uuid4().hex[:10]
         job = self._fixes[fid] = {"state": "working", "problem": problem, "round": (prev or {}).get("round", 0) + (1 if prev else 0)}
         for k in list(self._fixes)[:-12]:
@@ -685,7 +689,7 @@ class Api:
         except Exception:  # noqa: BLE001
             layout = None
         return {"ok": True, "scene": {**factoryio.scene_summary(sc), "tags": sc["tags"], "notes": sc["notes"]}, "spec": self._spec_load(path), "layout": layout,
-                "cam_base": int(self._settings.get().get("fio_cam_base", 0)),
+                "cam_base": int(self._settings.get().get("fio_cam_base", 0)), "cam_tag": "camera" in factoryio.controls(sc),
                 "ai_label": self._llm().label, "template": str(scenegen.DEFAULT_TEMPLATE) if scenegen.DEFAULT_TEMPLATE.exists() else ""}
 
     def _spec_file(self, scene_path):
@@ -766,6 +770,21 @@ class Api:
             return {"ok": False, "error": f"Factory IO에 쓰지 못했습니다 ({type(e).__name__}: {e})"}
         threading.Timer(sec, lambda: self._quiet(put, False)).start()
         return {"ok": True, "device": dev if through_plc else None, "sec": sec}
+
+    def project_layout(self):
+        """지금 프로젝트에 이어진 장면의 배치도(Factory IO 화면 창의 배치도용) — 태그의 장치는 이 프로젝트의 매핑대로.
+        이어진 장면이 없으면 이유를 돌려준다(자동 세팅이나 장면에서 래더 만들기로 이어진다)."""
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        lay = tutor.project_layout(self)
+        if not lay:
+            return {"ok": False, "quiet": True, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다 — [연결 대상 · I/O]의 자동 세팅에서 장면을 고르거나, 장면에서 래더를 만들면 이어집니다"}
+        from gxw_ladder import factoryio
+        try:
+            cam_tag = "camera" in factoryio.controls(factoryio.read_scene(lay["path"]))
+        except Exception:  # noqa: BLE001
+            cam_tag = False
+        return {"ok": True, "layout": lay, "name": Path(lay["path"]).stem, "cam_base": int(self._settings.get().get("fio_cam_base", 0)), "cam_tag": cam_tag}
 
     def scene_camera(self, index):
         """Factory IO를 저장된 카메라로 전환(FACTORY I/O (Camera Position) 태그) — index = 장면 파일의 카메라 순서(0부터) + 설정 fio_cam_base.

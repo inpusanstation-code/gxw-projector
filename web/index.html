@@ -267,7 +267,7 @@
     <div class="pane-title"><span>AI 해설 <small id="tutorAi"></small></span><button class="pane-btn" id="tutorFontDown" title="글자 작게">가−</button><button class="pane-btn" id="tutorFontUp" title="글자 크게">가+</button><button class="pane-btn" id="tutorWide" title="넓게 / 기본 폭">넓게</button><button class="pane-btn" id="tutorLevel" title="설명 수준">초급</button><button class="pane-x" id="tutorClose" title="닫기 (F1 옆 해설 메뉴에서 다시)">×</button></div>
     <div class="tutor-topics" id="tutorTopics"></div>
     <div class="tutor-list view-scroll" id="tutorList"><p class="tutor-empty">아래 칸에 바로 물어보세요 — 이 파일과 이어진 Factory IO 장면·지금 값을 바탕으로 답합니다.<br>위 단추는 자주 묻는 주제입니다. 회로·장치 해설은 래더에서 먼저 그 자리를 누릅니다.</p></div>
-    <div class="tutor-foot"><textarea id="tutorInput" class="clearable" rows="2" placeholder="무엇이든 바로 물어보기 (Enter) · 앞 대화와 상관없이 새로 묻기 Alt+Enter · Factory IO에서 본 문제를 적고 [문제 고치기]"></textarea>
+    <div class="tutor-foot"><div class="tutor-focus" id="tutorFocus" hidden></div><textarea id="tutorInput" class="clearable" rows="2" placeholder="무엇이든 바로 물어보기 (Enter) · 앞 대화와 상관없이 새로 묻기 Alt+Enter · Factory IO에서 본 문제를 적고 [문제 고치기]"></textarea>
       <div class="tutor-btns"><button class="btn primary small" id="tutorSend" title="지금 카드에 이어서 묻기 (Enter) — 카드가 없으면 새 질문">보내기</button><button class="btn small" id="tutorNew" title="앞 대화와 상관없이 새로 묻기 (Alt+Enter)">새 질문</button><button class="btn small" id="tutorStop" hidden>멈춤</button><button class="btn small fix" id="fixSend" title="적은 문제를 AI가 기록과 래더에서 찾아 고칠 안을 낸다 (Ctrl+Enter)">문제 고치기</button></div></div>
     <div class="tutor-opts"><label title="켜면 AI의 수정안을 확인 없이 바로 넣고, 몇 초 뒤 고쳐졌는지 보고 안 됐으면 다시 고친다(최대 3번)"><input type="checkbox" id="fixAuto"> 자동 적용</label><button class="pane-btn" id="fixUndo" disabled title="마지막으로 적용한 수정을 되돌린다">되돌리기</button><button class="pane-btn" id="fixRecord" title="AI가 보는 기록: 장치가 바뀐 순간">기록 보기</button></div>
   </aside>
@@ -312,9 +312,16 @@
     <label id="fvCamBox" title="Factory IO에 저장해 둔 카메라 번호로 전환 (FACTORY I/O (Camera Position) 태그)">카메라 <input type="number" id="fvCam" min="0" max="99" value="0"></label>
     <span class="fv-state" id="fvState"></span><span class="grow"></span>
     <label class="fv-mouse" title="이 창에서 한 클릭·끌기·휠을 Factory IO 창에 전달한다(실험). Factory IO가 받아 주지 않으면 아무 일도 안 일어난다 — 그때는 Factory IO 창에서 직접 조작"><input type="checkbox" id="fvMouse"> 마우스 조작(실험)</label>
+    <button id="fvMapBtn" title="이 프로젝트에 이어진 장면의 배치도를 같이 본다 — 설비를 눌러 그 자리의 래더로 가거나 AI에게 그 설비에 대해 묻고 고친다">배치도</button>
     <button id="fvReload" title="제어 태그를 다시 조사 (장면·드라이버를 바꿨을 때)">↻</button>
   </div>
   <div class="fv-why" id="fvWhy" hidden></div>
+  <div class="fv-mapbox" id="fvMapBox" hidden>
+    <div class="sc-mapbar"><b id="fvMapName">배치도</b><span class="grow"></span><button class="sp-mini" id="fvMapRot" title="90° 돌리기">돌리기</button><button class="sp-mini" id="fvMapFlip" title="좌우 뒤집기">뒤집기</button><button class="sp-mini" id="fvMapFit" title="전체 보기">전체</button></div>
+    <svg id="fvMap" class="sc-map" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div class="fv-part" id="fvPart">설비를 누르면 그 입출력과, 래더에서 쓰이는 자리를 볼 수 있습니다.</div>
+    <div class="sc-cambar" id="fvCamBar"></div>
+  </div>
   <div class="fv-body"><img id="fvImg" alt="Factory IO 화면" hidden draggable="false"><p id="fvMsg">Factory IO 창을 찾는 중…</p></div>
 </section>
 
@@ -551,11 +558,25 @@
 <dialog id="sceneDlg" class="scene-dlg">
   <div class="dlg-head"><h2>Factory IO 장면에서 래더 만들기 <small id="scAi"></small></h2><button class="btn ghost small" data-close aria-label="닫기">✕</button></div>
   <div class="dlg-body sc-cols">
-   <div class="sc-left">
-    <p class="note">장면 파일(.factoryio)의 센서·액추에이터를 읽고, <b>공정 설계</b>(시작·끝 지점, 흐름, 분류 기준)에서 래더를 만들어 새 프로젝트로 엽니다(I/O 매핑·이름은 장면대로).
-      그다음 래더 옆 <b>pymodbus 코드</b>로 보고, <b>.gxw</b>로 저장합니다. 래더가 공장을 제대로 돌리는지는 Factory IO에 붙여 돌려 봐야 압니다 — 안 맞는 곳은 설계를 고쳐 다시 만들거나 [문제 고치기]로 다듬으세요.</p>
+   <div class="sc-main" aria-label="Factory IO 화면과 배치도">
+    <div class="sc-view"><img id="scImg" alt="Factory IO 화면" hidden draggable="false"><p id="scImgMsg">Factory IO 화면을 찾는 중…</p></div>
+    <div class="sc-mapbox" id="scMapBox" hidden>
+      <div class="sc-mapbar"><b>배치도</b><span class="sp-hint">위에서 본 그림 · 휠 = 확대, 끌기 = 이동, 설비를 누르면 그 입출력만</span><span class="grow"></span>
+        <button class="sp-mini" id="scMapRot" title="배치도를 90° 돌린다 (Factory IO에서 보는 방향과 맞추기)">돌리기</button><button class="sp-mini" id="scMapFlip" title="좌우를 뒤집는다">뒤집기</button><button class="sp-mini" id="scMapFit" title="전체 보기">전체</button></div>
+      <svg id="scMap" class="sc-map" xmlns="http://www.w3.org/2000/svg"></svg>
+      <div class="sc-cambar" id="scCamBar"></div>
+    </div>
+   </div>
+   <aside class="sc-side">
     <div class="form">
       <label>장면 파일 <span class="row"><select id="scList" title="이 PC의 장면(최근 저장 순)"></select><button class="btn small" id="scPick">다른 파일…</button></span></label>
+    </div>
+    <details class="sc-box" open><summary>입출력 <small>— 센서는 지금 켜짐/꺼짐, 액추에이터는 [잠깐 켜기]. 줄을 누르면 배치도가 그 설비로</small></summary>
+    <div class="sc-livebar"><input type="text" id="scFilter" class="clearable" placeholder="이름·장치로 거르기 (예: CNC, X1A)"><span id="scLiveState" class="sp-hint"></span></div>
+    <div class="sc-recent" id="scRecent" title="Factory IO에서 상자를 센서 앞에 가져가 보세요 — 방금 바뀐 센서가 여기 나옵니다"></div>
+    <div class="sc-io" id="scTags"></div>
+    </details>
+    <div class="form">
       <details id="scSpecBox" class="sc-spec" open>
         <summary>공정 설계 <small>— 시작·끝 지점과 흐름(단계마다 켤 설비 · 넘어가는 조건 · 분류 기준)을 정하면 그대로 래더가 됩니다</small></summary>
         <div id="scSpec"></div>
@@ -564,18 +585,8 @@
         <textarea id="scGoal" class="clearable" rows="2" placeholder="예: 불량은 리젝트 컨베이어로 보내고, 3개가 모이면 경고등을 켠다."></textarea></label>
     </div>
     <div class="sc-result" id="scResult" hidden></div>
-   </div>
-   <aside class="sc-right" aria-label="실물로 알아보기">
-    <div class="sc-view"><img id="scImg" alt="Factory IO 화면" hidden draggable="false"><p id="scImgMsg">Factory IO 화면을 찾는 중…</p></div>
-    <div class="sc-mapbox" id="scMapBox" hidden>
-      <div class="sc-mapbar"><b>배치도</b><span class="sp-hint">위에서 본 그림 · 휠 = 확대, 끌기 = 이동, 설비를 누르면 그 입출력만</span><span class="grow"></span>
-        <button class="sp-mini" id="scMapRot" title="배치도를 90° 돌린다 (Factory IO에서 보는 방향과 맞추기)">돌리기</button><button class="sp-mini" id="scMapFlip" title="좌우를 뒤집는다">뒤집기</button><button class="sp-mini" id="scMapFit" title="전체 보기">전체</button></div>
-      <svg id="scMap" class="sc-map" xmlns="http://www.w3.org/2000/svg"></svg>
-      <div class="sc-cambar" id="scCamBar"></div>
-    </div>
-    <div class="sc-livebar"><input type="text" id="scFilter" class="clearable" placeholder="이름·장치로 거르기 (예: CNC, X1A)"><span id="scLiveState" class="sp-hint"></span></div>
-    <div class="sc-recent" id="scRecent" title="Factory IO에서 상자를 센서 앞에 가져가 보세요 — 방금 바뀐 센서가 여기 나옵니다"></div>
-    <div class="sc-io" id="scTags"></div>
+    <p class="note">장면 파일(.factoryio)의 센서·액추에이터를 읽고, <b>공정 설계</b>(시작·끝 지점, 흐름, 분류 기준)에서 래더를 만들어 새 프로젝트로 엽니다(I/O 매핑·이름은 장면대로).
+      그다음 래더 옆 <b>pymodbus 코드</b>로 보고, <b>.gxw</b>로 저장합니다. 래더가 공장을 제대로 돌리는지는 Factory IO에 붙여 돌려 봐야 압니다 — 안 맞는 곳은 설계를 고쳐 다시 만들거나 [문제 고치기]로 다듬으세요.</p>
    </aside>
   </div>
   <div class="dlg-foot"><label class="sc-auto"><input type="checkbox" id="scGxw" checked> 연 뒤 바로 .gxw 저장 창 열기</label><span class="grow"></span>

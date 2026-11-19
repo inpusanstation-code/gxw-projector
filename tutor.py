@@ -163,7 +163,8 @@ def _factoryio(api) -> str:
            _link_line(api)]
     sc = sv.get("scene")
     if not sc:
-        return "\n".join(out) + "\n장면 파일: 찾지 못함 — 부품 이름은 아래 I/O 매핑의 이름만 안다.\n\n" + _mapping(api)
+        lay = layout_text(api)                                # 장면 폴더에서 못 찾았어도 이 파일에 이어 둔 장면이 읽히면 배치는 준다
+        return "\n".join(out) + "\n장면 파일: 찾지 못함 — 부품 이름은 아래 I/O 매핑의 이름만 안다.\n\n" + _mapping(api) + ("\n" + lay if lay else "")
     how = ("이 파일에 이어 둔 장면" if saved and not sv.get("scene_guess")
            else "추정 — 어느 장면이 열려 있는지 Factory IO는 알려 주지 않는다. 자동 세팅에서 장면을 고르면 이 파일에 기록된다")
     out.append(f"장면 파일: {sc.get('name') or sc.get('path')} ({how})")
@@ -178,6 +179,47 @@ def _factoryio(api) -> str:
             dev = back[t].get(x["addr"])
             out.append(f"  주소 {x['addr']}: {x.get('name')}" + (f" · 부품 {x['part']}" if x.get("part") else "")
                        + (f" · 지금 값 {x['value']}" if x.get("value") is not None else "") + (f" · PLC {dev}" if dev else " · PLC에 안 이어짐"))
+    lay = layout_text(api, sc.get("path"))
+    if lay:
+        out.append(lay)
+    return "\n".join(out)
+
+
+def project_layout(api, path: str | None = None):
+    """이 프로젝트에 이어진 장면의 배치(factoryio.read_layout) — 태그의 device를 **이 프로젝트의 매핑에 있는 PLC 장치**로 바꾼다(매핑에 없으면 device = "").
+    장면을 못 찾거나 못 읽으면 None."""
+    from gxw_ladder import factoryio
+    path = path or ((api._rt.mapping.get("scene") or "") if api._rt else "")
+    if not path:
+        return None
+    try:
+        lay = factoryio.read_layout(path)
+    except Exception:  # noqa: BLE001
+        return None
+    back = {t: {a: d for d, a in (api._rt.mapping.get(t) or {}).items()} for t in ("inputs", "outputs", "input_registers", "holding_registers")} if api._rt else {}
+    for part in lay["parts"]:
+        for t in part["tags"]:
+            t["device"] = back.get(t["table"], {}).get(t["addr"], "")
+    lay["path"] = str(path)
+    return lay
+
+
+def layout_text(api, path: str | None = None, limit: int = 170) -> str:
+    """설비 배치를 글로 — AI가 '무엇이 무엇 옆에 있는지'를 알게. 위에서 본 좌표(m), 태그가 있는 설비만, 왼쪽에서 오른쪽 순."""
+    lay = project_layout(api, path)
+    if not lay:
+        return ""
+    rows = [q for q in lay["parts"] if q["tags"]]
+    if not rows:
+        return ""
+    rows.sort(key=lambda q: (round(q["x"]), q["z"]))
+    out = [f"[설비 배치 — 위에서 본 좌표(m): x 오른쪽, z 위쪽. 컨베이어는 '길이·방향'. 가까운 좌표끼리 이웃한 설비다] {len(rows)}개"]
+    for q in rows[:limit]:
+        tags = ", ".join((t["device"] or f"주소{t['addr']}") + "=" + t["name"].split("|")[-1].strip() for t in q["tags"][:6])
+        conv = f" 길이 {q['len']:g}m 방향({q['fx']:g},{q['fz']:g})" if q["kind"] == "conveyor" and q["len"] else ""
+        out.append(f"  ({q['x']:.1f}, {q['z']:.1f}) {q['group'] or '-'} · {q['prefab']}{conv}: {tags}")
+    if len(rows) > limit:
+        out.append(f"  … 외 {len(rows) - limit}개")
     return "\n".join(out)
 
 

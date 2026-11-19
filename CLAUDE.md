@@ -60,6 +60,13 @@
   휠 = 확대 · 끌기 = 이동 · [돌리기]/[뒤집기](Factory IO에서 보는 방향과 맞추기, localStorage `gx_map_view`) · 켜진 센서·설비는 초록(`scMapLive`) · 시작/끝 지점 표시(`scMapMarks`).
   설비를 누르면 그 입출력만 목록에(`scSelectPart`), 목록의 줄을 누르면 배치도가 그 설비로 — 둘 다 **가장 가까운 저장 카메라로 Factory IO 화면 전환**(`scNearestCam` → `scene_camera(i)` = Camera Position 태그에 i + 설정 `fio_cam_base`).
   **카메라 번호가 0부터인지 1부터인지는 확인 못 함**(설명서 사이트가 이 환경에서 안 열림) → 화면의 [첫 번호]로 바꾸게 함. 카메라 태그가 드라이버에 안 이어진 장면에서는 이유를 한 번 알려 준다. 폭·컨베이어 아닌 설비의 크기는 모른다(대략의 표시).
+  **화면·배치도가 가운데**(사용자: "화면과 배치도를 메인으로 두는 게 직관적"): `#sceneDlg` = `.sc-main`(Factory IO 화면 + 큰 배치도, 창 높이를 채움) | `.sc-side`(장면 고르기 · 입출력 목록 `details.sc-box` · 공정 설계 · 결과).
+  단계는 표가 아니라 카드(`.sp-step`). 배치도에서 설비를 누르면 배치도도 그 설비로 다가간다. **카메라 태그가 안 이어진 장면**(사용자 PC에서 "눌러도 화면 변화가 없다" — 원인이 이것, 그리고 Factory IO 창이 최소화돼 있었다):
+  `scene_info`·`project_layout`의 `cam_tag`가 false면 배치도 아래에 늘 안내(`.sc-camwarn`)를 보이고, 설비를 눌러 따라가는 전환은 알림 없이 건너뛴다.
+  **문제 고치기·해설을 하면서도 본다**(사용자: "AI와 문제점 수정·개선을 시킬 때도 배치도와 화면을 보면서"): 배치도는 `LayoutMap` 클래스 하나(app.js — `SCMAP` 공정 설계 창, `FVMAP` Factory IO 화면 창; 방향 `MAPVIEW`는 같이 쓴다).
+  Factory IO 화면 창 `#fvMapBtn` → `#fvMapBox`: `Api.project_layout`(= `tutor.project_layout` — 매핑의 `scene` 장면, **태그의 장치를 이 프로젝트의 매핑대로** 바꿈) → 설비를 누르면 `#fvPart`에 입출력,
+  장치를 누르면 래더에서 그 장치를 쓰는 자리로(`tutorGoInstr`), [이 설비로 묻기·고치기] = `tutorFocus`(해설 패널 입력칸 위 `#tutorFocus`) → `tutor_start`·`fix_start`의 `focus` → `prompts.focus_note`.
+  AI에게는 `tutor.layout_text`(설비 배치: 좌표·구역·종류·장치, x 순)가 `_factoryio` 끝에 붙는다 — 무엇이 무엇 옆에 있는지.
   **장면 파일에서 확인한 사실**(사용자가 보낸 Base-Lid-Main.factoryio — 설비 212개, 센서 83·액추에이터 115·아날로그 29·13): `<Object><Proxy PrefabName Key><Position X Y Z/><Rotation X Y Z W/><Forward/><Up/><Right/>` —
   **위치 단위는 1/8 m**(MachiningCenter X=196 → 24.5 ≈ 저장된 카메라 '01 - Machining'의 Pivot X=24). `<Camera><CameraPosition Name Type="OrbitCamera"><Data><CameraPosition X Y Z/><PivotPosition X Y Z/>`(미터) = 저장된 카메라들.
   태그 이름은 "구역 | 이름" 꼴. 이 장면은 CurrentDriver=0(없음)으로 저장돼 있어도 ModbusTCPServer 칸에 태그가 이어져 있다. 이 파일은 사용자 것이라 저장소에 넣지 않았다.

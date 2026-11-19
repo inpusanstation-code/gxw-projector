@@ -386,3 +386,49 @@ def test_layout_gives_positions_in_metres_with_tags_and_saved_cameras(tmp_path, 
         assert "Camera Position" in api.scene_camera(0)["error"]                # 카메라 태그가 안 이어진 장면
     finally:
         api.shutdown()
+
+
+def test_project_layout_uses_project_devices_and_ai_gets_layout_and_pointed_part(tmp_path, monkeypatch):
+    """Factory IO 화면 창의 배치도: 이 프로젝트의 매핑대로 장치 이름이 붙고, AI에게는 설비 배치와 '가리킨 설비'가 간다"""
+    import time
+    import tutor
+    app = pytest.importorskip("app")
+    monkeypatch.setattr(app, "DATA", tmp_path)
+    monkeypatch.setattr(app, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(app, "MAPS", tmp_path / "maps")
+    monkeypatch.setattr(app, "EDITS", tmp_path / "edits")
+    p = tmp_path / "L.factoryio"
+    p.write_text(LAYOUT_XML, encoding="utf-8")
+    api = app.Api()
+    api._mcp.file = tmp_path / "mcp.json"
+    try:
+        assert api.open_project(str(ROOT / "examples" / "factoryIO5.gxw"))["ok"]
+        assert "이어진 Factory IO 장면이 없습니다" in api.project_layout()["error"] and tutor.layout_text(api) == ""
+        assert api.new_project("Lay", "LD X4\nOUT Y22\nEND", str(p))["ok"]
+        r = api.project_layout()
+        conv, sens = r["layout"]["parts"][:2]
+        assert r["ok"] and r["name"] == "L" and r["cam_tag"] is True and conv["tags"][0]["device"] == "Y22" and sens["tags"][0]["device"] == "X4"
+        api._rt.mapping["outputs"] = {"Y99": 2}                                    # 매핑이 다르면 그 장치 이름으로, 없으면 빈 글
+        api._rt.mapping["inputs"] = {}
+        r = api.project_layout()
+        assert r["layout"]["parts"][0]["tags"][0]["device"] == "Y99" and r["layout"]["parts"][1]["tags"][0]["device"] == ""
+        text = tutor.layout_text(api)
+        assert "설비 배치" in text and "(10.0, 23.5) IN Feed · BeltConveyor4M 길이 4m 방향(1,0): Y99=Run" in text and "주소4=Detected" in text
+        asked = []
+
+        class Fake:
+            label, vision_error = "가짜", ""
+
+            def chat_json(self, system, user, **k):
+                asked.append(user)
+                return {"cause": "모름", "edits": []}
+
+        monkeypatch.setattr(api, "_llm", lambda: Fake())
+        fid = api.fix_start({"problem": "컨베이어가 안 돈다", "focus": "IN Feed · BeltConveyor4M: Y99=IN Feed | Run"})["id"]
+        for _ in range(200):
+            if api.fix_poll(fid)["state"] != "working":
+                break
+            time.sleep(0.02)
+        assert "가리킨 설비" in asked[0] and "IN Feed · BeltConveyor4M" in asked[0] and "설비 배치" in asked[0]
+    finally:
+        api.shutdown()
