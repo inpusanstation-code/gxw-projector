@@ -166,7 +166,7 @@ class Api:
         self._upd_info = None    # 마지막 확인 결과
         self._upd_ready = None   # 받아 둔 업데이트(다시 시작 대기)
         self._rec = fixer.Recorder(self)             # 장치가 바뀐 순간의 기록 — 문제 고치기에서 AI의 눈
-        self._fio_pid_at, self._fio_pid_val = 0.0, None
+        self._fio_pid_at, self._fio_pid_val, self._fio_view_logged = 0.0, None, False
         self._fixes, self._fix_undo = {}, []         # 수정안 id → {state, plan, …} / 되돌리기 더미
         self._tutor_notes, self._tutor_rev = [], 0   # 앱 밖 AI가 보낸 해설 (tutor_note)
         self._ui_rev = 0         # AI(조작 창구)가 뭔가 바꾸면 올린다 → 화면이 plc_state에서 보고 다시 읽는다
@@ -455,7 +455,11 @@ class Api:
         except fioview.ViewError as e:
             return {"ok": False, "error": str(e)}
         except Exception as e:  # noqa: BLE001 — 찍기는 곁다리: 화면에 이유만
-            return {"ok": False, "error": f"화면을 찍지 못했습니다 ({type(e).__name__}: {e})"}
+            if not self._fio_view_logged:                    # 어디서 났는지는 data/app.log에 한 번만(0.6초마다 불린다)
+                self._fio_view_logged = True
+                import traceback
+                traceback.print_exc()
+            return {"ok": False, "error": f"화면을 찍지 못했습니다 ({type(e).__name__}: {e}) — 자세한 것은 data\\app.log"}
         import base64
         return {"ok": True, "src": f"data:{g['mime']};base64,{base64.b64encode(g['data']).decode('ascii')}", "w": g["w"], "h": g["h"], "title": g["title"]}
 

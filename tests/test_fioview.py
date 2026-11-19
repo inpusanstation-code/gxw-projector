@@ -39,7 +39,7 @@ def test_encode_gives_jpeg_when_pillow_is_there():
 
 
 def test_not_windows_says_so():
-    if fioview.WINDOWS:
+    if sys.platform == "win32":
         pytest.skip("Windows에서는 실제 창을 찾는다")
     with pytest.raises(fioview.ViewError, match="Windows"):
         fioview.grab()
@@ -103,9 +103,89 @@ def test_fix_and_tutor_send_the_factory_io_shot(tmp_path, monkeypatch):
         plan, _h = fixer.propose(api, Fake(), api._rec, "상자가 안 움직여요")
         assert calls[1][1] is None and "[첨부 그림]" not in calls[1][0] and plan["vision"]["sent"] is False
         monkeypatch.undo()
-        if not fioview.WINDOWS:
+        if sys.platform != "win32":
             assert api._fio_shot() == [] and "Windows" in api.fio_view()["error"]      # 못 찍으면 그림 없이 그냥 간다
             api._settings.update(ai_vision=False)
             assert api._fio_shot() == []
     finally:
         api.shutdown()
+
+
+class _Fn:
+    """ctypes 함수 흉내 — 진짜처럼 사전의 열쇠가 못 되고(argtypes·restype를 붙일 수 있고) 부르면 주어진 일을 한다"""
+    __hash__ = None
+
+    def __init__(self, do=None):
+        self.do, self.calls = do or (lambda *a: 1), 0
+
+    def __call__(self, *a):
+        self.calls += 1
+        return self.do(*a)
+
+
+def _fake_windows(monkeypatch, printed=True, iconic=False, pid=4242):
+    """user32·gdi32를 흉내 낸다: 창 하나(800×600), PrintWindow가 되면 회색 그림, 안 되면 검은 그림 → 화면 BitBlt로 회색"""
+    import ctypes
+    import types
+    state = {"filled": False}
+
+    def enum(cb, _l):
+        cb(77, None)
+        return 1
+
+    def text(hwnd, buf, n):
+        buf.value = "Factory I/O"
+        return 11
+
+    def owner(hwnd, ref):
+        ref._obj.value = pid
+        return 1
+
+    def rect(hwnd, ref):
+        ref._obj.right, ref._obj.bottom = 800, 600
+        return 1
+
+    def printw(*a):
+        state["filled"] = printed
+        return 1
+
+    def bitblt(*a):
+        state["filled"] = True
+        return 1
+
+    def dibits(dc, bmp, a, lines, buf, info, usage):
+        buf[:] = (b"\x80" if state["filled"] else b"\x00") * len(buf)
+        return lines
+
+    u = types.SimpleNamespace(
+        IsWindowVisible=_Fn(), IsIconic=_Fn(lambda h: int(iconic)), GetWindowTextLengthW=_Fn(lambda h: 11), GetWindowTextW=_Fn(text),
+        GetWindowThreadProcessId=_Fn(owner), GetClientRect=_Fn(rect), ClientToScreen=_Fn(), GetDC=_Fn(lambda h: 9), ReleaseDC=_Fn(),
+        PrintWindow=_Fn(printw), EnumWindows=_Fn(enum))
+    g = types.SimpleNamespace(
+        CreateCompatibleDC=_Fn(lambda h: 5), CreateCompatibleBitmap=_Fn(lambda h, w, hh: 6), SelectObject=_Fn(lambda d, o: 3), DeleteObject=_Fn(),
+        DeleteDC=_Fn(), SetStretchBltMode=_Fn(), BitBlt=_Fn(bitblt), StretchBlt=_Fn(), GetDIBits=_Fn(dibits))
+    monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(user32=u, gdi32=g), raising=False)
+    monkeypatch.setattr(ctypes, "WINFUNCTYPE", lambda *a: (lambda f: f), raising=False)
+    monkeypatch.setattr(fioview, "WINDOWS", True)
+    return u, g
+
+
+def test_windows_path_runs_end_to_end_with_fake_api(monkeypatch):
+    u, g = _fake_windows(monkeypatch)
+    win = fioview.find_window(4242)
+    assert win == {"hwnd": 77, "title": "Factory I/O", "w": 800, "h": 600, "min": False}
+    assert fioview.find_window(1) is None and fioview.find_window(None)["hwnd"] == 77       # 다른 pid면 없음, pid 없이면 제목으로
+    r = fioview.grab(400, 4242)
+    assert (r["w"], r["h"], r["title"]) == (400, 300, "Factory I/O") and len(r["data"]) > 50
+    assert u.PrintWindow.calls == 1 and g.BitBlt.calls == 0                                 # 찍혔으면 화면에서 다시 안 뜬다
+    assert g.DeleteObject.calls == 2 and g.DeleteDC.calls == 2 and u.ReleaseDC.calls == 1   # 잡은 것은 다 놓는다
+    assert fioview.grab(400, 999)["w"] == 400                                               # pid가 달라도 제목으로 찾는다
+
+
+def test_black_printwindow_falls_back_to_the_screen(monkeypatch):
+    u, g = _fake_windows(monkeypatch, printed=False)
+    r = fioview.grab(800, 4242)
+    assert g.BitBlt.calls == 1 and (r["w"], r["h"]) == (800, 600)
+    _fake_windows(monkeypatch, iconic=True)
+    with pytest.raises(fioview.ViewError, match="최소화"):
+        fioview.grab(800, 4242)

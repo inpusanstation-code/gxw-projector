@@ -5,7 +5,8 @@ Windows에서만 된다(ctypes — user32·gdi32). 순서:
   창 찾기(`find_window`: Factory IO 프로세스의 보이는 창 가운데 가장 큰 것, 없으면 제목에 'Factory I/O')
   → 찍기(`_grab_bgra`: PrintWindow(PW_RENDERFULLCONTENT) — 다른 창에 가려 있어도 찍힌다. 온통 검으면 화면에서 그 자리를 BitBlt)
   → 줄이기(StretchBlt HALFTONE) → JPEG(Pillow) / Pillow가 없으면 PNG(zlib).
-**이 파일의 Windows 쪽은 개발 환경(리눅스)에서 돌려 보지 못했다** — 인코딩·크기 계산만 시험이 있다. 실제 PC에서 확인되면 여기 적을 것.
+**Windows 쪽은 개발 환경(리눅스)에서 진짜로는 못 돌린다** — tests/test_fioview.py가 가짜 user32·gdi32를 끼워 코드 경로만 돌린다
+(처음 올린 판은 ctypes 함수를 사전의 열쇠로 써서 PC에서 TypeError가 났다). 실제 PC에서 확인되면 여기 적을 것.
 """
 from __future__ import annotations
 
@@ -69,22 +70,20 @@ def _api():
     from ctypes import wintypes as wt
     u, g = ctypes.windll.user32, ctypes.windll.gdi32
     H = ctypes.c_void_p
-    sig = {
-        u.IsWindowVisible: ([H], wt.BOOL), u.IsIconic: ([H], wt.BOOL), u.GetWindowTextLengthW: ([H], ctypes.c_int),
-        u.GetWindowTextW: ([H], ctypes.c_int), u.GetWindowThreadProcessId: ([H, ctypes.POINTER(wt.DWORD)], wt.DWORD),
-        u.GetClientRect: ([H, ctypes.POINTER(wt.RECT)], wt.BOOL), u.ClientToScreen: ([H, ctypes.POINTER(wt.POINT)], wt.BOOL),
-        u.GetDC: ([H], H), u.ReleaseDC: ([H, H], ctypes.c_int), u.PrintWindow: ([H, H, wt.UINT], wt.BOOL),
-        g.CreateCompatibleDC: ([H], H), g.CreateCompatibleBitmap: ([H, ctypes.c_int, ctypes.c_int], H), g.SelectObject: ([H, H], H),
-        g.DeleteObject: ([H], wt.BOOL), g.DeleteDC: ([H], wt.BOOL), g.SetStretchBltMode: ([H, ctypes.c_int], ctypes.c_int),
-        g.BitBlt: ([H, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, H, ctypes.c_int, ctypes.c_int, wt.DWORD], wt.BOOL),
-        g.StretchBlt: ([H, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, H, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.DWORD], wt.BOOL),
-        g.GetDIBits: ([H, H, wt.UINT, wt.UINT, ctypes.c_void_p, ctypes.c_void_p, wt.UINT], ctypes.c_int),
-    }
-    for fn, (args, res) in sig.items():
-        if fn is not u.GetWindowTextW:
-            fn.argtypes = args
-        fn.restype = res
-    u.GetWindowTextW.argtypes = [H, ctypes.c_wchar_p, ctypes.c_int]
+    I = ctypes.c_int
+    sig = [                                                   # (함수, 인자, 반환) — 목록으로: ctypes 함수는 사전의 열쇠가 못 된다
+        (u.IsWindowVisible, [H], wt.BOOL), (u.IsIconic, [H], wt.BOOL), (u.GetWindowTextLengthW, [H], I),
+        (u.GetWindowTextW, [H, ctypes.c_wchar_p, I], I), (u.GetWindowThreadProcessId, [H, ctypes.POINTER(wt.DWORD)], wt.DWORD),
+        (u.GetClientRect, [H, ctypes.POINTER(wt.RECT)], wt.BOOL), (u.ClientToScreen, [H, ctypes.POINTER(wt.POINT)], wt.BOOL),
+        (u.GetDC, [H], H), (u.ReleaseDC, [H, H], I), (u.PrintWindow, [H, H, wt.UINT], wt.BOOL),
+        (g.CreateCompatibleDC, [H], H), (g.CreateCompatibleBitmap, [H, I, I], H), (g.SelectObject, [H, H], H),
+        (g.DeleteObject, [H], wt.BOOL), (g.DeleteDC, [H], wt.BOOL), (g.SetStretchBltMode, [H, I], I),
+        (g.BitBlt, [H, I, I, I, I, H, I, I, wt.DWORD], wt.BOOL),
+        (g.StretchBlt, [H, I, I, I, I, H, I, I, I, I, wt.DWORD], wt.BOOL),
+        (g.GetDIBits, [H, H, wt.UINT, wt.UINT, ctypes.c_void_p, ctypes.c_void_p, wt.UINT], I),
+    ]
+    for fn, args, res in sig:
+        fn.argtypes, fn.restype = args, res
     return ctypes, wt, u, g
 
 
@@ -131,7 +130,7 @@ def _grab_bgra(hwnd, max_w: int) -> tuple[bytes, int, int]:
         full_dc, small_dc = g.CreateCompatibleDC(win), g.CreateCompatibleDC(win)
         full_bmp, small_bmp = g.CreateCompatibleBitmap(win, w, h), g.CreateCompatibleBitmap(win, tw, th)
         g.SelectObject(full_dc, full_bmp)
-        g.SelectObject(small_dc, small_bmp)
+        old_small = g.SelectObject(small_dc, small_bmp)
         g.SetStretchBltMode(small_dc, 4)                      # HALFTONE
 
         def read() -> bytes:
@@ -139,8 +138,12 @@ def _grab_bgra(hwnd, max_w: int) -> tuple[bytes, int, int]:
             head = struct.pack("<IiiHHIIiiII", 40, tw, -th, 1, 32, 0, 0, 0, 0, 0, 0)    # BITMAPINFOHEADER, 위에서 아래로
             info = ctypes.create_string_buffer(head, 40 + 12)
             buf = ctypes.create_string_buffer(tw * th * 4)
-            if not g.GetDIBits(small_dc, small_bmp, 0, th, buf, info, 0):
-                raise ViewError("그림을 읽지 못했습니다 (GetDIBits)")
+            g.SelectObject(small_dc, old_small)               # GetDIBits는 DC에 잡혀 있지 않은 비트맵에서 읽어야 한다
+            try:
+                if not g.GetDIBits(small_dc, small_bmp, 0, th, buf, info, 0):
+                    raise ViewError("그림을 읽지 못했습니다 (GetDIBits)")
+            finally:
+                g.SelectObject(small_dc, small_bmp)
             return buf.raw
 
         ok = u.PrintWindow(hwnd, full_dc, 1 | 2)              # PW_CLIENTONLY | PW_RENDERFULLCONTENT
