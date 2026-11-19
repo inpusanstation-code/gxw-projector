@@ -82,7 +82,7 @@ DEFAULTS = {
     "drag_scroll_speed": 3,
     "font_scale": 1,
     "theme": "light",                           # 화면 색: light | dark | system(Windows 설정 따라) — web/dark.css는 tools/make_dark.py가 만든다
-    "theme": "system",                          # system | light | dark
+    "dark_style": "warm",                       # 다크 모드 색: warm(따뜻한 숯) | gray(부드러운 회색) | navy(깊은 밤) | forest(숲) | contrast(고대비)
     "start_view": "home",                       # 앱을 켰을 때 첫 화면 (home | last)
     "last_view": "home",
     # PLC / Factory IO

@@ -200,8 +200,11 @@ document.addEventListener("contextmenu", (e) => { if (DS.eatMenu) { e.preventDef
 /* ---------------- 테마·글자 크기 ---------------- */
 const DARK_MQ = window.matchMedia ? matchMedia("(prefers-color-scheme: dark)") : null;
 let THEME = "light";
-function applyTheme(t) {                                   // light | dark | system(Windows 설정 따라) — 색은 dark.css([data-theme="dark"])
+const DARK_STYLES = ["warm", "gray", "navy", "forest", "contrast"];   // dark.css의 팔레트(tools/make_dark.py PALETTES)
+function applyTheme(t) {                                   // light | dark | system(Windows 설정 따라) — 색은 dark.css([data-theme="dark"][data-dark="팔레트"])
   THEME = t === "dark" || t === "system" ? t : "light";
+  const ds = S.settings?.dark_style;
+  document.documentElement.dataset.dark = DARK_STYLES.includes(ds) ? ds : "warm";
   document.documentElement.dataset.theme = THEME === "system" ? (DARK_MQ?.matches ? "dark" : "light") : THEME;
 }
 DARK_MQ?.addEventListener?.("change", () => THEME === "system" && applyTheme("system"));

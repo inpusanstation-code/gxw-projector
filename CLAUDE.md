@@ -179,9 +179,12 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   워치 표는 `WTF`(app.js, `#wtFind`·`#wtFindCount`): 장치 정확히(T1 → TS1·TN1, C1 → CS1·CN1) · 코멘트 일부. 워치를 마지막으로 눌렀으면 Ctrl+F가 워치 칸으로(`ctrlF`, `lastPane`).
 - **다크 모드**(사용자: "앱 다크모드도"): 설정 `theme` light|dark|system → `applyTheme`(common.js)이 `html[data-theme]`를 정한다. 색은 `web/dark.css` —
   **`python tools/make_dark.py`가 common.css·app.css에서 만든다**(색 든 선언을 `:root[data-theme="dark"]` 아래에 다시 쓰고 밝기를 뒤집음, 반투명 검정 그림자는 그대로, `KEEP`의 선택자는 건너뜀).
-  **따뜻한 다크**(사용자: "칙칙하다 — 부드럽고 따뜻하게"): 무채색·푸른 회색(색 폭 < `NEUTRAL_C`)은 갈색빛(`WARM_HUE`)으로 숯색 바탕·크림색 글, 옅은 하늘색 바탕과 화면 장식 파랑(`BLUE` 색상 범위 — 단추·제목·커서·선택)은 호박색,
-  빨강·초록·노랑은 그 색 그대로 채도만 낮춤. `OVERRIDE`: `--accent` 호박색, `--mon`(모니터 '켜짐')은 GX Works2처럼 부드러운 파랑.
-  CSS에서 색을 고치면 다시 돌릴 것(tests/test_dark.py가 어긋나면 걸린다). 색은 JS·HTML에 직접 쓰지 않는다(다크 모드에서 안 바뀐다). 보기 메뉴 [다크 모드]·설정 → 화면 → 화면 색.
+  **팔레트 여럿**(사용자: "다크모드도 여러 조합을 만들어 유저가 선택"): `PALETTES` warm(따뜻한 숯 — 기본, 무채색은 갈색빛·장식 파랑은 호박색) · gray(부드러운 회색, 낮은 대비) · navy(깊은 밤, 남색빛·하늘색 강조) ·
+  forest(숲, 초록빛 회색·세이지 강조) · contrast(고대비). 팔레트마다 `tint`(무채색을 물들일 색상)·`lo/hi`(밝기 범위)·`blue_to`(장식 파랑을 바꿀 색상, None이면 파랑 그대로)·`sat`·`accent`·`mon`.
+  선택자 `:root[data-theme="dark"][data-dark="키"]` — 설정 `dark_style`(기본 warm) → `applyTheme`가 `html[data-dark]`(common.js `DARK_STYLES`). 빨강·초록·노랑(뜻이 있는 색)은 어느 팔레트에서나 그 색.
+  설정 → 화면 → 다크 모드 색: 견본 단추 `#darkPick .dark-swatch`(색은 dark.css 머리의 `.dark-swatch[data-pal] --sw-*` — make_dark `swatch()`), 누르면 바로 그 팔레트로 어둡게. 보기 메뉴에도 팔레트 목록.
+  tests/test_dark.py: 팔레트마다 글·강조색이 바탕 위에서 읽히는지(대비 7·4.5), 빨강은 빨강, 앱(JS·HTML)에 다 있는지.
+  CSS에서 색을 고치면 다시 돌릴 것(tests/test_dark.py가 어긋나면 걸린다). 색은 JS·HTML에 직접 쓰지 않는다(다크 모드에서 안 바뀐다). 보기 메뉴 [다크 모드]·설정 → 화면 → 화면 색·다크 모드 색.
 - 설정 창은 넓게 두 단(`.set-cols` — `section.set-sec` 단위로 나뉜다. 사용자: "세로로 너무 기니 가로를 늘려").
 - 도구 모음 오른쪽(해설 패널 바로 위): `#pyBtn`(래더 옆 pymodbus 코드 창 `codeToggle` — `gxw_ladder/pycode.py`) · `#tutorBtn`(AI 해설). 코드 창(`.code-*`)은 제 색을 따로 가져 make_dark의 `KEEP`으로 건너뛴다.
 - 강제: `PLC.force/unforce`(이름은 `PLC.forced`, wbit·ww가 건너뜀 → 프로그램·Factory IO·OPC 모두 못 바꿈, reset이 풂), API `plc_force`, 워치 [ON]/[OFF]/[이 값 고정]/[풀기].

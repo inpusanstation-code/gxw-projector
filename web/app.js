@@ -61,6 +61,11 @@ const MENUS = () => [
     "-",
     ["Factory IO 화면 (작은 창)", "", () => fvToggle(), false, !$("#fioView").hidden],
     ["다크 모드", "", () => saveSettings({ theme: document.documentElement.dataset.theme === "dark" ? "light" : "dark" }), false, document.documentElement.dataset.theme === "dark"],
+    ["  · 따뜻한 숯", "", () => saveSettings({ theme: "dark", dark_style: "warm" }), false, document.documentElement.dataset.theme === "dark" && document.documentElement.dataset.dark === "warm"],
+    ["  · 부드러운 회색", "", () => saveSettings({ theme: "dark", dark_style: "gray" }), false, document.documentElement.dataset.theme === "dark" && document.documentElement.dataset.dark === "gray"],
+    ["  · 깊은 밤", "", () => saveSettings({ theme: "dark", dark_style: "navy" }), false, document.documentElement.dataset.theme === "dark" && document.documentElement.dataset.dark === "navy"],
+    ["  · 숲", "", () => saveSettings({ theme: "dark", dark_style: "forest" }), false, document.documentElement.dataset.theme === "dark" && document.documentElement.dataset.dark === "forest"],
+    ["  · 고대비", "", () => saveSettings({ theme: "dark", dark_style: "contrast" }), false, document.documentElement.dataset.theme === "dark" && document.documentElement.dataset.dark === "contrast"],
     ["pymodbus 코드 (래더 옆)", "Ctrl+Shift+P", () => codeToggle(), !P.proj, !$("#codePane").hidden],
     "-",
     ["내비게이션", "", () => togglePane("nav"), false, !$("#navPane").hidden],
@@ -142,6 +147,18 @@ async function exportAs(fmt) {
   const r = await api("export_file", fmt);
   if (r?.ok && r.path) toast(`저장했습니다: ${r.path}`);
 }
+
+/* 다크 모드 색 고르기(설정 → 화면): 견본을 누르면 그 팔레트로 바로 어둡게 */
+function darkPickPaint() {
+  const on = document.documentElement.dataset.theme === "dark";
+  $$("#darkPick .dark-swatch").forEach((b) => b.classList.toggle("on", on && b.dataset.pal === document.documentElement.dataset.dark));
+}
+$("#darkPick").addEventListener("click", async (e) => {
+  const b = e.target.closest(".dark-swatch");
+  if (!b) return;
+  await saveSettings({ theme: "dark", dark_style: b.dataset.pal });
+  fillSettings(); darkPickPaint();
+});
 
 /* 이 PC 브라우저 저장소 (창 크기·열림 기억) */
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
@@ -428,7 +445,7 @@ async function aiChanged() {
   toast("AI가 설정을 바꿨습니다 — 설정 → AI 조작에서 한 일을 볼 수 있습니다", false, 3500);
 }
 function openSettings(section) {
-  mcpPaint(); fillSettings(); $("#aiTestOut").textContent = ""; $("#settingsDlg").showModal();
+  mcpPaint(); fillSettings(); darkPickPaint(); $("#aiTestOut").textContent = ""; $("#settingsDlg").showModal();
   if (section) $("#" + section)?.scrollIntoView({ block: "start" });
 }
 /* 구독 플랜(CLI): 고른 도구가 이 PC에 있는지 · 설치 명령 · 로그인 창 */
@@ -456,7 +473,7 @@ $("#settingsDlg").addEventListener("change", async (e) => {
   if (el.dataset.set) {
     const v = el.type === "number" ? +el.value : el.value === "true" ? true : el.value === "false" ? false : el.value;
     await saveSettings({ [el.dataset.set]: v });
-    if (el.dataset.set === "theme") applyTheme(v);
+    if (el.dataset.set === "theme") { applyTheme(v); darkPickPaint(); }
     if (el.dataset.set === "cli_tool") cliPaint();
   } else if (el.dataset.model) {
     await saveSettings({ [el.dataset.model]: el.value });
