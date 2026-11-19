@@ -776,6 +776,16 @@ function scRenderIo(tags) {
    공정 설계 창(#scMap)과, 언제든 띄워 두는 Factory IO 화면 창(#fvMap — 문제 고치기·해설을 하면서 본다).
    컨베이어만 길이를 안다(이름의 4M) — 폭과 다른 설비 크기는 대략의 표시다. 방향이 Factory IO와 다르면 [돌리기]·[뒤집기](두 배치도가 같이 바뀐다). ---- */
 const MAPVIEW = { rot: 0, flip: false, cam: -1, camWarned: false, maps: [] };
+/* 배치도의 카메라 표시: dim(기본 — 작고 흐리게, 겹친 자리에서는 설비가 먼저 눌린다) · full(또렷이, 카메라가 먼저) · off(숨김).
+   사용자: "카메라 표시는 반투명으로 만들어서 유저가 흐름을 보고 설정하는 것에 방해가 되지 않도록" */
+const CAMSHOW = { dim: "카메라 흐리게", full: "카메라 또렷이", off: "카메라 숨김" };
+MAPVIEW.camShow = CAMSHOW[lsGet("gx_map_cams")] ? lsGet("gx_map_cams") : "dim";
+function mapCamShow(next) {
+  if (next) { const ks = Object.keys(CAMSHOW); MAPVIEW.camShow = ks[(ks.indexOf(MAPVIEW.camShow) + 1) % ks.length]; lsSet("gx_map_cams", MAPVIEW.camShow); }
+  MAPVIEW.maps.forEach((m) => { m.svg.classList.toggle("cams-dim", MAPVIEW.camShow === "dim"); m.svg.classList.toggle("cams-off", MAPVIEW.camShow === "off"); });
+  $$("[data-mapcams]").forEach((b) => { b.textContent = CAMSHOW[MAPVIEW.camShow]; b.classList.toggle("on", MAPVIEW.camShow !== "dim"); });
+}
+document.addEventListener("click", (e) => { if (e.target.closest("[data-mapcams]")) mapCamShow(true); });
 try { const v = JSON.parse(lsGet("gx_map_view") || "[0,false]"); MAPVIEW.rot = v[0] | 0; MAPVIEW.flip = !!v[1]; } catch (e) { /* 처음 */ }
 function mapTurn(rot, flip) {
   if (rot) MAPVIEW.rot = (MAPVIEW.rot + 1) % 4;
@@ -810,7 +820,7 @@ class LayoutMap {
     const idx = L.parts.map((p, k) => k).sort((x, y) => order[L.parts[x].kind] - order[L.parts[y].kind]);
     const cams = (L.cameras || []).map((c, i) => { if (camIsVar(c)) return ""; const [x, y] = this.xy(c.x, c.z); return `<g class="cam ${camKind(c)}${camMain(L, MAPVIEW.cam) === i ? " cur" : ""}" data-cam="${i}"><title>${esc(camNice(c))} — 눌러서 Factory IO 화면을 이 카메라로 (우클릭: 메뉴)</title><circle cx="${x}" cy="${y}" r="0.62"/><text x="${x}" y="${y + 0.27}">${camTag(L, i)}</text></g>`; }).join("");
     this.svg.innerHTML = idx.map((k) => shape(L.parts[k], k)).join("") + `<g class="route"></g><g class="camview"></g>` + cams + `<g class="marks"></g>`;
-    this.view(); this.setMarks(this.marks); this.camView(); this.setRoute(this.route);
+    this.view(); this.setMarks(this.marks); this.camView(); this.setRoute(this.route); mapCamShow(false);
   }
   camView() {                                                // 지금 카메라가 어디에 서서 어디를 보는지: 카메라 자리(작은 점)에서 보는 점까지 굵은 선
     const g = this.svg.querySelector(".camview"), c = this.L?.cameras?.[MAPVIEW.cam];
@@ -944,10 +954,13 @@ class LayoutMap {
       }
       const was = drag; drag = null; svg.classList.remove("drag");
       if (!was || was.moved) return;
-      const el = document.elementFromPoint(e.clientX, e.clientY), part = el?.closest?.(".part"), cam = el?.closest?.(".cam"), hd = el?.closest?.(".hd");
-      if (hd && svg.contains(hd) && this.cb.onHandler) this.cb.onHandler(+hd.dataset.hd, e);
-      else if (cam && svg.contains(cam)) this.cb.onCam?.(+cam.dataset.cam);
-      else if (part && svg.contains(part)) this.cb.onPart?.(+part.dataset.part);
+      const under = document.elementsFromPoint(e.clientX, e.clientY).filter((x) => svg.contains(x));          // 겹쳐 있으면 그 아래 것도 본다
+      const pick = (sel) => under.map((x) => x.closest?.(sel)).find(Boolean), part = pick(".part"), cam = pick(".cam"), hd = pick(".hd");
+      const camFirst = MAPVIEW.camShow === "full";             // 카메라를 흐리게 둔 동안은 그 아래의 설비가 먼저 눌린다
+      if (hd && this.cb.onHandler) this.cb.onHandler(+hd.dataset.hd, e);
+      else if (cam && (camFirst || !part)) this.cb.onCam?.(+cam.dataset.cam);
+      else if (part) this.cb.onPart?.(+part.dataset.part);
+      else if (cam) this.cb.onCam?.(+cam.dataset.cam);
       else { this.clear(); this.cb.onBlank?.(); }
     });
   }

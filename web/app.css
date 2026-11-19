@@ -816,3 +816,13 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .hp-sec > label { display: block; color: var(--muted); font-weight: 600; font-size: 0.8rem; margin-bottom: 3px; }
 .hp-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; } .hp-row.end { justify-content: flex-end; margin-top: 9px; }
 .hp-dev { display: flex; align-items: center; gap: 5px; padding: 2px 0; } .hp-dev > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 배치도의 카메라 표시를 흐리게/숨김 — 흐름과 설비를 보는 데 방해되지 않게 */
+.sc-map.cams-dim .cam { opacity: 0.3; transition: opacity 0.12s; }
+.sc-map.cams-dim .cam circle { r: 0.46; stroke-width: 0.05; }
+.sc-map.cams-dim .cam text { font-size: 0.55px; }
+.sc-map.cams-dim .cam:hover { opacity: 1; }
+.sc-map.cams-dim .cam.cur { opacity: 0.85; }
+.sc-map.cams-dim .camview { opacity: 0.55; }
+.sc-map.cams-off .cam, .sc-map.cams-off .camview { display: none; }
+.sp-mini[data-mapcams].on { border-color: var(--accent); color: var(--accent); }

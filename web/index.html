@@ -318,7 +318,7 @@
   </div>
   <div class="fv-why" id="fvWhy" hidden></div>
   <div class="fv-mapbox" id="fvMapBox" hidden>
-    <div class="sc-mapbar"><b id="fvMapName">배치도</b><span class="grow"></span><button class="sp-mini" id="fvMapRot" title="90° 돌리기">돌리기</button><button class="sp-mini" id="fvMapFlip" title="좌우 뒤집기">뒤집기</button><button class="sp-mini" id="fvMapFit" title="전체 보기">전체</button></div>
+    <div class="sc-mapbar"><b id="fvMapName">배치도</b><span class="grow"></span><button class="sp-mini" data-mapcams title="배치도의 카메라 표시: 흐리게(기본 — 흐름·설비를 가리지 않게) → 또렷이 → 숨김">카메라 흐리게</button><button class="sp-mini" id="fvMapRot" title="90° 돌리기">돌리기</button><button class="sp-mini" id="fvMapFlip" title="좌우 뒤집기">뒤집기</button><button class="sp-mini" id="fvMapFit" title="전체 보기">전체</button></div>
     <svg id="fvMap" class="sc-map" xmlns="http://www.w3.org/2000/svg"></svg>
     <div class="fv-part" id="fvPart">설비를 누르면 그 입출력과, 래더에서 쓰이는 자리를 볼 수 있습니다.</div>
     <div class="sc-cambar" id="fvCamBar"></div>
@@ -564,7 +564,7 @@
     <div class="sc-mapbox" id="scMapBox" hidden>
       <div class="sc-mapbar"><b>배치도</b><span class="sp-hint">위에서 본 그림 · 휠 = 확대, 끌기 = 이동, 설비를 누르면 그 입출력만, 우클릭 = 그 자리에 카메라 추가</span><span class="grow"></span>
         <button class="sp-mini fio-refresh" data-fiorefresh title="Factory IO를 닫고 이 장면을 다시 연 뒤, Modbus 서버가 뜨면 앱 연결 → 실행(▶) → 연동 확인까지 한 번에 한다 — 장면 파일을 고친 뒤(제어 태그·카메라) 누르세요">⟳ Factory IO 새로 고침</button>
-        <button class="sp-mini" id="scMapRot" title="배치도를 90° 돌린다 (Factory IO에서 보는 방향과 맞추기)">돌리기</button><button class="sp-mini" id="scMapFlip" title="좌우를 뒤집는다">뒤집기</button><button class="sp-mini" id="scMapFit" title="전체 보기">전체</button></div>
+        <button class="sp-mini" data-mapcams title="배치도의 카메라 표시: 흐리게(기본 — 흐름·설비를 가리지 않게) → 또렷이 → 숨김">카메라 흐리게</button><button class="sp-mini" id="scMapRot" title="배치도를 90° 돌린다 (Factory IO에서 보는 방향과 맞추기)">돌리기</button><button class="sp-mini" id="scMapFlip" title="좌우를 뒤집는다">뒤집기</button><button class="sp-mini" id="scMapFit" title="전체 보기">전체</button></div>
       <svg id="scMap" class="sc-map" xmlns="http://www.w3.org/2000/svg"></svg>
       <div class="sc-cambar" id="scCamBar"></div>
     </div>
