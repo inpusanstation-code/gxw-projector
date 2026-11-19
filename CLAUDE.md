@@ -58,7 +58,7 @@
   `factoryio.find_server`(응답하는 Modbus 서버 — `Api._fio_server`가 15초 기억). 시작·정지 버튼은 그 종류가 하나뿐일 때만 미리 고른다(큰 장면에서 엉뚱한 것을 고르지 않게).
   **방법 2 = 배치도**(만듦): `factoryio.read_layout`(설비마다 위치(m)·Forward·길이(이름의 4M)·이어진 태그·"구역", 저장된 카메라의 Pivot) → `scene_info`의 `layout` → `#scMap`(SVG, `scRenderMap` — 컨베이어는 Forward 쪽으로 긴 네모, 센서는 동그라미, 태그 있는 설비는 네모, 태그 없는 것은 회색 점).
   휠 = 확대 · 끌기 = 이동 · [돌리기]/[뒤집기](Factory IO에서 보는 방향과 맞추기, localStorage `gx_map_view`) · 켜진 센서·설비는 초록(`scMapLive`) · 시작/끝 지점 표시(`scMapMarks`).
-  설비를 누르면 그 입출력만 목록에(`scSelectPart`), 목록의 줄을 누르면 배치도가 그 설비로 — 둘 다 **가장 가까운 저장 카메라로 Factory IO 화면 전환**(`scNearestCam` → `scene_camera(i)` = Camera Position 태그에 i + 설정 `fio_cam_base`).
+  설비를 누르면 그 입출력만 목록에(`scSelectPart`), 목록의 줄을 누르면 배치도가 그 설비로 — 둘 다 **가장 가까운 저장 카메라로 Factory IO 화면 전환**(`scNearestCam` → `scene_camera(i)` = Camera Position 태그에 i + 설정 `fio_cam_first`).
   **카메라 번호가 0부터인지 1부터인지는 확인 못 함**(설명서 사이트가 이 환경에서 안 열림) → 화면의 [첫 번호]로 바꾸게 함. 카메라 태그가 드라이버에 안 이어진 장면에서는 이유를 한 번 알려 준다. 폭·컨베이어 아닌 설비의 크기는 모른다(대략의 표시).
   **앱이 제어 태그를 이어 주기**(사용자: DRIVERS 화면에 빈 Holding Reg 칸이 없어 "이건 뭐 어쩌란 거임?" → "앱이 대신 하게 단추"): `factoryio.wire_controls(path)` — 장면 파일의 `<ModbusTCPServer>` 칸에
   Run·Pause·Reset(코일)·Camera Position(Holding Register)·Running·Paused(Discrete Input)를 잇는다. 빈 칸(PointIOKey가 0뿐인 GUID)이 있으면 거기에, 없으면 `PointIOCount`의 개수를 늘리고 새 `<BitOutputN PointIOKey=… />` 줄을 `<Properties` 앞에.
@@ -76,8 +76,10 @@
   고침: 같은 카메라여도 다시 보내고 상태 줄에 그 이유를 적는다 + **[구역마다 카메라 만들기]** = `factoryio.add_area_cameras(path)`:
   `area_clusters`(태그 있는 설비·컨베이어를 반지름 5 m로 묶음 — 사용자 장면은 17구역, 설비에서 가장 가까운 카메라까지 가운데값 1.7 m) → `<Camera>` 칸의 기존 카메라 뒤·`Current` 앞에
   `GXW NN - 구역 이름`(OrbitCamera, 보는 점 = 구역 가운데 y 1, 카메라 = 보는 점 + (-2, +8, -6))을 넣는다. 기존 번호는 안 바뀌고, 다시 누르면 'GXW ' 것을 지우고 새로 만든다. 백업·다시 읽어 확인은 wire_controls와 같다.
-  **사용자 PC에서 확인: Factory IO가 이렇게 넣은 카메라를 받아들이고 태그로 전환된다 — 첫 번호는 1**(설정 `fio_cam_base` 기본값을 1로 바꿈). 그런데 "해당 설비를 잘 볼 수 있는 구도와는 거리가 멀다" —
-  비스듬히 보니 카메라와 설비 사이의 높은 구조물(창고 랙)에 가렸다 → `CAM_OFFSET = (0, 12, -2.5)`(거의 바로 위에서). 예전 구도의 카메라는 [구역마다 카메라 만들기]를 다시 눌러야 바뀐다. **새 구도가 보기 좋은지는 PC에서 확인 전.**
+  **사용자 PC에서 확인: Factory IO가 이렇게 넣은 카메라를 받아들이고 태그로 전환된다. 첫 번호는 0이다**(Camera Position 값 n = 파일의 n+1번째 카메라).
+  근거: 사용자 화면 두 장 — 5를 보냈더니 'GXW 01 - IN Raw'(파일 순서 5, 0부터) 구역이, 15를 보냈더니 'GXW 11 - QC'(순서 15)가 보였다(장면 파일의 구역별 설비와 맞춰 봄).
+  한때 사용자가 첫 번호를 1로 두었고 나도 기본값을 1로 바꿨다가 "카메라 화면이랑 선택한 설비랑 따로 논다"는 말을 들었다 — 그 앞의 "구도가 멀다"도 번호가 밀려 옆 구역을 본 것이었다.
+  그래서 설정 열쇠를 `fio_cam_first`(기본 0)로 바꿔 예전 `fio_cam_base`에 저장된 1을 버렸고, 구도는 원래의 비스듬한 `CAM_OFFSET = (-2, 8, -6)`으로 되돌렸다(화면에서 잘 보였다). [첫 번호] 선택은 남겨 둔다.
   **배치도는 누를 때 확대를 바꾸지 않는다**(사용자: "zoom은 유저가 정한 것에서 임의로 바뀌지 않도록") — 목록의 줄을 누르면 그 설비가 가운데 오게 옮기기만 하고, 배치도에서 누르면 그대로.
   **화면·배치도가 가운데**(사용자: "화면과 배치도를 메인으로 두는 게 직관적"): `#sceneDlg` = `.sc-main`(Factory IO 화면 + 큰 배치도, 창 높이를 채움) | `.sc-side`(장면 고르기 · 입출력 목록 `details.sc-box` · 공정 설계 · 결과).
   단계는 표가 아니라 카드(`.sp-step`). 배치도에서 설비를 누르면 배치도도 그 설비로 다가간다. **카메라 태그가 안 이어진 장면**(사용자 PC에서 "눌러도 화면 변화가 없다" — 원인이 이것, 그리고 Factory IO 창이 최소화돼 있었다):

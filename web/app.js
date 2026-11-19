@@ -721,7 +721,7 @@ function camBarBind(el) {
   el.addEventListener("click", (e) => { const b = e.target.closest("button[data-cam]"); if (b) fioCamera(+b.dataset.cam); });
   el.addEventListener("change", async (e) => {
     if ("camauto" in e.target.dataset) { lsSet("gx_cam_auto", e.target.checked ? "1" : "0"); $$("[data-camauto]").forEach((x) => (x.checked = e.target.checked)); }
-    if ("cambase" in e.target.dataset) { await saveSettings({ fio_cam_base: +e.target.value }); MAPVIEW.cam = -1; $$("[data-cambase]").forEach((x) => (x.value = e.target.value)); }
+    if ("cambase" in e.target.dataset) { await saveSettings({ fio_cam_first: +e.target.value }); MAPVIEW.cam = -1; $$("[data-cambase]").forEach((x) => (x.value = e.target.value)); }
   });
 }
 /* 공정 설계 창의 배치도 */

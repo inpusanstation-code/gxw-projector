@@ -374,19 +374,18 @@ def test_layout_gives_positions_in_metres_with_tags_and_saved_cameras(tmp_path, 
     monkeypatch.setattr(factoryio, "write_control", lambda *a: wrote.append(a[3:]))
     try:
         info = api.scene_info(str(p))
-        assert info["ok"] and len(info["layout"]["parts"]) == 3 and info["cam_base"] == 1
+        assert info["ok"] and len(info["layout"]["parts"]) == 3 and info["cam_base"] == 0
         sc = factoryio.read_scene(p)
         monkeypatch.setattr(factoryio, "survey", lambda s, scene_path=None, folder=None: {"scene": sc, "server": {"host": "127.0.0.1", "port": 1}, "scene_guess": True})
         monkeypatch.setattr(factoryio, "read_control_state", lambda *a: {})
-        assert app.DEFAULTS["fio_cam_base"] == 1                                # 사용자 PC에서 맞은 값
-        api._settings.update(fio_cam_base=0)
+        assert app.DEFAULTS["fio_cam_first"] == 0 and "fio_cam_base" not in app.DEFAULTS       # 사용자 PC에서 확인: 0부터. 예전 열쇠에 남은 1은 안 쓴다
         r = api.scene_camera(1)
         assert r["ok"] and wrote[-1] == ("holding_registers", 1, 1)
         assert (r["wrote"], r["addr"], r["running"], r["can_run"]) == (1, 1, None, False)             # 무엇을 어디에 썼는지 (실행 여부는 Running 태그가 없어 모름)
         monkeypatch.setattr(factoryio, "read_control_state", lambda *a: {"running": False, "camera": 1})
         assert api.scene_camera(1)["running"] is False
         monkeypatch.setattr(factoryio, "read_control_state", lambda *a: {})
-        api._settings.update(fio_cam_base=1)
+        api._settings.update(fio_cam_first=1)
         assert api.scene_camera(0)["ok"] and wrote[-1] == ("holding_registers", 1, 1)
         assert not api.scene_camera("x")["ok"]
         api._fio_ctl = {"server": {"host": "h", "port": 1}, "ctl": {}}
@@ -527,7 +526,7 @@ def test_control_tags_come_from_the_scene_in_use_not_a_guess(tmp_path, monkeypat
     try:
         api._fio_ctl = {"server": {"host": "h", "port": 1}, "ctl": {}, "scene": "다른 장면"}     # 앞서 추측한(틀린) 장면이 남아 있어도
         r = api.scene_camera(1, str(p))
-        assert r["ok"] and wrote[-1] == ("holding_registers", 1, 2) and api._fio_ctl["scene"] == str(p)
+        assert r["ok"] and wrote[-1] == ("holding_registers", 1, 1) and api._fio_ctl["scene"] == str(p)
         api._fio_ctl = None
         assert api.scene_info(str(p))["ok"] and api._ctl_scene == str(p)
         monkeypatch.setattr(factoryio, "scene_dir", lambda: tmp_path / "empty", raising=False)
@@ -552,7 +551,7 @@ def test_area_cameras_are_added_after_the_saved_ones_and_regenerated_not_duplica
     cams = factoryio.read_layout(p)["cameras"]
     assert [c["name"] for c in cams] == ["01 - Line", "02 - Far", "GXW 01 - IN Feed"]                # 기존 번호(0, 1)는 그대로, 새 것은 그 뒤
     assert text.index('Name="GXW 01') < text.index('Name="Current"') and '<PivotPosition X="11" Y="1" Z="23.75" />' in text
-    assert '<CameraPosition X="11" Y="13" Z="21.25" />' in text                                            # 보는 점에서 (0, +12, -2.5) — 거의 바로 위
+    assert '<CameraPosition X="9" Y="9" Z="17.75" />' in text                                              # 보는 점에서 (-2, +8, -6)
     assert factoryio.add_area_cameras(p)["added"] == 1 and len(factoryio.read_layout(p)["cameras"]) == 3   # 다시 해도 겹치지 않는다
     assert factoryio.read_scene(p)["tags"]["outputs"][0]["name"] == "IN Feed | Run"
     bad = tmp_path / "NoCam.factoryio"

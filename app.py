@@ -95,7 +95,7 @@ DEFAULTS = {
     "fio_unit": 1,
     "scan_ms": 20,
     "ai_vision": True,                          # 해설·문제 고치기에 Factory IO 화면 캡처를 함께 보낸다(그림을 읽는 모델만 — 못 받으면 그림 없이)
-    "fio_cam_base": 1,                          # 저장된 카메라의 첫 번호(0 또는 1) — Factory IO의 Camera Position 태그가 몇부터 세는지(PC에서 확인 필요)
+    "fio_cam_first": 0,                         # 저장된 카메라의 첫 번호 — 0이 맞다(사용자 PC의 두 화면으로 확인: 5를 보내면 파일의 여섯째 카메라). 예전 열쇠 fio_cam_base(1로 잘못 맞춰 둔 값)는 버린다
     "fix_auto": False,                          # 문제 고치기: AI의 수정안을 확인 없이 바로 적용(기본은 확인 후 적용)
     "ai_enabled": False,                        # AI 도우미(질문 창) — 이 앱은 조작·제어 도구라 기본은 숨김
     "open_autorun": False,                      # 파일을 열면 바로 RUN
@@ -796,7 +796,7 @@ class Api:
         except Exception:  # noqa: BLE001
             layout = None
         return {"ok": True, "scene": {**factoryio.scene_summary(sc), "tags": sc["tags"], "notes": sc["notes"]}, "spec": self._spec_load(path), "layout": layout,
-                "cam_base": int(self._settings.get().get("fio_cam_base", 0)), "cam_tag": "camera" in factoryio.controls(sc),
+                "cam_base": int(self._settings.get().get("fio_cam_first", 0)), "cam_tag": "camera" in factoryio.controls(sc),
                 "ai_label": self._llm().label, "template": str(scenegen.DEFAULT_TEMPLATE) if scenegen.DEFAULT_TEMPLATE.exists() else ""}
 
     def _spec_file(self, scene_path):
@@ -891,7 +891,7 @@ class Api:
             cam_tag = "camera" in factoryio.controls(factoryio.read_scene(lay["path"]))
         except Exception:  # noqa: BLE001
             cam_tag = False
-        return {"ok": True, "layout": lay, "name": Path(lay["path"]).stem, "cam_base": int(self._settings.get().get("fio_cam_base", 0)), "cam_tag": cam_tag}
+        return {"ok": True, "layout": lay, "name": Path(lay["path"]).stem, "cam_base": int(self._settings.get().get("fio_cam_first", 0)), "cam_tag": cam_tag}
 
     def scene_wire_controls(self, path=None):
         """장면 파일에 Factory IO 제어 태그(Run·Pause·Reset·Camera Position·Running·Paused)를 빈 주소에 이어 준다 — 백업을 남기고 그 줄들만 고친다.
@@ -938,7 +938,7 @@ class Api:
         self._fio_ctl = {"server": self._fio_server(), "ctl": factoryio.controls(factoryio.read_scene(path)), "scene": path}
 
     def scene_camera(self, index, path=None):
-        """Factory IO를 저장된 카메라로 전환(FACTORY I/O (Camera Position) 태그) — index = 장면 파일의 카메라 순서(0부터) + 설정 fio_cam_base.
+        """Factory IO를 저장된 카메라로 전환(FACTORY I/O (Camera Position) 태그) — index = 장면 파일의 카메라 순서(0부터) + 설정 fio_cam_first.
         path = 지금 보고 있는 장면 파일(공정 설계 창·배치도) — 주면 그 파일의 태그 주소를 쓴다. 안 주면 fio_controls가 정한 장면."""
         if path:
             try:
@@ -955,7 +955,7 @@ class Api:
             return {"ok": False, "quiet": True, "error": "이 장면의 드라이버에 FACTORY I/O (Camera Position) 태그가 주소에 이어져 있지 않아 카메라를 바꿀 수 없습니다 — "
                                                          "Factory IO의 DRIVERS 화면에서 Holding Registers 칸에 끌어 놓으세요"}
         try:
-            n = int(index) + int(self._settings.get().get("fio_cam_base", 0))
+            n = int(index) + int(self._settings.get().get("fio_cam_first", 0))
         except (TypeError, ValueError):
             return {"ok": False, "error": "카메라 번호가 잘못됐습니다"}
         r = self.fio_control("camera", n)
