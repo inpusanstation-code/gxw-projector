@@ -687,7 +687,9 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sc-camwarn { flex-basis: 100%; color: #8A4B00; background: #FFF6D6; border: 1px solid #E6CF8A; border-radius: 3px; padding: 2px 6px; }
 /* 단계: 표 대신 카드(옆 칸이 좁아도 읽히게) */
 .sp-step { border: 1px solid var(--line); border-radius: 3px; padding: 5px 6px; display: grid; gap: 4px; background: var(--surface); }
-.sp-step .n { font-family: var(--mono); color: var(--accent); font-weight: 700; min-width: 1.6em; }
+.sp-step .n { font-family: var(--mono); color: #fff; background: var(--accent); border: 0; border-radius: 50%; font-weight: 700; width: 1.9em; height: 1.9em; cursor: pointer; flex: none; }
+.sp-step .n:hover { filter: brightness(1.15); }
+.sp-step.cur { outline: 2px solid var(--accent); outline-offset: 1px; }
 .sp-step .sp-row > label { min-width: 5.4em; }
 .sp-step .sp-row.sort { background: var(--surface-2); border: 1px dashed var(--line); padding: 3px 4px; }
 .sp-step input.nm { flex: 1; min-width: 6em; max-width: 16em; }
@@ -762,3 +764,26 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sp-row.flash { outline: 2px solid #E8780C; outline-offset: 2px; }
 .sc-map .route polyline.fd { stroke: #0E8A8A; stroke-width: 0.22; opacity: 0.85; }
 .sc-map .route text.fdtx { fill: #0B6B6B; font-size: 0.8px; }
+
+/* 공정 설계 칸을 읽기 쉽게 */
+.sc-autowhy .aw-head { display: flex; flex-wrap: wrap; gap: 5px 8px; align-items: center; margin-bottom: 4px; }
+.aw-stat { border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 0 8px; font-size: 0.8rem; white-space: nowrap; }
+.aw-stat.fd { border-color: #0E8A8A; color: #0B6B6B; } .aw-stat.br { border-color: #E8780C; color: #B45309; } .aw-stat.warn { border-color: #E6CF8A; color: #8A4B00; }
+.aw-sec { border-top: 1px solid #EADFAE; padding: 4px 0; }
+.aw-sec > summary { cursor: pointer; }
+.aw-key { display: inline-block; width: 14px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 6px; background: #E8780C; }
+.aw-key.fd { background: #0E8A8A; } .aw-key.warn { background: #C9A227; }
+.aw-path { display: flex; flex-wrap: wrap; gap: 3px 2px; align-items: center; margin: 4px 0 2px 20px; }
+.aw-line { display: flex; gap: 8px; align-items: baseline; margin: 2px 0 2px 20px; } .aw-line > b { flex: none; color: #0B6B6B; min-width: 3.6em; } .aw-line .aw-path { margin: 0; }
+.aw-chip { font: inherit; font-size: 0.82rem; border: 1px solid #C9CDD3; background: #fff; border-radius: 4px; padding: 0 6px; height: 21px; cursor: pointer; white-space: nowrap; }
+.aw-chip:hover { border-color: var(--accent); color: var(--accent); }
+.aw-chip.join { border-color: #0E8A8A; }
+.aw-sep { color: var(--muted); padding: 0 1px; } .aw-tail { color: var(--muted); margin-left: 4px; font-size: 0.82rem; }
+.sp-chip .go { cursor: pointer; } .sp-chip .go:hover { text-decoration: underline; }
+.sp-always { border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; background: var(--surface); }
+.sp-always > summary { cursor: pointer; }
+.sp-agroup { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; border-top: 1px dashed var(--line); margin-top: 4px; }
+.sp-agroup .lbl { flex: none; width: 9.5em; color: var(--muted); font-size: 0.82rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-left: 4px solid #E8780C; padding-left: 6px; }
+.sp-agroup.fd .lbl { border-left-color: #0E8A8A; } .sp-agroup.br .lbl { border-left-color: #E8780C; border-left-style: dashed; }
+.sp-steps-head { display: flex; gap: 10px; align-items: baseline; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+.sc-branch .aw-path { display: inline-flex; margin: 0 0 0 4px; vertical-align: middle; }

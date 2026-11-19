@@ -76,6 +76,10 @@
   사용자가 짚을 때(`scene_spec_branch`)는 이미 잡은 줄 전부(본 흐름·병렬 줄·분기)를 기준으로, 갈라지는 곳을 못 찾아도 받는다(`loose` → from None). 목록의 분기는 모두 ×로 뺄 수 있다.
   **분기의 조건은 단계가 아니라 `rules`로**: flowgen 설계에 `rules[{when(on|off|cmp), outs}]` = 운전 중 **어느 단계에서나** 조건이 맞으면 켬(`LD M0 / AND 조건 … ORB / AND M0 / OUT`) — 병렬 줄은 단계 밖에서 돌기 때문.
   화면: 설계의 '늘 보는 분류 N' 줄(`rules.j.when`·`rules.j.outs`, [＋ 늘 보는 분류 기준]), 분기의 [설계에 넣기]는 여기에 넣는다(예전엔 그 분기점을 지나는 단계의 분류 기준). `FLOW_REVISE_SYSTEM`에도 rules.
+  **공정 설계 칸을 읽기 쉽게 + 누르면 그 자리로**(사용자: Emitter 9개인 Twin-Cell 장면에서 글 덩어리·설비 47개가 늘어선 화면 — "가독성이 너무 떨어진다 … 옆에 번호가 붙는 부분을 눌러도 배치도와 화면이 해당 부분으로 이동하게"):
+  `scRenderFlow`(`#scAutoWhy`) = 한 줄 요약(본 흐름 설비·단계·병렬 시작점·분기점·못 정한 설비 수) + 접는 묶음 `details.aw-sec`(본 흐름의 설비 순서 `scPathChips` · 병렬 시작점마다 한 줄 · 자동으로 못 정한 설비) — `why` 글은 이제 화면에 안 쓰고 설계의 note(AI용)에만.
+  `spAlways` = '늘 켜 둘 설비'를 줄마다 묶어(본 흐름 · 시작 N · 분기 N — `route.feeders[].runs`·`branches[].runs`) 10개가 넘으면 접어 둔다(`SC.alwaysOpen`). 단계 카드는 아날로그 줄을 쓸 때만 보이고([＋ 아날로그]), 위에 "단계 N개" 머리.
+  **누르면 배치도와 Factory IO 화면이 그 자리로**(`scGoPart`·`scGoDev` → `scSelectPart(center)` + 가까운 카메라): 단계 번호 `[data-spgostep]`(넘어가는 조건의 센서 → 없으면 켜는 첫 설비, 그 카드에 `.cur`) · 설비 칩의 이름 `[data-spgo]` · 흐름·분기의 이름 `[data-gopart]`.
   **Emitter가 여럿 = 시작점이 여럿인 병렬 공장**(사용자: "당연히 시작점도 여러 개가 병렬로 진행되는 공장인 거니까 함께 인식하고 표현"): 고른 시작점의 줄이 본 흐름(단계로 나누는 줄), 나머지 Emitter의 줄은 `feeders`
   [{emitter, name, parts(본 흐름과 만나기 전까지), joins | end, runs, text}] — 같은 컨베이어의 Emitter는 한 줄. 사용자 장면: 팔레트 공급 → PL Index pallet에서 합류, 재작업 → Feed merge에서 합류.
   **공정 설계는 순서 하나라서** 공급 라인의 Emitter·컨베이어는 `always_on`에 넣는다(단계 없이 늘 돈다 — 줄마다 따로 도는 순서 회로는 아직 없다). 배치도에는 청록 선 + "시작 2"·"시작 3", `why`에 "시작점 N(병렬)".
