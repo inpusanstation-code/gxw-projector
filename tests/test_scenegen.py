@@ -211,4 +211,4 @@ def test_scene_generate_saves_the_design_ai_filled(api, scene):
     r = wait(api, api.scene_generate({"path": str(scene), "goal": "", "spec": spec, "mode": "ai"})["id"])
     assert r["state"] == "ready" and r["plan"]["by"] == "design" and r["plan"]["design"]["steps"][0]["outs"] == ["Y21"]
     saved = api._spec_load(str(scene))
-    assert saved["steps"][0]["outs"] == ["Y21"] and saved["ui"] == {"hd": {"3": {"off": True}}}       # 채운 설계가 이 장면의 설계로 — 화면에서 고친 것(ui)은 그대로
+    assert saved["steps"][0]["outs"] == ["Y21"] and saved["ui"] == {"hd": {"3": {"off": True}}, "assumed": []}       # 채운 설계가 이 장면의 설계로 — 화면에서 고친 것(ui)은 그대로

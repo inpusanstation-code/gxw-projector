@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 17
+VERSION = 18
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -209,6 +209,7 @@ Reply with JSON only:
  "cannot": "설계로는 고칠 수 없는 것이 있으면 무엇이고 왜인지 (없으면 빈 글)"}
 Paths use the positions in the design JSON you were given, counted from 0 ("lines.0.steps.2.outs"). Because edits apply in order, when you insert or remove several items in the same list, list them from the HIGHEST index to the lowest.
 If nothing in the design needs to change, return "ops": [] and explain in "cause"/"cannot".
+Lines in the user's description that start with "답:" ("답: <question> → <answer>") are SETTINGS the user now decides — values the AI had assumed when the design was first filled (sorting thresholds, routes, times, whether to run a side line). Change the design so that each one takes the answered value (edit the matching "rules"/"sort" condition, step or time); these need no recorded evidence.
 """
 
 DESIGN_FILL_SYSTEM = """You complete a PROCESS DESIGN for a Factory IO scene. The app already traced the lines from each emitter and wrote a design that only runs conveyors from sensor to sensor. The PLC ladder is generated from the design by fixed rules, so you never write ladder — you add what the design is missing.
@@ -218,18 +219,33 @@ You get: the scene's tags (device, address, tag name, part type), the layout (po
 Design JSON: top-level "steps" is the main line; "lines" are parallel lines (own "start"/"end"/"repeat"/"steps", running at the same time); "always_on" = actuators on whenever running; "rules" = [{"when": condition, "outs": [actuators]}] on in ANY step while the condition holds.
 A step = {"name", "outs": [actuators on during the step], "sets": [{"dev": analog output, "value": n}], "until": {"type": "on"|"off", "dev": sensor} | {"type": "time", "sec": n} | {"type": "cmp", "dev": analog sensor, "op": "="|"<>"|">"|">="|"<"|"<=", "value": n}, "sort": [{"when": condition (not time), "outs": [actuators]}]}.
 
+PRIORITIES, in this order:
+1. The factory must run from the first station to the last WITHOUT STALLING. Every part that enters must be able to leave.
+2. Use as much of the scene's equipment as you can — machines, stoppers, clamps, pushers, sorters, pick-and-place units, turntables, lifts, cranes, lights. An idle unit is a loss; a deadlock is worse.
+3. Do NOT ask the user before building. Where something is undecided (what to sort, by which value, which way, how long), DECIDE IT YOURSELF with the usual factory scenario and concrete default values, build it, and report each decision in "questions" (see below) so the user can change it later during QA.
+
+Usual scenarios to assume when the scene gives no instruction:
+- A scale / weight value before a pusher or sorter: reject under-weight parts (pick a threshold from the sensor's range — e.g. a low value that normal parts exceed) and pass the rest.
+- A vision sensor / part-type value before sorters: route by type (type A to the first exit, type B to the second, everything else straight).
+- A height / size sensor (light array) before a diverter: tall or large parts to one lane, the rest straight (sort by size / capacity).
+- A reject conveyor / reject remover near a pusher: that pusher removes defects to it; keep the reject conveyor running.
+- A side line that feeds an assembly station (e.g. lids for bases): run it too, and assemble; if its parts might not arrive, never let the main line wait for them forever (use a time limit).
+- A warehouse / stacker crane after the line: if a simple store-then-dispatch cycle cannot be made safe with the devices given, pass pallets straight to dispatch and say so in "cannot".
+
 What to add (only where the scene has the devices for it):
 - Machines (e.g. a machining centre with Start / Busy tags): when the part is at the machine, a step that turns Start on until Busy is on, then a step that waits until Busy is off.
 - Stoppers / positioners / clamps that must hold a part while something else works on it: put them in the "outs" of the steps where the part must be held.
-- Pushers and diverters that remove or route parts: a "rules" entry {"when": the sensor or analog value that decides, "outs": [the actuator]} — or a "sort" entry inside the step where the part passes. If nothing in the scene tells good parts from bad, do NOT guess a condition: leave it out and say so in "cannot".
-- Pick-and-place units: a short sequence of steps (move, grab, move back, release) using their own sensors (Moving X / Moving Z / Item detected) or short times.
-- Indicator lights that should show running state: "always_on".
+- Pushers, diverters and sorters: a "rules" entry {"when": the sensor or analog value that decides, "outs": [the actuator]} — or a "sort" entry inside the step where the part passes. Choose the condition by the scenarios above. Sorting must never block the line: parts that match no condition go straight on.
+- Pick-and-place units and gantries: a short sequence of steps (move, grab, move back, release) using their own sensors (Moving X / Moving Z / Item detected) or short fixed times (1~3 s).
+- Lifts / elevators / turntables whose position sensors a step waits for: that step MUST drive the unit (otherwise the line stalls there). If you cannot tell how to drive it, replace the wait with a short time so the line keeps moving, and report it.
+- Indicator lights that show running state: "always_on".
 - Whatever the user asked for.
 Rules:
 - Use ONLY devices from the scene's tag list, exactly as written. Never invent a device.
-- Keep the existing steps and their order; insert or extend, do not rewrite. Steps wait for part sensors — do not make a step wait for something that will never happen.
+- Keep the existing steps and their order; insert or extend, do not rewrite.
+- NO STALLS: a step may wait ("until") only for something that the design itself makes happen — a part sensor reached by conveyors that this or an earlier step runs, a machine it started, an actuator it moves. When a wait depends on a unit you are not sure about, use {"type": "time", "sec": n} instead.
 - A conveyor that must keep running through steps you insert has to be listed in those steps too (or the part stops).
-- Be conservative: a design that moves parts end to end is better than an ambitious one that deadlocks. If you are not sure how a unit is meant to be used, leave it and list it in "cannot".
+- When boldness and safety conflict, safety wins for the MAIN flow (it must reach the end); be bold with rules, sorting and side equipment that cannot block it.
 
 Reply with JSON only:
 {"summary": "설계에 무엇을 채웠는지 한국어로, 설비별로 3~8줄",
@@ -239,17 +255,16 @@ Reply with JSON only:
    {"op": "insert", "path": "steps", "index": 7, "value": {step}}    insert into a list before index
    {"op": "remove", "path": "always_on.3"}                           delete one list item
  ],
- "cannot": "채우지 못한 설비와 이유 (한국어, 없으면 빈 글) — 아래 questions로 물은 것은 짧게만",
- "questions": [up to 8 things to ASK the user, each answerable with ONE value, so that the next round can fill that equipment:
+ "cannot": "정말로 쓸 수 없었던 설비와 이유만 (한국어, 짧게. 없으면 빈 글)",
+ "questions": [up to 8 DECISIONS YOU MADE that the user may want to change later — one entry per decision, most important first (sorting criteria and routes first):
    {"q": "한국어 질문 — 구체적으로 (예: QC에서 무게(D3)가 얼마 미만이면 불량으로 밀어낼까요?)",
     "kind": "number" | "choice" | "text", "choices": ["..."] (only for choice, 2~6 short options),
-    "default": the value you would pick (always give one when you can), "hint": "어느 설비·장치에 쓰이는지 한 줄",
-    "devs": ["Y43", "D3"] (EVERY device of this scene the question is about — sensors and actuators, exact device names; the app shows them on the layout map so the user sees which equipment you mean)}]}
+    "default": the value you ALREADY BUILT INTO the design (required), "hint": "무엇을 가정했는지·어느 설비에 쓰이는지 한 줄 (예: 불량 제거 시나리오 — 가벼운 부품을 QC 푸셔로 리젝트 컨베이어에)",
+    "devs": ["Y43", "D3"] (EVERY device of this scene the decision is about — sensors and actuators, exact device names; the app shows them on the layout map so the user sees which equipment you mean)}]}
 Paths use the positions in the design JSON you were given, counted from 0 ("lines.0.steps.2.outs"). Edits apply in order: when you insert or remove several items in the same list, list them from the HIGHEST index to the lowest.
 
 About the user's request:
-- Lines that start with "답:" are the user's answers to questions you asked in an earlier round ("답: <question> → <answer>"). Use them and fill that equipment now. Do not ask the same thing again.
-- If the request says to decide by yourself with defaults ("기본값으로 알아서"), pick sensible defaults for whatever is undecided (thresholds, which way to route, short fixed times for pick-and-place moves), fill the equipment with them, and state every value you chose in "summary" so the user can correct it. Ask only what truly cannot be defaulted.
+- Lines that start with "답:" are the user's choices for decisions you reported earlier ("답: <question> → <answer>"). Change the design to that value. Keep reporting the decision in "questions" with the new value as "default".
 - The design you receive may already contain what you added in an earlier round — keep it, add to it.
 """
 

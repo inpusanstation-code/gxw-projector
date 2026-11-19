@@ -107,5 +107,20 @@ def test_design_fix_rebuilds_the_ladder_saves_the_design_and_can_be_undone(scene
         u = api.fix_undo()
         assert u["ok"] and u["design"] and "\n".join(str(i) for i in api._loaded.instructions) == before and api._spec_load(str(scene_path))["steps"][0]["outs"] == []
         assert not api.design_fix_poll("nope")["ok"]
+        # ---- QA에서 정하는 설정: AI가 임의로 정했던 것(ui.assumed)을 답으로 바꾼다 — 문제 글 없이 답만으로도
+        api.scene_spec_save(str(scene_path), {**SPEC, "ui": {"hd": {}, "assumed": [{"q": "무게가 얼마 미만이면 불량?", "kind": "number", "default": "10"}, {"q": "뚜껑 라인도?", "kind": "choice", "default": "아니오"}]}})
+        assert [a["default"] for a in api.design_info()["assumed"]] == ["10", "아니오"]
+        ai.answers.append({"cause": "", "summary": "기준을 25로", "ops": [{"op": "append", "path": "steps.0.outs", "value": "Y21"}], "cannot": ""})
+        s = api.design_fix_start({"problem": "", "answers": [{"i": 0, "value": 25}, {"i": 9, "value": "x"}, {"i": 1, "value": ""}]})
+        assert s["ok"]
+        for _ in range(300):
+            r = api.design_fix_poll(s["id"])
+            if r["state"] != "working":
+                break
+            time.sleep(0.02)
+        assert r["state"] == "ready" and "답: 무게가 얼마 미만이면 불량? → 25" in ai.asked[-1][0] and "뚜껑" not in ai.asked[-1][0].split("답:")[1].split("\n")[0]
+        assert api.design_fix_apply(s["id"])["ok"]
+        ui = api._spec_load(str(scene_path))["ui"]
+        assert ui["assumed"][0]["default"] == "25" and ui["assumed"][0]["answered"] and "answered" not in ui["assumed"][1] and ui["hd"] == {}
     finally:
         api.shutdown()

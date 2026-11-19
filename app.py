@@ -698,7 +698,8 @@ class Api:
             return {"ok": True, "has": False, "why": "먼저 프로젝트를 여세요"}
         scene, spec = self._design()
         return {"ok": True, "has": bool(scene), "why": "" if scene else spec, "scene": Path(scene).stem if scene else "",
-                "steps": len(spec["steps"]) if scene else 0, "lines": len(spec.get("lines") or []) if scene else 0}
+                "steps": len(spec["steps"]) if scene else 0, "lines": len(spec.get("lines") or []) if scene else 0,
+                "assumed": [a for a in ((spec.get("ui") or {}).get("assumed") or []) if isinstance(a, dict)] if scene else []}
 
     def _design_observed(self, norm) -> str:
         """돌려 본 기록: 줄마다 지금 몇 단계인지 + 지금 값 + 최근에 바뀐 순간들"""
@@ -730,12 +731,23 @@ class Api:
         if not scene:
             return {"ok": False, "error": spec}
         problem = str(req.get("problem") or "").strip()[:3000]
+        answers = []                                         # QA에서 정하는 설정: AI가 임의로 정했던 것(ui.assumed)의 몇 번째를 어떤 값으로 → 문제 글에 "답: 질문 → 값" 줄로
+        assumed = (spec.get("ui") or {}).get("assumed") or []
+        for a in req.get("answers") or []:
+            try:
+                i, v = int(a["i"]), str(a["value"]).strip()[:80]
+            except (KeyError, TypeError, ValueError):
+                continue
+            if 0 <= i < len(assumed) and v:
+                answers.append((i, v))
+        if answers:
+            problem = "\n".join(f"답: {assumed[i]['q']} → {v}" for i, v in answers) + ("\n" + problem if problem else "")
         if not problem:
             return {"ok": False, "error": "Factory IO에서 본 문제를 적으세요 (예: 부품이 가공기 앞에서 멈춰서 안 들어간다)"}
         if req.get("focus"):
             problem += prompts.focus_note(str(req["focus"])[:600])
         fid = uuid.uuid4().hex[:10]
-        job = self._fixes[fid] = {"state": "working", "problem": problem, "round": 0, "design": True}
+        job = self._fixes[fid] = {"state": "working", "problem": problem, "round": 0, "design": True, "answers": answers}
         for k in list(self._fixes)[:-12]:
             self._fixes.pop(k, None)
 
@@ -785,6 +797,12 @@ class Api:
         r = self.apply_il(job["il"])
         if not r.get("ok"):
             return r
+        if job.get("answers"):                               # 정한 값을 '임의로 정한 설정'에 적어 둔다(다음에 물을 때 그 값이 나오게, 정한 것은 answered)
+            ui = dict(job["spec_old"].get("ui") or {})
+            ui["assumed"] = [dict(a) for a in ui.get("assumed") or []]
+            for i, v in job["answers"]:
+                ui["assumed"][i].update(default=v, answered=True)
+            job["spec_new"] = {**job["spec_new"], "ui": ui}
         self.scene_spec_save(job["scene"], job["spec_new"])
         try:
             self._rt.mapping.setdefault("names", {}).update({k: v for k, v in (job.get("names") or {}).items() if k not in self._rt.mapping.get("names", {})})
@@ -1217,6 +1235,8 @@ class Api:
                     if plan.get("design"):                   # AI가 채운 설계 — 이 장면의 설계로 저장(나중에 [설계 고치기]가 이 설계에서 이어 간다). 화면에서 고친 방향 같은 것은 그대로
                         if isinstance(spec, dict) and spec.get("ui"):
                             plan["design"]["ui"] = spec["ui"]
+                        if plan.get("ai"):                   # AI가 임의로 정한 것(분류 기준·시간…) — 설계와 같이 두었다가 돌려 본 뒤 QA에서 묻는다(design_info의 assumed)
+                            plan["design"].setdefault("ui", {})["assumed"] = plan["ai"].get("questions") or []
                         self.scene_spec_save(path, plan["design"])
                     job.update(state="ready", plan=plan)
             except (ValueError, llm.LLMError) as e:

@@ -1487,17 +1487,20 @@ $("#scPick").addEventListener("click", async () => scShowScene(await api("scene_
    사용자: (실제 AI의 '채우지 못한 것'을 보고) "이젠 이런다" — 글로만 나오면 답할 길이 없다. [기본값으로 알아서]는 AI가 권한 값·합리적인 기본값으로 정하게 한다(정한 값은 알려 준다). */
 function scQuestionsHTML(ai) {
   const qs = ai?.questions || [];
-  if (!qs.length && !ai?.cannot) return "";
-  return `<div class="sc-ask"><h5>AI가 묻는 것 — 답하면 그만큼 더 채웁니다 <span class="sp-hint">질문이나 [📍 어디?]를 누르면 배치도와 화면이 그 설비로 갑니다</span></h5>`
-    + (qs.length ? qs.map((q, i) => { const w = scQWhere(q); return `<div class="sc-q" data-q="${i}"><label ${w.parts.length ? `data-qshow title="누르면 배치도에 이 질문의 설비 ${w.parts.length}개를 표시하고 그리로 간다"` : ""}>${esc(q.q)}</label>${q.kind === "choice"
-        ? `<select data-qa><option value="">— 고르기 —</option>${q.choices.map((c) => `<option ${c === q.default ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`
-        : `<input data-qa type="${q.kind === "number" ? "number" : "text"}" value="${esc(q.default || "")}" placeholder="${q.kind === "number" ? "값" : "답"}">`}
+  if (!qs.length) return "";
+  return `<div class="sc-ask"><h5>AI가 임의로 정한 것 ${qs.length}가지 <span class="sp-hint">— 일단 이 값으로 처음부터 끝까지 돌아가게 짰습니다. <b>지금 답하지 않아도 됩니다</b>: 프로젝트로 열어 돌려 본 뒤 해설 패널의 [분류·설정 정하기]에서 바꿉니다. 질문이나 [📍 어디?]를 누르면 그 설비로 갑니다</span></h5>`
+    + qs.map((q, i) => { const w = scQWhere(q); return `<div class="sc-q" data-q="${i}"><label ${w.parts.length ? `data-qshow title="누르면 배치도에 이 질문의 설비 ${w.parts.length}개를 표시하고 그리로 간다"` : ""}>${esc(q.q)}</label>${scQInput(q)}
         <div class="sc-qwhere">${w.parts.length ? `<button class="btn small" data-qshow title="배치도에 이 질문의 설비를 모두 표시하고 첫 설비로 간다">📍 어디?</button>` : `<span class="sp-hint">배치도에서 짚을 설비를 찾지 못했습니다</span>`}
           ${w.lines.map((l) => `<span class="sc-qline">${esc(l)}</span>`).join("")}
           ${w.chips.map((c) => `<button class="aw-chip" data-gopart="${c.part}" title="${esc(c.title)} — 누르면 배치도와 화면이 이 설비로">${esc(c.text)}</button>`).join("")}</div>
-        ${q.hint ? `<span class="sp-hint">${esc(q.hint)}</span>` : ""}</div>`; }).join("") : `<div class="sp-hint">따로 묻는 것은 없습니다. 아래 '채우지 못한 것'을 보고 '추가 설명'에 적어 다시 만들거나, 기본값으로 맡길 수 있습니다.</div>`)
-    + `<div class="sc-res-acts">${qs.length ? `<button class="btn primary small" data-qsend title="답을 '추가 설명'에 붙여 AI가 그 설비들을 채우게 한다 (비워 둔 질문은 건너뜀)">답을 주고 다시 채우기</button>` : ""}<button class="btn small" data-qauto title="정해지지 않은 것은 AI가 권한 값·합리적인 기본값으로 정해서 채운다 — 정한 값은 결과에 알려 준다">기본값으로 알아서 채우게 하기</button>
-      <span class="sp-hint">미리 채워진 값은 AI가 권한 값입니다. 채운 설계는 위에 반영되고 [고치기 전으로]로 되돌릴 수 있습니다.</span></div></div>`;
+        ${q.hint ? `<span class="sp-hint">${esc(q.hint)}</span>` : ""}</div>`; }).join("")
+    + `<div class="sc-res-acts"><button class="btn small" data-qsend title="값을 바꾼 것만 '추가 설명'에 붙여 AI가 설계를 그 값으로 다시 채운다">바꾼 값으로 지금 다시 채우기</button>
+      <span class="sp-hint">칸의 값은 AI가 정해 설계에 넣은 값입니다. 그대로 두면 그 값으로 돕니다.</span></div></div>`;
+}
+function scQInput(q) {                                       // 답 칸(공정 설계 창·해설 패널 같이 쓴다) — 처음 값 = AI가 정한 값
+  const d = q.default || "";
+  return q.kind === "choice" ? `<select data-qa data-was="${esc(d)}">${q.choices.includes(d) ? "" : `<option value="">${esc(d || "— 고르기 —")}</option>`}${q.choices.map((c) => `<option ${c === d ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`
+    : `<input data-qa data-was="${esc(d)}" type="${q.kind === "number" ? "number" : "text"}" value="${esc(d)}" placeholder="${q.kind === "number" ? "값" : "답"}">`;
 }
 /* 질문 하나가 말하는 곳(사용자: "질문이 어디의 어떤 설비와 흐름을 두고 이야기하는 건지 직관적으로 … 해당 질문을 누르거나 별도의 버튼을"):
    q.devs(장치) → 그 설비, q.areas(구역 이름) → 그 구역의 설비들 → {parts(배치도에 표시할 설비 번호), chips(누르면 그 설비로), lines(어느 줄: 본 흐름·시작 N·분기 N)} */
@@ -1535,11 +1538,10 @@ function scQShow(el) {                                       // 그 질문의 �
   const box = SCMAP.svg.getBoundingClientRect(), out = w.parts.filter((i) => { const c = $(`.part[data-part="${i}"]`, SCMAP.svg)?.getBoundingClientRect(); return c && (c.right < box.left || c.left > box.right || c.bottom < box.top || c.top > box.bottom); }).length;
   toast(`질문 ${n + 1}: 배치도에 설비 ${w.parts.length}개를 표시했습니다` + (w.lines.length ? ` — ${w.lines.join(" · ")}` : "") + (out ? ` (${out}개는 지금 보이는 범위 밖 — 이름을 누르면 그리로 갑니다)` : ""), false, 6000);
 }
-function scAnswer(auto) {
+function scAnswer() {                                        // 값을 바꾼 것만 "답: 질문 → 값" 줄로 '추가 설명'에 붙여 다시 채운다
   const qs = SC.lastAi?.questions || [], goal = $("#scGoal"), add = [];
-  if (auto) add.push("정해지지 않은 것은 기본값으로 알아서 정해서 채워 줘(정한 값은 알려 줘).");
-  else $$("#scResult .sc-q").forEach((el) => { const v = $("[data-qa]", el).value.trim(), q = qs[+el.dataset.q]; if (v && q) add.push(`답: ${q.q} → ${v}`); });
-  if (!add.length) { toast("답을 하나 이상 적으세요", true); return; }
+  $$("#scResult .sc-q").forEach((el) => { const a = $("[data-qa]", el), v = a.value.trim(), q = qs[+el.dataset.q]; if (v && q && v !== a.dataset.was) add.push(`답: ${q.q} → ${v}`); });
+  if (!add.length) { toast("바꾼 값이 없습니다 — 그대로 두면 AI가 정한 값으로 돕니다", true); return; }
   goal.value = (goal.value.trim() ? goal.value.trim() + "\n" : "") + add.join("\n"); syncClear(goal);
   scGenerate("ai");
 }
@@ -1640,7 +1642,7 @@ async function scGenerate(mode) {
   if (!r?.ok || r.state === "error") { box.innerHTML = `<div class="bad">${esc(r?.error || "만들지 못했습니다")}</div>`; box.scrollIntoView({ block: "nearest" }); return; }
   const p = r.plan, c = p.check; SC.job = id; SC.lastAi = p.ai || null; SCMAP.setFocus([]);
   if (p.design) {                                            // AI가 채운 설계 — 화면의 설계도 그것으로(저장도 파이썬이 했다). 배치도에서 고친 방향 같은 것은 그대로
-    const ui = SC.spec?.ui; SC.specBefore = JSON.parse(JSON.stringify(SC.spec)); SC.spec = spFill(p.design); if (ui) SC.spec.ui = ui;
+    const ui = SC.spec?.ui; SC.specBefore = JSON.parse(JSON.stringify(SC.spec)); SC.spec = spFill(p.design); SC.spec.ui = { ...(ui || {}), ...(p.design.ui || {}) };
     scRenderSpec(); scMarkPicks(); $("#scFixUndo").hidden = false; if (SC.route) scRenderFlow(false);
   }
   const how = p.by === "design" ? `AI가 설계를 채우고(${p.ai?.ops || 0}군데), 그 설계로 만든 래더` : p.by === "rule" ? (mode === "ai" ? "공정 설계 그대로 만든 래더 (AI는 반영되지 않음)" : "공정 설계대로 만든 래더 (AI 없이)") : "AI가 쓴 래더";
@@ -1653,7 +1655,7 @@ async function scGenerate(mode) {
     + (p.by !== "ai" && SC.spec ? scVerdictHTML(p, c) : "")
     + (p.ai?.summary ? `<h5>AI가 설계에 채운 것</h5><div style="white-space:pre-wrap">${esc(p.ai.summary)}</div><div class="sp-hint">위 공정 설계에도 반영했습니다 — 마음에 안 들면 [고치기 전으로]. 돌려 본 뒤에는 해설 패널의 [설계 고치기]로 이어서 다듬습니다.</div>` : "")
     + scQuestionsHTML(p.ai)
-    + (p.ai?.cannot ? `<details class="sc-unused" ${p.ai.questions?.length ? "" : "open"}><summary><b>AI가 채우지 못한 것</b> <span class="sp-hint">— 설비별 이유 (눌러서 보기)</span></summary><div class="warn" style="white-space:pre-wrap">${esc(p.ai.cannot)}</div></details>` : "")
+    + (p.ai?.cannot ? `<details class="sc-unused"><summary><b>AI가 쓰지 못한 설비</b> <span class="sp-hint">— 설비별 이유 (눌러서 보기)</span></summary><div class="warn" style="white-space:pre-wrap">${esc(p.ai.cannot)}</div></details>` : "")
     + (c.errors.length ? `<h5>고쳐야 하는 것</h5><div class="bad">${esc(c.errors.join("\n"))}</div>` : "")
     + (other.length ? `<h5>참고</h5><div class="warn">${esc(other.join("\n"))}</div>` : "")
     + scIdleHTML(c.silent, names)
@@ -1667,14 +1669,13 @@ $("#scMake").addEventListener("click", () => scGenerate("ai"));
 $("#scResult").addEventListener("click", async (e) => {
   if (e.target.closest("[data-clilogin]")) { const r = await api("cli_login", S.settings?.cli_tool || "claude"); if (r?.ok !== false) toast(r?.note || "로그인 창을 열었습니다 — 로그인을 마친 뒤 다시 만드세요", false, 9000); }
   else if (e.target.closest("[data-scretry]")) scGenerate("ai");
-  else if (e.target.closest("[data-qsend]")) scAnswer(false);
+  else if (e.target.closest("[data-qsend]")) scAnswer();
   else if (e.target.closest("[data-vdstep]")) {              // 판정 카드의 [단계표에서 보기] → 그 줄의 단계표를 펴고 그 줄로
     const [n, k] = e.target.closest("[data-vdstep]").dataset.vdstep.split("."), d = $(`#scResult .does-steps[data-stline="${n}"]`); if (!d) return;
     d.open = true; d.closest(".sc-does").open = true;
     const tr = $(`[data-strow="${n}.${k}"]`, d); tr?.scrollIntoView({ block: "center", behavior: "smooth" }); tr?.classList.add("flash"); setTimeout(() => tr?.classList.remove("flash"), 1600);
   }
   else if (e.target.closest("[data-qshow]")) scQShow(e.target.closest(".sc-q"));
-  else if (e.target.closest("[data-qauto]")) scAnswer(true);
 });
 $("#scRule").addEventListener("click", () => scGenerate("rule"));
 $("#scOpen").addEventListener("click", async () => {
@@ -2299,7 +2300,7 @@ async function fixAsk(problem, verifyOf = null, card = null) {
   if (!card) {
     card = { el: tutorCard("문제 고치기", "", ""), topic: "process", turns: [], fix: true };
     card.el.classList.add("fix-card");
-    const q = document.createElement("div"); q.className = "fix-problem"; q.textContent = problem; card.el.append(q);
+    const q = document.createElement("div"); q.className = "fix-problem"; q.style.whiteSpace = "pre-wrap"; q.textContent = shown || problem; card.el.append(q);
     Tutor.cards.unshift(card);
   }
   const body = document.createElement("div"); body.className = "fix-body";
@@ -2332,6 +2333,8 @@ async function designCheck() {
   let r = null; try { r = P.proj ? await window.pywebview.api.design_info() : null; } catch (e) { /* 예전 판의 파이썬 */ }
   const b = $("#designSend");
   b.hidden = !r?.has;
+  const ab = $("#assumeBtn"); Tutor.assumed = r?.has ? (r.assumed || []) : [];
+  ab.hidden = !Tutor.assumed.length; ab.textContent = `분류·설정 정하기 (${Tutor.assumed.filter((a) => !a.answered).length || "✓"})`;
   if (r?.has) b.title = `돌려 본 뒤: 적은 문제를 AI가 기록에서 찾아 공정 설계(${r.scene} — 단계 ${r.steps}개${r.lines ? `, 병렬 줄 ${r.lines}개` : ""})를 고치고, 고친 설계로 래더를 다시 만든다 — 수정이 설계에 남는다 (Ctrl+Shift+Enter)`;
 }
 function designRender(body, r, id) {
@@ -2349,7 +2352,30 @@ function designRender(body, r, id) {
   body.innerHTML = h;
   $$(".tutor-a", body).forEach((a) => !a.classList.contains("err") && tutorLinkify(a));
 }
-async function designAsk(problem) {
+/* 돌려 본 뒤 QA에서 묻기(사용자: "뭘 분류할지는 AI가 임의로 정해서 일단 짜 놓고 … 완성 후 QA 과정에서 유저에게 물어 설정"):
+   AI가 임의로 정했던 것(설계의 ui.assumed — design_info의 assumed)을 카드로 보여 주고, 바꾼 값만 design_fix_start의 answers로 → 설계 고치기와 같은 흐름(수정안 → 적용 → 래더 다시 만들기) */
+function assumeOpen() {
+  if (Tutor.busy) return;
+  const qs = Tutor.assumed || []; if (!qs.length) return;
+  const card = { el: tutorCard("분류·설정 정하기", "", ""), topic: "process", turns: [], fix: true };
+  card.el.classList.add("fix-card"); Tutor.cards.unshift(card);
+  const body = document.createElement("div"); body.className = "fix-body assume";
+  body.innerHTML = `<div class="sp-hint">래더를 만들 때 AI가 임의로 정한 것입니다. 공장이 도는 것을 본 뒤, 바꾸고 싶은 것만 값을 고쳐 [이 값으로 설계 고치기]를 누르세요 — 설계와 래더가 그 값으로 바뀝니다.</div>`
+    + qs.map((q, i) => `<div class="sc-q" data-q="${i}"><label>${esc(q.q)}${q.answered ? ` <span class="sc-qline">정함</span>` : ""}</label>${scQInput(q)}
+        <div class="sc-qwhere tutor-a">${(q.devs || []).map((d) => esc(d)).join(" ")}${q.hint ? ` <span class="sp-hint">${esc(q.hint)}</span>` : ""}</div></div>`).join("")
+    + `<div class="fix-acts"><button class="btn primary small" data-assumesend>이 값으로 설계 고치기</button><button class="btn small" data-fixdrop>닫기</button></div>`;
+  card.el.append(body);
+  $$(".tutor-a", body).forEach((a) => tutorLinkify(a));                       // 장치 이름 → 래더에서 그 장치를 쓰는 자리
+  card.el.scrollIntoView({ block: "nearest" });
+}
+function assumeSend(body) {
+  const answers = [], lines = [];
+  $$(".sc-q", body).forEach((el) => { const a = $("[data-qa]", el), v = a.value.trim(), i = +el.dataset.q; if (v && v !== a.dataset.was) { answers.push({ i, value: v }); lines.push(`${Tutor.assumed[i].q} → ${v}`); } });
+  if (!answers.length) { toast("바꾼 값이 없습니다 — 고칠 값을 바꾸세요", true); return; }
+  const extra = $("#tutorInput").value.trim(); $("#tutorInput").value = ""; syncClear($("#tutorInput"));
+  designAsk(extra, answers, lines.join("\n") + (extra ? "\n" + extra : ""));
+}
+async function designAsk(problem, answers = null, shown = null) {
   if (Tutor.busy) return;
   const card = { el: tutorCard("설계 고치기", "", ""), topic: "process", turns: [], fix: true };
   card.el.classList.add("fix-card");
@@ -2359,13 +2385,15 @@ async function designAsk(problem) {
   body.innerHTML = `<span class="spin"></span> 기록에서 어느 단계에서 멈췄는지 보고 설계를 고치는 중… (1분쯤 걸릴 수 있습니다)`;
   card.el.append(body);
   Tutor.busy = "fix"; tutorButtons();
-  const s = await api("design_fix_start", { problem, focus: Tutor.focus?.text });
+  const s = await api("design_fix_start", { problem, focus: Tutor.focus?.text, answers: answers || [] });
   let r = s;
   while (r?.ok && s?.id) { r = await api("design_fix_poll", s.id); if (!r?.ok || r.state !== "working") break; await new Promise((res) => setTimeout(res, 600)); }
   Tutor.busy = null; tutorButtons();
   if (!r?.ok || r.state === "error") { body.innerHTML = `<div class="tutor-a err">${esc(r?.error || "실패했습니다")}</div>`; return; }
   designRender(body, r, s.id);
 }
+$("#assumeBtn").addEventListener("click", assumeOpen);
+$("#tutorList").addEventListener("click", (e) => { const b = e.target.closest("[data-assumesend]"); if (b) assumeSend(b.closest(".fix-body")); });
 $("#designSend").addEventListener("click", () => {
   const input = $("#tutorInput"), q = input.value.trim();
   if (!P.proj) { toast("먼저 프로젝트를 여세요"); return; }

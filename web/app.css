@@ -885,3 +885,5 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sc-steps tr.flash td { background: #FFE08A; }
 .st-name { font-weight: 600; margin-bottom: 2px; }
 .un-area { border-top: 1px dashed var(--line); padding: 4px 0; line-height: 1.8; }
+
+.fix-body.assume .sc-q { grid-template-columns: 1fr minmax(90px, 150px); }
