@@ -488,6 +488,11 @@
 :root[data-theme="dark"][data-dark="warm"] .fr-sum.done { color: #98CFA8; }
 :root[data-theme="dark"][data-dark="warm"] .fr-sum.failed { color: #CB7D79; }
 :root[data-theme="dark"][data-dark="warm"] .fr-again button { border: 1px solid #786654; background: #26211D; }
+:root[data-theme="dark"][data-dark="warm"] .sc-autowhy { border: 1px solid #958040; background: #524613; }
+:root[data-theme="dark"][data-dark="warm"] .sc-fix { border-top: 1px dashed var(--line); }
+:root[data-theme="dark"][data-dark="warm"] .sc-map .route polyline { fill: none; stroke: #D1955C; }
+:root[data-theme="dark"][data-dark="warm"] .sc-map .route path { fill: #D9A278; }
+:root[data-theme="dark"][data-dark="warm"] .sc-map .route text { fill: #D9A278; }
 /* ================ gray — 부드러운 회색 ================ */
 /* ---- common.css ---- */
 :root[data-theme="dark"][data-dark="gray"] { --paper: #3A3A3A; --surface: #2B2B2B; --surface-2: #363636; --ink: #BBC2CE; --muted: #90949D; --faint: #6B707C; --line: #4C4C4C; --accent: #8FB0DC; --accent-soft: #3A4350; --warn: #D2BC79; --warn-soft: #756727; --ok: #90CBB6; --ok-soft: #355446; --bad: #B57972; --bad-soft: #573128; }
@@ -970,6 +975,11 @@
 :root[data-theme="dark"][data-dark="gray"] .fr-sum.done { color: #96C6A4; }
 :root[data-theme="dark"][data-dark="gray"] .fr-sum.failed { color: #C1807C; }
 :root[data-theme="dark"][data-dark="gray"] .fr-again button { border: 1px solid #696969; background: #2B2B2B; }
+:root[data-theme="dark"][data-dark="gray"] .sc-autowhy { border: 1px solid #907E4A; background: #584D1D; }
+:root[data-theme="dark"][data-dark="gray"] .sc-fix { border-top: 1px dashed var(--line); }
+:root[data-theme="dark"][data-dark="gray"] .sc-map .route polyline { fill: none; stroke: #C49364; }
+:root[data-theme="dark"][data-dark="gray"] .sc-map .route path { fill: #CD9F7B; }
+:root[data-theme="dark"][data-dark="gray"] .sc-map .route text { fill: #CD9F7B; }
 /* ================ navy — 깊은 밤 ================ */
 /* ---- common.css ---- */
 :root[data-theme="dark"][data-dark="navy"] { --paper: #212C3E; --surface: #151C28; --surface-2: #1D2738; --ink: #C6CEDB; --muted: #9398A4; --faint: #676E7E; --line: #2E3E5A; --accent: #7CB2FF; --accent-soft: #1F3354; --warn: #E6CA73; --warn-soft: #796715; --ok: #91DBC1; --ok-soft: #294F3E; --bad: #C4756B; --bad-soft: #52251A; }
@@ -1452,6 +1462,11 @@
 :root[data-theme="dark"][data-dark="navy"] .fr-sum.done { color: #99D5AB; }
 :root[data-theme="dark"][data-dark="navy"] .fr-sum.failed { color: #D27C77; }
 :root[data-theme="dark"][data-dark="navy"] .fr-again button { border: 1px solid #435D8A; background: #151C28; }
+:root[data-theme="dark"][data-dark="navy"] .sc-autowhy { border: 1px solid #9B833A; background: #53460F; }
+:root[data-theme="dark"][data-dark="navy"] .sc-fix { border-top: 1px dashed var(--line); }
+:root[data-theme="dark"][data-dark="navy"] .sc-map .route polyline { fill: none; stroke: #D99758; }
+:root[data-theme="dark"][data-dark="navy"] .sc-map .route path { fill: #E0A476; }
+:root[data-theme="dark"][data-dark="navy"] .sc-map .route text { fill: #E0A476; }
 /* ================ forest — 숲 ================ */
 /* ---- common.css ---- */
 :root[data-theme="dark"][data-dark="forest"] { --paper: #2A382F; --surface: #1D2620; --surface-2: #26332A; --ink: #C0D4CA; --muted: #909F98; --faint: #677A71; --line: #3B4F41; --accent: #9FCB8E; --accent-soft: #2E4130; --warn: #DAC176; --warn-soft: #71621E; --ok: #90D1BB; --ok-soft: #2D4D3F; --bad: #BA766E; --bad-soft: #4F2920; }
@@ -1934,6 +1949,11 @@
 :root[data-theme="dark"][data-dark="forest"] .fr-sum.done { color: #97CCA7; }
 :root[data-theme="dark"][data-dark="forest"] .fr-sum.failed { color: #C77D79; }
 :root[data-theme="dark"][data-dark="forest"] .fr-again button { border: 1px solid #557560; background: #1D2620; }
+:root[data-theme="dark"][data-dark="forest"] .sc-autowhy { border: 1px solid #917D42; background: #504415; }
+:root[data-theme="dark"][data-dark="forest"] .sc-fix { border-top: 1px dashed var(--line); }
+:root[data-theme="dark"][data-dark="forest"] .sc-map .route polyline { fill: none; stroke: #CC945E; }
+:root[data-theme="dark"][data-dark="forest"] .sc-map .route path { fill: #D5A078; }
+:root[data-theme="dark"][data-dark="forest"] .sc-map .route text { fill: #D5A078; }
 /* ================ contrast — 고대비 ================ */
 /* ---- common.css ---- */
 :root[data-theme="dark"][data-dark="contrast"] { --paper: #212121; --surface: #0D0D0D; --surface-2: #1B1B1B; --ink: #D5DCE8; --muted: #949BAB; --faint: #606A7F; --line: #393939; --accent: #FFC94D; --accent-soft: #4A3B10; --warn: #FBD86E; --warn-soft: #766103; --ok: #94EBCC; --ok-soft: #1B4432; --bad: #D66E61; --bad-soft: #45170C; }
@@ -2416,3 +2436,8 @@
 :root[data-theme="dark"][data-dark="contrast"] .fr-sum.done { color: #9DE4B2; }
 :root[data-theme="dark"][data-dark="contrast"] .fr-sum.failed { color: #E47872; }
 :root[data-theme="dark"][data-dark="contrast"] .fr-again button { border: 1px solid #616161; background: #0D0D0D; }
+:root[data-theme="dark"][data-dark="contrast"] .sc-autowhy { border: 1px solid #A68627; background: #433602; }
+:root[data-theme="dark"][data-dark="contrast"] .sc-fix { border-top: 1px dashed var(--line); }
+:root[data-theme="dark"][data-dark="contrast"] .sc-map .route polyline { fill: none; stroke: #F19B49; }
+:root[data-theme="dark"][data-dark="contrast"] .sc-map .route path { fill: #F4AA71; }
+:root[data-theme="dark"][data-dark="contrast"] .sc-map .route text { fill: #F4AA71; }

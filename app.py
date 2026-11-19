@@ -47,6 +47,7 @@ import llm
 import prompts
 import tutor
 import fiorefresh
+import flowauto
 import fixer
 import scenegen
 import trial
@@ -817,6 +818,47 @@ class Api:
         return {"ok": True, "scene": {**factoryio.scene_summary(sc), "tags": sc["tags"], "notes": sc["notes"]}, "spec": self._spec_load(path), "layout": layout,
                 "cam_base": int(self._settings.get().get("fio_cam_first", 0)), "cam_tag": "camera" in factoryio.controls(sc),
                 "ai_label": self._llm().label, "template": str(scenegen.DEFAULT_TEMPLATE) if scenegen.DEFAULT_TEMPLATE.exists() else ""}
+
+    def scene_spec_suggest(self, path, emitter=None):
+        """공정 설계의 첫 안: Emitter가 있는 쪽을 시작으로, 컨베이어 방향을 따라 흐름을 잡는다(flowauto.suggest — AI 없이, 장면 파일의 배치만으로)"""
+        from gxw_ladder import factoryio
+        try:
+            sc = factoryio.read_scene(path)
+            r = flowauto.suggest(sc, factoryio.read_layout(path, sc), None if emitter in (None, "") else int(emitter))
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"흐름을 잡지 못했습니다 ({type(e).__name__}: {e})"}
+        return r
+
+    def scene_spec_revise(self, req):
+        """지금 공정 설계를 사용자의 말대로 AI가 고친다 — req = {path, spec, feedback, route}. 오래 걸려 스레드에서, 화면은 scene_spec_poll로 묻는다."""
+        from gxw_ladder import factoryio
+        req = req or {}
+        path, spec, fb = str(req.get("path") or ""), req.get("spec"), str(req.get("feedback") or "").strip()
+        if not path or not isinstance(spec, dict):
+            return {"ok": False, "error": "장면과 공정 설계가 있어야 합니다 — 먼저 [흐름 자동으로 잡기]를 누르거나 설계를 채우세요"}
+        if not fb:
+            return {"ok": False, "error": "어떻게 고칠지 적어 주세요"}
+        jid = uuid.uuid4().hex[:10]
+        job = self._scene_jobs[jid] = {"state": "working", "path": path}
+
+        def run():
+            try:
+                sc = factoryio.read_scene(path)
+                r = flowauto.revise(self._llm(), sc, factoryio.read_layout(path, sc), spec, fb, req.get("route"))
+                job.update(state="ready", result=r)
+            except (ValueError, llm.LLMError) as e:
+                job.update(state="error", error=str(e))
+            except Exception as e:  # noqa: BLE001
+                job.update(state="error", error=f"{type(e).__name__}: {e}")
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "id": jid}
+
+    def scene_spec_poll(self, jid):
+        job = self._scene_jobs.get(jid)
+        if not job:
+            return {"ok": False, "error": "그 작업이 없습니다"}
+        return {"ok": True, "state": job["state"], "error": job.get("error"), "result": job.get("result")}
 
     def _spec_file(self, scene_path):
         import hashlib

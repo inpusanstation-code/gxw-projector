@@ -52,6 +52,18 @@
   `scenegen.from_spec`(규칙) / `scenegen.generate(…, spec)`(AI — 설계 글을 따르게). 설계는 장면별로 `data/specs/`에 저장(`scene_spec_save`, `scene_info`가 돌려준다).
   화면: `#sceneDlg`의 `#scSpec`(SC.spec을 고치고 `scRenderSpec`으로 다시 그림 — 글자 칸은 값만) · [설계대로 래더 만들기 (AI 없이)] `#scRule` · [AI로 래더 만들기] `#scMake`.
   tests/test_flowgen.py가 만든 래더를 시뮬레이터로 돌려 설계대로 움직이는지 본다. **다음 차례(사용자와 얘기 중): 만든 래더를 Factory IO에 붙여 돌려 보고 시작→끝이 되는지 확인해 고치기를 되풀이.**
+- `flowauto.py` — **공정 설계의 첫 안을 앱이 먼저 잡는다**(사용자: "emitter가 있는 쪽이 시작인 경우가 대부분이니까, 앱이 자동적으로 emitter가 있는 지점을 시작점으로 잡고 그걸 기준으로
+  컨베이어 방향이나 흐름을 알아서 먼저 잡아주는 게 좋다. 그다음에 유저가 피드백을 주면 AI가 수정"): `suggest(scene, layout, emitter)` — AI 없이 배치(`read_layout`)만으로:
+  `trace` = Emitter 자리의 컨베이어에서 출발 → **컨베이어는 Forward 쪽으로 보낸다** → 나가는 끝에서 가장 가까운 다음 설비(곧게 가는 쪽 먼저: 거리 + 0.8×꺾임, 마주 오는 것은 뺌).
+  길이를 모르는 것(곡선·저울 = kind conveyor인데 len 0)과 `PASS`(분류기 1.7 m · 턴테이블 2.2 · 가공기 3.6 …)는 '지나가는 설비' — 그 반지름 안에서 들어가는 끝이 가까운 컨베이어로. Remover(1.6 m)에 닿으면 끝.
+  `_sensors` = 경로에서 1 m 안의 센서를 지나가는 순서로 → 첫 센서 = 시작 지점, 마지막 = 끝 지점, 센서 사이마다 한 단계(그 구간의 컨베이어 + until 다음 센서), 첫 센서 앞 컨베이어·Emitter·Remover = 늘 켜 둘 설비.
+  컨베이어의 태그는 이름에 Reverse 같은 말이 없는 첫 번째(`_run_tag`), 지나가는 설비는 곧게 보내는 태그(`DRIVE`: Drive rollers·Run·Load)만 — **분류 방향·가공 시작·되돌리기는 정하지 않고 `loose`·`why`에 적는다**.
+  Emitter가 여럿이면 `starts`(컨베이어가 많이 이어지는 순 — 사용자 장면: 원료 26개 · 팔레트 18개 · 재작업 2개)에서 고른다. 사용자 장면에서 원료 Emitter → … → 출하 Remover까지 31개 설비·30단계가 나오고 `flowgen.build_il`을 통과한다.
+  `revise(llm, scene, layout, spec, feedback, route)` = 지금 설계를 사용자의 말대로 AI가 고침(`prompts.FLOW_REVISE_SYSTEM` — 설계 JSON 모양·장면의 장치만) → `flowgen.normalize`로 검사, 걸리면 그 오류를 주고 한 번 되묻는다.
+  API `scene_spec_suggest(path, emitter)` · `scene_spec_revise({path, spec, feedback, route})`(스레드) · `scene_spec_poll(id)`.
+  화면(`#scSpecBox`): [흐름 자동으로 잡기] `#scAutoBtn` · 시작점 `#scAutoStart` · 근거 `#scAutoWhy` · [흐름 고치기] `#scFix`/`#scFixBtn`(고친 요약 `#scFixOut`, [고치기 전으로] `SC.specBefore`).
+  **저장해 둔 설계가 없는 장면을 열면 자동으로 잡아 넣는다**(`scAuto(null, true)`), 있으면 경로만 그린다. 배치도에는 주황 선 + 화살표(`LayoutMap.setRoute` — Emitter → 설비 가운데들 → Remover, "시작"·"끝").
+  **어림이다**: 설비의 폭·분류기가 보내는 방향은 모른다. 갈림길에서는 곧은 쪽을 고른다. tests/test_flowauto.py(작은 배치 · 가짜 AI).
 - **공정 설계할 때 실물로 알아보기**(사용자: "옆에 factoryio 화면을 보면서 직관적으로 시작점과 끝지점을 정하게, 입출력을 누르면 화면이 그에 맞춰 이동" → Factory IO 카메라를 밖에서 그 설비로 보낼 길은 없다 → **방법 1(이것) + 방법 2(배치도 — 아직)**):
   `#sceneDlg` 오른쪽 칸(`.sc-right`): Factory IO 화면(`fio_view`) + 입출력 목록 `#scTags`(`scRenderIo`) — 센서는 지금 켜짐/꺼짐 불(`scene_live` 0.6초마다, 창이 열려 있을 때만), 바뀌면 노랑 + `#scRecent`("방금 바뀐 센서"),
   센서 줄의 [시작]·[끝] = 시작·끝 지점으로(`scMarkPicks`), 액추에이터 줄의 [잠깐 켜기] = `scene_pulse(addr, 1.5)`(직접 쓰고 시간 뒤 끔 — 앱이 연결돼 RUN 중이고 매핑된 주소면 PLC 장치를 잠깐 강제), `#scFilter`로 거르기.

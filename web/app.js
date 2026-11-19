@@ -535,7 +535,59 @@ function scShowScene(r) {
   SC.layout = r.layout; SC.camBase = r.cam_base || 0; SC.camTag = r.cam_tag !== false; MAPVIEW.cam = -1; MAPVIEW.camWarned = false;
   scRenderMap();
   scMarkPicks(); scLiveTick();
+  SC.route = null; SC.specBefore = null; SCMAP.setRoute(null);
+  $("#scAutoWhy").hidden = $("#scFixOut").hidden = $("#scFixUndo").hidden = true; $("#scAutoStart").innerHTML = "";
+  scAuto(null, !(r.spec && Array.isArray(r.spec.steps)));     // 저장해 둔 설계가 없으면 앱이 먼저 잡아 준다(있으면 경로만 그린다)
 }
+/* 흐름 자동으로 잡기(파이썬 flowauto.suggest): Emitter → 컨베이어 방향 → Remover. apply면 설계를 그 안으로 바꾸고, 아니면 배치도에 경로와 시작점 목록만. */
+async function scAuto(emitter, apply) {
+  const path = SC.path;
+  let r = null; try { r = await window.pywebview.api.scene_spec_suggest(path, emitter ?? null); } catch (e) { /* 예전 판의 파이썬 */ }
+  if (path !== SC.path) return;
+  const why = $("#scAutoWhy"), sel = $("#scAutoStart");
+  sel.innerHTML = (r?.starts || []).map((x) => `<option value="${x.emitter}" ${r.route?.emitter === x.emitter ? "selected" : ""}>${esc(x.name)} — 컨베이어 ${x.conveyors}개${x.reaches_remover ? ", 끝까지" : ""}</option>`).join("");
+  sel.parentElement.hidden = (r?.starts || []).length < 2;
+  if (!r?.ok) { if (apply && r?.error) { why.hidden = false; why.innerHTML = `<div class="warn">${esc(r.error)}</div>`; } return; }
+  SC.route = r.route; SCMAP.setRoute(r.route);
+  if (!apply) return;
+  SC.spec = r.spec; $("#scGoal").value = "";
+  scRenderSpec(); scMarkPicks();
+  why.hidden = false;
+  why.innerHTML = `<b>앱이 먼저 잡은 흐름</b> — 배치도의 주황 선입니다. 맞는지 보고, 다른 점은 아래 [흐름 고치기]에 말로 적거나 단계를 직접 고치세요.<ul>${r.why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`;
+}
+$("#scAutoBtn").addEventListener("click", () => {
+  if (spFilled() && !confirm("지금 공정 설계를 앱이 자동으로 잡은 흐름으로 바꿉니다. 계속할까요?")) return;
+  scAuto($("#scAutoStart").value || null, true);
+});
+$("#scAutoStart").addEventListener("change", (e) => {
+  if (spFilled() && !confirm("시작점을 바꾸면 공정 설계를 그 시작점에서 다시 잡습니다. 계속할까요?")) { scAuto(SC.route?.emitter ?? null, false); return; }
+  scAuto(e.target.value, true);
+});
+/* 흐름 고치기(파이썬 flowauto.revise): 지금 설계 + 사용자의 말 → AI가 고친 설계. 고치기 전 설계는 SC.specBefore에 두어 되돌릴 수 있다. */
+$("#scFixBtn").addEventListener("click", async () => {
+  const fb = $("#scFix").value.trim(), out = $("#scFixOut"), b = $("#scFixBtn");
+  if (!fb) { toast("어떻게 고칠지 적어 주세요", true); $("#scFix").focus(); return; }
+  b.disabled = true; out.hidden = false; out.innerHTML = `<span class="spin"></span> AI가 공정 설계를 고치는 중… (1분쯤 걸릴 수 있습니다)`;
+  const path = SC.path;
+  let r = await api("scene_spec_revise", { path, spec: SC.spec, feedback: fb, route: SC.route });
+  const id = r?.id;
+  while (r?.ok && id) { r = await window.pywebview.api.scene_spec_poll(id); if (r?.state !== "working") break; await new Promise((res) => setTimeout(res, 700)); }
+  b.disabled = false;
+  if (path !== SC.path) return;
+  if (!r?.ok || r.state === "error") { out.innerHTML = `<div class="bad">${esc(r?.error || "고치지 못했습니다")}</div>`; return; }
+  SC.specBefore = JSON.parse(JSON.stringify(SC.spec));
+  SC.spec = r.result.spec;
+  for (const st of SC.spec.steps) { st.outs ||= []; st.sets ||= []; st.sort ||= []; st.until ||= { type: "on", dev: "" }; }
+  SC.spec.always_on ||= [];
+  scRenderSpec(); scMarkPicks();
+  $("#scFixUndo").hidden = false; $("#scFix").value = "";
+  out.innerHTML = `<b>AI가 고친 것</b><div style="white-space:pre-wrap">${esc(r.result.summary || "(설명 없음)")}</div><div class="sp-hint">위 설계에 반영했습니다. 더 고칠 점이 있으면 이어서 적으세요. 마음에 안 들면 [고치기 전으로].</div>`;
+});
+$("#scFixUndo").addEventListener("click", () => {
+  if (!SC.specBefore) return;
+  SC.spec = SC.specBefore; SC.specBefore = null; $("#scFixUndo").hidden = true;
+  scRenderSpec(); scMarkPicks(); $("#scFixOut").innerHTML = "고치기 전의 설계로 되돌렸습니다.";
+});
 async function openSceneDlg(path) {
   const dlg = $("#sceneDlg");
   if (!dlg.open) dlg.showModal();
@@ -594,8 +646,8 @@ class LayoutMap {
     const order = { scenery: 0, conveyor: 1, io: 2 };
     const idx = L.parts.map((p, k) => k).sort((x, y) => order[L.parts[x].kind] - order[L.parts[y].kind]);
     const cams = (L.cameras || []).map((c, i) => { if (camIsVar(c)) return ""; const [x, y] = this.xy(c.x, c.z); return `<g class="cam ${camKind(c)}${camMain(L, MAPVIEW.cam) === i ? " cur" : ""}" data-cam="${i}"><title>${esc(camNice(c))} — 눌러서 Factory IO 화면을 이 카메라로 (우클릭: 메뉴)</title><circle cx="${x}" cy="${y}" r="0.62"/><text x="${x}" y="${y + 0.27}">${camTag(L, i)}</text></g>`; }).join("");
-    this.svg.innerHTML = idx.map((k) => shape(L.parts[k], k)).join("") + `<g class="camview"></g>` + cams + `<g class="marks"></g>`;
-    this.view(); this.setMarks(this.marks); this.camView();
+    this.svg.innerHTML = idx.map((k) => shape(L.parts[k], k)).join("") + `<g class="route"></g><g class="camview"></g>` + cams + `<g class="marks"></g>`;
+    this.view(); this.setMarks(this.marks); this.camView(); this.setRoute(this.route);
   }
   camView() {                                                // 지금 카메라가 어디에 서서 어디를 보는지: 카메라 자리(작은 점)에서 보는 점까지 굵은 선
     const g = this.svg.querySelector(".camview"), c = this.L?.cameras?.[MAPVIEW.cam];
@@ -608,6 +660,22 @@ class LayoutMap {
   view() { if (this.vb) this.svg.setAttribute("viewBox", this.vb.map((v) => v.toFixed(3)).join(" ")); }
   fit() { if (this.full) { this.vb = [...this.full]; this.view(); } }
   partOf(dev) { return this.L?.parts.find((q) => q.tags.some((t) => t.device === dev)) || null; }
+  setRoute(r) {                                              // 앱이 잡은 흐름 {parts[설비 번호 순서], emitter, end} → 설비 가운데를 잇는 굵은 선 + 화살표
+    this.route = r || null;
+    const g = $(".route", this.svg); if (!g) return;
+    const P = this.L?.parts || [], ids = r ? [r.emitter, ...r.parts, r.end].filter((i) => i != null && P[i]) : [];
+    if (ids.length < 2) { g.innerHTML = ""; return; }
+    const pts = ids.map((i) => this.xy(P[i].x, P[i].z));
+    let arrows = "";
+    for (let k = 1; k < pts.length; k++) {
+      const [ax, ay] = pts[k - 1], [bx, by] = pts[k], len = Math.hypot(bx - ax, by - ay);
+      if (len < 1.2) continue;
+      const mx = (ax + bx) / 2, my = (ay + by) / 2, ux = (bx - ax) / len, uy = (by - ay) / len;
+      arrows += `<path d="M${mx + ux * 0.45} ${my + uy * 0.45}L${mx - ux * 0.3 - uy * 0.32} ${my - uy * 0.3 + ux * 0.32}L${mx - ux * 0.3 + uy * 0.32} ${my - uy * 0.3 - ux * 0.32}z"/>`;
+    }
+    const tx = (pt, t) => `<text x="${pt[0]}" y="${pt[1] - 1}">${t}</text>`;
+    g.innerHTML = `<polyline points="${pts.map((q) => q.join(",")).join(" ")}"/>${arrows}${tx(pts[0], "시작")}${r.end != null ? tx(pts[pts.length - 1], "끝") : ""}`;
+  }
   setMarks(m) {                                              // {start: 장치, end: 장치} → 초록·빨강 고리
     this.marks = m || {};
     const g = $(".marks", this.svg); if (!g) return;

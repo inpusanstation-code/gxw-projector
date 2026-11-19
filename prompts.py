@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 9
+VERSION = 10
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -155,6 +155,30 @@ SHOT_NOTE = ("\n\n[첨부 그림] 지금 Factory IO 화면 캡처 1장. 설비�
 
 
 # 장면에서 래더 만들기(scenegen.py): Factory IO 장면의 태그 + (있으면) 사용자가 적은 공정 설명 → 래더 명령 목록(JSON 하나)
+FLOW_REVISE_SYSTEM = """You edit a PROCESS DESIGN for a Factory IO scene. The app turns the design into a PLC ladder by fixed rules, so your job is only to change the design JSON the way the user asks.
+
+You get: the scene's tags (device, address, tag name, part type), the layout (each part's position on the floor in metres and, for conveyors, the direction it moves items), the route the app traced from the emitter, the current design as JSON, and what the user wants changed.
+
+The design JSON:
+{"start_btn": sensor device or "", "stop_btn": sensor device or "", "stop_nc": true if the stop button is normally ON,
+ "auto_start": true to run without a start button (required when start_btn is ""),
+ "start": sensor device where a part arrives and a cycle begins ("" = go straight to step 1), "end": sensor device where the process is complete (or ""),
+ "repeat": true to start over after the last step, "always_on": [actuator devices kept on while running],
+ "steps": [{"name": short text, "outs": [actuator devices on during this step], "sets": [{"dev": analog output device, "value": integer}],
+            "until": {"type": "on"|"off", "dev": sensor} or {"type": "time", "sec": seconds} or {"type": "cmp", "dev": analog sensor, "op": "="|"<>"|">"|">="|"<"|"<=", "value": integer},
+            "sort": [{"when": a condition like "until" but not "time", "outs": [actuator devices to turn on in this step when the condition holds]}]}],
+ "note": free text}
+
+Rules:
+- Use only devices that appear in the scene's tag list, exactly as written (X.. sensors, Y.. actuators, D.. analog). Never invent a device or an address.
+- Steps run top to bottom, one at a time; each step needs an "until". A conveyor that must keep moving across several steps is listed in each of them, or in "always_on".
+- A conveyor with two tags (Run / Reverse, + / -) moves toward its layout direction with the first; use the other only when the user wants the opposite way.
+- Change only what the user asks for and what that change requires. Keep everything else as it is.
+- If the request cannot be done with this scene's devices, leave the design unchanged and say why in "summary".
+
+Reply with JSON only: {"spec": the full design after your changes, "summary": "무엇을 어떻게 바꿨는지 한국어로 2~5줄"}
+"""
+
 SCENEGEN_SYSTEM = """You write a Mitsubishi MELSEC (Q series) ladder program, as an instruction list, that controls a Factory IO scene.
 You get the scene's I/O read from the scene file: every sensor and actuator with the PLC device to use, its Modbus address, its tag name and the kind of part.
 Reply with ONE JSON object, nothing else:
