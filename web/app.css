@@ -534,7 +534,7 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .fv-why[hidden] { display: none; }
 #fioView.mouse .fv-body img { cursor: crosshair; outline: 2px solid #E07F00; outline-offset: -2px; }
 /* ---------------- 장면에서 래더 만들기 ---------------- */
-.scene-dlg { width: min(1180px, 96vw); }
+.scene-dlg { width: min(1560px, 97vw); }
 .scene-dlg #scList { flex: 1; min-width: 0; }
 .sc-tags { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; font-size: 0.86rem; max-height: 170px; overflow: auto; border: 1px solid var(--line); padding: 6px 8px; background: var(--surface-2); }
 .sc-tags:empty { display: none; }
@@ -571,3 +571,31 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sp-mini { border: 1px solid #B7BCC4; background: #fff; border-radius: 3px; height: 22px; padding: 0 6px; cursor: pointer; font: inherit; font-size: 0.82rem; white-space: nowrap; }
 .sp-mini:hover { border-color: var(--accent); }
 .sp-hint { color: var(--muted); font-size: 0.8rem; }
+/* 공정 설계할 때 실물로 알아보기: 오른쪽에 Factory IO 화면 + 지금 값이 보이는 입출력 목록 */
+.sc-cols { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(330px, 1fr); gap: 14px; align-items: start; }
+.sc-left { min-width: 0; overflow-x: auto; }
+.sc-right { position: sticky; top: 0; display: flex; flex-direction: column; gap: 6px; max-height: calc(100vh - 12.5rem); min-width: 0; }
+.sc-view { flex: none; display: grid; place-items: center; background: #23262B; min-height: 150px; max-height: 38vh; overflow: hidden; }
+.sc-view img { max-width: 100%; max-height: 38vh; object-fit: contain; display: block; }
+.sc-view p { color: #C9CDD3; font-size: 0.86rem; padding: 10px; text-align: center; margin: 0; }
+.sc-livebar { flex: none; display: flex; gap: 6px; align-items: center; }
+.sc-livebar input { flex: 1; min-width: 0; height: 24px; font: inherit; font-size: 0.86rem; }
+.sc-recent { flex: none; font-size: 0.82rem; min-height: 1.3em; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.sc-recent button { font: inherit; border: 1px solid #E6CF8A; background: #FFF6D6; color: #6B4A00; border-radius: 10px; padding: 0 7px; cursor: pointer; }
+.sc-io { flex: 1; min-height: 120px; overflow: auto; border: 1px solid var(--line); background: var(--surface-2); font-size: 0.84rem; }
+.sc-io h5 { margin: 0; padding: 3px 6px; font-size: 0.8rem; color: var(--muted); background: #E9EDF2; position: sticky; top: 0; z-index: 1; }
+.sc-io .io { display: flex; align-items: center; gap: 5px; padding: 2px 6px; border-bottom: 1px solid var(--line); }
+.sc-io .io[hidden] { display: none; }
+.sc-io .io .dev { font-family: var(--mono); color: var(--accent); min-width: 3.2em; }
+.sc-io .io .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-io .io .nm small { color: var(--muted); }
+.sc-io .io .val { font-family: var(--mono); min-width: 3em; text-align: right; }
+.sc-io .lamp { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 1px solid #9AA0A6; background: #fff; }
+.sc-io .io.on .lamp { background: #2FBF4F; border-color: #1B8A36; box-shadow: 0 0 4px #2FBF4F; }
+.sc-io .io.nolive .lamp { border-style: dashed; }
+.sc-io .io.chg { background: #FFF4C2; }
+.sc-io .io.pick { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sc-io .io button { flex: none; font: inherit; font-size: 0.78rem; height: 20px; padding: 0 6px; border: 1px solid #B7BCC4; border-radius: 3px; background: #fff; cursor: pointer; white-space: nowrap; }
+.sc-io .io button:hover { border-color: var(--accent); }
+.sc-io .io button.is { background: #DCE9FB; border-color: #7FA3D6; font-weight: 600; }
+@media (max-width: 1100px) { .sc-cols { grid-template-columns: 1fr; } .sc-right { position: static; max-height: none; } .sc-io { max-height: 300px; } }

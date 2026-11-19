@@ -550,12 +550,12 @@
 <!-- Factory IO 장면에서 래더 만들기 -->
 <dialog id="sceneDlg" class="scene-dlg">
   <div class="dlg-head"><h2>Factory IO 장면에서 래더 만들기 <small id="scAi"></small></h2><button class="btn ghost small" data-close aria-label="닫기">✕</button></div>
-  <div class="dlg-body">
+  <div class="dlg-body sc-cols">
+   <div class="sc-left">
     <p class="note">장면 파일(.factoryio)의 센서·액추에이터를 읽고, <b>공정 설계</b>(시작·끝 지점, 흐름, 분류 기준)에서 래더를 만들어 새 프로젝트로 엽니다(I/O 매핑·이름은 장면대로).
       그다음 래더 옆 <b>pymodbus 코드</b>로 보고, <b>.gxw</b>로 저장합니다. 래더가 공장을 제대로 돌리는지는 Factory IO에 붙여 돌려 봐야 압니다 — 안 맞는 곳은 설계를 고쳐 다시 만들거나 [문제 고치기]로 다듬으세요.</p>
     <div class="form">
       <label>장면 파일 <span class="row"><select id="scList" title="이 PC의 장면(최근 저장 순)"></select><button class="btn small" id="scPick">다른 파일…</button></span></label>
-      <div class="sc-tags" id="scTags"></div>
       <details id="scSpecBox" class="sc-spec" open>
         <summary>공정 설계 <small>— 시작·끝 지점과 흐름(단계마다 켤 설비 · 넘어가는 조건 · 분류 기준)을 정하면 그대로 래더가 됩니다</small></summary>
         <div id="scSpec"></div>
@@ -564,6 +564,13 @@
         <textarea id="scGoal" class="clearable" rows="2" placeholder="예: 불량은 리젝트 컨베이어로 보내고, 3개가 모이면 경고등을 켠다."></textarea></label>
     </div>
     <div class="sc-result" id="scResult" hidden></div>
+   </div>
+   <aside class="sc-right" aria-label="실물로 알아보기">
+    <div class="sc-view"><img id="scImg" alt="Factory IO 화면" hidden draggable="false"><p id="scImgMsg">Factory IO 화면을 찾는 중…</p></div>
+    <div class="sc-livebar"><input type="text" id="scFilter" class="clearable" placeholder="이름·장치로 거르기 (예: CNC, X1A)"><span id="scLiveState" class="sp-hint"></span></div>
+    <div class="sc-recent" id="scRecent" title="Factory IO에서 상자를 센서 앞에 가져가 보세요 — 방금 바뀐 센서가 여기 나옵니다"></div>
+    <div class="sc-io" id="scTags"></div>
+   </aside>
   </div>
   <div class="dlg-foot"><label class="sc-auto"><input type="checkbox" id="scGxw" checked> 연 뒤 바로 .gxw 저장 창 열기</label><span class="grow"></span>
     <button class="btn" id="scRule" title="공정 설계대로 순서 회로를 만든다 — AI를 쓰지 않아 같은 설계면 늘 같은 래더">설계대로 래더 만들기 (AI 없이)</button><button class="btn" id="scMake" title="AI가 래더를 쓴다 — 공정 설계가 있으면 그것을 따르고, 추가 설명도 반영한다">AI로 래더 만들기</button><button class="btn primary" id="scOpen" disabled>프로젝트로 열기</button><button class="btn" data-close>닫기</button></div>

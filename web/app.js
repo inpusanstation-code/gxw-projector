@@ -523,10 +523,7 @@ function scShowScene(r) {
   const list = $("#scList");
   if (![...list.options].some((o) => o.value === SC.path)) list.add(new Option(r.scene.name, SC.path), 0);
   list.value = SC.path;
-  $("#scTags").innerHTML = Object.entries(SC_KIND).map(([t, label]) => {
-    const rows = r.scene.tags[t] || [];
-    return rows.length ? `<div><h5>${label} ${rows.length}개</h5>${rows.map((x) => `<div><span>${esc(x.device)}</span>${esc(x.name)}${x.part ? ` <small>· ${esc(x.part)}</small>` : ""}</div>`).join("")}</div>` : "";
-  }).join("") || `<div class="bad">이 장면의 Modbus TCP Server 드라이버에 이어진 태그가 없습니다 — Factory IO의 DRIVERS 화면에서 센서·액추에이터를 주소에 끌어 놓고 저장하세요.</div>`;
+  scRenderIo(r.scene.tags);
   $("#scResult").hidden = true; $("#scOpen").disabled = true;
   SC.tags = r.scene.tags;
   SC.spec = r.spec && Array.isArray(r.spec.steps) ? r.spec : spDefault(SC.tags);       // 저장해 둔 설계가 있으면 그대로
@@ -534,6 +531,7 @@ function scShowScene(r) {
   SC.spec.always_on ||= [];
   if (typeof SC.spec.note === "string" && !$("#scGoal").value) $("#scGoal").value = SC.spec.note;
   scRenderSpec();
+  scMarkPicks(); scLiveTick();
 }
 async function openSceneDlg(path) {
   const dlg = $("#sceneDlg");
@@ -544,13 +542,83 @@ async function openSceneDlg(path) {
   if (first) scShowScene(await api("scene_info", first));
   else { $("#scTags").innerHTML = `<div>이 PC에서 장면 파일을 찾지 못했습니다 — [다른 파일…]로 고르세요.</div>`; $("#scAi").textContent = ""; }
 }
+/* ---- 실물로 알아보기(오른쪽 칸): Factory IO 화면 + 입출력 목록. 센서는 지금 켜짐/꺼짐이 보이고(상자를 센서 앞에 가져가면 불이 들어온다),
+   액추에이터는 [잠깐 켜기]로 움직여 본다. 센서 줄의 [시작]·[끝]으로 시작·끝 지점을 바로 정한다. 창이 열려 있는 동안만 값을 읽는다. ---- */
+function scRenderIo(tags) {
+  const rows = (t) => (tags[t] || []).map((x) => {
+    const btn = t === "inputs" ? `<button data-scpick="start" title="이 센서를 시작 지점으로">시작</button><button data-scpick="end" title="이 센서를 끝 지점으로">끝</button>`
+      : t === "outputs" ? `<button data-scpulse="${x.addr}" title="1.5초 동안 켜서 Factory IO 화면에서 어느 설비인지 본다">잠깐 켜기</button>` : `<span class="val"></span>`;
+    return `<div class="io nolive" data-t="${t}" data-addr="${x.addr}" data-dev="${esc(x.device)}" data-q="${esc((x.device + " " + x.name + " " + (x.part || "")).toLowerCase())}"><i class="lamp"></i><span class="dev">${esc(x.device)}</span><span class="nm" title="${esc(x.name)}${x.part ? " · " + esc(x.part) : ""}">${esc(x.name)}${x.part ? ` <small>· ${esc(x.part)}</small>` : ""}</span>${btn}</div>`;
+  }).join("");
+  $("#scTags").innerHTML = Object.entries(SC_KIND).map(([t, label]) => (tags[t] || []).length ? `<h5>${label} ${tags[t].length}개</h5>${rows(t)}` : "").join("")
+    || `<div class="bad" style="padding:8px">이 장면의 Modbus TCP Server 드라이버에 이어진 태그가 없습니다 — Factory IO의 DRIVERS 화면에서 센서·액추에이터를 주소에 끌어 놓고 저장하세요.</div>`;
+  SC.last = {}; SC.recent = []; $("#scRecent").textContent = ""; $("#scFilter").value = ""; syncClear($("#scFilter"));
+}
+function scMarkPicks() {                                    // 시작·끝 지점으로 고른 센서를 목록에 표시
+  $$("#scTags .io[data-t='inputs']").forEach((el) => {
+    const d = el.dataset.dev, st = SC.spec?.start === d, en = SC.spec?.end === d;
+    el.classList.toggle("pick", st || en);
+    $("[data-scpick='start']", el)?.classList.toggle("is", st); $("[data-scpick='end']", el)?.classList.toggle("is", en);
+  });
+}
+function scApplyLive(live) {
+  const now = Date.now();
+  $$("#scTags .io").forEach((el) => {
+    const t = el.dataset.t, v = live?.[t]?.[+el.dataset.addr], key = t + el.dataset.addr;
+    el.classList.toggle("nolive", v === undefined);
+    if (t === "inputs" || t === "outputs") {
+      el.classList.toggle("on", !!v);
+      if (t === "inputs" && v !== undefined && SC.last[key] !== undefined && SC.last[key] !== v) {        // 방금 바뀐 센서
+        el.classList.add("chg"); setTimeout(() => el.classList.remove("chg"), 2500);
+        SC.recent = [{ dev: el.dataset.dev, name: $(".nm", el).title, on: !!v, at: now }, ...SC.recent.filter((r) => r.dev !== el.dataset.dev)].slice(0, 4);
+      }
+    } else { const s = $(".val", el); if (s) s.textContent = v === undefined ? "" : v; }
+    if (v !== undefined) SC.last[key] = v;
+  });
+  SC.recent = SC.recent.filter((r) => now - r.at < 20000);
+  $("#scRecent").innerHTML = SC.recent.length ? "방금 바뀐 센서: " + SC.recent.map((r) => `<button data-scgo="${esc(r.dev)}" title="${esc(r.name)} — 눌러서 목록에서 보기">${esc(r.dev)} ${r.on ? "켜짐" : "꺼짐"}</button>`).join("") : "";
+}
+async function scLiveTick() {
+  clearTimeout(SC.liveTimer);
+  if (!$("#sceneDlg").open) return;
+  if (!document.hidden) {
+    try {
+      const r = await window.pywebview.api.scene_live();
+      if (r?.ok) { scApplyLive(r.live); $("#scLiveState").textContent = `● 실시간 (${r.server.host}:${r.server.port})`; }
+      else { scApplyLive(null); $("#scLiveState").textContent = "지금 값을 못 읽음"; $("#scLiveState").title = r?.error || ""; }
+      const img = $("#scImg"), msg = $("#scImgMsg"), box = $(".sc-view");
+      const v = await window.pywebview.api.fio_view(Math.round(box.clientWidth * Math.min(2, devicePixelRatio || 1)));
+      if (v?.ok) { img.src = v.src; img.hidden = false; msg.hidden = true; } else { img.hidden = true; msg.hidden = false; msg.textContent = v?.error || "화면을 받지 못했습니다"; }
+      SC.liveOk = !!r?.ok;
+    } catch (e) { /* 다음에 다시 */ }
+  }
+  SC.liveTimer = setTimeout(scLiveTick, SC.liveOk ? 600 : 2500);
+}
+$("#scFilter").addEventListener("input", (e) => { const q = e.target.value.trim().toLowerCase(); $$("#scTags .io").forEach((el) => (el.hidden = !!q && !el.dataset.q.includes(q))); });
+$("#scRecent").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-scgo]"); if (!b) return;
+  $("#scFilter").value = ""; $$("#scTags .io").forEach((el) => (el.hidden = false));
+  const el = $(`#scTags .io[data-dev="${b.dataset.scgo}"]`); if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("chg"); setTimeout(() => el.classList.remove("chg"), 2500); }
+});
+$("#scTags").addEventListener("click", async (e) => {
+  const row = e.target.closest(".io"), pick = e.target.closest("[data-scpick]"), pulse = e.target.closest("[data-scpulse]");
+  if (pick && row) { const k = pick.dataset.scpick; SC.spec[k] = SC.spec[k] === row.dataset.dev ? "" : row.dataset.dev; scRenderSpec(); scMarkPicks(); return; }
+  if (pulse) {
+    pulse.disabled = true;
+    const r = await api("scene_pulse", +pulse.dataset.scpulse, 1.5);
+    if (r?.ok) { pulse.textContent = "켜는 중…"; setTimeout(() => { pulse.textContent = "잠깐 켜기"; pulse.disabled = false; }, r.sec * 1000 + 200); if (r.device) toast(`${r.device}을(를) 잠깐 강제로 켭니다 (앱이 연결돼 RUN 중)`, false, 2500); }
+    else pulse.disabled = false;
+  }
+});
+$("#sceneDlg").addEventListener("close", () => clearTimeout(SC.liveTimer));
+
 /* ---- 공정 설계: 시작·끝 지점, 흐름(단계마다 켤 설비·넘어가는 조건·분류 기준). SC.spec을 고치고 다시 그린다(글자 칸은 그리지 않고 값만).
    파이썬 flowgen.py가 같은 모양을 검사해 래더로 만든다. 장면별로 저장돼 다음에 그대로 나온다. ---- */
 const spGet = (path) => path.split(".").reduce((o, k) => o?.[k], SC.spec);
 function spSet(path, v) { const ks = path.split("."), last = ks.pop(); const o = ks.reduce((x, k) => x[k], SC.spec); o[last] = v; }
 function spDefault(tags) {
-  const find = (re) => (tags.inputs || []).find((x) => re.test(x.name))?.device || "";
-  return { start_btn: find(/start|시작/i), stop_btn: find(/stop|정지/i), stop_nc: true, auto_start: false, start: "", end: "", repeat: true, always_on: [],
+  const only = (part) => { const l = (tags.inputs || []).filter((x) => x.part === part); return l.length === 1 ? l[0].device : ""; };   // 버튼이 하나뿐일 때만 미리 고른다(여럿이면 사용자가)
+  return { start_btn: only("StartPushButton"), stop_btn: only("StopPushButton"), stop_nc: true, auto_start: false, start: "", end: "", repeat: true, always_on: [],
            steps: [{ name: "", outs: [], sets: [], until: { type: "on", dev: "" }, sort: [] }] };
 }
 function spOpts(table, sel, none = "—") {
@@ -598,6 +666,7 @@ $("#scSpec").addEventListener("change", (e) => {
   if (!el.dataset.sp) return;
   const v = "bool" in el.dataset ? el.checked : "num" in el.dataset ? (el.value === "" ? "" : +el.value) : el.value;
   spSet(el.dataset.sp, v);
+  if (el.dataset.sp === "start" || el.dataset.sp === "end") scMarkPicks();
   if (el.dataset.sp.endsWith(".type")) spStructural(() => {});            // 조건 종류가 바뀌면 칸이 바뀐다
 });
 $("#scSpec").addEventListener("input", (e) => { const el = e.target; if (el.dataset.sp && el.type === "text") spSet(el.dataset.sp, el.value); });

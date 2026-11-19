@@ -278,3 +278,51 @@ def test_control_mapped_to_a_plc_device_goes_through_the_plc(tmp_path, monkeypat
         assert wrote and wrote[0][3:] == ("outputs", addr, True)                # 연결이 꺼져 있으니 Factory IO에도 직접
     finally:
         api.shutdown()
+
+
+def test_scene_live_values_and_actuator_pulse(tmp_path, monkeypatch):
+    """공정 설계 창: 지금 값 읽기, 액추에이터 잠깐 켜기(직접 쓰기 → 시간이 지나면 꺼짐, 앱이 RUN·연결 중이고 매핑된 주소면 PLC 장치를 잠깐 강제)"""
+    import threading
+    import time
+    from gxw_ladder import factoryio
+    from gxw_ladder.modbus import ModbusDataStore, ModbusServer
+    from gxw_ladder.runtime import FactoryIOLink
+    store = ModbusDataStore()
+    srv = ModbusServer("127.0.0.1", 0, store)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    host, port = srv.server_address
+    app = pytest.importorskip("app")
+    monkeypatch.setattr(app, "DATA", tmp_path)
+    monkeypatch.setattr(app, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(app, "MAPS", tmp_path / "maps")
+    monkeypatch.setattr(app, "EDITS", tmp_path / "edits")
+    monkeypatch.setattr(FactoryIOLink, "extra", {"coils": {}, "registers": {}})
+    api = app.Api()
+    api._mcp.file = tmp_path / "mcp.json"
+    try:
+        monkeypatch.setattr(factoryio, "find_process", lambda: {"running": False, "pid": None, "ports": []})
+        api._settings.update(fio_host="127.0.0.1", fio_port=1)
+        assert "응답하지 않습니다" in api.scene_live()["error"] and not api.scene_pulse(3)["ok"]
+        monkeypatch.setattr(factoryio, "find_process", lambda: {"running": True, "pid": 1, "ports": [{"host": host, "port": port}]})
+        api._fio_srv_at = 0                                                    # 기억한 '없음'을 버리고 다시 찾게
+        store.discrete[5], store.input[1] = True, 37
+        r = api.scene_live()
+        assert r["ok"] and r["server"] == {"host": host, "port": port} and r["live"]["inputs"][5] is True and r["live"]["input_registers"][1] == 37
+        p = api.scene_pulse(60, 0.3)
+        assert p["ok"] and p["device"] is None and store.coils[60] is True and FactoryIOLink.extra["coils"] == {60: True}
+        time.sleep(0.6)
+        assert store.coils[60] is False and FactoryIOLink.extra["coils"] == {}
+        assert not api.scene_pulse("x")["ok"] and not api.scene_pulse(-1)["ok"]
+        # 앱이 연결돼 RUN 중이고 매핑된 주소 → PLC 장치를 잠깐 강제
+        assert api.open_project(str(ROOT / "examples" / "factoryIO5.gxw"))["ok"]
+        dev, addr = next(iter(api._rt.mapping["outputs"].items()))
+        api._rt.running = True
+        api._rt.link = type("L", (), {"connected": True, "close": lambda self: None})()
+        p = api.scene_pulse(addr, 0.3)
+        assert p["device"] == dev and dev in api._rt.plc.forced and api._rt.plc.read(dev) is True
+        time.sleep(0.6)
+        assert dev not in api._rt.plc.forced and api._rt.plc.read(dev) is False
+        api._rt.link = None
+    finally:
+        api.shutdown()
+        srv.shutdown()

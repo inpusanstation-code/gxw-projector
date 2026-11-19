@@ -214,23 +214,29 @@ def scene_mapping(scene: dict) -> dict:
     return m
 
 
-def survey(settings: dict | None = None, scene_path: str | None = None, folder: Path | None = None) -> dict:
-    """한 번에: 프로세스·포트 → 응답하는 Modbus 서버 → 지금 값 → 장면 후보 → 고른(또는 가장 그럴듯한) 장면의 태그"""
+def find_server(settings: dict | None = None) -> tuple[dict, dict | None, dict | None]:
+    """응답하는 Factory IO Modbus 서버 찾기 → (프로세스, {host, port} 또는 None, 지금 값 또는 None).
+    프로세스가 연 포트부터, 그다음 설정의 주소, 127.0.0.1:502."""
     s = settings or {}
     proc = find_process()
     cands = [(p["host"], p["port"]) for p in proc["ports"]]
     cands += [(s.get("fio_host", "127.0.0.1"), int(s.get("fio_port", 502))), ("127.0.0.1", 502)]
-    live, server, seen = None, None, set()
+    seen = set()
     for host, port in cands:
         if (host, port) in seen:
             continue
         seen.add((host, port))
         try:
-            live = read_live(host, port, int(s.get("fio_unit", 1)))
-            server = {"host": host, "port": port}
-            break
+            return proc, {"host": host, "port": port}, read_live(host, port, int(s.get("fio_unit", 1)))
         except Exception:  # noqa: BLE001 — 조사일 뿐: 안 열려 있거나 Modbus가 아니면 다음 후보
             continue
+    return proc, None, None
+
+
+def survey(settings: dict | None = None, scene_path: str | None = None, folder: Path | None = None) -> dict:
+    """한 번에: 프로세스·포트 → 응답하는 Modbus 서버 → 지금 값 → 장면 후보 → 고른(또는 가장 그럴듯한) 장면의 태그"""
+    s = settings or {}
+    proc, server, live = find_server(s)
     scenes = rank_scenes(live, folder)
     chosen, scene = None, None
     if scene_path:

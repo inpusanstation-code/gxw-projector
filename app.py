@@ -169,6 +169,7 @@ class Api:
         self._rec = fixer.Recorder(self)             # 장치가 바뀐 순간의 기록 — 문제 고치기에서 AI의 눈
         self._fio_pid_at, self._fio_pid_val, self._fio_view_logged = 0.0, None, False
         self._scene_jobs = {}                        # 장면에서 래더 만들기 작업(scene_generate)
+        self._fio_srv, self._fio_srv_at = None, 0.0   # 응답하는 Factory IO Modbus 서버(15초 기억)
         self._fio_ctl = None                         # 제어 태그 주소(fio_controls가 채움)
         self._fixes, self._fix_undo = {}, []         # 수정안 id → {state, plan, …} / 되돌리기 더미
         self._tutor_notes, self._tutor_rev = [], 0   # 앱 밖 AI가 보낸 해설 (tutor_note)
@@ -701,6 +702,64 @@ class Api:
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps(spec, ensure_ascii=False, indent=1), encoding="utf-8")
         return {"ok": True}
+
+    # ---- 공정 설계할 때 실물로 알아보기: 지금 값(센서 불)·액추에이터 잠깐 켜기
+    def _fio_server(self):
+        """응답하는 Factory IO Modbus 서버 — 찾는 데 tasklist·netstat을 쓰므로 15초 동안 기억한다(읽다가 실패하면 버린다)"""
+        from gxw_ladder import factoryio
+        now = time.time()
+        if not self._fio_srv or now - self._fio_srv_at > 15:
+            _proc, self._fio_srv, _live = factoryio.find_server(self._settings.get())
+            self._fio_srv_at = now
+        return self._fio_srv
+
+    def scene_live(self):
+        """Factory IO의 지금 값(표마다 주소 순 목록) — 공정 설계 창이 열려 있는 동안 주기적으로 부른다"""
+        from gxw_ladder import factoryio
+        srv = self._fio_server()
+        if not srv:
+            return {"ok": False, "error": "Factory IO의 Modbus 서버가 응답하지 않습니다 — Factory IO에서 장면을 열고 FILE → DRIVERS → Modbus TCP/IP Server → CONNECT"}
+        try:
+            return {"ok": True, "server": srv, "live": factoryio.read_live(srv["host"], srv["port"], int(self._settings.get()["fio_unit"]))}
+        except Exception as e:  # noqa: BLE001
+            self._fio_srv = None
+            return {"ok": False, "error": f"Factory IO에서 값을 읽지 못했습니다 ({type(e).__name__}: {e})"}
+
+    def scene_pulse(self, addr, sec=1.5):
+        """액추에이터(코일)를 잠깐 켰다 끈다 — 어느 설비인지 Factory IO 화면에서 알아보려고.
+        앱이 연결돼 RUN 중이고 그 주소가 PLC 장치에 매핑돼 있으면 그 장치를 잠깐 강제하고(프로그램이 덮어쓰지 못하게), 아니면 Factory IO에 직접 쓴다."""
+        from gxw_ladder import factoryio
+        try:
+            addr, sec = int(addr), min(5.0, max(0.3, float(sec or 1.5)))
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "주소가 잘못됐습니다"}
+        if not 0 <= addr <= 65535:
+            return {"ok": False, "error": "주소가 잘못됐습니다"}
+        rt = self._rt
+        dev = {a: d for d, a in ((rt.mapping.get("outputs") or {}) if rt else {}).items()}.get(addr)
+        through_plc = bool(dev and rt.link and rt.link.connected and rt.running)
+        srv = None if through_plc else self._fio_server()
+        if not through_plc and not srv:
+            return {"ok": False, "error": "Factory IO의 Modbus 서버가 응답하지 않습니다 — 드라이버를 CONNECT 하세요"}
+        unit = int(self._settings.get()["fio_unit"])
+
+        def put(v):
+            if through_plc:
+                (rt.plc.force(dev, True) if v else rt.plc.unforce(dev))
+                if not v:
+                    rt.plc.write(dev, False)
+            else:
+                FactoryIOLink.extra["coils"][addr] = v
+                factoryio.write_control(srv["host"], srv["port"], unit, "outputs", addr, v)
+                if not v:
+                    FactoryIOLink.extra["coils"].pop(addr, None)
+
+        try:
+            put(True)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"Factory IO에 쓰지 못했습니다 ({type(e).__name__}: {e})"}
+        threading.Timer(sec, lambda: self._quiet(put, False)).start()
+        return {"ok": True, "device": dev if through_plc else None, "sec": sec}
 
     def scene_scenes(self):
         """이 PC의 장면 파일 목록(최근 저장 순) — 고르기 쉽게"""
