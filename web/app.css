@@ -992,3 +992,11 @@ img.cam-drag { cursor: grab; touch-action: none; user-select: none; } img.cam-dr
 .sc-map .selbox { fill: rgba(26, 95, 180, 0.12); stroke: #1A5FB4; stroke-width: 0.08; stroke-dasharray: 0.3 0.2; pointer-events: none; }
 .sc-map.boxmode { cursor: crosshair; }
 #fvMapBox2.on { background: #DCE9FB; border-color: #1A5FB4; color: #1A5FB4; font-weight: 700; }
+
+/* QA 세션은 질문 창과 따로: QA 중에는 해설 목록·질문 단추를 숨기고 상황판이 패널을 채운다 */
+.qa-only { display: none; }
+#tutorPane.qa-on .qa-only { display: inline-block; }
+#tutorPane.qa-on .tutor-list, #tutorPane.qa-on .tutor-btns > :not(.qa-only), #tutorPane.qa-on #trialBtn, #tutorPane.qa-on #fixRecord, #tutorPane.qa-on #tutorFocus { display: none !important; }
+#tutorPane.qa-on .qa-board { max-height: none; flex: 1; min-height: 0; border-bottom: 0; }
+.qa2-all { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 5px; } .qa2-all > summary { cursor: pointer; color: var(--accent); }
+.qa2-warnc { color: #9A5B00; }

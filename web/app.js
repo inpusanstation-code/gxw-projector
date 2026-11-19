@@ -2787,7 +2787,7 @@ function qaNowHTML(r) {
 function qaPaint() {
   const box = $("#qaBoard"), r = QA.st; box.hidden = !QA.on; $("#tutorPane").classList.toggle("qa-on", QA.on);
   if (!QA.on) return;
-  if (!$(".qa2-head", box)) { box.innerHTML = `<div class="qa2-head"></div><div class="qa2-now"></div><div class="qa2-lines"></div>`; QA.html = {}; }
+  if (!$(".qa2-head", box)) { box.innerHTML = `<div class="qa2-head"></div><div class="qa2-now"></div><details class="qa2-all"><summary></summary><div class="qa2-lines"></div></details>`; QA.html = {}; }
   const bad = [...(QA.pre || []).filter((x) => !x.ok).map((x) => `${x.what}: ${x.note}`), ...(r && !r.linked ? ["Factory IO와 연결이 끊겼습니다"] : [])];
   qaSet(".qa2-head", `<b class="qa2-name">QA 세션</b><span class="qa2-health ${bad.length ? "bad" : "ok"}">${bad.length ? "⚠ 확인 필요" : r ? "● 연결됨 · 돌아가는 중" : "붙이는 중…"}</span><span class="grow"></span>
     <button class="pane-btn" data-qareset title="줄마다 단계를 0으로 돌리고 Factory IO를 껐다 켜서(장면이 처음 상태로) 처음부터 다시 돌린다">처음부터 다시</button><button class="pane-btn" data-qarestart title="연결 · PLC RUN · ▶를 다시 한다">다시 붙이기</button><button class="pane-btn" data-qaend>끝내기</button>
@@ -2809,6 +2809,10 @@ function qaPaint() {
         <span class="st">${stall ? "⏸ 멈춤" : idle ? "… 부품 대기" : l.k > l.n ? "✔ 끝" : "● 진행"}</span><span class="pg">${idle ? "" : `${Math.min(l.k, l.n)}/${l.n}단계 · `}${idle ? "" : esc(qaWaitText(l.wait)) + " · "}${Math.round(l.secs)}초</span>${l.done ? `<span class="dn">완료 ${l.done}</span>` : ""}</div>
       <div class="qa2-zs">${chips}</div></div>`;
   }).join("");
+  // 고른 범위만 먼저 보이게(사용자: "유저가 지정한 범위의 설비만 우선적으로 뜨게 만들어, 나머지 다 같이 뜨면 너무 정신 사납다") — 전체 줄·구역은 접어 두고 한 줄 요약만
+  const nst = (r?.lines || []).filter(qaStalled).length, ngo = (r?.lines || []).filter((l) => l.k >= 1 && l.k <= l.n && !qaStalled(l)).length;
+  qaSet(".qa2-all > summary", r?.lines?.length ? `전체 줄 ${r.lines.length}개 보기 <span class="qa2-sub">— ${nst ? `<b class="qa2-warnc">멈춤 ${nst}</b> · ` : ""}진행 ${ngo} · 대기 ${r.lines.length - nst - ngo} (구역 칩을 누르면 구역 단위로 QA)</span>` : "");
+  $(".qa2-all", box).hidden = !r?.lines?.length;
   qaSet(".qa2-lines", zrows);
   const wait = (r?.lines || []).map((l) => l.wait?.dev && FVMAP.partOf(l.wait.dev)?.i).filter((i) => i != null);
   const foc = QA.queue.length ? QA.queue : wait, ftx = QA.queue.length ? QA.queue.map((pi, n) => (n === QA.qi ? `▶${n + 1}` : QA.doneParts[pi] ? `✓${n + 1}` : `${n + 1}`)) : "대기";
@@ -2822,6 +2826,7 @@ async function qaTick() {
 }
 async function qaStart() {
   if (!P.proj) { toast("먼저 프로젝트를 여세요"); return; }
+  QA.placeholder ??= $("#tutorInput").placeholder; $("#tutorInput").placeholder = "Factory IO에서 본 문제를 적으세요 — Enter = 고른 설비를 AI에게 고치게 (질문은 [끝내기] 뒤 AI 해설에서)";
   QA.on = true; QA.st = null; QA.pre = null; QA.fix = { state: "idle" }; QA.target = null; QA.solved = {}; QA.queue = []; QA.qi = 0; QA.doneParts = {}; $("#qaBtn").classList.add("on"); $("#qaTb").classList.add("on");
   await openTutor(); qaPaint();
   fvToggle(true); fvMapToggle(true);                          // Factory IO 화면 + 배치도
@@ -2829,9 +2834,10 @@ async function qaStart() {
   if (!r?.ok) { qaEnd(); return; }
   QA.pre = r.steps; designCheck(); qaTick();
 }
-function qaEnd() { QA.on = false; clearTimeout(QA.timer); $("#qaBtn").classList.remove("on"); $("#qaTb").classList.remove("on"); FVMAP.setFocus([]); qaPaint(); }
+function qaEnd() { if (QA.placeholder) $("#tutorInput").placeholder = QA.placeholder; QA.on = false; clearTimeout(QA.timer); $("#qaBtn").classList.remove("on"); $("#qaTb").classList.remove("on"); FVMAP.setFocus([]); qaPaint(); }
 $("#qaBtn").addEventListener("click", () => (QA.on ? qaEnd() : qaStart()));
 $("#qaTb").addEventListener("click", () => (QA.on ? qaEnd() : qaStart()));
+$("#qaSend").addEventListener("click", qaSend);
 $("#fvMapBox2").addEventListener("click", (e) => { FVMAP.boxMode = !FVMAP.boxMode; e.currentTarget.classList.toggle("on", FVMAP.boxMode); $("#fvMap").classList.toggle("boxmode", FVMAP.boxMode); });
 camGestures($("#fvImg")); camGestures($("#scImg"));
 async function qaReset() {                                   // 줄마다 단계 0 + Factory IO 껐다 켜기 → 처음부터
@@ -2875,6 +2881,15 @@ async function qaFixApply() {
   if (!(await sceneSetAfter(r))) await qaReset();              // 장면 설정을 넣었으면 Factory IO를 다시 열고(새로 고침이 연결·실행까지), 아니면 그냥 처음부터
   if (QA.target) { QA.target.fixes++; QA.target.passes = 0; QA.target.prevK = 0; }
   QA.fix = { state: "applied", summary: f.plan.summary }; qaPaint();
+}
+function qaSend() {                                          // QA 입력칸에서 Enter·[AI에게 고치게]: 적은 문제를 고른 범위(설비·구역)로, 고른 것이 없으면 범위 없이
+  const input = $("#tutorInput"), note = input.value.trim(), x = qaTargetZone(QA.st);
+  if (QA.fix.state === "asking") return;
+  if (!note) { toast("Factory IO에서 본 문제를 적으세요 (예: 컨베이어가 멈춰서 부품이 서 있다)", true, 5000); input.focus(); return; }
+  input.value = ""; syncClear(input);
+  if (x) return qaFixAsk(qaTargetProblem(x, note), (x.z.part != null ? `설비 ${x.z.name}` : `${x.l.name} · ${x.z.name} 구역`) + ` · 본 것: ${note}`);
+  const stalls = (QA.st?.lines || []).filter(qaStalled);
+  qaFixAsk(`사용자가 본 문제: ${note}\n(사용자가 범위를 고르지 않았다 — 기록에서 이 문제와 관련된 곳을 찾아 그곳만 고친다.)` + (stalls.length ? "\n지금 멈춰 있는 줄:\n" + stalls.map(qaProblem).join("\n") : ""), `범위 없음 · 본 것: ${note}`);
 }
 function qaFixAll() {
   const r = QA.st, f = QA.fix; if (!r) return;
@@ -2970,6 +2985,7 @@ $("#tutorWide").addEventListener("click", () => tutorSize($("#tutorPane").offset
 $("#tutorStop").addEventListener("click", () => { if (Tutor.busy && Tutor.busy !== "pending") api("ask_stop", Tutor.busy); });
 $("#tutorInput").addEventListener("keydown", (e) => {
   if (e.key !== "Enter" || e.isComposing) return;
+  if (QA.on) { if (!e.shiftKey) { e.preventDefault(); qaSend(); } return; }       // QA 세션: 적은 것은 질문이 아니라 문제 — 고른 범위를 AI에게 고치게
   if (e.ctrlKey && e.shiftKey) { e.preventDefault(); if (!$("#designSend").hidden) $("#designSend").click(); return; }      // Ctrl+Shift+Enter = 설계 고치기
   if (!e.shiftKey) { e.preventDefault(); if (e.ctrlKey) $("#fixSend").click(); else tutorFollow(e.altKey); }
 });
