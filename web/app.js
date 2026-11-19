@@ -2188,7 +2188,7 @@ async function fvTick() {
   const el = $("#fioView");
   if (el.hidden) return;
   const img = $("#fvImg"), msg = $("#fvMsg");
-  if (document.hidden) fioStreamStop(img);
+  if (document.hidden || el.classList.contains("novid")) fioStreamStop(img);       // 화면을 숨겼으면(배치도만) 찍지 않는다
   else if (!FV.busy) {
     FV.busy = true;
     try {
@@ -2312,9 +2312,24 @@ async function fvMapLive() {
 }
 function fvMapToggle(on) {
   const box = $("#fvMapBox"), show_ = on ?? box.hidden, el = $("#fioView");
+  if (!show_ && el.classList.contains("novid")) { el.classList.remove("novid"); $("#fvVidBtn").classList.add("on"); lsSet("gx_fio_vid", "1"); }      // 배치도를 끄면 화면은 다시 보인다(둘 다 숨길 수는 없다)
   box.hidden = !show_; el.classList.toggle("withmap", show_); $("#fvMapBtn").classList.toggle("on", show_);
   lsSet("gx_fio_map", show_ ? "1" : "0");
   if (show_) { if (el.getBoundingClientRect().height < 520) el.style.height = "620px"; fvMapLoad(); } else clearTimeout(FV.mapTimer);
+}
+/* 배치도만 보기 · 배치도 높이(사용자: "이것도 배치도만 보게 할 수 있도록 만들고, 크기 조절도 가능하게"): [화면] `#fvVidBtn`을 끄면 영상을 숨기고(찍지도 않는다) 배치도가 창을 채운다.
+   둘 다 볼 때는 사이의 `#fvSplit`을 끌어 배치도 높이를 정한다(localStorage gx_fio_vid · gx_fio_maph). 창 자체는 머리를 끌어 옮기고 모서리로 크기를 바꾼다. */
+function fvVideo(on) {
+  const el = $("#fioView");
+  el.classList.toggle("novid", !on); $("#fvVidBtn").classList.toggle("on", on); lsSet("gx_fio_vid", on ? "1" : "0");
+  if (!on && $("#fvMapBox").hidden) fvMapToggle(true);        // 둘 다 숨길 수는 없다
+  fvMapHeight(); fvTick();
+}
+function fvMapHeight(h) {                                    // 배치도 높이(px) — 화면을 숨겼거나 정한 적이 없으면 저절로
+  const box = $("#fvMapBox"), novid = $("#fioView").classList.contains("novid");
+  if (h !== undefined) lsSet("gx_fio_maph", h ? String(Math.round(h)) : "");
+  const v = +lsGet("gx_fio_maph") || 0;
+  box.style.flex = novid ? "1 1 auto" : v ? `0 0 ${v}px` : "";
 }
 function fvMouseOn() { return false; }                      // 마우스 조작(실험)은 뺐다 — 이 창은 보기·카메라·실행/일시정지·새로 고침만(사용자: "디테일한 설비 설정, 이동을 하지는 않을 거니까")
 function fvToggle(on) {
@@ -2341,6 +2356,17 @@ function fvToggle(on) {
   $("#fvReload").addEventListener("click", () => { fvLoadCtl(); fvMapLoad(); });
   $("#fvWhy").addEventListener("click", (e) => { if (e.target.closest("[data-wire]")) wireControls(FV.scenePath, () => { fvLoadCtl(); fvMapLoad(); }); });
   $("#fvMapBtn").addEventListener("click", () => fvMapToggle());
+  $("#fvVidBtn").addEventListener("click", () => fvVideo($("#fioView").classList.contains("novid")));
+  if (lsGet("gx_fio_vid") === "0") { $("#fioView").classList.add("novid"); $("#fvVidBtn").classList.remove("on"); }
+  fvMapHeight();
+  (() => {                                                    // 배치도와 화면 사이를 끌어 높이 나누기
+    const sp = $("#fvSplit"); let st = null;
+    sp.addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); st = { y: e.clientY, h: $("#fvMapBox").getBoundingClientRect().height }; sp.setPointerCapture(e.pointerId); });
+    sp.addEventListener("pointermove", (e) => { if (st) fvMapHeight(Math.max(120, Math.min($("#fioView").clientHeight - 140, st.h + e.clientY - st.y))); });
+    sp.addEventListener("pointerup", () => { st = null; });
+    sp.addEventListener("dblclick", () => fvMapHeight(0));
+    sp.addEventListener("mousedown", (e) => e.stopPropagation());
+  })();
   $("#fvMapRot").addEventListener("click", () => mapTurn(true, false));
   $("#fvMapFlip").addEventListener("click", () => mapTurn(false, true));
   $("#fvMapFit").addEventListener("click", () => FVMAP.fit());
@@ -2767,7 +2793,7 @@ function qaNowHTML(r) {
       + (z0.rules.length ? `<div class="qa2-lab">늘 보는 분류</div><div class="qa2-text">${z0.rules.map((t2) => esc(t2)).join("\n")}</div>` : "")
       + (z0.always.length ? `<div class="qa2-sub">운전 중 늘 켜 두는 장치: ${z0.always.map((d) => esc(d)).join(", ")}</div>` : "")
       + `<div class="qa2-sub">장치: ${z0.tags.map((t2) => esc(t2)).join(" · ")}</div>
-         <div class="qa2-acts"><button class="btn primary" data-qafixone>${z0.unused ? "이 설비를 쓰게 AI에게 고치게" : "이 설비를 AI에게 고치게"}</button><button class="btn" data-qareset>처음부터 다시 돌려 보기</button>${nextBtn(false)}</div>
+         <div class="qa2-sub qa2-how">아래 단추로: <b>①</b> 바라는 동작을 적고 고치게 → <b>②</b> 적용하고 다시 돌리기 → <b>③</b> 됐다</div>
          <div class="qa2-sub">Factory IO에서 본 것·바라는 동작을 아래 칸에 적고 누르세요(예: 가벼운 부품이 와도 푸셔가 안 민다).</div>`);
   }
   const { l, z } = x, t = QA.target, inZone = z.from <= l.k && l.k <= z.to, stall = inZone && qaStalled(l), nx = isPart ? null : l.zones[x.zi + 1];
@@ -2779,9 +2805,7 @@ function qaNowHTML(r) {
   return applied + box(stall ? "todo" : t.passes ? "ok" : "wait", stall ? "①" : t.passes ? "✔" : "▶", isPart ? `지금 QA하는 설비${nq > 1 ? ` (${QA.qi + 1}/${nq})` : ""}: ${esc(z.name)} <span class="qa2-sub">${esc(l.name)} ${z.from === z.to ? z.from : `${z.from}~${z.to}`}단계</span>` : `지금 푸는 구역: ${esc(l.name)} · ${esc(z.name)}`,
     queue + `<div class="qa2-state ${state[0]}">${state[1]}</div>${verdict ? `<div class="qa2-verdict ${verdict[0]}">${verdict[1]}</div>` : ""}
      <table class="qa2-steps"><tbody>${z.steps.map((st) => `<tr class="${st.k === l.k ? (stall ? "cur stall" : "cur") : ""}"><td>${st.k}</td><td>${st.outs.map((o) => esc(o)).join("<br>") || `<span class="qa2-sub">켜는 것 없음</span>`}</td><td>→ ${esc(st.wait)}</td></tr>`).join("")}</tbody></table>
-     <div class="qa2-acts"><button class="btn ${stall || !t.passes ? "primary" : ""}" data-qafixone title="이 구역만 AI에게 주고 설계를 고치게 한다 — 아래 칸에 Factory IO에서 본 것을 적어 두면 같이 보낸다">${isPart ? "이 설비를 AI에게 고치게" : "이 구역을 AI에게 고치게"}</button>
-       <button class="btn" data-qareset title="단계를 0으로, Factory IO를 처음 상태로 돌려 이 구역이 되는지 다시 본다">처음부터 다시 돌려 보기</button>
-       ${isPart ? nextBtn(t.passes && !stall) : `<button class="btn ${t.passes && !stall ? "primary" : ""}" data-qanext title="이 구역을 해결로 표시하고 다음 구역으로 넘어간다">✔ 됐다 — 다음 구역${nx ? ` [${esc(nx.name)}]` : ""}으로</button>`}</div>
+     <div class="qa2-sub qa2-how">아래 단추로: <b>①</b> 본 것을 적고 고치게 → <b>②</b> 수정안이 오면 적용하고 다시 돌리기 → 통과하면 <b>③</b> 됐다</div>
      <div class="qa2-sub">Factory IO에서 본 것(예: 부품이 기계 앞에 서 있다 / 집게가 안 내려온다)을 아래 칸에 적고 ${isPart ? "[이 설비를 AI에게 고치게]. 다른 설비는 배치도에서 누르고, Ctrl+클릭으로 차례에 더합니다" : "[이 구역을 AI에게 고치게]. 다른 구역은 아래 칩에서, 설비 단위로는 배치도에서 고릅니다"}.</div>`);
 }
 function qaPaint() {
@@ -2814,6 +2838,14 @@ function qaPaint() {
   qaSet(".qa2-all > summary", r?.lines?.length ? `전체 줄 ${r.lines.length}개 보기 <span class="qa2-sub">— ${nst ? `<b class="qa2-warnc">멈춤 ${nst}</b> · ` : ""}진행 ${ngo} · 대기 ${r.lines.length - nst - ngo} (구역 칩을 누르면 구역 단위로 QA)</span>` : "");
   $(".qa2-all", box).hidden = !r?.lines?.length;
   qaSet(".qa2-lines", zrows);
+  // 늘 같은 자리의 진행 단추(사용자: "개선한 다음에 곧바로 적용 후 재시동해 볼 수 있는 버튼이 뭔지 불분명하고 … 눌러도 작동을 안 함") — 지금 누를 것만 파랗게
+  const fx = QA.fix, canApply = fx.state === "ready" && !!fx.plan?.can_apply, hasT = !!qaTargetZone(r), busy = !!QA.busy || fx.state === "asking";
+  const set = (id, on, hot, text) => { const b2 = $(id); b2.disabled = !on || busy; b2.classList.toggle("primary", !!hot && on && !busy); if (text) b2.textContent = text; };
+  set("#qaSend", true, !canApply, fx.state === "asking" ? "① AI가 찾는 중…" : "① AI에게 고치게");
+  set("#qaApply", canApply, true, canApply && fx.plan.scene?.length ? "② 적용하고 Factory IO를 다시 열어 돌리기" : "② 적용하고 다시 돌리기");
+  set("#qaNextBtn", hasT, fx.state === "applied" || (QA.target?.passes > 0), "③ 됐다 — 다음");
+  set("#qaRerun", true, false);
+  $("#qaBusy").hidden = !QA.busy; $("#qaBusy").innerHTML = QA.busy ? `<span class="spin"></span> ${esc(QA.busy)}` : "";
   const wait = (r?.lines || []).map((l) => l.wait?.dev && FVMAP.partOf(l.wait.dev)?.i).filter((i) => i != null);
   const foc = QA.queue.length ? QA.queue : wait, ftx = QA.queue.length ? QA.queue.map((pi, n) => (n === QA.qi ? `▶${n + 1}` : QA.doneParts[pi] ? `✓${n + 1}` : `${n + 1}`)) : "대기";
   if (FVMAP.L && JSON.stringify([foc, ftx]) !== JSON.stringify([FVMAP.focus || [], FVMAP.focusTx])) FVMAP.setFocus(foc, ftx);      // 배치도: 고른 설비에 차례 번호(없으면 줄마다 기다리는 센서에 "대기")
@@ -2838,10 +2870,16 @@ function qaEnd() { if (QA.placeholder) $("#tutorInput").placeholder = QA.placeho
 $("#qaBtn").addEventListener("click", () => (QA.on ? qaEnd() : qaStart()));
 $("#qaTb").addEventListener("click", () => (QA.on ? qaEnd() : qaStart()));
 $("#qaSend").addEventListener("click", qaSend);
+$("#qaApply").addEventListener("click", () => qaFixApply());
+$("#qaNextBtn").addEventListener("click", () => qaNextZone());
+$("#qaRerun").addEventListener("click", () => qaReset());
 $("#fvMapBox2").addEventListener("click", (e) => { FVMAP.boxMode = !FVMAP.boxMode; e.currentTarget.classList.toggle("on", FVMAP.boxMode); $("#fvMap").classList.toggle("boxmode", FVMAP.boxMode); });
 camGestures($("#fvImg")); camGestures($("#scImg"));
 async function qaReset() {                                   // 줄마다 단계 0 + Factory IO 껐다 켜기 → 처음부터
-  const r = await api("qa_restart"); if (!r?.ok) return false;
+  if (QA.busy) return false;
+  QA.busy = "공장을 처음 상태로 돌려 다시 돌리는 중… (몇 초 걸립니다)"; qaPaint();
+  let r = null; try { r = await api("qa_restart"); } finally { QA.busy = ""; qaPaint(); }
+  if (!r?.ok) return false;
   toast(r.reset ? "처음부터 다시 돌립니다 — Factory IO 장면을 처음 상태로 돌렸습니다" : "단계를 처음으로 돌렸습니다 — Factory IO는 리셋하지 못했습니다(Run 태그가 이어져 있지 않음). Factory IO에서 직접 ⟲ 하세요", !r.reset, 7000);
   return true;
 }
@@ -2874,8 +2912,9 @@ async function qaFixAsk(problem, shown) {
   if ($("#fixAuto").checked && r.plan.can_apply) qaFixApply();          // [자동 적용]: 오는 대로 넣고 처음부터 다시
 }
 async function qaFixApply() {
-  const f = QA.fix; if (f.state !== "ready" || !f.plan.can_apply) return;
-  const r = await api("design_fix_apply", f.id);
+  const f = QA.fix; if (f.state !== "ready" || !f.plan.can_apply || QA.busy) return;
+  QA.busy = "수정안을 래더와 설계에 넣는 중…"; qaPaint();
+  let r = null; try { r = await api("design_fix_apply", f.id); } finally { QA.busy = ""; }
   if (!r?.ok) { QA.fix = { ...f, state: "error", error: r?.error || "적용하지 못했습니다" }; qaPaint(); return; }
   $("#fixUndo").disabled = false; await fixRefresh();
   if (!(await sceneSetAfter(r))) await qaReset();              // 장면 설정을 넣었으면 Factory IO를 다시 열고(새로 고침이 연결·실행까지), 아니면 그냥 처음부터
@@ -2897,7 +2936,7 @@ function qaFixAll() {
   const stalls = r.lines.filter(qaStalled); if (!stalls.length) return;
   qaFixAsk(stalls.map(qaProblem).join("\n"), stalls.map((l) => `${l.name} ${l.k}단계`).join(" · "));
 }
-$("#qaBoard").addEventListener("pointerdown", (e) => {        // 줄 표는 0.7초마다 다시 그리므로 click이 아니라 pointerdown에서 받는다
+function qaBoardAct(e) {
   if (e.target.closest("[data-qastall], summary, .design-diff")) return;
   const ln = e.target.closest("[data-qaline]");
   const go = (d) => { const q = d && FVMAP.partOf(d); if (q) { FVMAP.select(q.i, true); fvPart(q.i); } };
@@ -2922,7 +2961,11 @@ $("#qaBoard").addEventListener("pointerdown", (e) => {        // 줄 표는 0.7�
   else if (e.target.closest("[data-qaundo]")) api("fix_undo").then(async (r) => { if (r?.ok) { await fixRefresh(); QA.fix = { state: "idle" }; qaPaint(); toast("방금 수정을 되돌렸습니다"); } });
   else if (e.target.closest("[data-qaemfix]")) qaFixAsk(`운전 중인데 다음 Emitter가 꺼져 있어 부품이 나오지 않는다: ${QA.st.emitters.filter((x) => !x.on).map((x) => `${x.dev}(${x.name})`).join(", ")}. 이 Emitter들을 운전 중 늘 켜 둘 설비(always_on)에 넣어 줘.`, "꺼진 Emitter 켜기");
   else if (ln) go(QA.st.lines[+ln.dataset.qaline]?.wait?.dev);
-});
+}
+// 머리·'지금 할 일'의 단추는 보통의 click으로 받는다(예전엔 전부 pointerdown — 사용자 PC에서 "눌러도 작동을 안 함"). 계속 다시 그리는 줄 표(.qa2-lines)만 pointerdown.
+$("#qaBoard").addEventListener("click", (e) => { if (!e.target.closest(".qa2-lines")) qaBoardAct(e); });
+$("#qaBoard").addEventListener("pointerdown", (e) => { if (e.target.closest(".qa2-lines")) qaBoardAct(e); });
+
 $("#qaBoard").addEventListener("change", (e) => { const a = e.target.closest("[data-qastall]"); if (a) { QA.stallSec = Math.max(5, +a.value || 25); lsSet("gx_qa_stall", String(QA.stallSec)); } });
 $("#tutorList").addEventListener("click", async (e) => {
   const card = TR.card; if (!card || !card.el.contains(e.target)) return;

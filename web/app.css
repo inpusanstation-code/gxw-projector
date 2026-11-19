@@ -509,7 +509,7 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .set-sec > h3:first-child { margin-top: 0; }
 @media (max-width: 900px) { .set-cols { column-count: 1; } }
 /* ---------------- Factory IO 화면 (떠 있는 작은 창) ---------------- */
-#fioView { position: fixed; right: 18px; bottom: 44px; z-index: 40; width: 480px; height: 350px; min-width: 260px; min-height: 170px; max-width: 96vw; max-height: 90vh;
+#fioView { position: fixed; right: 18px; bottom: 44px; z-index: 40; width: 480px; height: 350px; min-width: 260px; min-height: 170px; max-width: 98vw; max-height: 96vh;
   display: flex; flex-direction: column; background: #fff; border: 1px solid #7F8A99; box-shadow: 3px 4px 16px rgba(0,0,0,.35); resize: both; overflow: hidden; }
 #fioView[hidden] { display: none; }
 .fv-head { flex: none; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 8px; background: linear-gradient(#EEF1F5, #DDE2E8); border-bottom: 1px solid #B7BCC4; cursor: move; user-select: none; font-size: 0.9rem; }
@@ -1000,3 +1000,15 @@ img.cam-drag { cursor: grab; touch-action: none; user-select: none; } img.cam-dr
 #tutorPane.qa-on .qa-board { max-height: none; flex: 1; min-height: 0; border-bottom: 0; }
 .qa2-all { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 5px; } .qa2-all > summary { cursor: pointer; color: var(--accent); }
 .qa2-warnc { color: #9A5B00; }
+
+/* QA 진행 단추 줄(늘 같은 자리) */
+.qa-actbar { display: none; flex-wrap: wrap; gap: 6px; align-items: center; padding: 7px 8px; border-top: 2px solid #14803C; background: #F4FAF6; }
+#tutorPane.qa-on .qa-actbar { display: flex; }
+.qa-actbar .grow { flex: 1; } .qa-actbar .btn { height: 32px; font-weight: 600; } .qa-actbar .btn:disabled { opacity: 0.45; }
+.qa-arrow { color: #80868B; font-weight: 700; }
+.qa-busy { flex-basis: 100%; color: #0E5E2B; font-weight: 600; }
+.qa2-how { margin-top: 8px; }
+/* Factory IO 화면 창: 배치도만 · 높이 나누기 */
+#fioView.novid .fv-body, #fioView.novid .fv-hint, #fioView.novid .fv-split, #fioView:not(.withmap) .fv-split { display: none; }
+.fv-split { flex: none; height: 7px; cursor: ns-resize; background: #D5D9DF; border-top: 1px solid #B7BCC4; border-bottom: 1px solid #B7BCC4; }
+.fv-split:hover { background: #7FA3D6; }
