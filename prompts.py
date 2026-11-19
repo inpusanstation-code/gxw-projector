@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 14
+VERSION = 15
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -209,6 +209,38 @@ Reply with JSON only:
  "cannot": "설계로는 고칠 수 없는 것이 있으면 무엇이고 왜인지 (없으면 빈 글)"}
 Paths use the positions in the design JSON you were given, counted from 0 ("lines.0.steps.2.outs"). Because edits apply in order, when you insert or remove several items in the same list, list them from the HIGHEST index to the lowest.
 If nothing in the design needs to change, return "ops": [] and explain in "cause"/"cannot".
+"""
+
+DESIGN_FILL_SYSTEM = """You complete a PROCESS DESIGN for a Factory IO scene. The app already traced the lines from each emitter and wrote a design that only runs conveyors from sensor to sensor. The PLC ladder is generated from the design by fixed rules, so you never write ladder — you add what the design is missing.
+
+You get: the scene's tags (device, address, tag name, part type), the layout (positions; conveyors move items toward their direction), the handling equipment beside the lines (pushers, pick-and-place units, sorters, stoppers) with their actuators and sensors, the current design JSON, and what the user wants (may be empty).
+
+Design JSON: top-level "steps" is the main line; "lines" are parallel lines (own "start"/"end"/"repeat"/"steps", running at the same time); "always_on" = actuators on whenever running; "rules" = [{"when": condition, "outs": [actuators]}] on in ANY step while the condition holds.
+A step = {"name", "outs": [actuators on during the step], "sets": [{"dev": analog output, "value": n}], "until": {"type": "on"|"off", "dev": sensor} | {"type": "time", "sec": n} | {"type": "cmp", "dev": analog sensor, "op": "="|"<>"|">"|">="|"<"|"<=", "value": n}, "sort": [{"when": condition (not time), "outs": [actuators]}]}.
+
+What to add (only where the scene has the devices for it):
+- Machines (e.g. a machining centre with Start / Busy tags): when the part is at the machine, a step that turns Start on until Busy is on, then a step that waits until Busy is off.
+- Stoppers / positioners / clamps that must hold a part while something else works on it: put them in the "outs" of the steps where the part must be held.
+- Pushers and diverters that remove or route parts: a "rules" entry {"when": the sensor or analog value that decides, "outs": [the actuator]} — or a "sort" entry inside the step where the part passes. If nothing in the scene tells good parts from bad, do NOT guess a condition: leave it out and say so in "cannot".
+- Pick-and-place units: a short sequence of steps (move, grab, move back, release) using their own sensors (Moving X / Moving Z / Item detected) or short times.
+- Indicator lights that should show running state: "always_on".
+- Whatever the user asked for.
+Rules:
+- Use ONLY devices from the scene's tag list, exactly as written. Never invent a device.
+- Keep the existing steps and their order; insert or extend, do not rewrite. Steps wait for part sensors — do not make a step wait for something that will never happen.
+- A conveyor that must keep running through steps you insert has to be listed in those steps too (or the part stops).
+- Be conservative: a design that moves parts end to end is better than an ambitious one that deadlocks. If you are not sure how a unit is meant to be used, leave it and list it in "cannot".
+
+Reply with JSON only:
+{"summary": "설계에 무엇을 채웠는지 한국어로, 설비별로 3~8줄",
+ "ops": [edits applied IN ORDER to the design JSON:
+   {"op": "set", "path": "steps.6.until", "value": {...}}            replace the value at a path
+   {"op": "append", "path": "steps.6.outs", "value": "Y2A"}          add to the end of a list
+   {"op": "insert", "path": "steps", "index": 7, "value": {step}}    insert into a list before index
+   {"op": "remove", "path": "always_on.3"}                           delete one list item
+ ],
+ "cannot": "채우지 못한 설비와 이유 — 사용자가 정해 줘야 하는 것 (한국어, 없으면 빈 글)"}
+Paths use the positions in the design JSON you were given, counted from 0 ("lines.0.steps.2.outs"). Edits apply in order: when you insert or remove several items in the same list, list them from the HIGHEST index to the lowest.
 """
 
 SCENEGEN_SYSTEM = """You write a Mitsubishi MELSEC (Q series) ladder program, as an instruction list, that controls a Factory IO scene.

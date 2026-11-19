@@ -1497,20 +1497,31 @@ async function scGenerate(mode) {
   const spec = mode === "rule" || spFilled() ? SC.spec : null;             // 설계를 안 채웠으면 AI는 태그 이름과 추가 설명만으로
   $("#scRule").disabled = $("#scMake").disabled = true; b.innerHTML = `<span class="spin"></span> ${mode === "rule" ? "래더를 만드는 중…" : "AI가 래더를 쓰는 중…"}`; $("#scOpen").disabled = true;
   box.hidden = false; box.innerHTML = mode === "rule" ? `<span class="spin"></span> 공정 설계를 검사하고 래더로 만듭니다…`
-    : `<span class="spin"></span> ${spec ? "공정 설계대로" : "장면의 입출력으로"} 래더를 쓰고, 시뮬레이터와 .gxw 쓰기 검사를 합니다. 1~2분 걸릴 수 있습니다…`;
+    : `<span class="spin"></span> ${spec ? "AI가 공정 설계의 빠진 곳(가공기·집게·분류기·푸셔 …)을 채우고, 그 설계로 래더를 만들어 검사합니다" : "AI가 장면의 입출력으로 래더를 쓰고, 시뮬레이터와 .gxw 쓰기 검사를 합니다"}. 1~2분 걸릴 수 있습니다…`;
   let r = await api("scene_generate", { path: SC.path, goal: $("#scGoal").value, spec, mode });
   const id = r?.id;
   while (r?.ok && id) { r = await window.pywebview.api.scene_generate_poll(id); if (r?.state !== "working") break; await new Promise((res) => setTimeout(res, 700)); }
   $("#scRule").disabled = $("#scMake").disabled = false; b.textContent = label;
   if (!r?.ok || r.state === "error") { box.innerHTML = `<div class="bad">${esc(r?.error || "만들지 못했습니다")}</div>`; box.scrollIntoView({ block: "nearest" }); return; }
   const p = r.plan, c = p.check; SC.job = id;
-  box.innerHTML = `<div>${c.errors.length ? `<span class="bad">검사에 걸린 것이 있습니다 (${c.errors.length})</span>` : `<span class="okc">검사 통과</span>`} · ${p.by === "rule" ? "공정 설계대로 만든 래더(AI 없이)" : "AI가 쓴 래더"} · ${c.steps}스텝${p.asked_again ? " · AI에게 한 번 되물어 고친 결과" : ""} · ${c.gxw_ok ? ".gxw로 저장 가능" : ".gxw 저장은 확인 필요"}</div>`
-    + (p.summary ? `<h5>이 래더가 하는 일</h5><div style="white-space:pre-wrap">${esc(p.summary)}</div>` : "")
+  if (p.design) {                                            // AI가 채운 설계 — 화면의 설계도 그것으로(저장도 파이썬이 했다). 배치도에서 고친 방향 같은 것은 그대로
+    const ui = SC.spec?.ui; SC.specBefore = JSON.parse(JSON.stringify(SC.spec)); SC.spec = spFill(p.design); if (ui) SC.spec.ui = ui;
+    scRenderSpec(); scMarkPicks(); $("#scFixUndo").hidden = false; if (SC.route) scRenderFlow(false);
+  }
+  const how = p.by === "design" ? `AI가 설계를 채우고(${p.ai?.ops || 0}군데), 그 설계로 만든 래더` : p.by === "rule" ? (mode === "ai" ? "공정 설계 그대로 만든 래더 (AI는 반영되지 않음)" : "공정 설계대로 만든 래더 (AI 없이)") : "AI가 쓴 래더";
+  const names = Object.fromEntries((SC.tags?.outputs || []).map((x) => [x.device, x.name]));
+  const other = (c.warnings || []).filter((w) => !w.startsWith("래더가 쓰지 않는 액추에이터"));
+  const lines = (p.summary || "").split("\n").length, ilLines = (p.il || "").split("\n").length;
+  box.innerHTML = `<div class="sc-res-head">${c.errors.length ? `<span class="bad">검사에 걸린 것이 있습니다 (${c.errors.length})</span>` : `<span class="okc">검사 통과</span>`} · <b>${how}</b> · ${c.steps}스텝${p.asked_again || p.ai?.asked_again ? " · AI에게 한 번 되물어 고친 결과" : ""} · ${c.gxw_ok ? ".gxw로 저장 가능" : ".gxw 저장은 확인 필요"}</div>`
+    + (p.notes.length ? `<div class="sc-res-note ${p.ai_failed ? "bad" : ""}">${esc(p.notes.join("\n"))}</div>` : "")
+    + (p.ai?.summary ? `<h5>AI가 설계에 채운 것</h5><div style="white-space:pre-wrap">${esc(p.ai.summary)}</div><div class="sp-hint">위 공정 설계에도 반영했습니다 — 마음에 안 들면 [고치기 전으로]. 돌려 본 뒤에는 해설 패널의 [설계 고치기]로 이어서 다듬습니다.</div>` : "")
+    + (p.ai?.cannot ? `<h5>AI가 채우지 못한 것 — 직접 정해 주세요</h5><div class="warn" style="white-space:pre-wrap">${esc(p.ai.cannot)}</div>` : "")
     + (c.errors.length ? `<h5>고쳐야 하는 것</h5><div class="bad">${esc(c.errors.join("\n"))}</div>` : "")
-    + (c.warnings.length ? `<h5>참고${c.silent?.length ? " — 빠진 설비는 [원하는 공정]에 그 동작을 적고 다시 만들면 들어갑니다" : ""}</h5><div class="warn">${esc(c.warnings.join("\n"))}</div>` : "")
+    + (other.length ? `<h5>참고</h5><div class="warn">${esc(other.join("\n"))}</div>` : "")
+    + (c.silent?.length ? `<details class="sc-unused"><summary><b>래더가 쓰지 않는 액추에이터 ${c.silent.length}개</b> <span class="sp-hint">— 이 설비들은 움직이지 않습니다. 쓰려면 설계의 단계·늘 보는 분류에 넣거나 [AI로 흐름 고치기]에 적으세요 (눌러서 보기)</span></summary><div class="un-list">${c.silent.map((d) => `<span>${esc(d)} ${esc(names[d] || "")}</span>`).join("")}</div></details>` : "")
     + scUnusedHTML(c.unused)
-    + (p.notes.length ? `<h5>${p.by === "rule" ? "알아 둘 점" : "AI가 적은 확인할 점"}</h5><div style="white-space:pre-wrap">${esc(p.notes.map((n) => "- " + n).join("\n"))}</div>` : "")
-    + `<h5>명령 목록</h5><pre>${esc(p.il)}</pre>`;
+    + (p.summary ? `<details class="sc-unused"><summary><b>이 래더가 하는 일</b> <span class="sp-hint">— 설계를 글로 푼 것 ${lines}줄 (눌러서 보기)</span></summary><div style="white-space:pre-wrap">${esc(p.summary)}</div></details>` : "")
+    + `<details class="sc-unused"><summary><b>명령 목록</b> <span class="sp-hint">— ${ilLines}줄 (눌러서 보기)</span></summary><pre>${esc(p.il)}</pre></details>`;
   $("#scOpen").disabled = !p.il;
   box.scrollIntoView({ block: "start", behavior: "smooth" });
 }

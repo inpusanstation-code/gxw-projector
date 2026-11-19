@@ -149,13 +149,30 @@ def generate(api, llm, scene_path: str, goal: str = "", spec=None) -> dict:
     if spec:
         import flowgen
         norm = flowgen.normalize(spec, scene)
-        if not norm["note"].strip():                         # 설계만 있고 AI에게 맡길 말이 없다 → 규칙으로 만든 것이 그 설계 그대로다(AI가 다시 쓰면 틀릴 일만 생긴다)
-            plan = from_spec(api, scene_path, spec)
-            plan["notes"] = ["'추가 설명'이 비어 있어 공정 설계대로 규칙으로 만들었습니다(AI를 부르지 않음) — 같은 설계면 AI가 다시 쓰는 것보다 정확합니다. "
-                             "설계에 없는 동작을 AI에게 맡기려면 '추가 설명'에 적고 다시 누르세요."]
+        # 설계가 있으면 AI는 **래더를 쓰지 않는다** — 설계의 빠진 곳(가공기 시작·집게·분류기·푸셔·멈춤, 그리고 추가 설명)을 채우고, 래더는 그 설계에서 규칙으로 만든다.
+        # (AI가 래더를 통째로 쓰면 같은 출력에 OUT을 여러 번 써서 틀렸다. 그렇다고 AI 없이 만든 것과 똑같이 돌려주면 [AI로 래더 만들기]를 누른 보람이 없다 —
+        #  사용자: "AI로 래더 만들기 했더니 이젠 이러는데?")
+        import flowauto
+        from llm import LLMError
+        try:
+            layout = factoryio.read_layout(scene_path, scene)
+            try:
+                hs = flowauto.suggest(scene, layout).get("handlers") or []
+            except Exception:  # noqa: BLE001 — 옮기는 설비 목록은 도움말일 뿐
+                hs = []
+            r = flowauto.fill_design(llm, scene, layout, spec, norm["note"], hs)
+            plan = from_spec(api, scene_path, r["spec"])
+            if plan["check"]["errors"]:
+                raise ValueError("채운 설계로 만든 래더가 검사에 걸렸습니다: " + " / ".join(plan["check"]["errors"][:3]))
+            plan["by"], plan["design"] = "design", r["spec"]
+            plan["ai"] = {"summary": r["summary"], "ops": len(r["ops"]), "cannot": r["cannot"], "asked_again": r["asked_again"]}
+            plan["notes"] = ([] if r["ops"] else ["AI가 설계에 더할 것을 찾지 못해, 설계 그대로 만들었습니다."])
             return plan
-        goal = ("아래 설계를 그대로 구현할 것 — 단계 번호 레지스터 하나(D200)로 도는 순서 회로로, 단계마다 적힌 설비만 그 단계에서 켜고, 적힌 조건으로 다음 단계로 넘어간다. "
-                "한 스캔에 한 단계만 넘어가게 할 것.\n" + flowgen.spec_text(norm, scene))
+        except (ValueError, LLMError) as e:                  # AI가 못 채웠다 → 설계 그대로(돌아가는 것이 먼저다)
+            plan = from_spec(api, scene_path, spec)
+            plan["notes"] = [f"AI로 설계를 채우지 못해 공정 설계 그대로 규칙으로 만들었습니다 — {e}"]
+            plan["ai_failed"] = True
+            return plan
     lv = api._settings.get().get("level")
     user = prompts.scenegen_user(brief(scene), goal, ALLOWED)
     raw = llm.chat_json(prompts.SCENEGEN_SYSTEM, user, max_tokens=8000, temperature=0.2, timeout=300)

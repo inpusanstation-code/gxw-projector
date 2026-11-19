@@ -840,3 +840,9 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .design-diff > div { padding: 2px 7px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .design-diff .add { background: #E9F7EC; color: #14532D; }
 .design-diff .del { background: #FDECEC; color: #7F1D1D; text-decoration: line-through; text-decoration-color: rgba(127, 29, 29, 0.45); }
+
+/* 결과 머리·알림 */
+.sc-res-head { margin-bottom: 6px; }
+.sc-res-note { border: 1px solid #E6CF8A; background: #FFFBEA; border-radius: 5px; padding: 6px 9px; margin: 6px 0; white-space: pre-wrap; }
+.sc-res-note.bad { border-color: #E3A6A1; background: #FDECEC; }
+.sc-unused pre { max-height: 50vh; overflow: auto; }

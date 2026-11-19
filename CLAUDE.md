@@ -50,6 +50,13 @@
   ② **설계가 있고 '추가 설명'(note)이 비어 있으면 AI를 부르지 않고 `from_spec`**(규칙으로 만든 것이 그 설계 그대로다) — `notes`에 그렇게 적는다. 추가 설명이 있을 때만 AI.
   ③ 설계가 있는데 AI의 래더가 되물은 뒤에도 검사에 걸리면 **규칙으로 만든 래더로 바꾼다**(`ai_failed`, 걸린 것을 notes에). ④ 설계에 없는 액추에이터는 `unused`에 "공정 설계에 없는 설비"를 앱이 채운다(`_spec_devices` — AI가 일일이 적느라 토큰을 쓰지 않게, silent로 되묻지도 않게).
   ⑤ 화면: 안 쓴 액추에이터는 같은 이유끼리 묶어 접는다(`scUnusedHTML` → `details.sc-unused`).
+  **그다음 — [AI로 래더 만들기] = AI가 설계를 채우고, 래더는 규칙으로**(사용자가 Twin-Cell의 4425스텝 결과를 보내며 "AI로 래더 만들기 했더니 이젠 이러는데?" — 위 ②로 AI를 안 부르고 설계 그대로를 긴 글과 함께 돌려줬다):
+  설계가 있으면 `scenegen.generate`는 `flowauto.fill_design`(→ `prompts.DESIGN_FILL_SYSTEM`: 가공기 Start/Busy · 멈춤·클램프 · 푸셔·분류기 규칙 · 집게 순서 · 표시등 + 사용자의 추가 설명 — **고칠 곳 ops만**, 근거가 없으면 `cannot`에)
+  → `from_spec`(규칙으로 래더) → {by: "design", design(채운 설계), ai{summary, ops, cannot}}. AI가 못 채우면(장면에 없는 장치·검사에 걸림) 설계 그대로 + `ai_failed`. **위 ②·③(note가 비면 AI를 안 부름 · AI 래더의 폴백)은 이것으로 바뀌었다** — 설계가 있을 때 AI는 래더를 쓰지 않는다.
+  `Api.scene_generate`가 채운 설계를 그 장면의 설계로 저장한다(화면의 `ui`는 그대로) → 나중의 [설계 고치기]가 거기서 이어 간다. 화면은 `p.design`을 SC.spec에 넣고([고치기 전으로] 가능) 결과를 정리해 보여 준다:
+  머리 줄(무엇으로 만들었는지) · AI가 채운 것 · 채우지 못한 것 · 접는 묶음(래더가 쓰지 않는 액추에이터 · 이 래더가 하는 일 · 명령 목록).
+  같이 고친 자동 설계의 잘못 둘: ① `_sensors`가 **부품을 보는 센서만**(`PRESENCE` — prefab에 Sensor·LightArray) 고른다 — 예전엔 푸셔의 Extended·집게의 Item detected·위치 결정기의 at limit까지 '다음 단계 조건'으로 넣어 거기서 영영 멈추는 설계가 나왔다.
+  ② 병렬 줄은 길게 이어지는 것부터 잡고, **이미 잡은 다른 병렬 줄에 닿아도 합류**(`line_of`, `feeders[].joins_line`) — 예전엔 팔레트 공급 2가 둘째 셀의 줄을 끝까지 따라가 같은 컨베이어를 두 줄이 맡았다.
 - `flowgen.py` — **공정 설계 → 래더**(사용자: "유저가 정한 시작과 끝지점, 유저가 정한 흐름을 바탕으로 컨베이어 방향·분류 기준 등을 세부 설정하고 그걸 바탕으로 래더를 자동으로 짜는 과정이 선행돼야" —
   장면 파일만으로는 AI가 시작·끝을 모른다). 설계 `spec`(모양은 모듈 머리말): start_btn·stop_btn(stop_nc)·auto_start · start(부품이 오는 센서)·end(완료 센서)·repeat · always_on ·
   steps[{name, outs(그 단계 동안 켤 설비 — **방향은 +/− 태그 가운데 가는 쪽을 고르는 것**), sets[{dev, value}](아날로그 출력), until{on|off|time|cmp}, sort[{when, outs}](분류 기준)}] · note.

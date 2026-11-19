@@ -137,9 +137,10 @@ def test_generated_ladder_passes_the_scene_check_and_writes_gxw(scene, tmp_path,
                 self.calls.append(user)
                 return {"summary": "s", "il": r["il"]}
 
-        fake = Fake()                                       # AI로 만들 때는 설계가 글로 들어간다
-        plan = scenegen.generate(api, fake, scene["path"], "무시되는 글", {**SPEC, "note": "경고등도 켜 줘"})      # '추가 설명'이 있을 때만 AI에게 간다(없으면 규칙으로)
-        assert "아래 설계를 그대로 구현" in fake.calls[0] and "1단계 [이송]" in fake.calls[0] and plan["by"] == "ai" and plan["check"]["errors"] == []
+        fake = Fake()                                       # AI로 만들 때: AI는 설계의 빠진 곳만 채우고(ops) 래더는 규칙으로 — 여기서는 채울 것이 없다고 답한다
+        fake.chat_json = lambda system, user, **k: (fake.calls.append(user), {"summary": "", "ops": []})[1]
+        plan = scenegen.generate(api, fake, scene["path"], "무시되는 글", {**SPEC, "note": "경고등도 켜 줘"})
+        assert "경고등도 켜 줘" in fake.calls[0] and '"steps"' in fake.calls[0] and plan["by"] == "design" and plan["check"]["errors"] == [] and plan["il"] == r["il"]
     finally:
         api.shutdown()
 

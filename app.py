@@ -1213,7 +1213,12 @@ class Api:
                 if mode == "rule":                           # 공정 설계대로 규칙으로 (AI 없이)
                     job.update(state="ready", plan=scenegen.from_spec(self, path, spec))
                 else:
-                    job.update(state="ready", plan=scenegen.generate(self, self._llm(), path, str(req.get("goal") or "")[:3000], spec))
+                    plan = scenegen.generate(self, self._llm(), path, str(req.get("goal") or "")[:3000], spec)
+                    if plan.get("design"):                   # AI가 채운 설계 — 이 장면의 설계로 저장(나중에 [설계 고치기]가 이 설계에서 이어 간다). 화면에서 고친 방향 같은 것은 그대로
+                        if isinstance(spec, dict) and spec.get("ui"):
+                            plan["design"]["ui"] = spec["ui"]
+                        self.scene_spec_save(path, plan["design"])
+                    job.update(state="ready", plan=plan)
             except (ValueError, llm.LLMError) as e:
                 job.update(state="error", error=str(e))
             except Exception as e:  # noqa: BLE001

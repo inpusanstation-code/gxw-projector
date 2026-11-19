@@ -157,43 +157,58 @@ def test_same_output_written_by_several_out_is_an_error(api, scene):
     assert not any("OUT을 여러 번" in e for e in scenegen.check(api, good, sc)["errors"])
 
 
-def test_with_a_design_and_no_extra_note_the_rule_built_ladder_is_used_without_calling_ai(api, scene, monkeypatch):
-    spec = {"auto_start": True, "start": "", "end": "", "always_on": [], "steps": [{"name": "이송", "outs": ["Y21"], "until": {"type": "time", "sec": 1}}], "note": ""}
+def test_with_a_design_ai_fills_the_design_and_the_ladder_is_built_by_rule(api, scene):
+    spec = {"auto_start": True, "start": "", "end": "", "always_on": [], "steps": [{"name": "이송", "outs": [], "until": {"type": "time", "sec": 1}}], "note": ""}
+    asked = []
 
-    class NoAI:
+    class FillAI:
         label = "x"
 
-        def chat_json(self, *a, **k):
-            raise AssertionError("AI를 부르면 안 된다")
-    r = scenegen.generate(api, NoAI(), str(scene), "", spec)
-    assert r["by"] == "rule" and "OUT Y21" in r["il"] and "규칙으로" in r["notes"][0] and not r["check"]["errors"]
+        def chat_json(self, system, user, **k):
+            asked.append((system, user))
+            return {"summary": "1단계에 컨베이어를 넣었습니다", "ops": [{"op": "append", "path": "steps.0.outs", "value": "Y21"}], "cannot": "경고등은 언제 켤지 모릅니다"}
+    import prompts
+    r = scenegen.generate(api, FillAI(), str(scene), "", spec)
+    assert len(asked) == 1 and asked[0][0] == prompts.DESIGN_FILL_SYSTEM and "돌아가도록 빠진 동작" in asked[0][1]         # 래더를 쓰게 하지 않는다
+    assert r["by"] == "design" and r["design"]["steps"][0]["outs"] == ["Y21"] and r["ai"] == {"summary": "1단계에 컨베이어를 넣었습니다", "ops": 1, "cannot": "경고등은 언제 켤지 모릅니다", "asked_again": False}
+    assert r["il"].count("OUT Y21") == 1 and not r["check"]["errors"] and spec["steps"][0]["outs"] == []                 # 규칙으로 만든 래더 — 원래 설계는 그대로
+    spec2 = {**spec, "note": "경고등도 켜 줘"}
+    scenegen.generate(api, FillAI(), str(scene), "", spec2)
+    assert "경고등도 켜 줘" in asked[-1][1]                                                                              # 추가 설명은 AI에게 간다
 
 
-def test_ai_ladder_that_fails_the_check_falls_back_to_the_design(api, scene):
-    spec = {"auto_start": True, "start": "", "end": "", "always_on": [], "steps": [{"name": "이송", "outs": ["Y21"], "until": {"type": "time", "sec": 1}}], "note": "경고등도 켜 줘"}
-    asked = []
+def test_when_ai_cannot_fill_the_design_the_plain_design_is_built(api, scene):
+    spec = {"auto_start": True, "start": "", "end": "", "always_on": [], "steps": [{"name": "이송", "outs": ["Y21"], "until": {"type": "time", "sec": 1}}], "note": ""}
 
     class BadAI:
         label = "x"
+        n = 0
 
         def chat_json(self, system, user, **k):
-            asked.append(user)
-            return {"summary": "s", "il": "LD= D200 K1\nOUT Y21\nLD= D200 K2\nOUT Y21\nEND", "names": {}, "notes": [], "unused": {}}
+            BadAI.n += 1
+            return {"summary": "s", "ops": [{"op": "append", "path": "steps.0.outs", "value": "Y99"}]}        # 장면에 없는 장치 — 되물어도 같다
     r = scenegen.generate(api, BadAI(), str(scene), "", spec)
-    assert len(asked) == 2 and "OUT을 여러 번" in asked[1]                      # 걸린 것을 주고 한 번 되물었다
-    assert r["by"] == "rule" and r.get("ai_failed") and "OUT을 여러 번" in r["notes"][0] and "LD= D200 K1" in r["il"] and r["il"].count("OUT Y21") == 1
+    assert BadAI.n == 2 and r["by"] == "rule" and r.get("ai_failed") and "Y99" in r["notes"][0] and r["il"].count("OUT Y21") == 1 and "design" not in r
 
-
-def test_actuators_outside_the_design_need_no_reason_from_ai(api, scene):
-    spec = {"auto_start": True, "start": "", "end": "", "always_on": [], "steps": [{"name": "이송", "outs": ["Y21"], "until": {"type": "time", "sec": 1}}], "note": "그대로"}
-    asked = []
-
-    class OkAI:
+    class NoOps:
         label = "x"
 
         def chat_json(self, system, user, **k):
-            asked.append(user)
-            return {"summary": "s", "il": "LD M999\nORI M999\nOUT Y22\nLD= D200 K1\nOUT Y21\nEND", "names": {}, "notes": [], "unused": {}}
-    r = scenegen.generate(api, OkAI(), str(scene), "", spec)
-    assert len(asked) == 1 and r["by"] == "ai" and not r["check"]["silent"]      # 설계에 없는 Y20은 이유를 채워 주어 되묻지 않는다
-    assert "공정 설계에 없는 설비" in r["check"]["unused"]["Y20"]
+            return {"summary": "", "ops": [], "cannot": ""}
+    r = scenegen.generate(api, NoOps(), str(scene), "", spec)
+    assert r["by"] == "design" and r["ai"]["ops"] == 0 and "더할 것을 찾지 못해" in r["notes"][0]
+
+
+def test_scene_generate_saves_the_design_ai_filled(api, scene):
+    spec = {"auto_start": True, "start": "", "end": "", "always_on": [], "steps": [{"name": "이송", "outs": [], "until": {"type": "time", "sec": 1}}], "note": "", "ui": {"hd": {"3": {"off": True}}}}
+
+    class FillAI:
+        label = "x"
+
+        def chat_json(self, system, user, **k):
+            return {"summary": "s", "ops": [{"op": "append", "path": "steps.0.outs", "value": "Y21"}]}
+    api._llm = lambda: FillAI()
+    r = wait(api, api.scene_generate({"path": str(scene), "goal": "", "spec": spec, "mode": "ai"})["id"])
+    assert r["state"] == "ready" and r["plan"]["by"] == "design" and r["plan"]["design"]["steps"][0]["outs"] == ["Y21"]
+    saved = api._spec_load(str(scene))
+    assert saved["steps"][0]["outs"] == ["Y21"] and saved["ui"] == {"hd": {"3": {"off": True}}}       # 채운 설계가 이 장면의 설계로 — 화면에서 고친 것(ui)은 그대로

@@ -238,3 +238,31 @@ def test_pushers_pickers_and_sorters_are_listed_beside_their_line_with_a_directi
     assert hs[16]["kind"] == "picker" and hs[16]["to"] == [10.0, 3.0] and hs[15]["to"] is None and hs[2]["kind"] == "sorter" and hs[2]["to"] is None
     assert [d["device"] for d in push["devices"]] == ["Y50"] and any("푸셔 1개" in w and "집게 2개" in w for w in r["why"])
     assert [h["kind"] for h in r["handlers"]] == ["pusher", "picker", "picker", "sorter"]                                              # 종류 순
+
+
+def test_steps_wait_only_for_part_sensors_not_equipment_state():
+    scene, lay = world()
+    lay["parts"] += [part(14, "Pusher", 7, 0.5, tags=[("QC pusher | Extended", "inputs", "X20"), ("QC pusher | Extend", "outputs", "Y50")]),      # B 위의 푸셔 — 상태 센서
+                     part(15, "TwoAxisPickNPlace", 10.2, 3.0, tags=[("Gantry | Item detected", "inputs", "X21")]),
+                     part(16, "RetroreflectivePhotoelectricSensor", 10.4, 2.0, tags=[("C mid | At entry", "inputs", "X22")])]
+    scene["tags"]["inputs"] += [{"device": d, "name": n, "addr": 50 + k, "part": q} for k, (d, n, q) in enumerate([("X20", "QC pusher | Extended", "Pusher"), ("X21", "Gantry | Item detected", "TwoAxisPickNPlace"), ("X22", "C mid | At entry", "RetroreflectivePhotoelectricSensor")])]
+    sp = flowauto.suggest(scene, lay)["spec"]
+    waits = [st["until"]["dev"] for st in sp["steps"]]
+    assert "X20" not in waits and "X21" not in waits and "X22" in waits           # 푸셔의 Extended·집게의 Item detected는 기다리지 않는다
+
+
+def test_a_parallel_line_joins_another_parallel_line_instead_of_following_it():
+    scene, lay = world()
+    P = lay["parts"]
+    # 둘째 줄(z = -10): E2 → U1 → U2 → U3 → Remover.  셋째 줄: E3 → V1(↑) → 둘째 줄의 U2 옆구리로
+    P += [part(14, "Emitter", 0, -10, tags=[("Up | Emit", "outputs", "Y40")]), part(15, "BeltConveyor4M", 2, -10, length=4, tags=[("U1 | Run", "outputs", "Y41")]),
+          part(16, "BeltConveyor4M", 6, -10, length=4, tags=[("U2 | Run", "outputs", "Y42")]), part(17, "BeltConveyor4M", 10, -10, length=4, tags=[("U3 | Run", "outputs", "Y43")]),
+          part(18, "Remover", 12.5, -10, tags=[("Up | Remove", "outputs", "Y44")]),
+          part(19, "Emitter", 6, -15, 0.0, 1.0, tags=[("Vee | Emit", "outputs", "Y45")]), part(20, "BeltConveyor4M", 6, -13, 0.0, 1.0, 4, tags=[("V1 | Run", "outputs", "Y46")])]
+    for q in P[14:]:
+        for t in q["tags"]:
+            scene["tags"]["outputs"].append({"device": t["device"], "name": t["name"], "addr": 100 + q["i"], "part": q["prefab"]})
+    r = flowauto.suggest(scene, lay)
+    by = {f["emitter"]: f for f in r["feeders"]}
+    assert by[14]["parts"] == [15, 16, 17] and by[14]["end"] == 18
+    assert by[19]["parts"] == [20] and by[19]["joins"] == 16 and by[19]["joins_line"] == "시작 2" and any("시작 2에 합류" in w for w in r["why"])

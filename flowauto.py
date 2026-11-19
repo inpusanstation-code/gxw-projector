@@ -23,6 +23,7 @@ REVERSE = re.compile(r"reverse|backward|back\b|−|\s-\s*$|from asrs|역|후진"
 DRIVE = re.compile(r"drive|rollers|\brun\b|\bload\b", re.I)
 PASS = {"PopUpWheelSorter": 1.7, "Turntable": 2.2, "MachiningCenter": 3.6, "ChainTransfer": 1.7, "RollerStop": 1.2}     # 지나가는 설비: 이 반지름 안의 컨베이어로 넘어간다
 STEP_MAX = 40
+PRESENCE = re.compile(r"Sensor|LightArray", re.I)        # Diffuse·Retroreflective·Capacitive·Inductive·Vision … (설비 이름에 Sensor가 들어간 것)
 
 
 def _is_conv(p: dict) -> bool:
@@ -223,6 +224,8 @@ def _sensors(layout: dict, route: list[int]) -> list[dict]:
     for p in parts:
         if _is_conv(p) or p["prefab"] in PASS or p["prefab"] in ("Emitter", "Remover"):
             continue
+        if not PRESENCE.search(p["prefab"]):                  # 부품을 보는 센서만 — 푸셔의 Extended·집게의 Item detected·위치 결정기의 at limit 같은 설비 상태는 부품이 지나가도 안 켜진다
+            continue                                          # (사용자의 Twin-Cell: 16단계가 'QC pusher | Extended'를 기다려 거기서 영영 멈추는 설계가 나왔다)
         tag = _sensor_tag(p)
         if not tag:
             continue
@@ -305,7 +308,9 @@ def suggest(scene: dict, layout: dict, emitter: int | None = None) -> dict:
     # Emitter가 여럿 = 시작점이 여럿인(병렬로 도는) 공장. 고른 시작점의 줄이 본 흐름이고, 나머지 Emitter의 줄은 '공급 라인'으로 같이 잡는다:
     # 본 흐름과 만나는 데까지가 그 줄의 몫(만나면 합류, 안 만나면 따로 끝까지 가는 줄). 공정 설계는 순서 하나라서 공급 라인의 Emitter·컨베이어는 '늘 켜 둘 설비'에 넣는다.
     feeders, main_set, taken = [], set(tr["parts"]), {tr["parts"][0]}
-    for e in emitters:
+    line_of = {i: "본 흐름" for i in tr["parts"]}             # 설비 → 그 설비가 속한 줄 (병렬 줄이 다른 병렬 줄에 닿으면 거기서 합류 — 남의 줄을 끝까지 따라가지 않게)
+    for e in sorted(emitters, key=lambda e: [x["emitter"] for x in starts].index(e["i"])):     # 길게 이어지는 줄부터
+        main_set = set(line_of)
         t2 = traced[e["i"]]
         if e["i"] == em["i"] or not t2["parts"] or t2["parts"][0] in taken:
             continue
@@ -320,9 +325,11 @@ def suggest(scene: dict, layout: dict, emitter: int | None = None) -> dict:
         runs = [x["device"] for x in [_run_tag(o) for o in emitters if traced[o["i"]]["parts"][:1] == t2["parts"][:1]] + [_run_tag(parts[i]) for i in own] if x]
         if fend is not None and (x := _run_tag(parts[fend])):
             runs.append(x["device"])
-        feeders.append({"emitter": e["i"], "name": (e["tags"][0]["name"] if e["tags"] else "Emitter"), "parts": own, "joins": joins, "end": fend, "runs": list(dict.fromkeys(runs)), "alts": falts,
+        feeders.append({"emitter": e["i"], "name": (e["tags"][0]["name"] if e["tags"] else "Emitter"), "parts": own, "joins": joins, "joins_line": line_of.get(joins, "") if joins is not None else "", "end": fend, "runs": list(dict.fromkeys(runs)), "alts": falts,
                         "text": " → ".join(dict.fromkeys((parts[i]["tags"][0]["name"].split(" | ")[0] if parts[i]["tags"] else parts[i]["prefab"]) for i in own)) or "(바로 합류)"})
         always += [d for d in feeders[-1]["runs"] if d not in always]
+        for i in own:
+            line_of.setdefault(i, f"시작 {len(feeders) + 1}")
     ls = _line_steps(layout, tr["parts"], always)             # 본 흐름을 센서로 나눈 단계 (spans[k] = k번째 단계가 맡는 경로 구간)
     steps, spans, start_dev, end_dev = ls["steps"], ls["spans"], ls["start"], ls["end"]
     if not steps:
@@ -358,7 +365,7 @@ def suggest(scene: dict, layout: dict, emitter: int | None = None) -> dict:
            f"끝: {tr['stop']}" + (f" ({parts[tr['end']]['tags'][0]['name']})" if tr["end"] is not None and parts[tr["end"]]["tags"] else ""),
            f"경로 위의 센서 {len(sens)}개를 지나가는 순서로 단계 {len(steps)}개로 나눴습니다." if len(sens) >= 2 else "경로 위에 센서가 부족해 한 단계(10초)로 두었습니다 — 넘어가는 조건을 고치세요."]
     for n, fd in enumerate(feeders, 2):
-        tail = (f"{(parts[fd['joins']]['tags'][0]['name'].split(' | ')[0] if parts[fd['joins']]['tags'] else parts[fd['joins']]['prefab'])}에서 본 흐름에 합류" if fd["joins"] is not None
+        tail = (f"{(parts[fd['joins']]['tags'][0]['name'].split(' | ')[0] if parts[fd['joins']]['tags'] else parts[fd['joins']]['prefab'])}에서 {fd.get('joins_line') or '본 흐름'}에 합류" if fd["joins"] is not None
                 else "본 흐름과 만나지 않고 따로 갑니다" + (" (Remover까지)" if fd["end"] is not None else ""))
         how = (f"이 줄은 따로 도는 단계 {fd['steps']}개로 나눴습니다(병렬 줄 {fd['line'] + 1})." if fd.get("line") is not None
                else "이 줄에는 센서가 모자라 단계로 나누지 못하고 Emitter·컨베이어를 '늘 켜 둘 설비'에 넣었습니다.")
@@ -508,24 +515,52 @@ def fix_design(llm, scene: dict, layout: dict, spec: dict, problem: str, observe
     user = "\n\n".join(x for x in [scenegen.brief(scene), layout_brief(layout), "[지금 공정 설계(JSON) — path의 번호는 이 JSON의 자리(0부터)]\n" + json.dumps(shown, ensure_ascii=False, indent=1),
                                      ("[돌려 본 기록]\n" + observed) if observed else "", "[사용자가 본 문제]\n" + str(problem).strip()[:3000]] if x)
 
+    return _ask_ops(llm, prompts.DESIGN_FIX_SYSTEM, user, spec, scene, images)
+
+
+def _ask_ops(llm, system: str, user: str, spec: dict, scene: dict, images=None) -> dict:
+    """AI에게 고침 목록을 묻고 설계에 입힌다 → {spec, ops, cause, summary, cannot, asked_again, vision}. 입힌 설계가 검사에 걸리면 그 오류를 주고 한 번 되묻는다."""
+    import prompts
+
     def take(raw):
         if not isinstance(raw, dict):
             raise flowgen.SpecError("AI가 답을 내지 않았습니다")
         ops = raw.get("ops") or []
         new = _fill(apply_ops(spec, ops))
         flowgen.normalize(new, scene)                                         # 장면에 없는 장치·빠진 값이면 SpecError
-        return {"spec": new, "ops": ops[:60], "cause": str(raw.get("cause") or "")[:1500], "summary": str(raw.get("summary") or "")[:1500], "cannot": str(raw.get("cannot") or "")[:800]}
+        return {"spec": new, "ops": ops[:60], "cause": str(raw.get("cause") or "")[:1500], "summary": str(raw.get("summary") or "")[:2000], "cannot": str(raw.get("cannot") or "")[:1200]}
 
     vision = ""
     kw = {"max_tokens": 6000, "temperature": 0.2, "timeout": 240}
     try:
-        raw = llm.chat_json(prompts.DESIGN_FIX_SYSTEM, user + (prompts.SHOT_NOTE if images else ""), images=images, **kw) if images else llm.chat_json(prompts.DESIGN_FIX_SYSTEM, user, **kw)
+        raw = llm.chat_json(system, user + (prompts.SHOT_NOTE if images else ""), images=images, **kw) if images else llm.chat_json(system, user, **kw)
         vision = (getattr(llm, "vision_error", "") or "") if images else ""
     except TypeError:                                                         # 그림을 못 받는 연결
-        raw, vision = llm.chat_json(prompts.DESIGN_FIX_SYSTEM, user, **kw), "이 AI 연결은 화면 그림을 받지 않아 글만 보냈습니다"
+        raw, vision = llm.chat_json(system, user, **kw), "이 AI 연결은 화면 그림을 받지 않아 글만 보냈습니다"
     try:
         return {**take(raw), "asked_again": False, "vision": vision}
     except flowgen.SpecError as e:
         hist = [{"role": "user", "content": user}, {"role": "assistant", "content": json.dumps(raw, ensure_ascii=False)[:20000]}]
         again = f"그 고침은 설계에 입힐 수 없거나 검사에 걸렸습니다: {e}\n이 장면에 있는 장치만 쓰고, path는 위 JSON의 자리 그대로, 같은 JSON 모양으로 다시 내 주세요."
-        return {**take(llm.chat_json(prompts.DESIGN_FIX_SYSTEM, again, max_tokens=6000, temperature=0.1, timeout=240, history=hist)), "asked_again": True, "vision": vision}
+        return {**take(llm.chat_json(system, again, max_tokens=6000, temperature=0.1, timeout=240, history=hist)), "asked_again": True, "vision": vision}
+
+
+def handlers_text(hs: list[dict], layout: dict) -> str:
+    """AI에게 줄 '옮기는 설비' 글: 종류 · 이름 · 어느 줄의 어디 곁 · 액추에이터 · 그 설비의 센서"""
+    rows = []
+    for h in hs or []:
+        ins = [f"{t['device']}={t['name'].split(' | ')[-1]}" for t in layout["parts"][h["part"]]["tags"] if t["table"] in ("inputs", "input_registers") and t.get("device")]
+        rows.append(f"  {h['label']} {h['name']} ({h['line']} 곁) — 액추에이터 " + (", ".join(f"{d['device']}={d['name'].split(' | ')[-1]}" for d in h["devices"]) or "없음") + (" · 센서 " + ", ".join(ins) if ins else ""))
+    return "[흐름 곁의 옮기는 설비 — 지금 설계에는 대부분 빠져 있다]\n" + "\n".join(rows) if rows else ""
+
+
+def fill_design(llm, scene: dict, layout: dict, spec: dict, request: str = "", hs: list | None = None) -> dict:
+    """[AI로 래더 만들기]: 앱이 잡은 설계(컨베이어를 센서 순서로 켜는 것뿐)에 **빠진 동작을 AI가 채운다** — 가공기 시작·집게·분류기·푸셔·멈춤, 그리고 사용자가 적은 추가 설명.
+    AI는 래더를 쓰지 않고 설계의 고칠 곳(ops)만 낸다 → 앱이 입혀 검사 → 래더는 규칙으로(부르는 쪽: scenegen.generate). → {spec, ops, summary, cannot, asked_again}"""
+    import prompts
+    import scenegen
+    shown = {k: v for k, v in spec.items() if k not in ("ui", "note")}
+    user = "\n\n".join(x for x in [scenegen.brief(scene), layout_brief(layout), handlers_text(hs or [], layout),
+                                     "[지금 공정 설계(JSON) — path의 번호는 이 JSON의 자리(0부터)]\n" + json.dumps(shown, ensure_ascii=False, indent=1),
+                                     "[사용자가 바라는 것]\n" + (str(request).strip()[:3000] or "따로 없음 — 이 공장이 시작에서 끝까지 돌아가도록 빠진 동작을 채워 줄 것")] if x)
+    return _ask_ops(llm, prompts.DESIGN_FILL_SYSTEM, user, spec, scene)
