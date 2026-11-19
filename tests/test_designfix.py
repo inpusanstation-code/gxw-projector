@@ -94,6 +94,9 @@ def test_design_fix_rebuilds_the_ladder_saves_the_design_and_can_be_undone(scene
         api._rt.plc.write("D200", 1)
         assert q["ok"] and q["design"] and len(q["lines"]) == 1 and q["lines"][0]["k"] == 1 and q["lines"][0]["n"] == 2 and q["lines"][0]["step"] == "이송"
         assert q["lines"][0]["wait"]["type"] in ("on", "off", "time", "cmp") and q["lines"][0]["secs"] >= 0 and isinstance(q["emitters"], list)
+        zs = q["lines"][0]["zones"]                                                     # 구역: 단계들을 구역 이름으로 묶고, 지금 있는 구역은 now
+        assert sum(len(z["steps"]) for z in zs) == 2 and zs[0]["steps"][0]["k"] == 1 and isinstance(zs[0]["devs"], list) and zs[0]["steps"][0]["wait"]
+        assert zs and zs[0]["from"] == 1 and zs[-1]["to"] == 2 and [z["state"] for z in zs if z["from"] <= 1 <= z["to"]] == ["now"] and all(z["state"] in ("now", "done", "todo") for z in zs)
         s = api.design_fix_start({"problem": "상자가 안 움직인다"})
         assert s["ok"]
         for _ in range(300):

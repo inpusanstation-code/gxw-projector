@@ -838,7 +838,7 @@ class Api:
         except Exception as e:  # noqa: BLE001
             r = {"ok": False, "error": f"{type(e).__name__}: {e}"}
         steps.append({"what": "Factory IO 실행(▶)", "ok": bool(r.get("ok")), "note": "" if r.get("ok") else (r.get("error") or "") + " — Factory IO에서 ▶를 직접 누르세요"})
-        self._qa_seen = {}
+        self._qa_seen, self._qa_far = {}, {}
         scene, why = self._design()
         return {"ok": True, "steps": steps, "design": bool(scene), "why": "" if scene else why}
 
@@ -866,7 +866,7 @@ class Api:
             time.sleep(0.7)
             reset = bool(self.fio_control("run", True).get("ok"))
         self._rt.running = True
-        self._qa_seen = {}
+        self._qa_seen = {}                                   # 통과한 구역(_qa_far)은 그대로 둔다 — 다시 돌려도 앞에서 풀어 놓은 구역은 '통과'로 남는다
         return {"ok": True, "reset": reset}
 
     def qa_state(self):
@@ -915,7 +915,35 @@ class Api:
                 wait = {"type": u["type"], "sec": u.get("sec"), "op": u.get("op"), "value": u.get("value")}
                 if u.get("dev"):
                     wait.update(dev=u["dev"], name=names.get(u["dev"], ""), now=rd(u["dev"]))
-            out["lines"].append({"name": "본 흐름" if q == 0 else (sq.get("name") or f"병렬 줄 {q}"), "k": k, "n": n, "step": st["name"] if st else ("부품을 기다리는 중" if k == 0 else "끝남"),
+            # 구역(사용자: "구역별로 차근차근 풀어나가도록 하자"): 이어진 단계들을 그 단계가 다루는 설비의 구역 이름(태그의 "구역 |")으로 묶는다 — 기다리는 센서의 구역, 없으면 켜는 첫 설비의 구역.
+            # 줄이 한 번이라도 그 구역을 지나갔으면(가장 멀리 간 단계 `_qa_far`) 통과.
+            far = getattr(self, "_qa_far", None)
+            if far is None:
+                far = self._qa_far = {}
+            far[q] = max(far.get(q, 0), k if k <= n else n + 1, n + 1 if int(rd(sd["done"]) or 0) > 0 else 0)
+            zones = []
+            nice = lambda d: names.get(d, d).replace(" | ", " · ")              # noqa: E731
+
+            def wait_text(u):
+                if u["type"] == "time":
+                    return f"{u['sec']}초 뒤"
+                if u["type"] == "cmp":
+                    return f"{nice(u['dev'])} {u['op']} {u['value']}"
+                return f"{nice(u['dev'])} {'켜지면' if u['type'] == 'on' else '꺼지면'}"
+
+            for j, s2 in enumerate(sq["steps"], 1):
+                d2 = (s2["until"].get("dev") if s2["until"]["type"] != "time" else None) or (s2["outs"][0] if s2["outs"] else None)
+                area = names.get(d2, "").split(" | ")[0].strip() if d2 else ""
+                area = area or (zones[-1]["name"] if zones else s2["name"][:24])
+                if not (zones and zones[-1]["name"] == area):
+                    zones.append({"name": area, "from": j, "to": j, "dev": d2 or "", "devs": [], "steps": []})
+                z = zones[-1]
+                z["to"] = j
+                z["devs"] += [d for d in s2["outs"] + ([s2["until"]["dev"]] if s2["until"].get("dev") else []) if d not in z["devs"]]
+                z["steps"].append({"k": j, "name": s2["name"], "outs": [nice(d) for d in s2["outs"]], "wait": wait_text(s2["until"])})
+            for z in zones:
+                z["state"] = "now" if z["from"] <= k <= z["to"] else ("done" if far[q] > z["to"] else "todo")
+            out["lines"].append({"name": "본 흐름" if q == 0 else (sq.get("name") or f"병렬 줄 {q}"), "k": k, "n": n, "zones": zones, "step": st["name"] if st else ("부품을 기다리는 중" if k == 0 else "끝남"),
                                  "wait": wait, "outs": [dev(d) for d in (st["outs"] if st else [])], "secs": round(now - seen[q][1], 1), "done": int(rd(sd["done"]) or 0)})
         out["emitters"] = [dev(x["device"]) for x in sc["tags"].get("outputs") or [] if x.get("device") and x.get("part") == "Emitter"]
         out.update(design=True, m0=bool(rd(flowgen.M_RUN)), scene=Path(scene).stem)
