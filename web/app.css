@@ -787,3 +787,9 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sp-agroup.fd .lbl { border-left-color: #0E8A8A; } .sp-agroup.br .lbl { border-left-color: #E8780C; border-left-style: dashed; }
 .sp-steps-head { display: flex; gap: 10px; align-items: baseline; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
 .sc-branch .aw-path { display: inline-flex; margin: 0 0 0 4px; vertical-align: middle; }
+
+/* 병렬 줄 */
+.sp-line { border: 1px solid #0E8A8A; border-radius: 5px; padding: 4px 8px; margin-top: 6px; display: grid; gap: 4px; }
+.sp-line > summary { cursor: pointer; }
+.sp-line[open] > summary { margin-bottom: 4px; }
+.aw-tail.ok { color: #0B6B6B; }

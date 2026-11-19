@@ -195,3 +195,29 @@ def test_rules_turn_an_output_on_in_any_step_and_only_while_running():
     sp["rules"] = [{"when": {"type": "time", "sec": 3}, "outs": ["Y22"]}]
     with pytest.raises(flowgen.SpecError):
         flowgen.normalize(sp, scene)
+
+
+def test_a_parallel_line_with_sensors_gets_its_own_steps():
+    scene, lay = world()
+    P = lay["parts"]
+    P += [part(14, "Emitter", 0, -10, tags=[("Up | Emit", "outputs", "Y40")]),
+          part(15, "BeltConveyor4M", 2, -10, length=4, tags=[("U1 | Run", "outputs", "Y41")]),
+          part(16, "BeltConveyor4M", 6, -10, length=4, tags=[("U2 | Run", "outputs", "Y42")]),
+          part(17, "BeltConveyor4M", 10, -10, length=4, tags=[("U3 | Run", "outputs", "Y43")]),
+          part(18, "Remover", 12.5, -10, tags=[("Up | Remove", "outputs", "Y44")]),
+          part(19, "DiffusePhotoelectricSensor", 1, -9.6, tags=[("U1 | Detected", "inputs", "X10")]),
+          part(20, "DiffusePhotoelectricSensor", 7, -9.6, tags=[("U2 | Detected", "inputs", "X11")]),
+          part(21, "DiffusePhotoelectricSensor", 11, -9.6, tags=[("U3 | Detected", "inputs", "X12")])]
+    for q in P[14:]:
+        for t in q["tags"]:
+            scene["tags"]["outputs" if t["table"] == "outputs" else "inputs"].append({"device": t["device"], "name": t["name"], "addr": 100 + q["i"], "part": q["prefab"]})
+    r = flowauto.suggest(scene, lay)
+    sp = r["spec"]
+    assert r["route"]["emitter"] == 0 and r["feeders"][0]["line"] == 0 and r["feeders"][0]["steps"] == 2
+    ln = sp["lines"][0]
+    assert ln["name"].startswith("시작 2") and (ln["start"], ln["end"]) == ("X10", "X12")
+    assert [(st["outs"], st["until"]["dev"]) for st in ln["steps"]] == [(["Y42"], "X11"), (["Y42", "Y43"], "X12")]
+    assert {"Y40", "Y44", "Y41"} <= set(sp["always_on"]) and not {"Y42", "Y43"} & set(sp["always_on"])      # Emitter·Remover·첫 센서 앞은 늘, 단계가 맡는 것은 빼고
+    assert any("따로 도는 단계 2개" in w for w in r["why"])
+    il = flowgen.build_il(flowgen.normalize(sp, scene), scene)["il"]
+    assert "D220" in il and "OUT Y43" in il

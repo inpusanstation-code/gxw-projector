@@ -82,7 +82,14 @@
   **누르면 배치도와 Factory IO 화면이 그 자리로**(`scGoPart`·`scGoDev` → `scSelectPart(center)` + 가까운 카메라): 단계 번호 `[data-spgostep]`(넘어가는 조건의 센서 → 없으면 켜는 첫 설비, 그 카드에 `.cur`) · 설비 칩의 이름 `[data-spgo]` · 흐름·분기의 이름 `[data-gopart]`.
   **Emitter가 여럿 = 시작점이 여럿인 병렬 공장**(사용자: "당연히 시작점도 여러 개가 병렬로 진행되는 공장인 거니까 함께 인식하고 표현"): 고른 시작점의 줄이 본 흐름(단계로 나누는 줄), 나머지 Emitter의 줄은 `feeders`
   [{emitter, name, parts(본 흐름과 만나기 전까지), joins | end, runs, text}] — 같은 컨베이어의 Emitter는 한 줄. 사용자 장면: 팔레트 공급 → PL Index pallet에서 합류, 재작업 → Feed merge에서 합류.
-  **공정 설계는 순서 하나라서** 공급 라인의 Emitter·컨베이어는 `always_on`에 넣는다(단계 없이 늘 돈다 — 줄마다 따로 도는 순서 회로는 아직 없다). 배치도에는 청록 선 + "시작 2"·"시작 3", `why`에 "시작점 N(병렬)".
+  **공정 설계는 순서 하나라서** 공급 라인의 Emitter·컨베이어는 `always_on`에 넣는다— 이것은 센서가 모자란 줄만. 센서가 둘 이상인 줄은 아래 '병렬 줄'로 따로 돈다.
+  **병렬 줄마다 따로 도는 순서 회로**(사용자: "병렬 줄마다 따로 단계로 도는 순서 회로도 만들어줘"): flowgen 설계에 `lines[{name, start, end, repeat, steps}]`(많아야 `LINE_MAX` 12줄) — 위의 start·end·steps가 본 흐름(0번 줄).
+  `seq_devs(n)` = n번 줄의 안쪽 장치: 단계 D(200+20n) · 복사 D(201+20n) · 완료 횟수 D(210+20n) · 단계 시간 T(100+100n+k) → 본 흐름은 예전 그대로 D200·D201·D210·T101~, 병렬 줄 1은 D220·D221·D230·T201~.
+  `build_il`은 줄마다 같은 순서 회로(정지하면 0 · 스캔 처음 복사 · 0단계 시작 지점 대기 · 단계 넘어가기 · 끝 지점 세기)를 만들고, 출력은 **모든 줄의 단계를 OR**(`LD= D200 K3 / OR= D220 K1 …`). 운전(M0)·늘 켜 둘 설비·늘 보는 분류는 같이 쓴다.
+  `normalize`는 `_steps(steps, dv, "병렬 줄 N ")`로 줄마다 검사, `spec_text`는 "[본 흐름]"·"[병렬 줄 N: 이름]" 덩이로.
+  `flowauto`: 병렬 줄(`feeders`)마다 `_line_steps`(본 흐름과 같은 방법 — 센서 사이마다 한 단계)로 나눠 `spec.lines`에 넣는다 — Emitter·Remover·첫 센서 앞 컨베이어는 늘 켜 둘 설비, 단계가 맡는 컨베이어는 거기서 뺀다. `feeders[].line`(몇 번째 병렬 줄)·`steps`.
+  센서가 둘보다 적은 줄(사용자의 Base-Lid-Main의 팔레트 공급·재작업 줄)은 예전처럼 늘 돌린다. 화면: 설계 아래 `details.sp-line`(이름·시작/끝 지점·되풀이·단계 카드 `spStepsHTML("lines.N")`·[줄 지우기]) · [＋ 병렬 줄 추가],
+  단계 카드의 단추는 `data-base`("" = 본 흐름)로 줄을 가린다(`spStepsOf`). `FLOW_REVISE_SYSTEM`에도 lines. tests: test_flowgen(두 줄이 따로 넘어가는지 시뮬레이터) · test_flowauto(센서 있는 병렬 줄 → 단계). 배치도에는 청록 선 + "시작 2"·"시작 3", `why`에 "시작점 N(병렬)".
 - **공정 설계할 때 실물로 알아보기**(사용자: "옆에 factoryio 화면을 보면서 직관적으로 시작점과 끝지점을 정하게, 입출력을 누르면 화면이 그에 맞춰 이동" → Factory IO 카메라를 밖에서 그 설비로 보낼 길은 없다 → **방법 1(이것) + 방법 2(배치도 — 아직)**):
   `#sceneDlg` 오른쪽 칸(`.sc-right`): Factory IO 화면(`fio_view`) + 입출력 목록 `#scTags`(`scRenderIo`) — 센서는 지금 켜짐/꺼짐 불(`scene_live` 0.6초마다, 창이 열려 있을 때만), 바뀌면 노랑 + `#scRecent`("방금 바뀐 센서"),
   센서 줄의 [시작]·[끝] = 시작·끝 지점으로(`scMarkPicks`), 액추에이터 줄의 [잠깐 켜기] = `scene_pulse(addr, 1.5)`(직접 쓰고 시간 뒤 끔 — 앱이 연결돼 RUN 중이고 매핑된 주소면 PLC 장치를 잠깐 강제), `#scFilter`로 거르기.

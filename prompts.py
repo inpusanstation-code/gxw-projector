@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 11
+VERSION = 12
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -168,7 +168,10 @@ The design JSON:
  "steps": [{"name": short text, "outs": [actuator devices on during this step], "sets": [{"dev": analog output device, "value": integer}],
             "until": {"type": "on"|"off", "dev": sensor} or {"type": "time", "sec": seconds} or {"type": "cmp", "dev": analog sensor, "op": "="|"<>"|">"|">="|"<"|"<=", "value": integer},
             "sort": [{"when": a condition like "until" but not "time", "outs": [actuator devices to turn on in this step when the condition holds]}]}],
+ "lines": [{"name": text, "start": sensor or "", "end": sensor or "", "repeat": true/false, "steps": [same shape as "steps"]}],
  "note": free text}
+
+"steps" is the main line. Each entry of "lines" is a PARALLEL line (a factory with several emitters): it runs at the same time as the main line with its own step counter, started by its own "start" sensor.
 
 Rules:
 - Use only devices that appear in the scene's tag list, exactly as written (X.. sensors, Y.. actuators, D.. analog). Never invent a device or an address.

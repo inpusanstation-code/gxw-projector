@@ -205,6 +205,36 @@ def _one_button(scene: dict, kind: str) -> str:
     return hits[0] if len(hits) == 1 else ""
 
 
+def _line_steps(layout: dict, route: list[int], always: list[str]) -> dict:
+    """한 줄(route = 설비 번호 순서)을 센서로 나눠 단계로 → {steps, spans, start, end, sensors}. 첫 센서 앞의 컨베이어는 always에 넣는다(always는 여기서 늘어난다).
+    센서가 둘보다 적으면 steps는 빈 목록(단계로 나눌 수 없다 — 부르는 쪽이 정한다)."""
+    parts = layout["parts"]
+    sens = _sensors(layout, route)
+    run = {k: _run_tag(parts[i]) for k, i in enumerate(route)}
+    steps, spans = [], []
+    if len(sens) < 2:
+        return {"steps": [], "spans": [], "start": sens[0]["dev"] if sens else "", "end": "", "sensors": sens, "run": run}
+    first = sens[0]
+    always += [run[k]["device"] for k in range(first["at"] + 1) if run[k] and run[k]["device"] not in always]
+    for a, b in zip(sens, sens[1:]):
+        outs = []
+        for k in range(a["at"], b["at"] + 1):
+            if run[k] and run[k]["device"] not in outs and run[k]["device"] not in always:
+                outs.append(run[k]["device"])
+        if not outs and not steps:
+            first = b                                                         # 켤 것이 없는 첫 구간: 시작 지점을 다음 센서로 옮긴다
+            continue
+        if not outs and steps:
+            steps[-1]["until"] = {"type": "on", "dev": b["dev"]}              # 켤 것이 없는 구간은 앞 단계에 붙인다
+            steps[-1]["name"] = steps[-1]["name"].split(" → ")[0] + " → " + b["name"].split(" | ")[0]
+            spans[-1] = (spans[-1][0], b["at"])
+            continue
+        steps.append({"name": f"{a['name'].split(' | ')[0]} → {b['name'].split(' | ')[0]}"[:40], "outs": outs, "sets": [], "sort": [], "until": {"type": "on", "dev": b["dev"]}})
+        spans.append((a["at"], b["at"]))
+    steps, spans = steps[:STEP_MAX], spans[:STEP_MAX]
+    return {"steps": steps, "spans": spans, "start": first["dev"] if steps else "", "end": steps[-1]["until"]["dev"] if steps else "", "sensors": sens, "run": run}
+
+
 def suggest(scene: dict, layout: dict, emitter: int | None = None) -> dict:
     """첫 안 → {ok, spec(flowgen의 모양 — 화면에서 고칠 수 있게 검사 전), route{parts, sensors, end, emitter}, starts[고를 수 있는 시작점], why[글], loose[못 정한 설비]}"""
     parts = layout["parts"]
@@ -247,33 +277,31 @@ def suggest(scene: dict, layout: dict, emitter: int | None = None) -> dict:
         feeders.append({"emitter": e["i"], "name": (e["tags"][0]["name"] if e["tags"] else "Emitter"), "parts": own, "joins": joins, "end": fend, "runs": list(dict.fromkeys(runs)), "alts": falts,
                         "text": " → ".join(dict.fromkeys((parts[i]["tags"][0]["name"].split(" | ")[0] if parts[i]["tags"] else parts[i]["prefab"]) for i in own)) or "(바로 합류)"})
         always += [d for d in feeders[-1]["runs"] if d not in always]
-    steps, spans = [], []                                                     # spans[k] = k번째 단계가 맡는 경로 구간 (처음, 끝)
-    if len(sens) >= 2:
-        first = sens[0]
-        always += [run[k]["device"] for k in range(first["at"] + 1) if run[k] and run[k]["device"] not in always]
-        for a, b in zip(sens, sens[1:]):
-            outs = []
-            for k in range(a["at"], b["at"] + 1):
-                if run[k] and run[k]["device"] not in outs and run[k]["device"] not in always:
-                    outs.append(run[k]["device"])
-            if not outs and not steps:
-                first = b                                                     # 켤 것이 없는 첫 구간: 시작 지점을 다음 센서로 옮긴다
-                continue
-            if not outs and steps:
-                steps[-1]["until"] = {"type": "on", "dev": b["dev"]}          # 켤 것이 없는 구간은 앞 단계에 붙인다
-                steps[-1]["name"] = steps[-1]["name"].split(" → ")[0] + " → " + b["name"].split(" | ")[0]
-                spans[-1] = (spans[-1][0], b["at"])
-                continue
-            steps.append({"name": f"{a['name'].split(' | ')[0]} → {b['name'].split(' | ')[0]}"[:40], "outs": outs, "sets": [], "sort": [], "until": {"type": "on", "dev": b["dev"]}})
-            spans.append((a["at"], b["at"]))
-        steps, spans = steps[:STEP_MAX], spans[:STEP_MAX]
-        start_dev, end_dev = first["dev"], steps[-1]["until"]["dev"] if steps else sens[-1]["dev"]
-    else:
+    ls = _line_steps(layout, tr["parts"], always)             # 본 흐름을 센서로 나눈 단계 (spans[k] = k번째 단계가 맡는 경로 구간)
+    steps, spans, start_dev, end_dev = ls["steps"], ls["spans"], ls["start"], ls["end"]
+    if not steps:
         outs = [run[k]["device"] for k in run if run[k] and run[k]["device"] not in always]
         steps = [{"name": "이송", "outs": outs, "sets": [], "sort": [], "until": {"type": "time", "sec": 10}}]
         spans = [(0, len(tr["parts"]) - 1)]
-        start_dev, end_dev = (sens[0]["dev"] if sens else ""), ""
-    used = set(always) | {d for s in steps for d in s["outs"]}
+    # 병렬 줄마다 따로 도는 단계(사용자: "병렬 줄마다 따로 단계로 도는 순서 회로도 만들어줘"): 그 줄의 센서가 둘 이상이면 제 순서로, 아니면 예전처럼 늘 돌린다
+    lines = []
+    for n, fd in enumerate(feeders, 2):
+        fd["line"] = None
+        if len(lines) >= flowgen.LINE_MAX or not fd["parts"]:
+            continue
+        mine = [parts[fd["emitter"]]] + [o for o in emitters if traced[o["i"]]["parts"][:1] == fd["parts"][:1]]
+        keep = [x["device"] for x in [_run_tag(o) for o in mine] + ([_run_tag(parts[fd["end"]])] if fd["end"] is not None else []) if x]     # Emitter·Remover는 늘
+        la = list(dict.fromkeys(keep))
+        ln = _line_steps(layout, fd["parts"], la)
+        if not ln["steps"]:
+            continue                                                          # 센서가 모자라 단계로 못 나눈다 → 늘 켜 둘 설비에 그대로
+        stepped = {d for st in ln["steps"] for d in st["outs"]}
+        always[:] = [d for d in always if d not in stepped]                   # 단계가 맡는 컨베이어는 '늘'에서 뺀다(둘 다에 있으면 늘 도는 쪽이 이긴다)
+        always += [d for d in la if d not in always]
+        fd["line"] = len(lines)
+        fd["steps"] = len(ln["steps"])
+        lines.append({"name": f"시작 {n} · {fd['name'].split(' | ')[0]}"[:60], "start": ln["start"], "end": ln["end"], "repeat": True, "steps": ln["steps"]})
+    used = set(always) | {d for s in steps for d in s["outs"]} | {d for ln in lines for st in ln["steps"] for d in st["outs"]}
     loose = [{"part": i, "prefab": parts[i]["prefab"], "devices": [t["device"] for t in parts[i]["tags"] if t["table"] == "outputs" and t.get("device") and t["device"] not in used]}
              for i in tr["parts"]]
     loose = [x for x in loose if x["devices"]]
@@ -286,7 +314,9 @@ def suggest(scene: dict, layout: dict, emitter: int | None = None) -> dict:
     for n, fd in enumerate(feeders, 2):
         tail = (f"{(parts[fd['joins']]['tags'][0]['name'].split(' | ')[0] if parts[fd['joins']]['tags'] else parts[fd['joins']]['prefab'])}에서 본 흐름에 합류" if fd["joins"] is not None
                 else "본 흐름과 만나지 않고 따로 갑니다" + (" (Remover까지)" if fd["end"] is not None else ""))
-        why.append(f"시작점 {n}(병렬): {fd['name']} → {fd['text']} — {tail}. 이 줄의 Emitter·컨베이어는 '늘 켜 둘 설비'에 넣었습니다.")
+        how = (f"이 줄은 따로 도는 단계 {fd['steps']}개로 나눴습니다(병렬 줄 {fd['line'] + 1})." if fd.get("line") is not None
+               else "이 줄에는 센서가 모자라 단계로 나누지 못하고 Emitter·컨베이어를 '늘 켜 둘 설비'에 넣었습니다.")
+        why.append(f"시작점 {n}(병렬): {fd['name']} → {fd['text']} — {tail}. {how}")
     brs = branches(layout, [("본 흐름", tr["parts"], tr["alts"])] + [(f"시작 {n}", fd["parts"], fd["alts"]) for n, fd in enumerate(feeders, 2)])
     if brs:
         why.append(f"분기점 {len(brs)}곳을 찾았습니다(줄마다 곧게 가는 쪽을 그 줄로 잡았습니다): " + " / ".join(f"[{b['line']}] {b['from_name']}에서 {b['text'].split(' → ')[0]} 쪽" for b in brs)
@@ -295,10 +325,10 @@ def suggest(scene: dict, layout: dict, emitter: int | None = None) -> dict:
         why.append("자동으로 정하지 못한 설비(분류 방향·가공 시작·되돌리기 등): " + ", ".join(f"{d} {names.get(d, '')}".strip() for x in loose for d in x["devices"]))
     if len(starts) > 1:
         why.append(f"이 장면에는 Emitter가 {len(starts)}개 있습니다 — 가장 길게 이어지는 쪽을 본 흐름(단계로 나눈 줄)으로 골랐고 [시작점]에서 바꿀 수 있습니다. "
-                   "나머지는 병렬로 도는 공급 라인입니다(지금은 단계 없이 늘 돌립니다 — 멈추고 보내는 조건이 필요하면 [흐름 고치기]에 적으세요).")
+                   "나머지는 병렬 줄입니다 — 센서가 있는 줄은 제 단계 번호로 따로 돌고(공정 설계의 '병렬 줄'), 센서가 모자란 줄은 늘 돕니다.")
     note = "앱이 배치에서 자동으로 잡은 흐름:\n" + "\n".join("- " + w for w in why)
     spec = {"start_btn": sb, "stop_btn": pb, "stop_nc": True, "auto_start": not sb, "start": start_dev, "end": end_dev, "repeat": True,
-            "always_on": always, "rules": [], "steps": steps, "note": note}
+            "always_on": always, "rules": [], "steps": steps, "lines": lines, "note": note}
     return {"ok": True, "spec": spec, "route": {"parts": tr["parts"], "sensors": [s["part"] for s in sens], "end": tr["end"], "emitter": em["i"]},
             "starts": starts, "why": why, "loose": loose, "branches": brs, "spans": spans, "feeders": feeders}
 
@@ -333,6 +363,9 @@ def revise(llm, scene: dict, layout: dict, spec: dict, feedback: str, route: dic
         for st in s.get("steps") or []:
             st.setdefault("outs", []), st.setdefault("sets", []), st.setdefault("sort", [])
         s.setdefault("rules", [])
+        for ln in s.setdefault("lines", []) or []:
+            for st in ln.get("steps") or []:
+                st.setdefault("outs", []), st.setdefault("sets", []), st.setdefault("sort", [])
         flowgen.normalize(s, scene)                                           # 장면에 없는 장치·빠진 값이면 SpecError
         return s, str(raw.get("summary") or "")[:1500]
 

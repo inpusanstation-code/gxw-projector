@@ -142,3 +142,41 @@ def test_generated_ladder_passes_the_scene_check_and_writes_gxw(scene, tmp_path,
         assert "아래 설계를 그대로 구현" in fake.calls[0] and "1단계 [이송]" in fake.calls[0] and plan["by"] == "ai" and plan["check"]["errors"] == []
     finally:
         api.shutdown()
+
+
+def test_parallel_lines_run_their_own_step_counters_at_the_same_time(scene):
+    spec = {**SPEC, "always_on": [], "steps": [{"name": "본", "outs": ["Y21"], "until": {"type": "on", "dev": "X2"}}], "start": "", "end": "",
+            "lines": [{"name": "둘째 줄", "start": "X2", "end": "X2", "repeat": True,
+                       "steps": [{"name": "가", "outs": ["Y20"], "until": {"type": "time", "sec": 0.3}}, {"name": "나", "outs": ["Y20", "Y21"], "until": {"type": "off", "dev": "X2"}}]}]}
+    n = flowgen.normalize(spec, scene)
+    assert n["lines"][0]["start"] == "X2" and len(n["lines"][0]["steps"]) == 2 and flowgen.seq_devs(1) == {"step": "D220", "copy": "D221", "done": "D230", "t": 200}
+    t = flowgen.spec_text(n, scene)
+    assert "[본 흐름]" in t and "[병렬 줄 1: 둘째 줄]" in t and t.index("[본 흐름]") < t.index("[병렬 줄 1")
+    r = flowgen.build_il(n, scene)
+    assert "D220" in r["names"] and "T201" in r["names"] and "병렬 줄 1: D220" in r["summary"]
+    plc = PLC(parse_il_text(r["il"]))
+    rd = plc.read
+
+    def scan(k=1, **inputs):
+        for d, v in inputs.items():
+            plc.write(d, v)
+        for _ in range(k):
+            plc.scan(100)
+
+    scan(2, X1=True)
+    scan(1, X0=True)
+    scan(2, X0=False)                                           # 운전 → 본 흐름은 시작 지점이 없어 바로 1단계, 둘째 줄은 X2를 기다린다
+    assert rd("M0") and rd("D200") == 1 and rd("D220") == 0 and rd("Y21") and not rd("Y20")
+    scan(2, X2=True)                                            # X2: 본 흐름은 1단계가 끝나 되풀이, 둘째 줄은 시작
+    assert rd("D220") == 1 and rd("Y20")
+    scan(5)                                                     # 0.3초 뒤 둘째 줄만 2단계로 — 본 흐름의 단계와 따로 센다
+    assert rd("D220") == 2 and rd("Y20") and rd("Y21") and rd("D230") == 1
+    scan(3, X2=False)
+    assert rd("D220") == 0 and not rd("Y20") and rd("D200") == 1    # 둘째 줄은 처음으로, 본 흐름은 제 단계 그대로
+    scan(2, X1=False)                                           # 정지: 두 줄 모두 처음으로
+    assert not rd("M0") and rd("D200") == 0 and rd("D220") == 0 and not rd("Y21")
+    for bad, word in (({**spec, "lines": [{"steps": []}]}, "병렬 줄 1"), ({**spec, "lines": [{"start": "X9", "steps": spec["steps"]}]}, "X9"),
+                      ({**spec, "lines": [{"steps": [{"outs": ["Y99"], "until": {"type": "on", "dev": "X0"}}]}]}, "병렬 줄 1 1단계"),
+                      ({**spec, "lines": [{"steps": spec["steps"]}] * 13}, "12개")):
+        with pytest.raises(flowgen.SpecError, match=word):
+            flowgen.normalize(bad, scene)

@@ -11,6 +11,7 @@
          until{type on|off|time|cmp, dev, sec, op, value}(다음 단계로 넘어가는 조건),
          sort[{when{…}, outs}](분류 기준: 이 단계에서 조건이 맞으면 켤 설비)}]
   rules[{when{on|off|cmp}, outs}](운전 중 **어느 단계에서나** 조건이 맞으면 켤 설비 — 분기점의 분류기처럼 순서와 상관없이 보는 것. 병렬로 도는 줄의 분기에 쓴다)
+  lines[{name, start, end, repeat, steps[…]}](**병렬로 따로 도는 줄** — Emitter가 여럿인 공장. 줄마다 제 단계 번호로 돈다. 위의 start·end·steps는 본 흐름(0번 줄))
   note(자유 설명 — AI로 만들 때만 쓴다)
 
 `build_il` = 규칙으로(AI 없이): 단계 번호 D200 하나로 도는 순서 회로. 스캔 처음에 D201로 복사해 두고 넘어가는 조건은 D201로 본다(한 스캔에 한 단계만).
@@ -23,6 +24,14 @@ from __future__ import annotations
 OPS = ("=", "<>", ">", ">=", "<", "<=")
 RUN_TAG = "FACTORY I/O (Run)"
 M_RUN, D_STEP, D_COPY, D_DONE, M_OFF, T_BASE = "M0", "D200", "D201", "D210", "M999", 100
+LINE_MAX, STEP_MAX = 12, 60
+
+
+def seq_devs(n: int) -> dict:
+    """n번 줄(0 = 본 흐름)의 안쪽 장치: 단계 D(200+20n) · 복사 D(201+20n) · 완료 횟수 D(210+20n) · 단계 시간 T(100+100n+k).
+    본 흐름은 예전 그대로 D200·D201·D210·T101~ 이다."""
+    return {"step": f"D{200 + 20 * n}", "copy": f"D{201 + 20 * n}", "done": f"D{210 + 20 * n}", "t": T_BASE + 100 * n}
+
 
 
 class SpecError(ValueError):
@@ -109,13 +118,36 @@ def normalize(spec, scene: dict) -> dict:
             raise SpecError(f"늘 보는 분류 {j}: 조건과 켤 설비를 둘 다 정하세요")
     if not out["start_btn"] and not out["auto_start"]:
         raise SpecError("시작 버튼을 고르거나 '시작 버튼 없이 바로 운전'을 체크하세요")
-    steps = spec.get("steps") or []
+    out["steps"] = _steps(spec.get("steps"), dv, "")
+    out["lines"] = []
+    lines = spec.get("lines") or []
+    if len(lines) > LINE_MAX:
+        raise SpecError(f"병렬 줄은 {LINE_MAX}개까지")
+    for n, ln in enumerate(lines, 1):
+        if not isinstance(ln, dict):
+            continue
+        tag = f"병렬 줄 {n}"
+
+        def lsensor(key, label, ln=ln, tag=tag):
+            d = str(ln.get(key) or "").upper()
+            if d and d not in dv["inputs"]:
+                raise SpecError(f"{tag} {label} '{d}'는 이 장면의 센서가 아닙니다")
+            return d
+        out["lines"].append({"name": str(ln.get("name") or "")[:60], "start": lsensor("start", "시작 지점"), "end": lsensor("end", "끝 지점"),
+                             "repeat": bool(ln.get("repeat", True)), "steps": _steps(ln.get("steps"), dv, tag + " ")})
+    return out
+
+
+def _steps(steps, dv, tag: str) -> list[dict]:
+    """한 줄의 단계들을 검사해 정리 (tag = 오류 글 앞에 붙일 말: '' 또는 '병렬 줄 2 ')"""
+    steps = steps or []
     if not steps:
-        raise SpecError("흐름에 단계를 하나 이상 넣으세요")
-    if len(steps) > 60:
-        raise SpecError("단계는 60개까지")
+        raise SpecError(f"{tag}흐름에 단계를 하나 이상 넣으세요")
+    if len(steps) > STEP_MAX:
+        raise SpecError(f"{tag}단계는 {STEP_MAX}개까지")
+    out = []
     for k, s in enumerate(steps, 1):
-        where = f"{k}단계"
+        where = f"{tag}{k}단계"
         st = {"name": str(s.get("name") or "")[:40], "outs": _outs(s.get("outs"), dv, where), "sets": [], "sort": []}
         for x in s.get("sets") or []:
             d = str(x.get("dev") or "").upper()
@@ -140,7 +172,7 @@ def normalize(spec, scene: dict) -> dict:
                 st["sort"].append({"when": when, "outs": ro})
             elif when or ro:
                 raise SpecError(f"{where} 분류 {j}: 조건과 켤 설비를 둘 다 정하세요")
-        out["steps"].append(st)
+        out.append(st)
     return out
 
 
@@ -171,38 +203,44 @@ def spec_text(spec: dict, scene: dict) -> str:
         out.append("운전 중 늘 켜 둘 설비: " + ", ".join(nm(d) for d in spec["always_on"]))
     for r in spec.get("rules") or []:
         out.append(f"운전 중 늘 보는 분류: {_cond_text(r['when'], names)} {', '.join(nm(d) for d in r['outs'])}을 켠다(어느 단계에서나)")
-    out.append("시작 지점: " + (f"{nm(spec['start'])}에 부품이 오면 한 사이클을 시작한다(그때까지 0단계에서 기다린다)" if spec["start"] else "따로 없음 — 운전하면 바로 1단계"))
-    for k, s in enumerate(spec["steps"], 1):
-        line = f"{k}단계" + (f" [{s['name']}]" if s["name"] else "") + ": "
-        acts = [nm(d) for d in s["outs"]] + [f"{nm(x['dev'])} = {x['value']}" for x in s["sets"]]
-        line += ("켜는 것 " + ", ".join(acts) if acts else "아무것도 켜지 않고 기다림")
-        line += f" → {_cond_text(s['until'], names)} 다음 단계"
-        out.append(line)
-        for r in s["sort"]:
-            out.append(f"    분류: {_cond_text(r['when'], names)} {', '.join(nm(d) for d in r['outs'])}을 켠다")
-    out.append("끝 지점: " + (f"{nm(spec['end'])}가 켜질 때마다 완료 횟수를 센다" if spec["end"] else "따로 없음"))
-    out.append("마지막 단계 뒤: " + ("처음(시작 지점 대기)으로 돌아가 되풀이한다" if spec["repeat"] else "거기서 멈춘다(다시 시작 버튼을 눌러야 한다)"))
+    def seq(q, head):
+        out.append(head + "시작 지점: " + (f"{nm(q['start'])}에 부품이 오면 한 사이클을 시작한다(그때까지 0단계에서 기다린다)" if q["start"] else "따로 없음 — 운전하면 바로 1단계"))
+        for k, st in enumerate(q["steps"], 1):
+            line = f"{k}단계" + (f" [{st['name']}]" if st["name"] else "") + ": "
+            acts = [nm(d) for d in st["outs"]] + [f"{nm(x['dev'])} = {x['value']}" for x in st["sets"]]
+            line += ("켜는 것 " + ", ".join(acts) if acts else "아무것도 켜지 않고 기다림")
+            line += f" → {_cond_text(st['until'], names)} 다음 단계"
+            out.append(line)
+            for r in st["sort"]:
+                out.append(f"    분류: {_cond_text(r['when'], names)} {', '.join(nm(d) for d in r['outs'])}을 켠다")
+        out.append("끝 지점: " + (f"{nm(q['end'])}가 켜질 때마다 완료 횟수를 센다" if q["end"] else "따로 없음"))
+        out.append("마지막 단계 뒤: " + ("처음(시작 지점 대기)으로 돌아가 되풀이한다" if q["repeat"] else "거기서 멈춘다(다시 시작 버튼을 눌러도 그대로)"))
+
+    lines = spec.get("lines") or []
+    seq(spec, "[본 흐름] " if lines else "")
+    for n, ln in enumerate(lines, 1):
+        out.append(f"[병렬 줄 {n}{': ' + ln['name'] if ln['name'] else ''}] — 본 흐름과 따로, 제 단계 번호로 동시에 돈다")
+        seq(ln, "")
     if spec["note"]:
         out.append("추가 설명: " + spec["note"])
     return "\n".join(out)
 
 
 # ---------------------------------------------------------------- 규칙으로 래더 만들기
-def _cond_il(c: dict, k: int) -> str:
+def _cond_il(c: dict, k: int, tb: int = T_BASE) -> str:
     """조건 하나를 직렬 접점으로 (앞에 이미 LD가 있다)"""
     if c["type"] == "on":
         return f"AND {c['dev']}"
     if c["type"] == "off":
         return f"ANI {c['dev']}"
     if c["type"] == "time":
-        return f"AND T{T_BASE + k}"
+        return f"AND T{tb + k}"
     return f"AND{c['op']} {c['dev']} K{c['value']}"
 
 
 def build_il(spec: dict, scene: dict) -> dict:
     """정리된 설계 → {il, names(안쪽 장치 이름), summary}. 순서 회로 — 모듈 설명 참조."""
     dv = devices(scene)
-    n = len(spec["steps"])
     L, names = [], {M_RUN: "운전 중", D_STEP: "지금 단계 (0 = 시작 지점 대기)", D_COPY: "단계 복사 (스캔 처음 값)", D_DONE: "완료 횟수", M_OFF: "늘 꺼짐 (쓰지 않는 비트)"}
     add = L.append
 
@@ -215,48 +253,52 @@ def build_il(spec: dict, scene: dict) -> dict:
         add(f"{'AND' if spec['stop_nc'] else 'ANI'} {spec['stop_btn']}")
     add(f"OUT {M_RUN}")
 
-    add('NOTE "정지하면 처음 단계로"')
-    L += [f"LDI {M_RUN}", f"MOV K0 {D_STEP}"]
-    add('NOTE "단계 복사 - 한 스캔에 한 단계만 넘어가게"')
-    L += [f"LD {M_OFF}", f"ORI {M_OFF}", f"MOV {D_STEP} {D_COPY}"]
-
-    add('NOTE "0단계: 시작 지점 대기"')
-    L += [f"LD {M_RUN}", f"AND= {D_COPY} K0"] + ([f"AND {spec['start']}"] if spec["start"] else []) + [f"MOV K1 {D_STEP}"]
-
-    for k, s in enumerate(spec["steps"], 1):
-        nxt = k + 1 if k < n else (0 if spec["repeat"] else n + 1)
-        title = (s["name"] or f"{k}단계").replace('"', "'")
-        if s["until"]["type"] == "time":
-            add(f'NOTE "{k}단계 시간: {title}"')
-            L += [f"LD {M_RUN}", f"AND= {D_STEP} K{k}", f"OUT T{T_BASE + k} K{max(1, round(s['until']['sec'] * 10))}"]
-            names[f"T{T_BASE + k}"] = f"{k}단계 시간 {s['until']['sec']:g}초"
-        add(f'NOTE "{k}단계 -> {nxt if nxt <= n else "끝"}: {title}"')
-        L += [f"LD {M_RUN}", f"AND= {D_COPY} K{k}", _cond_il(s["until"], k), f"MOV K{nxt} {D_STEP}"]
-
-    if spec["end"]:
-        add('NOTE "끝 지점: 완료 횟수"')
-        L += [f"LDP {spec['end']}", f"AND {M_RUN}", f"INC {D_DONE}"]
+    seqs = [("", spec)] + [(f"줄{n} ", ln) for n, ln in enumerate(spec.get("lines") or [], 1)]     # (설명문 앞에 붙일 말, 그 줄) — 0번이 본 흐름
+    plain: dict[str, list[tuple[str, int]]] = {}                                                # 장치 → [(단계 장치, 단계)]
+    sorted_terms: dict[str, list[tuple[str, int, dict, int]]] = {}                              # 장치 → [(단계 장치, 단계, 조건, 그 줄의 시간 타이머 바닥)]
+    sets_all: list[tuple[str, str, int, dict]] = []
+    for q, (tag, sq) in enumerate(seqs):
+        dvs = seq_devs(q)
+        st_d, cp_d, tb = dvs["step"], dvs["copy"], dvs["t"]
+        n = len(sq["steps"])
+        if q:
+            names.update({st_d: f"병렬 줄 {q} 지금 단계" + (f" ({sq['name']})" if sq.get("name") else ""), cp_d: f"병렬 줄 {q} 단계 복사", dvs["done"]: f"병렬 줄 {q} 완료 횟수"})
+        add(f'NOTE "{tag}정지하면 처음 단계로"')
+        L += [f"LDI {M_RUN}", f"MOV K0 {st_d}"]
+        add(f'NOTE "{tag}단계 복사 - 한 스캔에 한 단계만 넘어가게"')
+        L += [f"LD {M_OFF}", f"ORI {M_OFF}", f"MOV {st_d} {cp_d}"]
+        add(f'NOTE "{tag}0단계: 시작 지점 대기"')
+        L += [f"LD {M_RUN}", f"AND= {cp_d} K0"] + ([f"AND {sq['start']}"] if sq["start"] else []) + [f"MOV K1 {st_d}"]
+        for k, s in enumerate(sq["steps"], 1):
+            nxt = k + 1 if k < n else (0 if sq["repeat"] else n + 1)
+            title = (s["name"] or f"{k}단계").replace('"', "'")
+            if s["until"]["type"] == "time":
+                add(f'NOTE "{tag}{k}단계 시간: {title}"')
+                L += [f"LD {M_RUN}", f"AND= {st_d} K{k}", f"OUT T{tb + k} K{max(1, round(s['until']['sec'] * 10))}"]
+                names[f"T{tb + k}"] = f"{tag}{k}단계 시간 {s['until']['sec']:g}초"
+            add(f'NOTE "{tag}{k}단계 -> {nxt if nxt <= n else "끝"}: {title}"')
+            L += [f"LD {M_RUN}", f"AND= {cp_d} K{k}", _cond_il(s["until"], k, tb), f"MOV K{nxt} {st_d}"]
+            for d in s["outs"]:
+                plain.setdefault(d, []).append((st_d, k))
+            for r in s["sort"]:
+                for d in r["outs"]:
+                    sorted_terms.setdefault(d, []).append((st_d, k, r["when"], tb))
+            sets_all += [(tag, st_d, k, x) for x in s["sets"]]
+        if sq["end"]:
+            add(f'NOTE "{tag}끝 지점: 완료 횟수"')
+            L += [f"LDP {sq['end']}", f"AND {M_RUN}", f"INC {dvs['done']}"]
 
     # 아날로그 출력: 먼저 0, 그 단계에서 값 (같은 스캔에서는 뒤의 MOV가 이긴다)
-    set_devs = sorted({x["dev"] for s in spec["steps"] for x in s["sets"]})
+    set_devs = sorted({x["dev"] for _t, _d, _k, x in sets_all})
     if set_devs:
         add('NOTE "아날로그 출력: 기본 0"')
         L += [f"LD {M_OFF}", f"ORI {M_OFF}"] + [f"MOV K0 {d}" for d in set_devs]
-        for k, s in enumerate(spec["steps"], 1):
-            for x in s["sets"]:
-                add(f'NOTE "{k}단계: {dv["holding_registers"][x["dev"]]} = {x["value"]}"'.replace('""', '"'))
-                L += [f"LD {M_RUN}", f"AND= {D_STEP} K{k}", f"MOV K{x['value']} {x['dev']}"]
+        for tag, st_d, k, x in sets_all:
+            add(f'NOTE "{tag}{k}단계: {dv["holding_registers"][x["dev"]]} = {x["value"]}"'.replace('""', '"'))
+            L += [f"LD {M_RUN}", f"AND= {st_d} K{k}", f"MOV K{x['value']} {x['dev']}"]
 
-    # 비트 출력: 장치마다 OUT 하나
+    # 비트 출력: 장치마다 OUT 하나 — 그 장치를 켜는 모든 줄의 단계를 OR
     run_tags = [d for d, nm in dv["outputs"].items() if nm == RUN_TAG]
-    plain: dict[str, list[int]] = {}
-    sorted_terms: dict[str, list[tuple[int, dict]]] = {}
-    for k, s in enumerate(spec["steps"], 1):
-        for d in s["outs"]:
-            plain.setdefault(d, []).append(k)
-        for r in s["sort"]:
-            for d in r["outs"]:
-                sorted_terms.setdefault(d, []).append((k, r["when"]))
     rule_terms: dict[str, list[dict]] = {}
     for r in spec.get("rules") or []:
         for d in r["outs"]:
@@ -275,11 +317,11 @@ def build_il(spec: dict, scene: dict) -> dict:
             continue
         add(f'NOTE "출력 {nm}"')
         first = True
-        for k in plain.get(d, []):
-            add(f"{'LD' if first else 'OR'}= {D_STEP} K{k}")
+        for st_d, k in plain.get(d, []):
+            add(f"{'LD' if first else 'OR'}= {st_d} K{k}")
             first = False
-        for k, when in sorted_terms.get(d, []):
-            L += [f"LD= {D_STEP} K{k}", _cond_il(when, k)] + ([] if first else ["ORB"])
+        for st_d, k, when, tb in sorted_terms.get(d, []):
+            L += [f"LD= {st_d} K{k}", _cond_il(when, k, tb)] + ([] if first else ["ORB"])
             first = False
         for when in rule_terms.get(d, []):                    # 어느 단계에서나: 운전 중 AND 조건
             L += [f"LD {M_RUN}", _cond_il(when, 0)] + ([] if first else ["ORB"])
@@ -290,4 +332,5 @@ def build_il(spec: dict, scene: dict) -> dict:
     idle = [f"{d}({dv['outputs'][d]})" for d in dv["outputs"] if d not in used]
     return {"il": "\n".join(L), "names": names, "idle": idle,
             "summary": "공정 설계대로 규칙으로 만든 순서 회로입니다 (AI를 쓰지 않음).\n" + spec_text(spec, scene)
-                       + f"\n\n안쪽 장치: {M_RUN} 운전 중 · {D_STEP} 지금 단계 · {D_DONE} 완료 횟수 · T{T_BASE + 1}~ 단계 시간"}
+                       + f"\n\n안쪽 장치: {M_RUN} 운전 중 · {D_STEP} 지금 단계 · {D_DONE} 완료 횟수 · T{T_BASE + 1}~ 단계 시간"
+                       + ("".join(f"\n병렬 줄 {q}: {seq_devs(q)['step']} 지금 단계 · {seq_devs(q)['done']} 완료 횟수 · T{seq_devs(q)['t'] + 1}~" for q in range(1, len(seqs))))}
