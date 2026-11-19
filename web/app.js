@@ -593,9 +593,17 @@ class LayoutMap {
     };
     const order = { scenery: 0, conveyor: 1, io: 2 };
     const idx = L.parts.map((p, k) => k).sort((x, y) => order[L.parts[x].kind] - order[L.parts[y].kind]);
-    const cams = (L.cameras || []).map((c, i) => { if (camIsVar(c)) return ""; const [x, y] = this.xy(c.x, c.z); return `<g class="cam${camMain(L, MAPVIEW.cam) === i ? " cur" : ""}" data-cam="${i}"><title>카메라 ${esc(c.name)} — 눌러서 Factory IO 화면 전환</title><path d="M${x - 0.5} ${y - 0.32}h0.7v0.64h-0.7zM${x + 0.2} ${y}l0.4 -0.3v0.6z"/></g>`; }).join("");
-    this.svg.innerHTML = idx.map((k) => shape(L.parts[k], k)).join("") + cams + `<g class="marks"></g>`;
-    this.view(); this.setMarks(this.marks);
+    const cams = (L.cameras || []).map((c, i) => { if (camIsVar(c)) return ""; const [x, y] = this.xy(c.x, c.z); return `<g class="cam ${camKind(c)}${camMain(L, MAPVIEW.cam) === i ? " cur" : ""}" data-cam="${i}"><title>${esc(camNice(c))} — 눌러서 Factory IO 화면을 이 카메라로 (우클릭: 메뉴)</title><circle cx="${x}" cy="${y}" r="0.62"/><text x="${x}" y="${y + 0.27}">${camTag(L, i)}</text></g>`; }).join("");
+    this.svg.innerHTML = idx.map((k) => shape(L.parts[k], k)).join("") + `<g class="camview"></g>` + cams + `<g class="marks"></g>`;
+    this.view(); this.setMarks(this.marks); this.camView();
+  }
+  camView() {                                                // 지금 카메라가 어디에 서서 어디를 보는지: 카메라 자리(작은 점)에서 보는 점까지 굵은 선
+    const g = this.svg.querySelector(".camview"), c = this.L?.cameras?.[MAPVIEW.cam];
+    if (!g) return;
+    if (!c || c.cx == null) { g.innerHTML = ""; return; }
+    const [x, y] = this.xy(c.x, c.z), [ex, ey] = this.xy(c.cx, c.cz);
+    g.innerHTML = Math.hypot(ex - x, ey - y) < 1.6 ? `<circle class="top" cx="${x}" cy="${y}" r="1.25"/>`           // 위에서 보는 카메라
+      : `<line x1="${ex}" y1="${ey}" x2="${x}" y2="${y}"/><circle class="eye" cx="${ex}" cy="${ey}" r="0.42"/>`;
   }
   view() { if (this.vb) this.svg.setAttribute("viewBox", this.vb.map((v) => v.toFixed(3)).join(" ")); }
   fit() { if (this.full) { this.vb = [...this.full]; this.view(); } }
@@ -669,10 +677,34 @@ class LayoutMap {
 }
 /* 저장된 카메라 단추 줄(배치도 아래) — 두 배치도가 같이 쓴다 */
 /* 구역 카메라의 방향(파이썬 factoryio.add_area_cameras(views)): 'GXW 03 - …'가 기본(덜 가리는 방향), 'GXW 03b'·'c'·'d' = 90°씩 돈 것, 't' = 위에서.
-   방향 카메라는 목록·배치도에 따로 그리지 않고 [보는 방향] 단추로 고른다. 고른 방향은 구역마다 기억한다(MAPVIEW.dirs — 그 구역의 설비를 다시 누르면 그 방향으로). */
+   방향 카메라는 목록·배치도에 따로 그리지 않고 [돌려 보기] 단추로 고른다. 고른 방향은 구역마다 기억한다(MAPVIEW.dirs — 그 구역의 설비를 다시 누르면 그 방향으로). */
 const CAMDIRS = [["", "기본", "이 구역에서 높은 설비에 가장 덜 가리는 방향"], ["b", "↻ 90°", "기본에서 90° 돌아서 본다"], ["c", "↻ 180°", "반대쪽에서 본다"], ["d", "↻ 270°", "기본에서 270° 돌아서 본다"], ["t", "위", "거의 바로 위에서 내려다본다"]];
 function camVar(name) { const m = /^((?:GXW|MY) \d+)([a-z]?) - /.exec(name || ""); return m ? { n: m[1], v: m[2] } : null; }   // MY = 배치도에서 우클릭으로 넣은 것
 const camIsVar = (c) => !!camVar(c.name)?.v;
+/* 카메라를 사람이 읽는 이름으로: 'GXW 25 - WH Inbound curve' → 구역 25 · WH Inbound curve, 'MY 01 - 입구' → 내 카메라 1 · 입구. 종류 = orig(장면에 있던 것)·area(구역)·mine(우클릭으로 넣은 것).
+   배치도의 짧은 표시(camTag): 구역은 번호만, 내 것은 M1, 원래 것은 C1 … */
+function camKind(c) { return /^GXW \d/.test(c.name) ? "area" : /^MY \d/.test(c.name) ? "mine" : "orig"; }
+function camNice(c) {
+  const m = /^(GXW|MY) (\d+)[a-z]? - (.*)$/.exec(c?.name || "");
+  return !m ? (c?.name || "카메라") : (m[1] === "GXW" ? `구역 ${+m[2]}` : `내 카메라 ${+m[2]}`) + ` · ${m[3]}`;
+}
+const CAMVIEW_NAMES = { "": "", b: " (오른쪽으로 돌린 방향)", c: " (반대쪽에서)", d: " (왼쪽으로 돌린 방향)", t: " (위에서)" };
+function camTag(L, i) {
+  const c = L.cameras[i], m = /^(GXW|MY) (\d+)/.exec(c.name);
+  return m ? (m[1] === "GXW" ? String(+m[2]) : "M" + +m[2]) : "C" + (L.cameras.slice(0, i + 1).filter((x) => camKind(x) === "orig").length);
+}
+function camRot(d) {                                        // 돌려 보기: 기본 → b → c → d → 기본 (d = -1이면 거꾸로)
+  const L = camLayout(), k = camVar(L?.cameras?.[MAPVIEW.cam]?.name);
+  if (!k) return;
+  const ring = ["", "b", "c", "d"], at = Math.max(0, ring.indexOf(k.v));
+  camDir(ring[(at + d + 4) % 4]);
+}
+function camStep(d) {                                       // 이전·다음 카메라(방향 카메라는 건너뛴다)
+  const L = camLayout(), list = (L?.cameras || []).map((c, i) => i).filter((i) => !camIsVar(L.cameras[i]));
+  if (!list.length) return;
+  const at = list.indexOf(camMain(L, MAPVIEW.cam));
+  fioCamera(camWithDir(L, list[(at + d + list.length) % list.length]));
+}
 function camLayout() { return $("#sceneDlg").open ? SC.layout : FV.layout; }
 function camFind(L, n, v) { return (L?.cameras || []).findIndex((c) => { const k = camVar(c.name); return k && k.n === n && k.v === v; }); }
 function camMain(L, i) { const k = camVar(L?.cameras?.[i]?.name); if (!k || !k.v) return i; const j = camFind(L, k.n, ""); return j < 0 ? i : j; }
@@ -685,12 +717,14 @@ function camDirPaint() {
   const L = camLayout(), k = camVar(L?.cameras?.[MAPVIEW.cam]?.name);
   $$(".sc-camdir").forEach((el) => { el.hidden = !k || camFind(L, k.n, "t") < 0; });
   $$(".sc-camdir [data-camdir]").forEach((b) => b.classList.toggle("cur", !!k && b.dataset.camdir === k.v));
+  $$("[data-camsel]").forEach((el) => { el.value = String(camMain(L, MAPVIEW.cam)); if (el.selectedIndex < 0) el.value = "-1"; });
+  MAPVIEW.maps.forEach((m) => m.camView?.());
 }
 function camDir(v) {
   const L = camLayout(), k = camVar(L?.cameras?.[MAPVIEW.cam]?.name);
   if (!k) return;
   const j = camFind(L, k.n, v);
-  if (j < 0) return toast("이 구역에는 그 방향의 카메라가 없습니다 — [구역마다 카메라 만들기]에서 '방향 여럿'을 켜고 다시 만드세요", true, 6000);
+  if (j < 0) return toast("이 구역에는 그 방향의 카메라가 없습니다 — [카메라 더 만들기]에서 '돌려 볼 수 있게 방향마다 저장'을 켜고 다시 만드세요", true, 6000);
   (MAPVIEW.dirs ||= {})[k.n] = v;
   fioCamera(j);
 }
@@ -704,17 +738,32 @@ function camBarHTML(L, base, camTag = true) {
     <li>장면을 저장(Ctrl+S)하고, 이 창에서 장면을 다시 고르면 이 안내가 사라집니다.</li></ol>
     <div>지금은 이 태그가 이어져 있지 않아 카메라를 바꿀 수 없습니다. 배치도와 목록은 그대로 따라갑니다.</div>
     <div class="sc-wire"><button class="btn small" data-wire title="장면 파일에 FACTORY I/O (Camera Position)·(Run)·(Pause)·(Reset)·(Running)·(Paused)을 빈 주소에 이어 준다 — 원본은 백업으로 남긴다">앱이 대신 이어 주기</button><span>장면 파일을 고칩니다(백업을 남김). 실행·일시정지·리셋 태그도 같이 이어집니다.</span></div></details>`;
-  return warn + ((L?.cameras || []).length
-    ? `<span class="sp-hint">저장된 카메라</span>` + L.cameras.map((c, i) => camIsVar(c) ? "" : `<button data-cam="${i}" class="${camMain(L, MAPVIEW.cam) === i ? "cur" : ""}" title="Factory IO 화면을 이 카메라로">${esc(c.name)}</button>`).join("")
-      + `<span class="sc-camdir" hidden><span class="sp-hint">보는 방향</span>` + CAMDIRS.map(([v, t, tip]) => `<button data-camdir="${v}" title="${tip}">${t}</button>`).join("") + `</span>`
-      + `<span class="grow"></span><label title="입출력이나 설비를 누르면 가장 가까운 저장 카메라로 Factory IO 화면을 바꾼다"><input type="checkbox" data-camauto ${lsGet("gx_cam_auto") === "0" ? "" : "checked"}> 누르면 전환</label>`
-      + `<label title="Factory IO가 카메라를 0부터 세는지 1부터 세는지 — 엉뚱한 카메라로 가면 바꿔 보세요">첫 번호 <select data-cambase><option value="0" ${base ? "" : "selected"}>0</option><option value="1" ${base ? "selected" : ""}>1</option></select></label>`
-      + ((o) => `<label title="설비를 묶는 크기 — 작게 하면 카메라가 많아지고 설비에 더 가깝다">구역 <select data-camopt="radius">${[[5, "크게"], [3.5, "보통"], [2.5, "작게 (카메라 많이)"]].map(([v, t]) => `<option value="${v}" ${+o.radius === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>`
-        + `<label title="카메라와 설비 사이의 거리">거리 <select data-camopt="dist">${[[0.6, "가까이"], [1, "보통"], [1.5, "멀리"]].map(([v, t]) => `<option value="${v}" ${+o.dist === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>`
-        + `<label title="구역마다 방향이 다른 카메라 다섯 개(기본 · 90°씩 돈 셋 · 위)를 저장한다 — [보는 방향] 단추로 바로 바꿀 수 있다. 끄면 구역마다 하나"><input type="checkbox" data-camopt="views" ${o.views ? "checked" : ""}> 방향 여럿</label>`)(camOpts())
-      + `<button class="sp-mini" data-camgen title="설비를 가까운 것끼리 묶어 구역마다 저장 카메라를 만들어 장면 파일에 넣는다 — 배치도에서 설비를 누르면 그 구역으로 화면이 간다 (원본은 백업)">구역마다 카메라 만들기</button>`
-      + `<span class="sc-camstat" hidden></span>`
-    : `<span class="sp-hint">이 장면에는 저장된 카메라가 없습니다 — Factory IO에서 카메라 위치를 저장해 두면 여기서 전환할 수 있습니다.</span>`);
+  if (!(L?.cameras || []).length) return warn + `<span class="sp-hint">이 장면에는 저장된 카메라가 없습니다 — Factory IO에서 카메라 위치를 하나 저장해 두면 여기서 전환하고 더 만들 수 있습니다.</span>`;
+  const o = camOpts(), groups = [["orig", "장면에 원래 있던 카메라"], ["area", "구역 카메라 (자동으로 만든 것)"], ["mine", "내가 넣은 카메라 (배치도에서 우클릭)"]];
+  const opt = (c, i) => `<option value="${i}">${esc(camNice(c))}</option>`;
+  const sel = `<option value="-1">— 카메라 고르기 —</option>` + groups.map(([k, t]) => {
+    const list = L.cameras.map((c, i) => (!camIsVar(c) && camKind(c) === k ? opt(c, i) : "")).join("");
+    return list ? `<optgroup label="${t}">${list}</optgroup>` : "";
+  }).join("");
+  const pick = (key, list) => `<select data-camopt="${key}">${list.map(([v, t]) => `<option value="${v}" ${+o[key] === v ? "selected" : ""}>${t}</option>`).join("")}</select>`;
+  return warn
+    + `<div class="cam-row"><b class="cam-lbl">Factory IO 카메라</b>`
+    + `<button data-camstep="-1" title="이전 카메라">◀</button><select data-camsel title="Factory IO 화면을 이 카메라로 바꾼다 — 배치도의 카메라 표시를 눌러도 된다">${sel}</select><button data-camstep="1" title="다음 카메라">▶</button>`
+    + `<span class="sc-camdir" hidden><span class="cam-lbl">돌려 보기</span>`
+    + `<button data-camrot="-1" title="같은 곳을 왼쪽으로 90° 돌아간 자리에서 본다">⟲ 왼쪽</button><button data-camrot="1" title="같은 곳을 오른쪽으로 90° 돌아간 자리에서 본다">오른쪽 ⟳</button>`
+    + `<button data-camdir="t" title="같은 곳을 거의 바로 위에서 내려다본다">위에서</button><button data-camdir="" title="이 구역에서 높은 설비에 가장 덜 가리는 처음 방향으로">처음 방향</button></span>`
+    + `<span class="grow"></span><label title="배치도의 설비나 입출력 목록의 줄을 누르면, 가장 가까운 카메라로 Factory IO 화면을 바꾼다"><input type="checkbox" data-camauto ${lsGet("gx_cam_auto") === "0" ? "" : "checked"}> 설비를 누르면 화면도 따라가기</label></div>`
+    + `<div class="sc-camstat" hidden></div>`
+    + `<details class="cam-make" ${lsGet("gx_cam_make") === "1" ? "open" : ""}><summary>카메라 더 만들기 · 설정</summary>`
+    + `<div class="cam-box"><b>자동으로 만들기</b><span>설비를 가까운 것끼리 묶어 구역마다 카메라를 만듭니다. 다시 만들면 예전 구역 카메라는 지우고 새로 만듭니다.</span>`
+    + `<div class="cam-row"><label>구역 나누기 ${pick("radius", [[5, "크게 — 카메라 적게"], [3.5, "보통"], [2.5, "잘게 — 카메라 많이, 더 가까이"]])}</label>`
+    + `<label>카메라 거리 ${pick("dist", [[0.6, "가까이"], [1, "보통"], [1.5, "멀리"]])}</label>`
+    + `<label title="구역마다 방향이 다른 카메라 다섯 개(처음 방향 · 90°씩 돌린 셋 · 위에서)를 저장한다 — 가려서 안 보일 때 [돌려 보기]로 바로 바꿀 수 있다. 끄면 구역마다 하나"><input type="checkbox" data-camopt="views" ${o.views ? "checked" : ""}> 돌려 볼 수 있게 방향마다 저장 (구역마다 5개)</label>`
+    + `<button class="cam-go" data-camgen title="장면 파일에 구역 카메라를 넣는다 (원본은 백업)">구역 카메라 자동으로 만들기</button></div></div>`
+    + `<div class="cam-box"><b>원하는 자리에 직접 넣기</b><span>배치도에서 보고 싶은 설비나 자리를 <b>우클릭 → 카메라 추가</b>. 넣은 카메라(주황 M1, M2 …) 위에서 우클릭하면 지울 수 있습니다. 거리와 방향 저장은 위 설정을 따릅니다.</span></div>`
+    + `<div class="cam-box"><b>배치도 표시</b><span><i class="cam-key orig"></i> C1 … 장면에 원래 있던 카메라 · <i class="cam-key area"></i> 숫자 = 구역 카메라 · <i class="cam-key mine"></i> M1 … 내가 넣은 카메라 · 굵은 선 = 지금 카메라가 서 있는 자리에서 보는 곳까지</span></div>`
+    + `<div class="cam-box"><b>엉뚱한 카메라로 갈 때만</b><div class="cam-row"><label title="Factory IO가 카메라를 0부터 세는지 1부터 세는지 — 보통 0">카메라 번호의 시작 <select data-cambase><option value="0" ${base ? "" : "selected"}>0 (보통)</option><option value="1" ${base ? "selected" : ""}>1</option></select></label></div></div>`
+    + `</details>`;
 }
 const camAuto = () => lsGet("gx_cam_auto") !== "0";
 async function fioCamera(i, quiet) {                        // Factory IO를 저장된 카메라 i로 (quiet = 설비를 눌러 따라가는 전환: 같은 카메라면 안 보냄)
@@ -726,14 +775,15 @@ async function fioCamera(i, quiet) {                        // Factory IO를 저
   let msg, bad = false;
   if (r?.ok) {
     MAPVIEW.cam = i; const main = camMain(camLayout(), i);
-    $$(".sc-cambar [data-cam], .sc-map .cam").forEach((b) => b.classList.toggle("cur", +b.dataset.cam === main));
+    $$(".sc-map .cam").forEach((b) => b.classList.toggle("cur", +b.dataset.cam === main));
     camDirPaint();
-    msg = same ? `이 설비에 가장 가까운 저장 카메라는 지금 보고 있는 <b>${esc(name)}</b>입니다 — 그래서 화면이 그대로입니다. ` + (camFind(camLayout(), camVar(name)?.n, "t") >= 0 ? "가려서 안 보이면 [보는 방향]을 바꿔 보세요" : "설비 가까이로 가게 하려면 [구역마다 카메라 만들기]")
-      : `${esc(name)} 보냄 (Holding Reg ${r.addr} ← ${r.wrote})`;
+    const L = camLayout(), c = L?.cameras?.[i], nice = `<b>${esc(camNice(c))}</b>${CAMVIEW_NAMES[camVar(name)?.v || ""] || ""}`, canTurn = camFind(L, camVar(name)?.n, "t") >= 0;
+    const tech = `<span class="cam-tech" title="Factory IO의 FACTORY I/O (Camera Position) 태그(Holding Reg ${r.addr})에 ${r.wrote}을 썼습니다 — 저장 이름: ${esc(name)}">ⓘ</span>`;
+    msg = same ? `이 설비에 가장 가까운 카메라가 지금 보고 있는 ${nice}라서 화면이 그대로입니다. ` + (canTurn ? "가려서 안 보이면 [돌려 보기]를 눌러 보세요." : "더 가까이 보려면 아래 [카메라 더 만들기]를 여세요.")
+      : `지금 화면: ${nice} ${tech}` + (r.running === true ? (canTurn ? " — 가려서 안 보이면 [돌려 보기]" : "") : "");
     if (r.running === false) { bad = true; msg += ` — <b>Factory IO가 실행 중이 아닙니다.</b> 실행(▶) 중일 때만 카메라가 바뀝니다.` + (r.can_run ? ` <button class="sp-mini" data-camrun>▶ Factory IO 실행</button>` : " Factory IO에서 ▶를 누르세요."); }
     else if (r.running == null) msg += " — Factory IO가 실행(▶) 중이어야 바뀝니다";
-    else if (camFind(camLayout(), camVar(name)?.n, "t") >= 0) msg += " · 가려서 안 보이면 [보는 방향]을 바꿔 보세요";
-    else msg += " · 가려서 안 보이면 [구역마다 카메라 만들기]로 방향이 여럿인 카메라를 만들 수 있습니다";
+
   } else { bad = true; msg = esc(r?.error || "카메라를 바꾸지 못했습니다"); if (!quiet) toast(r?.error || "카메라를 바꾸지 못했습니다", true, 7000); }
   $$(".sc-camstat").forEach((el) => { el.innerHTML = msg; el.classList.toggle("bad", bad); el.hidden = false; });
 }
@@ -785,7 +835,7 @@ function mapMenu(map, ev, scene, after) {
     MAPVIEW.cam = -1; after?.();
   } });
   else if (cam) items.push({ note: "이 카메라는 원래 장면에 있던 것이거나 구역 카메라라 여기서 지우지 않습니다" });
-  items.push({ note: `거리 ${o.dist === 0.6 ? "가까이" : o.dist === 1.5 ? "멀리" : "보통"} · 방향 ${o.views ? "여럿" : "하나"} — 아래 카메라 줄의 설정을 따릅니다` });
+  items.push({ note: `카메라 거리 ${o.dist === 0.6 ? "가까이" : o.dist === 1.5 ? "멀리" : "보통"} · ${o.views ? "돌려 볼 수 있게 5개" : "1개"} — 아래 [카메라 더 만들기 · 설정]을 따릅니다` });
   ctxMenu(ev.cx, ev.cy, items);
 }
 /* 구역마다 저장 카메라 만들기(파이썬 factoryio.add_area_cameras) — 고친 뒤 Factory IO에서 장면을 다시 열어야 한다 */
@@ -793,7 +843,7 @@ async function areaCameras(path, after) {
   const o = camOpts();
   if (!confirm("설비를 가까운 것끼리 묶어, 구역마다 가까이 보는 카메라를 장면 파일에 저장합니다.\n배치도에서 설비를 누르면 그 구역 카메라로 Factory IO 화면이 갑니다.\n\n"
     + "· 구역마다 높은 설비(랙·크레인 …)에 덜 가리는 방향을 골라 기본 카메라로 둡니다.\n"
-    + (o.views ? "· '방향 여럿'이 켜져 있어 구역마다 다섯 개(기본 · 90°씩 돈 셋 · 위)를 넣습니다 — [보는 방향] 단추로 바로 바꿀 수 있습니다.\n" : "· 구역마다 하나씩 넣습니다('방향 여럿'을 켜면 다섯 개씩).\n")
+    + (o.views ? "· 구역마다 다섯 개(처음 방향 · 90°씩 돌린 셋 · 위에서)를 넣습니다 — [돌려 보기] 단추로 바로 바꿀 수 있습니다.\n" : "· 구역마다 하나씩 넣습니다('돌려 볼 수 있게 방향마다 저장'을 켜면 다섯 개씩).\n")
     + "· 기존 카메라는 그대로 두고 그 뒤에 'GXW 01 - …' 이름으로 넣습니다(다시 누르면 새로 만듭니다).\n· 원본은 같은 폴더에 백업으로 남습니다.\n· Factory IO에서 그 장면이 열려 있으면, 고친 뒤 저장하지 말고 장면을 다시 여세요.\n\n계속할까요?")) return;
   const r = await api("scene_add_cameras", path || null, o);
   if (!r?.ok) return;
@@ -814,7 +864,12 @@ function camBarBind(el) {
     const r = await api("fio_control", "run", true);
     if (r?.ok) { const c = MAPVIEW.cam; MAPVIEW.cam = -1; setTimeout(() => fioCamera(c < 0 ? 0 : c), 900); }       // 실행된 뒤 같은 카메라를 다시 보낸다
   });
-  el.addEventListener("click", (e) => { const b = e.target.closest("button[data-cam]"); if (b) fioCamera(+b.dataset.cam); });
+  el.addEventListener("click", (e) => {
+    const rot = e.target.closest("[data-camrot]"), step = e.target.closest("[data-camstep]");
+    if (rot) camRot(+rot.dataset.camrot); else if (step) camStep(+step.dataset.camstep);
+  });
+  el.addEventListener("change", (e) => { if ("camsel" in e.target.dataset && +e.target.value >= 0) fioCamera(camWithDir(camLayout(), +e.target.value)); });
+  el.addEventListener("toggle", (e) => { if (e.target.classList?.contains("cam-make")) lsSet("gx_cam_make", e.target.open ? "1" : "0"); }, true);
   el.addEventListener("change", async (e) => {
     if ("camauto" in e.target.dataset) { lsSet("gx_cam_auto", e.target.checked ? "1" : "0"); $$("[data-camauto]").forEach((x) => (x.checked = e.target.checked)); }
     if ("cambase" in e.target.dataset) { await saveSettings({ fio_cam_first: +e.target.value }); MAPVIEW.cam = -1; $$("[data-cambase]").forEach((x) => (x.value = e.target.value)); }

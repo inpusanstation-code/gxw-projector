@@ -618,15 +618,33 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sc-map .mark.start { stroke: #14803C; } .sc-map .mark.end { stroke: #C5221F; }
 .sc-map .marktx { font: 700 0.55px var(--sans); pointer-events: none; paint-order: stroke; stroke: #fff; stroke-width: 0.14px; }
 .sc-map .marktx.start { fill: #14803C; } .sc-map .marktx.end { fill: #C5221F; }
-.sc-map .cam { fill: #6B4FB8; opacity: 0.55; cursor: pointer; } .sc-map .cam:hover, .sc-map .cam.cur { opacity: 1; }
+.sc-map .cam { cursor: pointer; } .sc-map .cam circle { fill: #6B4FB8; stroke: #fff; stroke-width: 0.08; opacity: 0.8; }
+.sc-map .cam.orig circle { fill: #2F5FA8; } .sc-map .cam.mine circle { fill: #D9730D; }
+.sc-map .cam text { font-size: 0.72px; font-weight: 700; fill: #fff; text-anchor: middle; pointer-events: none; }
+.sc-map .cam:hover circle, .sc-map .cam.cur circle { opacity: 1; stroke: #111; stroke-width: 0.14; }
+.sc-map .camview line { stroke: #111; stroke-width: 0.16; stroke-dasharray: 0.5 0.3; opacity: 0.75; }
+.sc-map .camview .eye { fill: #111; } .sc-map .camview .top { fill: none; stroke: #111; stroke-width: 0.16; stroke-dasharray: 0.5 0.3; }
 .sc-map .grp { font: 0.5px var(--sans); fill: #7A8494; pointer-events: none; }
-.sc-cambar { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; padding: 3px 6px; font-size: 0.8rem; border-top: 1px solid var(--line); }
-.sc-cambar button { font: inherit; border: 1px solid #B9A8E6; background: #F3EFFC; border-radius: 3px; padding: 0 6px; height: 20px; cursor: pointer; white-space: nowrap; }
-.sc-cambar button.cur { background: #6B4FB8; color: #fff; }
-.sc-cambar label { display: flex; align-items: center; gap: 3px; color: var(--muted); white-space: nowrap; }
-.sc-cambar select { font: inherit; height: 20px; width: auto; flex: none; }
-.sc-camdir { display: inline-flex; gap: 3px; align-items: center; margin-left: 6px; padding-left: 6px; border-left: 1px solid var(--line); }
+.sc-cambar { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 6px 8px; font-size: 0.86rem; border-top: 1px solid var(--line); }
+.sc-cambar button { font: inherit; border: 1px solid #B7BCC4; background: #fff; border-radius: 4px; padding: 0 9px; height: 26px; cursor: pointer; white-space: nowrap; }
+.sc-cambar button:hover { border-color: var(--accent); }
+.sc-cambar button.cur { background: #6B4FB8; border-color: #6B4FB8; color: #fff; }
+.sc-cambar label { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.sc-cambar select { font: inherit; height: 26px; width: auto; flex: none; max-width: 100%; }
+.sc-cambar select[data-camsel] { min-width: 230px; font-weight: 600; }
+.cam-row { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.cam-row .cam-lbl { color: var(--muted); font-weight: 600; }
+.sc-camdir { display: inline-flex; gap: 5px; align-items: center; margin-left: 4px; padding-left: 12px; border-left: 1px solid var(--line); }
 .sc-camdir[hidden] { display: none; }
+.cam-make { flex-basis: 100%; }
+.cam-make > summary { cursor: pointer; color: var(--muted); padding: 2px 0; }
+.cam-box { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; padding: 6px 8px; margin-top: 5px; border: 1px solid var(--line); border-radius: 5px; background: #FAFBFC; }
+.cam-box > b { flex: none; } .cam-box > span { color: var(--muted); }
+.cam-box .cam-row { margin-top: 2px; }
+.sc-cambar button.cam-go { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.cam-key { display: inline-block; width: 11px; height: 11px; border-radius: 50%; vertical-align: -1px; background: #6B4FB8; }
+.cam-key.orig { background: #2F5FA8; } .cam-key.mine { background: #D9730D; }
+.cam-tech { cursor: help; color: var(--muted); }
 .ctx-menu { position: fixed; z-index: 9999; min-width: 200px; max-width: 380px; padding: 4px; background: #fff; border: 1px solid var(--line); border-radius: 5px; box-shadow: 0 6px 22px rgba(0, 0, 0, 0.22); font-size: 0.85rem; }
 .ctx-menu button { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-radius: 3px; padding: 5px 9px; cursor: pointer; }
 .ctx-menu button:hover { background: #E8F0FB; }
@@ -696,6 +714,6 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sc-camwarn li { margin: 1px 0; }
 .sc-wire { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
 .sc-wire span { font-weight: 400; }
-.sc-camstat { flex-basis: 100%; font-size: 0.8rem; color: var(--muted); }
+.sc-camstat { flex-basis: 100%; font-size: 0.86rem; }
 .sc-camstat.bad { color: #8A4B00; background: #FFF6D6; border: 1px solid #E6CF8A; border-radius: 3px; padding: 2px 6px; }
 .sc-camstat[hidden] { display: none; }

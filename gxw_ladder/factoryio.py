@@ -317,7 +317,7 @@ SCENERY = ("MetalCorner", "PlatformPillar", "PlatformS", "PlatformL", "Safeguard
 
 
 def read_layout(path: str | Path, scene: dict | None = None) -> dict:
-    """장면 파일 → {parts[{i, prefab, kind, x, z, y, fx, fz, len, tags[{name, table, addr, device}], group}], cameras[{name, x, z}], bounds[x0, z0, x1, z1]} (미터).
+    """장면 파일 → {parts[{i, prefab, kind, x, z, y, fx, fz, len, tags[{name, table, addr, device}], group}], cameras[{name, x, z(보는 점), cx, cz(카메라 자리)}], bounds[x0, z0, x1, z1]} (미터).
     위치가 없는 물체는 뺀다. kind: conveyor(길이를 아는 것) · io(태그가 있는 설비) · scenery(태그 없는 것)."""
     import re
     p = Path(path)
@@ -359,6 +359,9 @@ def read_layout(path: str | Path, scene: dict | None = None) -> dict:
         if c.get("Name") and c.get("Name") != "Current" and piv is not None:
             try:
                 cams.append({"name": c.get("Name"), "x": float(piv.get("X") or 0), "z": float(piv.get("Z") or 0)})
+                pos = c.find("Data/CameraPosition")           # 카메라가 서 있는 자리(배치도에 '어디서 보는지'를 그린다) — 없으면 뺀다
+                if pos is not None:
+                    cams[-1].update(cx=float(pos.get("X") or 0), cz=float(pos.get("Z") or 0))
             except ValueError:
                 continue
     xs, zs = [q["x"] for q in parts] or [0.0], [q["z"] for q in parts] or [0.0]

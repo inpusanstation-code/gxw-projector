@@ -361,6 +361,7 @@ def test_layout_gives_positions_in_metres_with_tags_and_saved_cameras(tmp_path, 
     assert sens["kind"] == "io" and sens["tags"][0]["device"] == "X4" and (sens["x"], sens["z"]) == (12.0, 24.0)
     assert scen["kind"] == "scenery" and scen["tags"] == []
     assert [c["name"] for c in L["cameras"]] == ["01 - Line", "02 - Far"] and L["cameras"][0]["x"] == 10.0      # 'Current'는 뺀다
+    assert all("cx" in c and "cz" in c for c in L["cameras"])                                                   # 카메라가 서 있는 자리도(배치도에 보는 방향을 그린다)
     assert L["bounds"] == [10.0, 5.0, 50.0, 24.0]
     # 앱: 장면 정보에 배치가 따라오고, 카메라 전환은 카메라 태그 주소(Holding Register 1)에 번호 + 첫 번호를 쓴다
     app = pytest.importorskip("app")
