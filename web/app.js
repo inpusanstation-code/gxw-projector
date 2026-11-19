@@ -920,7 +920,9 @@ class LayoutMap {
       if (e.button !== 0 || !this.vb) return;
       e.stopPropagation();
       if (e.target.closest?.(".camview .eye") && this.cb.onCamMove) { eye = { cam: MAPVIEW.cam, moved: false }; svg.setPointerCapture(e.pointerId); svg.classList.add("eyedrag"); return; }
-      drag = { x: e.clientX, y: e.clientY, vb: [...this.vb], moved: false }; svg.setPointerCapture(e.pointerId);
+      // 네모로 고르기(cb.onBox가 있을 때): Ctrl(⌘)·Shift를 누르고 끌거나, [끌어서 고르기]를 켜 두고 끌면 화면을 옮기지 않고 네모를 그린다
+      const box = !!this.cb.onBox && (e.ctrlKey || e.metaKey || e.shiftKey || this.boxMode);
+      drag = { x: e.clientX, y: e.clientY, vb: [...this.vb], moved: false, box, at: toMap(e) }; svg.setPointerCapture(e.pointerId);
     });
     svg.addEventListener("mousedown", (e) => e.stopPropagation());             // 창을 끌어 옮기는 것과 섞이지 않게
     svg.addEventListener("pointermove", (e) => {
@@ -936,6 +938,12 @@ class LayoutMap {
       if (!drag) return;
       const s = toMap(e)[2], dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; svg.classList.add("drag"); }
+      if (drag.moved && drag.box) {                             // 네모(배치도 좌표)
+        const [mx, my] = toMap(e), x0 = Math.min(mx, drag.at[0]), y0 = Math.min(my, drag.at[1]), w = Math.abs(mx - drag.at[0]), h = Math.abs(my - drag.at[1]);
+        if (!drag.el) { drag.el = document.createElementNS("http://www.w3.org/2000/svg", "rect"); drag.el.setAttribute("class", "selbox"); svg.appendChild(drag.el); }
+        drag.el.setAttribute("x", x0); drag.el.setAttribute("y", y0); drag.el.setAttribute("width", w); drag.el.setAttribute("height", h); drag.rect = [x0, y0, x0 + w, y0 + h];
+        return;
+      }
       if (drag.moved) { this.vb = [drag.vb[0] - dx * s, drag.vb[1] - dy * s, drag.vb[2], drag.vb[3]]; this.view(); }
     });
     svg.addEventListener("contextmenu", (e) => {               // 우클릭: 그 자리에 카메라 넣기 / 넣은 카메라 지우기
@@ -957,6 +965,12 @@ class LayoutMap {
         return;
       }
       const was = drag; drag = null; svg.classList.remove("drag");
+      if (was?.el) was.el.remove();
+      if (was?.box && was.moved && was.rect) {                  // 네모 안에 가운데가 든 설비·센서 → cb.onBox(번호들)
+        const [x0, y0, x1, y1] = was.rect;
+        const inside = (this.L?.parts || []).filter((q) => { const [px, py] = this.xy(q.x, q.z); return px >= x0 && px <= x1 && py >= y0 && py <= y1; }).map((q) => q.i);
+        this.cb.onBox(inside, e); return;
+      }
       if (!was || was.moved) return;
       const under = document.elementsFromPoint(e.clientX, e.clientY).filter((x) => svg.contains(x));          // 겹쳐 있으면 그 아래 것도 본다
       const pick = (sel) => under.map((x) => x.closest?.(sel)).find(Boolean), part = pick(".part"), cam = pick(".cam"), hd = pick(".hd");
@@ -2241,7 +2255,7 @@ function fvSend(ev) {
 }
 /* Factory IO 화면 창의 배치도: 이 프로젝트에 이어진 장면(매핑의 scene)의 설비 위치. 설비를 누르면 그 입출력(이 프로젝트의 PLC 장치)이 나오고,
    장치를 누르면 래더에서 그 장치를 쓰는 자리로, [이 설비로 묻기·고치기]는 AI 해설 패널에 '가리킨 설비'로 넘긴다. Factory IO는 가까운 저장 카메라로. */
-const FVMAP = new LayoutMap($("#fvMap"), { onPart: (i, e) => { fvPart(i); if (typeof qaPickPart === "function") qaPickPart(i, e); }, onCam: (i) => fioCamera(i), onBlank: () => fvPart(null),
+const FVMAP = new LayoutMap($("#fvMap"), { onPart: (i, e) => { fvPart(i); if (typeof qaPickPart === "function") qaPickPart(i, e); }, onBox: (list, e) => qaPickBox(list, e), onCam: (i) => fioCamera(i), onBlank: () => fvPart(null),
   onMenu: (ev) => mapMenu(FVMAP, ev, FV.layout?.path || "", $("#fvCamBar")._afterWire),
   onCamMove: (i, x, z) => camMoved(FVMAP, i, x, z, FV.layout?.path || ""), onCamAim: (x, z) => camAim(FVMAP, x, z) });
 const FV_PART_HINT = "설비를 누르면 그 입출력과, 래더에서 쓰이는 자리를 볼 수 있습니다.";
@@ -2659,6 +2673,20 @@ function qaPickPart(i, e) {                                  // 배치도에서 
     qaQueueGo(keep >= 0 ? keep : Math.min(QA.qi, QA.queue.length - 1));
   } else { QA.queue = [i]; qaQueueGo(0); }
 }
+/* 끌어서(네모) 여러 설비·센서를 한 번에 차례에 넣는다(사용자: "드레그로도 복수의 설비, 센서 등을 부분 qa 요소로 넣을 수 있도록"):
+   배치도에서 Ctrl·Shift를 누르고 끌거나 [끌어서 고르기](`FVMAP.boxMode`)를 켜고 끈다. 입출력이 이어진 것만, **흐름 순서대로**(그 설비를 쓰는 줄·첫 단계 → 규칙으로만 움직이는 것 → 안 쓰이는 것, 같으면 왼쪽부터) 차례 끝에 붙인다. */
+function qaPickBox(list, e) {
+  if (!QA.on) { toast("QA 세션에서 쓰는 기능입니다 — 도구 모음의 [QA 세션]을 먼저 켜세요", true, 5000); return; }
+  if (!QA.st?.lines) return;
+  const P = FVMAP.L?.parts || [], ok = list.filter((i) => (P[i]?.tags || []).some((t) => t.device) && !QA.queue.includes(i));
+  if (!ok.length) { toast(list.length ? "네모 안의 설비는 이미 차례에 있거나 이어진 입출력이 없습니다" : "네모 안에 설비가 없습니다", true, 4000); return; }
+  const key = (i) => { const x = qaPartScope(QA.st, i); return x?.l ? [0, x.li, x.z.from] : x && !x.z.unused ? [1, 0, 0] : [2, 0, 0]; };
+  ok.sort((a, b) => { const ka = key(a), kb = key(b); return ka[0] - kb[0] || ka[1] - kb[1] || ka[2] - kb[2] || P[a].x - P[b].x; });
+  const empty = !QA.queue.length;
+  QA.queue.push(...ok);
+  qaQueueGo(empty ? 0 : QA.qi);
+  toast(`설비·센서 ${ok.length}개를 QA 차례에 넣었습니다 (모두 ${QA.queue.length}개 — 흐름 순서대로)`, false, 5000);
+}
 function qaNextZone() {                                      // 됐다 → 이 구역을 '해결'로 표시하고 다음 구역으로(줄의 끝이면 다음 줄의 첫 구역)
   if (QA.queue.length) {                                     // 고른 설비 줄: 지금 것을 '됐다'로 표시하고 다음 설비로
     QA.doneParts[QA.queue[QA.qi]] = true;
@@ -2725,12 +2753,12 @@ function qaNowHTML(r) {
   if (!x) {                                                  // 아직 구역을 안 골랐다 → 고르게 한다(멈춘 곳이 있으면 맨 앞 것을 권한다)
     const l = stalls[0], z = l && qaZone(l);
     return applied + box("todo", "①", "QA할 설비를 고르세요",
-      `<div class="qa2-sub"><b>배치도에서 QA할 설비를 누르세요.</b> <b>Ctrl+클릭</b>으로 여러 개를 고르면 누른 순서대로 하나씩 진행합니다(다시 Ctrl+클릭하면 뺌). 아래 줄의 구역 칩을 누르면 구역 단위로도 볼 수 있습니다.</div>`
+      `<div class="qa2-sub"><b>배치도에서 QA할 설비를 누르세요.</b> <b>Ctrl+클릭</b>으로 여러 개를 고르면 누른 순서대로 하나씩 진행합니다(다시 Ctrl+클릭하면 뺌). <b>Ctrl+끌기</b>(또는 배치도 위 [끌어서 고르기])로 네모 안의 설비·센서를 한 번에 넣을 수도 있습니다. 아래 줄의 구역 칩을 누르면 구역 단위로도 볼 수 있습니다.</div>`
       + (l ? `<div class="qa2-acts"><button class="btn primary" data-qapick="${r.lines.indexOf(l)}.${l.zones.indexOf(z)}">추천: ${esc(l.name)} · ${esc(z?.name || "")} 구역부터 (지금 멈춰 있음)</button>${stalls.length > 1 ? `<span class="qa2-sub">멈춘 줄 ${stalls.length}개 가운데 맨 앞</span>` : ""}</div>`
            : (r.lines[0]?.zones?.length ? `<div class="qa2-acts"><button class="btn primary" data-qapick="0.0">${esc(r.lines[0].name)} · ${esc(r.lines[0].zones[0].name)} 구역부터</button></div>` : "")));
   }
   const isPart = x.z.part != null, nq = QA.queue.length;
-  const queue = isPart && nq ? `<div class="qa2-queue">${QA.queue.map((pi, n) => `${n ? `<i class="qa2-arr">›</i>` : ""}<span class="qa2-z ${n === QA.qi ? "now" : QA.doneParts[pi] ? "done" : "todo"}" data-qaq="${n}" title="누르면 이 설비로">${n + 1}. ${esc(qaPartName(pi))}${QA.doneParts[pi] ? " ✓" : ""}</span>`).join("")}<span class="qa2-sub">Ctrl+클릭으로 더하기·빼기</span></div>` : "";
+  const queue = isPart && nq ? `<div class="qa2-queue">${QA.queue.map((pi, n) => `${n ? `<i class="qa2-arr">›</i>` : ""}<span class="qa2-z ${n === QA.qi ? "now" : QA.doneParts[pi] ? "done" : "todo"}" data-qaq="${n}" title="누르면 이 설비로">${n + 1}. ${esc(qaPartName(pi))}${QA.doneParts[pi] ? " ✓" : ""}</span>`).join("")}<button class="pane-btn" data-qaqclear title="고른 설비를 모두 비운다">비우기</button><span class="qa2-sub">Ctrl+클릭 = 더하기·빼기 · Ctrl+끌기 = 네모로 여러 개</span></div>` : "";
   const nextBtn = (hot) => `<button class="btn ${hot ? "primary" : ""}" data-qanext title="이 설비를 '됐다'로 표시하고 다음으로 넘어간다">✔ 됐다 — ${isPart ? (QA.qi + 1 < nq ? `다음 설비 [${esc(qaPartName(QA.queue[QA.qi + 1]))}]로` : "끝") : "다음 구역으로"}</button>`;
   if (isPart && !x.l) {                                      // 단계가 쓰지 않는 설비: 늘 보는 분류·늘 켜 둘 설비로만 움직이거나, 아예 안 쓰임
     const z0 = x.z;
@@ -2804,6 +2832,7 @@ async function qaStart() {
 function qaEnd() { QA.on = false; clearTimeout(QA.timer); $("#qaBtn").classList.remove("on"); $("#qaTb").classList.remove("on"); FVMAP.setFocus([]); qaPaint(); }
 $("#qaBtn").addEventListener("click", () => (QA.on ? qaEnd() : qaStart()));
 $("#qaTb").addEventListener("click", () => (QA.on ? qaEnd() : qaStart()));
+$("#fvMapBox2").addEventListener("click", (e) => { FVMAP.boxMode = !FVMAP.boxMode; e.currentTarget.classList.toggle("on", FVMAP.boxMode); $("#fvMap").classList.toggle("boxmode", FVMAP.boxMode); });
 camGestures($("#fvImg")); camGestures($("#scImg"));
 async function qaReset() {                                   // 줄마다 단계 0 + Factory IO 껐다 켜기 → 처음부터
   const r = await api("qa_restart"); if (!r?.ok) return false;
@@ -2867,6 +2896,7 @@ $("#qaBoard").addEventListener("pointerdown", (e) => {        // 줄 표는 0.7�
     $("#tutorInput").value = ""; syncClear($("#tutorInput"));
     qaFixAsk(qaTargetProblem(x, note), (x.z.part != null ? `설비 ${x.z.name}` : `${x.l.name} · ${x.z.name} 구역`) + (note ? ` · 본 것: ${note}` : ""));
   }
+  else if (e.target.closest("[data-qaqclear]")) { QA.queue = []; QA.qi = 0; QA.target = null; qaPaint(); }
   else if (e.target.closest("[data-qanext]")) qaNextZone();
   else if (e.target.closest("[data-qaq]")) { qaQueueGo(+e.target.closest("[data-qaq]").dataset.qaq); const q = FVMAP.L?.parts?.[QA.queue[QA.qi]]; if (q) { FVMAP.select(q.i, true); fvPart(q.i); } }
   else if (e.target.closest("[data-qapick]")) { const [a, b2] = e.target.closest("[data-qapick]").dataset.qapick.split("."); qaSetTarget(+a, +b2); }

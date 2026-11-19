@@ -988,3 +988,7 @@ img.cam-drag { cursor: grab; touch-action: none; user-select: none; } img.cam-dr
 .qa2-set-t td { border: 1px solid var(--line); padding: 3px 6px; vertical-align: top; } .qa2-set-t td.v { white-space: nowrap; } .qa2-set-t s { color: var(--muted); }
 
 .qa2-queue { display: flex; flex-wrap: wrap; gap: 3px 2px; align-items: center; margin-top: 6px; }
+
+.sc-map .selbox { fill: rgba(26, 95, 180, 0.12); stroke: #1A5FB4; stroke-width: 0.08; stroke-dasharray: 0.3 0.2; pointer-events: none; }
+.sc-map.boxmode { cursor: crosshair; }
+#fvMapBox2.on { background: #DCE9FB; border-color: #1A5FB4; color: #1A5FB4; font-weight: 700; }
