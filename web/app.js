@@ -111,6 +111,7 @@ const MENUS = () => [
     ["이해 확인 문제", "", () => openTutor("quiz"), !P.proj],
     "-",
     ["문제 고치기… (Factory IO에서 본 문제를 AI가 래더에서 고침)", "", async () => { await openTutor(); $("#tutorInput").focus(); }, !P.proj],
+    ["자동 시운전… (돌려 보고 시작→끝이 될 때까지 AI가 고침)", "", () => trialOpen(), !P.proj],
     ["마지막 수정 되돌리기", "", () => $("#fixUndo").click(), $("#fixUndo").disabled],
   ]],
   ["도움말(H)", [
@@ -1383,6 +1384,7 @@ function fvMouseOn() { return $("#fvMouse").checked && !$("#fvImg").hidden; }
 function fvToggle(on) {
   const el = $("#fioView"), show_ = on ?? el.hidden;
   el.hidden = !show_; $("#fioBtn").classList.toggle("on", show_);
+  if (show_ && !el.style.left) el.style.right = ($("#tutorPane").hidden ? 18 : $("#tutorPane").offsetWidth + 26) + "px";   // 옮긴 적이 없으면 해설 패널을 가리지 않는 자리에
   if (show_) { fvTick(); fvLoadCtl().then(fvCtlState); if (lsGet("gx_fio_map") === "1") fvMapToggle(true); } else { clearTimeout(FV.timer); clearTimeout(FV.stTimer); clearTimeout(FV.mapTimer); }
   fvSave(); renderMenubar();
 }
@@ -1496,6 +1498,94 @@ $("#tutorList").addEventListener("click", async (e) => {
   else if (vf && card) { vf.disabled = true; fixAsk("", vf.dataset.fixverify, card); }
   else if (e.target.closest("[data-fixdrop]")) e.target.closest(".fix-acts").innerHTML = `<span class="fix-state">버렸습니다</span>`;
 });
+/* ---------------- 자동 시운전 ----------------
+   래더를 Factory IO에 붙여 돌려 보고(파이썬 trial.py), 시작 지점 센서가 켜진 뒤 끝 지점 센서가 켜지는지 본다. 안 되면 그동안의 기록과 화면을 AI에게 주고
+   고친 것을 바로 적용해 다시 돌린다(최대 횟수까지). 진행은 이 카드에 번마다 적히고, [멈춤]으로 언제든 끝낸다. 끝나면 [처음 래더로 되돌리기]. */
+const TR = { card: null, timer: 0 };
+async function trialOpen() {
+  if (!P.proj) { toast("먼저 프로젝트를 여세요"); return; }
+  await openTutor();
+  const info = await api("trial_info");
+  if (!info?.ok) return;
+  if (info.running) { trialWatch(TR.card || trialCard()); return; }
+  const card = trialCard();
+  const opts = (sel, none) => (none ? `<option value="">${none}</option>` : "") + info.inputs.map((x) => `<option value="${esc(x.dev)}" ${x.dev === sel ? "selected" : ""}>${esc(x.dev)} ${esc(x.name)}</option>`).join("");
+  card.body.innerHTML = `<div class="trial-form">
+    <label><span>시작 지점</span><select data-tr="start">${opts(info.start, "없음 — 운전을 시작한 때부터 잰다")}</select></label>
+    <label><span>끝 지점</span><select data-tr="end">${opts(info.end, "고르세요")}</select></label>
+    <label><span>시작 버튼</span><select data-tr="start_btn">${opts(info.start_btn, "없음 — 래더가 스스로 시작")}</select></label>
+    <label><span>제한 시간</span><input type="number" data-tr="timeout" min="3" max="900" value="60"> 초 안에 끝 지점까지 &nbsp; <span>최대</span><input type="number" data-tr="rounds" min="1" max="10" value="5"> 번</label>
+    ${info.spec_text ? `<div class="hint">이 장면에 저장해 둔 공정 설계를 AI에게 같이 줍니다.</div>` : `<div class="hint">공정 설계가 없으면 AI는 래더·기록·화면만 보고 고칩니다 — [Factory IO 장면에서 래더 만들기]에서 설계를 해 두면 더 잘 고칩니다.</div>`}
+    ${info.can_reset ? `<div class="hint">번마다 Factory IO 장면을 처음 상태로 돌린 뒤 돌립니다(FACTORY I/O (Run) 태그).</div>` : `<div class="warnc">이 장면은 FACTORY I/O (Run) 태그가 이어져 있지 않아 앱이 장면을 리셋하지 못합니다 — 번마다 앞선 상태에서 이어서 돌립니다. 깨끗하게 하려면 Factory IO에서 직접 리셋하거나, DRIVERS 화면에서 그 태그를 Coils 칸에 이어 두세요.</div>`}
+    ${info.connected ? "" : `<div class="hint">Factory IO에 아직 연결돼 있지 않습니다 — 시작하면 연결합니다(드라이버가 CONNECT 상태여야 합니다).</div>`}
+    <div class="hint">시작 버튼을 고르면 앱이 0.5초 눌러 줍니다. 실패하면 AI(${esc(info.ai_label || "AI 연결 없음")})가 고친 것을 <b>확인 없이 바로 적용</b>하고 다시 돌립니다. 끝난 뒤 처음 래더로 되돌릴 수 있습니다.</div>
+    <div class="fix-acts"><button class="btn primary small" data-trgo>시운전 시작</button><button class="btn small" data-trclose>닫기</button></div></div>`;
+  card.info = info;
+}
+function trialCard() {
+  const el = tutorCard("자동 시운전", "", "");
+  el.classList.add("fix-card", "trial-card");
+  const body = document.createElement("div"); el.append(body);
+  const card = { el, body, topic: "process", turns: [], fix: true };
+  Tutor.cards.unshift(card); TR.card = card;
+  return card;
+}
+function trialPaint(card, t, canUndo) {
+  const st = { running: "돌리는 중…", success: "성공", gave_up: "끝까지 가지 못했습니다", need_user: "사람이 봐야 합니다", stopped: "멈춤", error: "오류" }[t.state] || t.state;
+  const c = t.cfg, dn = (d) => d ? `${d}` : "—";
+  let h = `<div class="hint" style="font-size:0.82rem;color:var(--muted)">시작 ${esc(dn(c.start))} → 끝 ${esc(dn(c.end))} · ${c.timeout}초 · 최대 ${c.rounds}번</div><div class="trial-rounds">`;
+  for (const r of t.rounds) {
+    h += `<div class="trial-round ${r.state}"><b>${r.round}번째</b>${r.state === "running" ? `<span class="spin"></span> ` : ""}${esc(r.note || "")}`
+      + (r.cause ? `<div class="tutor-a">${esc(r.cause)}</div>` : "")
+      + (r.diff || []).map((d) => `<div class="fix-diff"><header><span class="steplink" data-step="${d.step}">스텝 ${d.step}</span><b>${ACT_KO[d.action] || d.action}</b></header>${d.before && d.action !== "insert_before" ? `<pre class="del">${esc(d.before)}</pre>` : ""}${d.after ? `<pre class="add">${esc(d.after)}</pre>` : ""}${d.why ? `<div class="why">${esc(d.why)}</div>` : ""}</div>`).join("")
+      + (r.scene_advice ? `<div class="tutor-a"><b>Factory IO 장면에서 손볼 것:</b> ${esc(r.scene_advice)}</div>` : "")
+      + ((r.errors || []).length ? `<div class="tutor-a err">${esc(r.errors.join("\n"))}</div>` : "") + `</div>`;
+  }
+  h += `</div>`;
+  if (t.state === "running") h += `<div class="fix-acts"><button class="btn small" data-trstop>멈춤</button><span class="fix-state">Factory IO 화면 창을 띄워 두면 돌아가는 것을 볼 수 있습니다</span></div>`;
+  else h += `<div class="trial-end ${t.state === "success" ? "success" : "bad"}">${esc(st)} — ${esc(t.message || "")}</div><div class="fix-acts">${t.applied > 0 ? `<button class="btn small" data-trrevert title="이 시운전이 적용한 수정 ${t.applied}개를 모두 되돌린다">처음 래더로 되돌리기 (${t.applied})</button>` : ""}<button class="btn small" data-tragain>다시 시운전</button></div>`;
+  card.body.innerHTML = h;
+  $$(".tutor-a", card.body).forEach((a) => !a.classList.contains("err") && tutorLinkify(a));
+  $("#fixUndo").disabled = !canUndo;
+}
+async function trialWatch(card) {
+  clearTimeout(TR.timer);
+  let r = null; try { r = await window.pywebview.api.trial_poll(); } catch (e) { /* 다음에 */ }
+  const t = r?.trial; if (!t) return;
+  const sig = JSON.stringify([t.state, t.applied, t.rounds.map((x) => [x.state, x.note, !!x.cause])]);
+  if (sig !== card.sig) {
+    const applied = t.applied !== card.applied;
+    card.sig = sig; card.applied = t.applied;
+    trialPaint(card, t, r.can_undo);
+    if (applied) fixRefresh();                              // AI가 고친 래더를 화면에
+  }
+  if (t.state === "running") { Tutor.busy = "fix"; tutorButtons(); TR.timer = setTimeout(() => trialWatch(card), 500); }
+  else { Tutor.busy = null; tutorButtons(); }
+}
+$("#trialBtn").addEventListener("click", trialOpen);
+$("#tutorList").addEventListener("click", async (e) => {
+  const card = TR.card; if (!card || !card.el.contains(e.target)) return;
+  if (e.target.closest("[data-trclose]")) { card.el.remove(); TR.card = null; return; }
+  if (e.target.closest("[data-trstop]")) { e.target.closest("[data-trstop]").disabled = true; await api("trial_stop"); return; }
+  if (e.target.closest("[data-tragain]")) { card.el.remove(); TR.card = null; trialOpen(); return; }
+  if (e.target.closest("[data-trrevert]")) {
+    const r = await api("trial_revert");
+    if (r?.ok) { toast(`처음 래더로 되돌렸습니다 (수정 ${r.undone}개)`); fixRefresh(); card.sig = ""; trialWatch(card); }
+    return;
+  }
+  if (e.target.closest("[data-trgo]")) {
+    const cfg = { spec_text: card.info?.spec_text || "" };
+    $$("[data-tr]", card.body).forEach((el) => (cfg[el.dataset.tr] = el.value));
+    if (!cfg.end) { toast("끝 지점을 고르세요", true); return; }
+    const b = e.target.closest("[data-trgo]"); b.disabled = true; b.innerHTML = `<span class="spin"></span> 시작하는 중…`;
+    const r = await api("trial_start", cfg);
+    if (!r?.ok) { b.disabled = false; b.textContent = "시운전 시작"; return; }
+    card.sig = ""; card.applied = 0;
+    if ($("#fioView").hidden) fvToggle(true);                // 돌아가는 것을 볼 수 있게 화면 창을 띄운다
+    trialWatch(card);
+  }
+});
+
 $("#fixUndo").addEventListener("click", async () => {
   const r = await api("fix_undo");
   if (!r?.ok) { toast(r?.error || "되돌리지 못했습니다", true); return; }

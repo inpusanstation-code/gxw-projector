@@ -48,6 +48,7 @@ import prompts
 import tutor
 import fixer
 import scenegen
+import trial
 from webview2 import require_webview2
 
 APP_NAME = "GXW Ladder"
@@ -169,6 +170,7 @@ class Api:
         self._upd_ready = None   # 받아 둔 업데이트(다시 시작 대기)
         self._rec = fixer.Recorder(self)             # 장치가 바뀐 순간의 기록 — 문제 고치기에서 AI의 눈
         self._fio_pid_at, self._fio_pid_val, self._fio_view_logged = 0.0, None, False
+        self._trial = None                           # 자동 시운전(trial.Trial) — 한 번에 하나
         self._scene_jobs = {}                        # 장면에서 래더 만들기 작업(scene_generate)
         self._fio_srv, self._fio_srv_at = None, 0.0   # 응답하는 Factory IO Modbus 서버(15초 기억)
         self._fio_ctl = None                         # 제어 태그 주소(fio_controls가 채움)
@@ -639,6 +641,80 @@ class Api:
         for d, v in u["values"].items():
             self.plc_write(d, v)
         return {"ok": True, "summary": u["summary"], "can_undo": bool(self._fix_undo)}
+
+    # ---------- 자동 시운전 (trial.py) ----------
+    def trial_info(self):
+        """시운전 설정 창에 채울 것: 고를 수 있는 센서, 이 프로젝트의 장면에 저장해 둔 공정 설계의 시작·끝 지점·시작 버튼, 리셋할 수 있는지, 연결 상태"""
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        m = self._rt.mapping
+        names = m.get("names") or {}
+        inputs = [{"dev": d, "name": names.get(d, "")} for d, _a in sorted((m.get("inputs") or {}).items(), key=lambda kv: kv[1])]
+        scene = m.get("scene") or ""
+        spec = self._spec_load(scene) if scene else None
+        spec_text = ""
+        if spec:
+            try:
+                import flowgen
+                from gxw_ladder import factoryio
+                sc = factoryio.read_scene(scene)
+                spec_text = flowgen.spec_text(flowgen.normalize(spec, sc), sc)
+            except Exception:  # noqa: BLE001 — 설계가 덜 채워졌으면 글 없이
+                spec_text = ""
+        known = {x["dev"] for x in inputs}
+        pick = lambda k: str((spec or {}).get(k) or "").upper() if str((spec or {}).get(k) or "").upper() in known else ""  # noqa: E731
+        if self._fio_ctl is None:
+            try:
+                self.fio_controls()                          # Run 태그가 이어져 있는지(장면을 리셋할 수 있는지)
+            except Exception:  # noqa: BLE001
+                pass
+        link = self._rt.link
+        return {"ok": True, "inputs": inputs, "start": pick("start"), "end": pick("end"), "start_btn": pick("start_btn"), "spec_text": spec_text,
+                "can_reset": bool(self._fio_ctl and "run" in self._fio_ctl.get("ctl", {})), "connected": bool(link and link.connected),
+                "ai_label": self._llm().label, "running": bool(self._trial and self._trial.state == "running")}
+
+    def trial_start(self, cfg):
+        """자동 시운전을 시작한다 — cfg = {start, end, start_btn, timeout, rounds, reset, spec_text, connect}. 화면은 trial_poll로 묻는다."""
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        if self._trial and self._trial.state == "running":
+            return {"ok": False, "error": "시운전이 이미 돌고 있습니다"}
+        try:
+            c = trial.normalize(cfg, set(self._rt.mapping.get("inputs") or {}))
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        if (cfg or {}).get("connect", True) and not (self._rt.link and self._rt.link.connected):
+            srv = self._fio_server()                         # Factory IO가 연 포트로 붙는다(502가 아닐 수 있다)
+            r = self.fio_connect({"fio_host": srv["host"], "fio_port": srv["port"], "mb_master": "tcp"} if srv else None)
+            if not r.get("ok"):                             # fio_connect가 먼저 한 번 붙여 보고 결과를 준다
+                return {"ok": False, "error": "Factory IO에 연결하지 못했습니다 — Factory IO에서 장면을 열고 FILE → DRIVERS → Modbus TCP/IP Server → CONNECT 한 뒤 다시 하세요"
+                                              + (f" ({r.get('error')})" if r.get("error") else "")}
+        self._trial = trial.Trial(self, c).start()
+        return {"ok": True, "cfg": {k: v for k, v in c.items() if k != "spec_text"}}
+
+    def trial_poll(self):
+        if not self._trial:
+            return {"ok": True, "trial": None}
+        return {"ok": True, "trial": self._trial.view(), "can_undo": bool(self._fix_undo)}
+
+    def trial_stop(self):
+        if self._trial:
+            self._trial.stop.set()
+        return {"ok": True}
+
+    def trial_revert(self):
+        """이 시운전이 적용한 수정을 모두 되돌려 처음 래더로"""
+        t = self._trial
+        if not t or t.state == "running":
+            return {"ok": False, "error": "되돌릴 시운전이 없거나 아직 돌고 있습니다"}
+        n = 0
+        while t.applied > 0 and self._fix_undo:
+            r = self.fix_undo()
+            if not r.get("ok"):
+                return r
+            t.applied -= 1
+            n += 1
+        return {"ok": True, "undone": n}
 
     def recent_events(self, seconds=40):
         """장치가 바뀐 순간의 기록(글) — 화면의 [기록 보기]와 MCP gxw_recent_events"""
@@ -1657,6 +1733,8 @@ class Api:
         return {"ok": True}
 
     def shutdown(self):
+        if self._trial:
+            self._trial.stop.set()
         self._rec.stop()
         self._mcp.stop()
         self.opc_stop()

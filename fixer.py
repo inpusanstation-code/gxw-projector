@@ -109,7 +109,7 @@ def listing(api) -> str:
     return "\n\n".join(tutor._listing(ins, steps, a, b) for a, b in tutor._rung_spans(ins))
 
 
-def context(api, rec: Recorder, since: float | None = None) -> str:
+def context(api, rec: Recorder, since: float | None = None, since_label: str = "고친 뒤부터") -> str:
     L = api._loaded
     steps = step_numbers(L.instructions, L.cpu)
     parts = [("프로젝트", f"CPU {L.cpu or '모름'} · {steps[-1]}스텝 · {tutor._plc_state(api)}"),
@@ -117,7 +117,7 @@ def context(api, rec: Recorder, since: float | None = None) -> str:
              ("장치 이름", tutor._name_table(api)),
              ("Factory IO", tutor._factoryio(api)),
              ("지금 값", rec.now_values()),
-             ("최근 기록 — 장치가 바뀐 순간" + (" (고친 뒤부터)" if since else ""), rec.text(since=since))]
+             ("최근 기록 — 장치가 바뀐 순간" + (f" ({since_label})" if since else ""), rec.text(since=since))]
     return "\n\n".join(f"[{k}]\n{v}" for k, v in parts)
 
 
@@ -187,11 +187,13 @@ def build(api, out: dict) -> dict:
     return plan
 
 
-def propose(api, llm, rec: Recorder, problem: str, history=None, since: float | None = None, images=None) -> tuple[dict, list]:
+def propose(api, llm, rec: Recorder, problem: str, history=None, since: float | None = None, images=None, record_since: float | None = None) -> tuple[dict, list]:
     """수정안과, 다음에 이어 물을 history. since가 있으면 확인(verify): 고친 뒤의 기록으로 고쳐졌는지 묻는다.
     images = Factory IO 화면 캡처 [(바이트, MIME)] — 있으면 AI가 기록과 함께 화면도 본다(plan["vision"]에 봤는지·못 본 이유)."""
     lv = api._settings.get().get("level")
-    user = prompts.fix_user(problem, context(api, rec, since), verify=since is not None)
+    # record_since = 기록을 이때부터만 준다(자동 시운전: 이번 시운전을 시작한 때) — since와 달리 '고친 뒤 확인'으로 묻지는 않는다
+    ctx = context(api, rec, since) if since is not None else context(api, rec, record_since, "이번 시운전을 시작한 때부터")
+    user = prompts.fix_user(problem, ctx, verify=since is not None)
     if images:
         out = llm.chat_json(prompts.fix_system(lv), user + prompts.SHOT_NOTE, max_tokens=3000, temperature=0.2, timeout=150, history=history, images=images)
     else:

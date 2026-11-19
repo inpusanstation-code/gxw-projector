@@ -668,3 +668,20 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sp-step .sp-row.sort { background: var(--surface-2); border: 1px dashed var(--line); padding: 3px 4px; }
 .sp-step input.nm { flex: 1; min-width: 6em; max-width: 16em; }
 @media (max-width: 1100px) { .sc-main { position: static; height: auto; } .sc-main .sc-view { max-height: 34vh; } .sc-main .sc-map { height: 40vh; } }
+/* ---------------- 자동 시운전 (해설 패널의 카드) ---------------- */
+.trial-card { border-color: #7FA3D6; }
+.trial-form { display: grid; gap: 5px; font-size: 0.88rem; }
+.trial-form label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.trial-form label > span:first-child { min-width: 5.2em; }
+.trial-form select { flex: 1; min-width: 0; font: inherit; height: 24px; }
+.trial-form input[type="number"] { width: 5em; font: inherit; height: 24px; }
+.trial-form .hint { color: var(--muted); font-size: 0.8rem; }
+.trial-form .warnc { color: #8A4B00; background: #FFF6D6; border: 1px solid #E6CF8A; border-radius: 3px; padding: 2px 6px; font-size: 0.8rem; }
+.trial-rounds { display: grid; gap: 6px; margin-top: 6px; }
+.trial-round { border: 1px solid var(--line); border-radius: 3px; padding: 4px 6px; font-size: 0.88rem; }
+.trial-round.ok { border-color: #1B8A36; background: #E9F7EC; }
+.trial-round.failed { border-color: #E6CF8A; }
+.trial-round > b { margin-right: 6px; }
+.trial-round .tutor-a { margin-top: 3px; }
+.trial-end { margin-top: 6px; font-weight: 600; }
+.trial-end.success { color: #14803C; } .trial-end.bad { color: var(--bad); }

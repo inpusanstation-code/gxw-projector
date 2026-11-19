@@ -70,6 +70,13 @@
   **장면 파일에서 확인한 사실**(사용자가 보낸 Base-Lid-Main.factoryio — 설비 212개, 센서 83·액추에이터 115·아날로그 29·13): `<Object><Proxy PrefabName Key><Position X Y Z/><Rotation X Y Z W/><Forward/><Up/><Right/>` —
   **위치 단위는 1/8 m**(MachiningCenter X=196 → 24.5 ≈ 저장된 카메라 '01 - Machining'의 Pivot X=24). `<Camera><CameraPosition Name Type="OrbitCamera"><Data><CameraPosition X Y Z/><PivotPosition X Y Z/>`(미터) = 저장된 카메라들.
   태그 이름은 "구역 | 이름" 꼴. 이 장면은 CurrentDriver=0(없음)으로 저장돼 있어도 ModbusTCPServer 칸에 태그가 이어져 있다. 이 파일은 사용자 것이라 저장소에 넣지 않았다.
+- `trial.py` — **자동 시운전**(사용자: "돌려 보고 시작→끝 확인해서 고치기 되풀이도 만들어줘"): `Trial`(스레드) 한 번의 흐름 = ① 처음 상태로(FACTORY I/O (Run) 태그가 이어져 있으면 껐다 켜서 장면 리셋 + PLC 0, 없으면 이어서 돌리고 그렇게 적음)
+  ② PLC RUN + 시작 버튼을 0.5초 대신 누름(PLC의 그 입력을 잠깐 강제) ③ `fixer.Recorder`의 기록에서 **시작 지점 센서가 켜진 뒤 끝 지점 센서가 켜지면 성공**, 제한 시간이 지나면 실패
+  ④ 실패면 `fixer.propose(…, record_since=t0, images=화면 캡처)`(문제 글 = 목표·본 것·리셋 여부·공정 설계 글) → 수정안을 `Api.fix_apply`로 **확인 없이 바로 적용** → 다음 번. 마지막 번에는 AI를 안 부른다.
+  끝: success · gave_up(횟수 다 씀) · need_user(AI가 적용할 수정을 못 냄) · stopped · error. `applied` = 이 시운전이 적용한 수 → `trial_revert`가 그만큼 `fix_undo`.
+  API `trial_info`(고를 센서 = 매핑의 inputs, 장면에 저장한 공정 설계의 시작·끝·시작 버튼과 그 글, 리셋 가능 여부) · `trial_start`(연결이 없으면 `_fio_server`의 포트로 `fio_connect`) · `trial_poll` · `trial_stop` · `trial_revert`.
+  화면: 해설 패널 아래 [자동 시운전…](`trialOpen` — 설정 카드 → `trialWatch`가 0.5초마다 그림, 시작하면 Factory IO 화면 창을 띄움). tests/test_trial.py는 가짜 AI + PLC 입력을 써 주는 공장 흉내(실패 → 고침 → 성공 → 되돌리기).
+  **실제 Factory IO로는 아직 못 돌려 봤다.**
 - `gxw_ladder/fioview.py` — **Factory IO 화면 보기 + AI의 눈**(사용자: "factory io화면도 앱으로 보면서 … 자동으로 공장 구축·수정·개선" — 3단계 계획의 1단계.
   2단계 = 장면 파일(.factoryio)의 설비 형식 배우기(사용자가 장면 파일 쌍을 보내기로 함), 3단계 = AI가 장면을 만들고 고치기. Factory IO는 열린 장면을 밖에서 못 고친다 → 파일을 고쳐 다시 여는 방식뿐):
   Windows ctypes로 Factory IO 창을 찍는다 — `find_window`(프로세스의 가장 큰 보이는 창, 없으면 제목) → `PrintWindow(PW_RENDERFULLCONTENT)`, 온통 검으면 화면에서 BitBlt → HALFTONE으로 줄여 JPEG(Pillow, 없으면 PNG).
