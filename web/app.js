@@ -1016,6 +1016,57 @@ function camAim(map, x, z) {
   if (best && best.j !== MAPVIEW.cam) { (MAPVIEW.dirs ||= {})[camVar(c.name).n] = best.v; fioCamera(best.j); }
   return true;
 }
+/* ---- 그림 위에서 마우스로 카메라(사용자: "여기서 마우스로 카메라 이동, 카메라 각도 이동은 되게 못하나?") ----
+   열려 있는 장면의 카메라를 밖에서 자유롭게 움직일 길은 없다(설명서 확인) → **저장된 카메라끼리의 전환**으로 흉내 낸다(이것은 바로 된다):
+   왼쪽 끌기 = 옮기기(끈 반대쪽에 있는 이웃 구역의 카메라로, 보는 방향은 그대로) · 오른쪽 끌기 = 돌려 보기(70px마다 한 칸) · 휠 = 위에서 ↔ 비스듬히.
+   구역 카메라(GXW …)를 만들어 둔 장면에서 쓸모가 있다 — 없으면 원래 있던 카메라 사이만 오간다. 오른쪽 벡터는 Unity 좌표(앞 (fx, fz) → 오른쪽 (fz, −fx))로 잡았다. PC에서 좌우가 뒤집혀 보이면 고칠 것. */
+function camEnsure() {                                      // 지금 카메라를 모르면(앱이 아직 한 번도 안 바꿨다) 첫 구역 카메라로 맞추고 false
+  const L = camLayout(); if (!L?.cameras?.length) { toast("이 장면의 저장된 카메라를 읽지 못했습니다 — [배치도]를 열어 두세요", true, 5000); return false; }
+  if (MAPVIEW.cam >= 0 && L.cameras[MAPVIEW.cam]) return true;
+  const j = L.cameras.findIndex((c) => { const k = camVar(c.name); return k && !k.v; });
+  fioCamera(j >= 0 ? j : 0); return false;
+}
+function camPan(dx, dy) {                                   // 화면을 (dx, dy)만큼 끌었다 → 그 반대쪽(보이는 쪽)의 이웃 카메라로
+  if (!camEnsure()) return;
+  const L = camLayout(), c = L.cameras[MAPVIEW.cam], main = camMain(L, MAPVIEW.cam), kv = camVar(c.name)?.v || "";
+  const ref = c.cx != null && Math.hypot(c.x - c.cx, c.z - c.cz) > 0.5 ? c : (camSiblings(L, MAPVIEW.cam).find((x) => x.v !== "t" && x.o.cx != null)?.o || null);
+  let fx = 0, fz = 1; if (ref) { const d = Math.hypot(ref.x - ref.cx, ref.z - ref.cz) || 1; fx = (ref.x - ref.cx) / d; fz = (ref.z - ref.cz) / d; }
+  const rx = fz, rz = -fx, wx = -dx * rx + dy * fx, wz = -dx * rz + dy * fz, wl = Math.hypot(wx, wz) || 1;
+  let best = -1, bd = 1e9;
+  L.cameras.forEach((o, j) => {
+    if (camIsVar(o) || j === main) return;
+    const vx = o.x - c.x, vz = o.z - c.z, d = Math.hypot(vx, vz); if (d < 0.5) return;
+    if ((vx * wx + vz * wz) / (d * wl) < 0.6) return;        // 끈 쪽에서 53° 안에 있는 것만
+    if (d < bd) { bd = d; best = j; }
+  });
+  if (best < 0) { toast("그쪽에는 저장된 카메라가 없습니다" + (L.cameras.some((o) => camVar(o.name)) ? "" : " — 배치도 아래 [카메라 더 만들기]에서 구역 카메라를 만들면 촘촘히 옮길 수 있습니다"), true, 5000); return; }
+  const n = camVar(L.cameras[best].name)?.n, same = n && kv ? camFind(L, n, kv) : -1;      // 보는 방향은 그대로
+  fioCamera(same >= 0 ? same : camWithDir(L, best));
+}
+function camTop(on) {                                       // 위에서 ↔ 비스듬히
+  if (!camEnsure()) return;
+  const L = camLayout(), k = camVar(L.cameras[MAPVIEW.cam].name); if (!k) return toast("이 카메라는 방향을 바꿀 수 없습니다 — 구역 카메라(카메라 더 만들기)에서 됩니다", true, 5000);
+  if (on && k.v !== "t") { MAPVIEW.lastDir = k.v; camDir("t"); } else if (!on && k.v === "t") camDir(MAPVIEW.lastDir || "");
+}
+function camGestures(img) {
+  let g = null;
+  img.addEventListener("pointerdown", (e) => { if (fvMouseOn()) return; e.preventDefault(); img.setPointerCapture(e.pointerId); g = { x: e.clientX, y: e.clientY, ax: e.clientX, rot: e.button === 2 || e.shiftKey, turned: 0 }; img.classList.add("dragging"); });
+  img.addEventListener("pointermove", (e) => {
+    if (!g || !g.rot) return;
+    const d = e.clientX - g.ax;
+    if (Math.abs(d) >= 70) { g.ax = e.clientX; g.turned++; if (camEnsure()) camRot(d > 0 ? -1 : 1); }
+  });
+  const end = (e) => {
+    if (!g) return; const dx = e.clientX - g.x, dy = e.clientY - g.y, was = g; g = null; img.classList.remove("dragging");
+    if (!was.rot && Math.hypot(dx, dy) >= 40) camPan(dx, dy);
+  };
+  img.addEventListener("pointerup", end); img.addEventListener("pointercancel", () => { g = null; img.classList.remove("dragging"); });
+  let wheelAt = 0;
+  img.addEventListener("wheel", (e) => { if (fvMouseOn()) return; e.preventDefault(); const now = Date.now(); if (now - wheelAt < 500) return; wheelAt = now; camTop(e.deltaY > 0); }, { passive: false });
+  img.addEventListener("contextmenu", (e) => e.preventDefault());
+  img.title = "끌기 = 화면 옮기기(이웃 구역의 카메라로) · 오른쪽 끌기(또는 Shift+끌기) = 돌려 보기 · 휠 = 위에서 ↔ 비스듬히  — 저장된 카메라끼리 바꾸는 것이라 한 칸씩 움직입니다";
+  img.classList.add("cam-drag");
+}
 function camStep(d) {                                       // 이전·다음 카메라(방향 카메라는 건너뛴다)
   const L = camLayout(), list = (L?.cameras || []).map((c, i) => i).filter((i) => !camIsVar(L.cameras[i]));
   if (!list.length) return;
@@ -2574,6 +2625,7 @@ async function qaStart() {
 function qaEnd() { QA.on = false; clearTimeout(QA.timer); $("#qaBtn").classList.remove("on"); $("#qaTb").classList.remove("on"); FVMAP.setFocus([]); qaPaint(); }
 $("#qaBtn").addEventListener("click", () => (QA.on ? qaEnd() : qaStart()));
 $("#qaTb").addEventListener("click", () => (QA.on ? qaEnd() : qaStart()));
+camGestures($("#fvImg")); camGestures($("#scImg"));
 $("#qaBoard").addEventListener("pointerdown", (e) => {        // 0.7초마다 다시 그리므로 click이 아니라 pointerdown에서 받는다
   if (e.target.closest("[data-qastall]")) return;
   const fx = e.target.closest("[data-qafix]"), ln = e.target.closest("[data-qaline]"), dv = e.target.closest("[data-qadev]");

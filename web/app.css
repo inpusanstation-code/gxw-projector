@@ -920,3 +920,6 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .fv-x { display: none !important; }   /* Factory IO 화면 창에서 뺀 단추(리셋·카메라 번호·마우스 조작·다시 조사) — 카메라는 배치도 아래 카메라 줄로 */
 
 .tb.qa-tb { color: #0E5E2B; font-weight: 700; } .tb.qa-tb.on { background: #DDF3E4; }
+
+img.cam-drag { cursor: grab; touch-action: none; user-select: none; } img.cam-drag.dragging { cursor: grabbing; }
+.fv-hint { padding: 2px 8px; font-size: 0.8rem; color: var(--muted); border-top: 1px solid var(--line); }
