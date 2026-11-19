@@ -80,6 +80,9 @@
   `Api.scene_generate`가 이것을 설계의 `ui.assumed`에 저장 → `design_info`의 `assumed` → 해설 패널 **[분류·설정 정하기 (N)]** `#assumeBtn`(`assumeOpen` — 카드에 질문·답 칸 `scQInput`)
   → [이 값으로 설계 고치기] `assumeSend` → `design_fix_start({problem, answers[{i, value}]})`(문제 글 앞에 "답: 질문 → 값" 줄, 문제 글 없이 답만으로도 됨 — `DESIGN_FIX_SYSTEM`이 이 줄을 안다)
   → 수정안 → `design_fix_apply`가 `ui.assumed[i]`에 default = 정한 값·`answered`. **실제 AI가 이 프롬프트로 멈추지 않는 설계를 내는지는 PC에서 확인 전**(시험은 가짜 AI).
+  **AI가 쓴 글도 설비별 카드로**(사용자: 'AI가 설계에 채운 것' 여덟 줄이 한 덩어리로 붙은 화면 — "이 부분도 너무 가독성 떨어지니까"): `scAiItems`(줄마다 "설비 이름: 내용" → {head, body}) → `scAiListHTML(text, "did"|"not")` =
+  카드(`.ai-item` — 채운 것 초록 · 쓰지 못한 것 주황): 왼쪽 설비 이름(' / '·', '로 나눠, 장면의 구역 이름이 들어 있으면 누르는 칩 `[data-aiarea]` — 그 구역 설비 전부에 고리 + 그리로) · 오른쪽 문장마다 한 줄(장치 이름은 칩, "N초"는 굵게).
+  프롬프트도 summary·cannot을 "설비 이름: 한 일" 한 줄씩 쓰게 한다. 제목이 없는 줄은 글만 보인다.
 - `flowgen.py` — **공정 설계 → 래더**(사용자: "유저가 정한 시작과 끝지점, 유저가 정한 흐름을 바탕으로 컨베이어 방향·분류 기준 등을 세부 설정하고 그걸 바탕으로 래더를 자동으로 짜는 과정이 선행돼야" —
   장면 파일만으로는 AI가 시작·끝을 모른다). 설계 `spec`(모양은 모듈 머리말): start_btn·stop_btn(stop_nc)·auto_start · start(부품이 오는 센서)·end(완료 센서)·repeat · always_on ·
   steps[{name, outs(그 단계 동안 켤 설비 — **방향은 +/− 태그 가운데 가는 쪽을 고르는 것**), sets[{dev, value}](아날로그 출력), until{on|off|time|cmp}, sort[{when, outs}](분류 기준)}] · note.

@@ -1545,6 +1545,26 @@ function scAnswer() {                                        // 값을 바꾼 �
   goal.value = (goal.value.trim() ? goal.value.trim() + "\n" : "") + add.join("\n"); syncClear(goal);
   scGenerate("ai");
 }
+/* AI가 쓴 글("설비 이름: 한 일. 또 한 일." 줄들)을 설비별 카드로(사용자: 여덟 줄이 한 덩어리로 붙은 화면 — "이 부분도 너무 가독성 떨어지니까"):
+   줄마다 [제목 = 설비 이름 칩(구역 이름이면 누를 수 있다)] + [문장마다 한 줄, 장치 이름(D24·Y43)은 누르는 칩]. 제목이 없는 줄은 글만. */
+function scAiItems(text) {
+  return String(text || "").split(/\n+/).map((ln) => ln.replace(/^\s*[-•·*]\s*/, "").trim()).filter(Boolean).map((ln) => {
+    const k = ln.search(/[:：]\s/);
+    return k > 0 && k <= 70 ? { head: ln.slice(0, k).trim(), body: ln.slice(k + 1).trim() } : { head: "", body: ln };
+  });
+}
+function scAreaParts(name) { return (SC.layout?.parts || []).filter((q) => q.tags.some((t) => (t.name || "").split(" | ")[0].trim() === name)); }
+function scAiListHTML(text, cls) {
+  const areas = [...new Set((SC.layout?.parts || []).flatMap((q) => q.tags.map((t) => (t.name || "").includes(" | ") ? t.name.split(" | ")[0].trim() : "")))].filter(Boolean).sort((a, b) => b.length - a.length);
+  const areaOf = (piece) => areas.find((a) => piece === a || new RegExp(`(^|[^A-Za-z0-9])${a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^A-Za-z0-9]|$)`).test(piece));
+  const headHTML = (h) => h.split(/\s*\/\s*|,\s+|\s*·\s*|(?<=[가-힣A-Za-z0-9])와\s+|(?<=[가-힣A-Za-z0-9])과\s+/).filter(Boolean).map((piece) => {
+    const a = areaOf(piece), ps = a ? scAreaParts(a) : [];
+    return ps.length ? `<button class="aw-chip ai-go" data-gopart="${ps[0].i}" data-aiarea="${esc(a)}" title="구역 ${esc(a)} (설비 ${ps.length}개) — 누르면 배치도와 화면이 그리로">${esc(piece)}</button>` : `<span class="ai-name">${esc(piece)}</span>`;
+  }).join("");
+  const bodyHTML = (b) => b.split(/(?<=[다요음임]\.)\s+/).filter(Boolean).map((sent) => `<li>${esc(sent).replace(/(^|[^A-Za-z0-9])([XYD][0-9A-F]{1,4})(?![A-Za-z0-9])/g, (m, pre, d) => { const q = SCMAP.partOf(d); return q ? `${pre}<button class="aw-chip ai-dev" data-gopart="${q.i}" title="${esc(d)} ${esc(spName(d))} — 누르면 배치도와 화면이 이 설비로">${d}</button>` : m; })
+      .replace(/(\d+(?:\.\d+)?초)/g, "<b>$1</b>")}</li>`).join("");
+  return `<div class="ai-list ${cls}">` + scAiItems(text).map((it) => `<div class="ai-item">${it.head ? `<div class="ai-head">${headHTML(it.head)}</div>` : ""}<ul class="ai-body">${bodyHTML(it.body)}</ul></div>`).join("") + `</div>`;
+}
 /* ---- 결과를 사람이 읽게(사용자: "잘된다는 건지 안 된다는 건지 알 수가 없네 … 단계표나 이미지, 흐름도 등을 활용해서 최대한 직관적으로") ----
    scVerdictHTML = 판정 카드: 움직이는 줄 · 멈출 수 있는 곳 · 움직이지 않는 설비.  scDoesHTML = 줄마다 흐름도(구역 → 구역) + 단계표.
    '멈출 수 있는 곳'은 앱이 설계와 배치만 보고 아는 것 하나뿐이다: **기다리는 센서가 달린 설비에 액추에이터가 있는데 래더가 그 가운데 아무것도 안 켠다**(예: 리프트의 위치 센서를 기다리는데 리프트를 안 움직임).
@@ -1653,9 +1673,9 @@ async function scGenerate(mode) {
     + (p.notes.length ? `<div class="sc-res-note ${p.ai_failed ? "bad" : ""}">${esc(p.notes.join("\n"))}${p.ai_failed && /로그인/.test(p.notes.join(" "))
         ? `<div class="sc-res-acts"><button class="btn small" data-clilogin title="구독 플랜으로 쓰는 명령줄 도구의 로그인 창을 연다 — 데스크톱 앱의 로그인과는 따로다">로그인 창 열기</button><button class="btn small" data-scretry>다시 AI로 만들기</button><span class="sp-hint">로그인 창에서 로그인을 마친 뒤 [다시 AI로 만들기]</span></div>` : ""}</div>` : "")
     + (p.by !== "ai" && SC.spec ? scVerdictHTML(p, c) : "")
-    + (p.ai?.summary ? `<h5>AI가 설계에 채운 것</h5><div style="white-space:pre-wrap">${esc(p.ai.summary)}</div><div class="sp-hint">위 공정 설계에도 반영했습니다 — 마음에 안 들면 [고치기 전으로]. 돌려 본 뒤에는 해설 패널의 [설계 고치기]로 이어서 다듬습니다.</div>` : "")
+    + (p.ai?.summary ? `<details class="sc-unused sc-ailist" open><summary><b>AI가 설계에 채운 것</b> <span class="sp-hint">— ${scAiItems(p.ai.summary).length}가지. 설비 이름·장치를 누르면 배치도와 화면이 그리로 갑니다</span></summary>${scAiListHTML(p.ai.summary, "did")}<div class="sp-hint">위 공정 설계에도 반영했습니다 — 마음에 안 들면 [고치기 전으로]. 돌려 본 뒤에는 해설 패널의 [설계 고치기]로 이어서 다듬습니다.</div></details>` : "")
     + scQuestionsHTML(p.ai)
-    + (p.ai?.cannot ? `<details class="sc-unused"><summary><b>AI가 쓰지 못한 설비</b> <span class="sp-hint">— 설비별 이유 (눌러서 보기)</span></summary><div class="warn" style="white-space:pre-wrap">${esc(p.ai.cannot)}</div></details>` : "")
+    + (p.ai?.cannot ? `<details class="sc-unused sc-ailist"><summary><b>AI가 쓰지 못한 설비</b> <span class="sp-hint">— ${scAiItems(p.ai.cannot).length}가지와 그 이유 (눌러서 보기)</span></summary>${scAiListHTML(p.ai.cannot, "not")}</details>` : "")
     + (c.errors.length ? `<h5>고쳐야 하는 것</h5><div class="bad">${esc(c.errors.join("\n"))}</div>` : "")
     + (other.length ? `<h5>참고</h5><div class="warn">${esc(other.join("\n"))}</div>` : "")
     + scIdleHTML(c.silent, names)
@@ -1670,6 +1690,7 @@ $("#scResult").addEventListener("click", async (e) => {
   if (e.target.closest("[data-clilogin]")) { const r = await api("cli_login", S.settings?.cli_tool || "claude"); if (r?.ok !== false) toast(r?.note || "로그인 창을 열었습니다 — 로그인을 마친 뒤 다시 만드세요", false, 9000); }
   else if (e.target.closest("[data-scretry]")) scGenerate("ai");
   else if (e.target.closest("[data-qsend]")) scAnswer();
+  else if (e.target.closest("[data-aiarea]")) SCMAP.setFocus(scAreaParts(e.target.closest("[data-aiarea]").dataset.aiarea).map((q) => q.i), "");   // 그 구역의 설비 전부에 고리(가는 것은 data-gopart가 한다)
   else if (e.target.closest("[data-vdstep]")) {              // 판정 카드의 [단계표에서 보기] → 그 줄의 단계표를 펴고 그 줄로
     const [n, k] = e.target.closest("[data-vdstep]").dataset.vdstep.split("."), d = $(`#scResult .does-steps[data-stline="${n}"]`); if (!d) return;
     d.open = true; d.closest(".sc-does").open = true;

@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 18
+VERSION = 19
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -248,14 +248,14 @@ Rules:
 - When boldness and safety conflict, safety wins for the MAIN flow (it must reach the end); be bold with rules, sorting and side equipment that cannot block it.
 
 Reply with JSON only:
-{"summary": "설계에 무엇을 채웠는지 한국어로, 설비별로 3~8줄",
+{"summary": "설계에 무엇을 채웠는지 한국어로 — 설비마다 한 줄, 줄마다 '설비 이름: 한 일' 꼴(설비 이름은 태그의 구역 이름 그대로, 여럿이면 ' / '로). 문장은 짧게 끊어 쓴다. 3~10줄",
  "ops": [edits applied IN ORDER to the design JSON:
    {"op": "set", "path": "steps.6.until", "value": {...}}            replace the value at a path
    {"op": "append", "path": "steps.6.outs", "value": "Y2A"}          add to the end of a list
    {"op": "insert", "path": "steps", "index": 7, "value": {step}}    insert into a list before index
    {"op": "remove", "path": "always_on.3"}                           delete one list item
  ],
- "cannot": "정말로 쓸 수 없었던 설비와 이유만 (한국어, 짧게. 없으면 빈 글)",
+ "cannot": "정말로 쓸 수 없었던 설비와 이유만 (한국어, 짧게. 없으면 빈 글) — 같은 꼴로 설비마다 한 줄 '설비 이름: 이유'",
  "questions": [up to 8 DECISIONS YOU MADE that the user may want to change later — one entry per decision, most important first (sorting criteria and routes first):
    {"q": "한국어 질문 — 구체적으로 (예: QC에서 무게(D3)가 얼마 미만이면 불량으로 밀어낼까요?)",
     "kind": "number" | "choice" | "text", "choices": ["..."] (only for choice, 2~6 short options),

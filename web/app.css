@@ -887,3 +887,15 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .un-area { border-top: 1px dashed var(--line); padding: 4px 0; line-height: 1.8; }
 
 .fix-body.assume .sc-q { grid-template-columns: 1fr minmax(90px, 150px); }
+
+/* AI가 채운 것 · 쓰지 못한 설비: 설비별 카드 */
+.ai-list { display: grid; gap: 6px; margin: 6px 0; }
+.ai-item { display: grid; grid-template-columns: minmax(130px, 30%) 1fr; gap: 4px 12px; border: 1px solid var(--line); border-left: 4px solid #14803C; border-radius: 5px; padding: 6px 9px; background: #FAFCFA; }
+.ai-list.not .ai-item { border-left-color: #D98A00; background: #FFFCF4; }
+.ai-head { display: flex; flex-wrap: wrap; gap: 4px; align-content: flex-start; font-weight: 700; }
+.ai-name { padding: 0 2px; line-height: 21px; }
+.aw-chip.ai-go { font-weight: 700; border-color: #14803C; } .ai-list.not .aw-chip.ai-go { border-color: #D98A00; }
+.aw-chip.ai-dev { height: 18px; padding: 0 4px; font-size: 0.78rem; vertical-align: 1px; }
+.ai-body { margin: 0; padding-left: 16px; line-height: 1.6; } .ai-body li { margin: 1px 0; }
+.ai-item:not(:has(.ai-head)) { grid-template-columns: 1fr; }
+@media (max-width: 1500px) { .ai-item { grid-template-columns: 1fr; } }
