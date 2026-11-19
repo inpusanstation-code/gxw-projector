@@ -1014,3 +1014,6 @@ img.cam-drag { cursor: grab; touch-action: none; user-select: none; } img.cam-dr
 .fv-split:hover { background: #7FA3D6; }
 
 .sc-resume { border: 2px solid #14803C; background: #F2FAF4; border-radius: 7px; padding: 8px 11px; }
+
+.sc-map .selbox.sub { fill: rgba(197, 34, 31, 0.12); stroke: #C5221F; }
+#fvMapBox2.sub { background: #FDECEC; border-color: #C5221F; color: #C5221F; font-weight: 700; }
