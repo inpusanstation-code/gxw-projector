@@ -312,6 +312,19 @@
   수정안 카드에 접힌 "🧪 실험 결과"(`details.qa2-probe`). 범위 = 고른 설비 / 고른 구역에서 줄이 서 있는 단계 / 고른 것이 없으면 멈춘 첫 줄. **자동 재시도(`qaAutoRetry`)는 실험부터 한다**(실험을 못 하면 그냥 묻는다).
   `DESIGN_FIX_SYSTEM`: 실험 결과가 가장 강한 근거 — 부품을 그 센서로 보내는 액추에이터를 outs에, 실제로 부품을 보는 센서를 until에. 문제 글 한도는 9000자로 늘렸다(실험 글이 잘리지 않게).
   tests/test_probe.py(가짜 PLC). **실제 Factory IO에서 강제가 설비를 움직이고 센서 변화가 잡히는지는 PC에서 확인 전**(미리보기에서는 연결이 없어 API를 흉내 내 단추 흐름만 봄).
+- `partinfo.py` + `web/partwin.js` — **설비 창**(사용자: "설비 하나를 누르면 직접 정할 수 있는 옵션들을 앱에서 전부 보여주고 연결된 센서나 설비들도 연계해서 볼 수 있도록"):
+  Factory IO 화면 창의 배치도에서 설비를 누르면(`fvPart` → `partOpen(i)`; 머리의 [누르면 열기] `gx_part_auto`, 아래 띠의 [⚙ 옵션·연결 보기]) 떠 있는 창 `#partWin`(끌어 옮김·크기 조절)에 다섯 묶음(`details.pw-sec`, 열림 `gx_part_open`):
+  ① **입출력** — 장치·이름·**원래 태그 뜻**(`role`)·지금 값(`[data-pwval]` — 1초마다 값만 갈아 끼움) · [잠깐 켜기](`scene_pulse`) [ON 고정][OFF 고정][풀기](`plc_force` — 입력도: 센서가 켜진 것처럼) · 레지스터는 [이 값 고정] · 장치를 누르면 래더의 그 자리.
+  ② **Factory IO 장면 설정** — 동작 방식(`mode`, 읽기만 — Factory IO에서만 바꾼다) + `read_settings`의 그 설비 것(Emitter: 간격·총 개수·부품·받침·무작위 / 센서: 감지 거리)을 칸으로 →
+  [장면 파일에 저장하고 Factory IO 다시 열기] = `Api.part_settings_apply(changes)`(`clean_setting_changes` → `write_settings`, 백업) → `sceneSetAfter`(새로 고침).
+  ③ **설계에서 하는 일** — 시작/끝 지점·버튼인지 · 출력마다 [운전 중 늘 켜 두기] · 이 설비를 쓰는 단계(줄·k/n·켜는 것·**다음 단계로 넘어가는 때**: 켜지면/꺼지면/값 비교/시간 + 센서(이 설비·이어진 설비의 입력) 고르기) · 걸린 '늘 보는 분류'의 조건
+  → [설계에 적용하고 래더 다시 만들기] = `Api.part_design_apply(i, edits)`(`partinfo.design_ops` → `flowauto.apply_ops` → `scenegen.from_spec` 검사 → `apply_il` + 설계 저장, 되돌리기 더미에 예전 프로그램·설계 — **AI 없이**; 늘 켜 두기는 그 설비의 장치만).
+  ④ **이어진 센서·설비**(`linked`): 같은 단계에서 같이 켜지는 것 · 그 단계가 기다리는 센서 · 이 설비의 신호를 기다리는 동안 켜는 것 · 같은 분류 규칙 · 곁에 있는 것(1.6 m + 컨베이어 길이의 반, 가공기·턴테이블은 `flowauto.PASS` 반지름) —
+  이유·거리·태그의 지금 값, 누르면 그 설비의 창으로, 배치도에는 파란 점선(`.part.lk`). ⑤ 설명서(`fioparts.lookup` — 영문).
+  `Api._part_ctx`가 배치·정리된 설계·장면 설정을 기억한다(장면 파일 시각·매핑·설계가 바뀌면 다시). 고치던 값이 있으면 뼈대를 다시 그리지 않고, 다른 설비로 갈 때 묻는다.
+  같이: `factoryio.read_layout`의 설비에 `key`(Proxy Key)·`mode`(`<OperatingMode Description>`에서 `$C_`·`_NAME` 뗀 것 — 사용자 장면: 푸셔 Monostable · 저울 Default20 · 비전 DetectsAllNumerical · 크레인 Numerical), 태그에 `role`(`<GroupIO Description>` =
+  **사용자가 태그 이름을 바꿔도 남는 원래 뜻**: 분류기 Left/Right/Forward · 가공기 start/isBusy/hasError · 턴테이블 limitSwitch0/90 · 크레인 targetPosition/forksToLeft …) → `fioparts.notes`가 AI에게도 "(원래 태그: …)"·"동작 방식 …"을 준다.
+  tests/test_partinfo.py. **실제 Factory IO에서 입력 강제·장면 설정 저장이 먹는지는 PC에서 확인 전**(미리보기: 창이 뜨고 설계 적용·강제·이어진 설비 누르기까지 봄).
 - `trial.py` — **자동 시운전**(사용자: "돌려 보고 시작→끝 확인해서 고치기 되풀이도 만들어줘"): `Trial`(스레드) 한 번의 흐름 = ① 처음 상태로(FACTORY I/O (Run) 태그가 이어져 있으면 껐다 켜서 장면 리셋 + PLC 0, 없으면 이어서 돌리고 그렇게 적음)
   ② PLC RUN + 시작 버튼을 0.5초 대신 누름(PLC의 그 입력을 잠깐 강제) ③ `fixer.Recorder`의 기록에서 **시작 지점 센서가 켜진 뒤 끝 지점 센서가 켜지면 성공**, 제한 시간이 지나면 실패
   ④ 실패면 `fixer.propose(…, record_since=t0, images=화면 캡처)`(문제 글 = 목표·본 것·리셋 여부·공정 설계 글) → 수정안을 `Api.fix_apply`로 **확인 없이 바로 적용** → 다음 번. 마지막 번에는 AI를 안 부른다.

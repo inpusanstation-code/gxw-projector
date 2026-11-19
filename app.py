@@ -868,6 +868,101 @@ class Api:
         scene, why = self._design()
         return {"ok": True, "steps": steps, "design": bool(scene), "why": "" if scene else why}
 
+    # ---------- 설비 창: 설비 하나의 옵션 전부 + 이어진 센서·설비 ----------
+    def _part_ctx(self):
+        """(배치(장치는 이 프로젝트의 매핑대로), 정리된 설계 또는 None, 설계가 없는 이유, 장면 설정, 장면 경로, 저장된 설계) — 장면 파일·매핑·설계가 그대로면 기억한 것을 쓴다"""
+        import flowgen
+        from gxw_ladder import factoryio
+        scene = (self._rt.mapping.get("scene") or "") if self._rt else ""
+        if not scene or not Path(scene).is_file():
+            return None
+        m = self._rt.mapping
+        spec = self._spec_load(scene)
+        key = (scene, Path(scene).stat().st_mtime, json.dumps([m.get(t) for t in ("inputs", "outputs", "input_registers", "holding_registers")], sort_keys=True),
+               json.dumps(spec, sort_keys=True, ensure_ascii=False))
+        c = getattr(self, "_part_cache", None)
+        if c and c[0] == key:
+            return c[1]
+        lay = tutor.project_layout(self, scene)
+        if not lay:
+            return None
+        norm, why = None, ""
+        if spec and isinstance(spec.get("steps"), list):
+            try:
+                norm = flowgen.normalize(spec, factoryio.read_scene(scene))
+            except ValueError as e:
+                why = f"저장된 설계를 읽지 못했습니다: {e}"
+        else:
+            why = "이 장면에 저장해 둔 공정 설계가 없습니다"
+        try:
+            st = factoryio.read_settings(scene)
+        except (OSError, ValueError):
+            st = {"items": [], "part_names": [], "base_names": []}
+        ctx = {"layout": lay, "norm": norm, "why": why, "settings": st, "scene": scene, "spec": spec}
+        self._part_cache = (key, ctx)
+        return ctx
+
+    def part_info(self, i):
+        """설비 창의 내용(partinfo.info) — 화면이 열려 있는 동안 1초마다 다시 묻는다(지금 값)"""
+        import partinfo
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        try:
+            ctx = self._part_ctx()
+            if not ctx:
+                return {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다"}
+            return partinfo.info(self, int(i), ctx["layout"], ctx["norm"], ctx["why"], ctx["settings"])
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    def part_settings_apply(self, changes):
+        """설비 창에서 고친 Factory IO 장면 설정을 장면 파일에 넣는다 — changes[{id, field, value}]. Factory IO는 장면을 다시 열어야 먹는다(화면이 새로 고침을 건다)."""
+        from gxw_ladder import factoryio
+        ctx = self._part_ctx() if self._rt else None
+        if not ctx:
+            return {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다"}
+        try:
+            st = factoryio.read_settings(ctx["scene"])
+            clean = factoryio.clean_setting_changes(st, [{**c, "why": "사용자가 설비 창에서 고침"} for c in changes or [] if isinstance(c, dict)])
+            if not clean:
+                return {"ok": False, "error": "바꿀 값이 없습니다 (지금 값과 같거나 범위를 벗어남)"}
+            w = factoryio.write_settings(ctx["scene"], clean)
+        except (OSError, ValueError) as e:
+            return {"ok": False, "error": str(e)}
+        self._part_cache = self._qa_cache = None
+        return {"ok": True, "scene": {"changed": w["changed"], "backup": w["backup"], "path": w["path"]},
+                "changes": [{k: v for k, v in c.items() if k != "key"} for c in clean]}
+
+    def part_design_apply(self, i, edits):
+        """설비 창에서 고친 설계(늘 켜 두기 · 단계의 넘어가는 때 · 분류 조건)를 설계에 입히고 래더를 다시 만들어 넣는다(되돌리기에 쌓는다) — AI 없이."""
+        import partinfo
+        ctx = self._part_ctx() if self._rt else None
+        if not ctx or not ctx["norm"]:
+            return {"ok": False, "error": (ctx or {}).get("why") or "이 프로젝트에 이어진 공정 설계가 없습니다"}
+        parts = ctx["layout"]["parts"]
+        if not 0 <= int(i) < len(parts):
+            return {"ok": False, "error": "그 설비가 없습니다"}
+        mine = {t["device"] for t in parts[int(i)]["tags"] if t.get("device")}
+        ops, notes = partinfo.design_ops(ctx["norm"], edits or {}, mine)
+        if not ops:
+            return {"ok": False, "error": "바뀐 것이 없습니다"}
+        try:
+            new = flowauto.apply_ops(ctx["spec"], ops)
+            built = scenegen.from_spec(self, ctx["scene"], new)
+        except ValueError as e:
+            return {"ok": False, "error": f"그 값으로는 설계가 되지 않습니다: {e}"}
+        if built["check"]["errors"]:
+            return {"ok": False, "error": "그 값으로 만든 래더가 검사에 걸립니다: " + "; ".join(built["check"]["errors"][:3])}
+        now, was_edited = "\n".join(str(x) for x in self._loaded.instructions), self._edited
+        r = self.apply_il(built["il"])
+        if not r.get("ok"):
+            return r
+        self.scene_spec_save(ctx["scene"], new)
+        self._fix_undo.append({"il": now, "edited": was_edited, "values": {}, "summary": "설비 창: " + " / ".join(notes), "spec": ctx["spec"], "scene": ctx["scene"]})
+        del self._fix_undo[:-10]
+        self._part_cache = self._qa_cache = None
+        return {"ok": True, "notes": notes, "steps": self._project_json()["step_total"], "can_undo": True}
+
     def qa_probe_start(self, req=None):
         """QA 실험: 멈춘 자리(req = {line, k})나 고른 설비(req = {part})에 관련된 액추에이터를 하나씩 잠깐 뒤집어 보고 바뀐 센서를 적는다 → qa_probe_poll. 결과 글은 AI에게 줄 문제 글에 붙인다."""
         import flowgen

@@ -357,7 +357,7 @@ def test_layout_gives_positions_in_metres_with_tags_and_saved_cameras(tmp_path, 
     L = factoryio.read_layout(p)
     conv, sens, scen = L["parts"]                                           # 위치 없는 물체는 빠진다
     assert (conv["kind"], conv["x"], conv["z"], conv["len"], conv["fx"], conv["group"]) == ("conveyor", 10.0, 23.5, 4.0, 1.0, "IN Feed")      # 1/8 m, 길이는 이름의 4M
-    assert conv["tags"] == [{"name": "IN Feed | Run", "table": "outputs", "addr": 2, "device": "Y22"}]
+    assert conv["tags"] == [{"name": "IN Feed | Run", "table": "outputs", "addr": 2, "device": "Y22", "role": ""}]
     assert sens["kind"] == "io" and sens["tags"][0]["device"] == "X4" and (sens["x"], sens["z"]) == (12.0, 24.0)
     assert scen["kind"] == "scenery" and scen["tags"] == []
     assert [c["name"] for c in L["cameras"]] == ["01 - Line", "02 - Far"] and L["cameras"][0]["x"] == 10.0      # 'Current'는 뺀다

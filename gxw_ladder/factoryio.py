@@ -340,10 +340,14 @@ def read_layout(path: str | Path, scene: dict | None = None) -> dict:
             continue
         prefab = proxy.get("PrefabName", "")
         tags, named = [], []
+        role_of = {id(c): g.get("Description") or "" for g in obj.iter("GroupIO") for c in g}      # 태그가 든 묶음의 이름 = 그 태그의 원래 뜻(사용자가 태그 이름을 바꿔도 남는다: Left·start·targetPosition)
+        om = obj.find(".//OperatingMode")
+        mode = re.sub(r"^\$C_|_NAME$", "", (om.get("Description") or "") if om is not None else "")
         for el in obj.iter():
             if el.get("Key") and el.tag.endswith(("Input", "Output")):
                 if el.get("Key") in by_key:
-                    tags.append(by_key[el.get("Key")])
+                    role = role_of.get(id(el), "")
+                    tags.append({**by_key[el.get("Key")], "role": "" if role in ("Default", "") or re.fullmatch(r"GroupIO\d*", role) else role})
                 if el.get("Name") and el.get("Name") != "-":
                     named.append(el.get("Name"))
         m = re.search(r"Conveyor(\d+)M$", prefab)
@@ -351,7 +355,7 @@ def read_layout(path: str | Path, scene: dict | None = None) -> dict:
         kind = "conveyor" if length or "Conveyor" in prefab else "io" if tags or named else "scenery"
         groups = {n.split("|")[0].strip() for n in named if "|" in n}
         parts.append({"i": len(parts), "prefab": prefab, "kind": kind, "x": round(x, 3), "z": round(z, 3), "y": round(y, 3), "fx": fx, "fz": fz, "len": length,
-                      "tags": tags, "names": named[:6], "group": sorted(groups)[0] if groups else ""})
+                      "key": proxy.get("Key", ""), "mode": mode, "tags": tags, "names": named[:6], "group": sorted(groups)[0] if groups else ""})
     cams = []
     cam_root = root.find("Camera")
     for c in (cam_root if cam_root is not None else []):

@@ -129,10 +129,10 @@ def notes(layout: dict | None, only: set | None = None) -> str:
             continue
         e = seen.setdefault(hit[0], {"text": hit[1], "units": []})
         if hit is not CONVEYOR and len(p["tags"]) >= 2 and len(e["units"]) < 6:    # 태그가 하나뿐인 것(센서·Emitter)은 태그 목록으로 충분
-            devs = ", ".join(f"{t['device']} = {t['name'].split(' | ')[-1]}" for t in p["tags"] if t.get("device"))
+            devs = ", ".join(f"{t['device']} = {t['name'].split(' | ')[-1]}" + (f" (원래 태그: {t['role']})" if t.get("role") else "") for t in p["tags"] if t.get("device"))
             name = p["tags"][0]["name"].split(" | ")[0]
             if devs:
-                e["units"].append(f"    이 장면: [{name}] {devs}")
+                e["units"].append(f"    이 장면: [{name}]" + (f" 동작 방식 {p['mode']} ·" if p.get("mode") and "Default" not in p["mode"] else "") + f" {devs}")
     if not seen:
         return ""
     rows = []

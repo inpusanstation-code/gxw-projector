@@ -2292,8 +2292,10 @@ function fvPart(i) {
   const used = (d) => !!d && !!P.proj && (tutorIndex().byDev.get(devKey(d)) || []).length > 0;
   box.innerHTML = `<b>${esc(p.group || p.prefab)}</b><small>${esc(p.prefab)}</small>`
     + (p.tags.length ? p.tags.map((t) => `<button class="tg ${used(t.device) ? "" : "no"}" data-dev="${esc(t.device)}" data-t="${t.table}" data-addr="${t.addr}" title="${t.device ? (used(t.device) ? "래더에서 이 장치를 쓰는 자리로" : "래더가 이 장치를 쓰지 않습니다") : "이 프로젝트의 I/O 매핑에 없는 주소"}">${esc(t.device || "주소 " + t.addr)} ${esc(t.name.split("|").pop().trim())}</button>`).join("") : `<span class="sp-hint">이어진 입출력 없음</span>`)
+    + `<button class="ask" data-fvopts title="이 설비의 입출력 조작 · Factory IO 장면 설정 · 설계에서 하는 일 · 이어진 센서·설비를 한 창에서 본다">⚙ 옵션·연결 보기</button>`
     + `<button class="ask" data-fvask title="AI 해설 패널에서 이 설비에 대해 묻거나 문제를 적어 고친다">이 설비로 묻기·고치기</button>`;
   if (camAuto()) fioCamera(FVMAP.nearestCam(p), true);
+  if (typeof partOpen === "function") partOpen(i);              // 설비 창(partwin.js): 그 설비의 옵션 전부 + 이어진 센서·설비
 }
 function tutorFocus(f) {                                    // 배치도에서 가리킨 설비 → 다음 질문·문제 고치기에 같이 간다
   Tutor.focus = f;
@@ -2302,6 +2304,7 @@ function tutorFocus(f) {                                    // 배치도에서 �
 }
 $("#tutorFocus").addEventListener("click", (e) => { if (e.target.closest("button")) tutorFocus(null); });
 $("#fvPart").addEventListener("click", async (e) => {
+  if (e.target.closest("[data-fvopts]")) { if (FV.part) partOpen(FV.part.i, true); return; }
   if (e.target.closest("[data-fvscene]")) {                   // 장면이 안 이어진 프로젝트(다른 데서 만든 .gxw 등)에 장면을 잇는다
     const remap = confirm("I/O 매핑도 고르는 장면의 태그대로 바꿀까요?\n\n· [확인] 이 래더가 그 장면에서 만든 것(X0·Y20… 이 장면 주소 순)일 때\n· [취소] 매핑은 그대로 두고 장면만 잇기");
     const r = await api("project_set_scene", null, remap);
