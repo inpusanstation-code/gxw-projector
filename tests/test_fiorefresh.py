@@ -29,6 +29,8 @@ class FakeOps(fiorefresh.Ops):
     def __init__(self, running=True, window_after=1, exe="C:/FIO/Factory IO.exe"):
         self.running, self.window_after, self.exe = running, window_after, exe
         self.log, self.polls = [], 0
+        import tempfile
+        self.cfg = Path(tempfile.mkdtemp()) / "Factory IO" / "auto.cfg"
 
     def find_process(self):
         return {"running": self.running, "pid": 77 if self.running else None, "ports": []}
@@ -39,6 +41,9 @@ class FakeOps(fiorefresh.Ops):
     def kill(self, pid):
         self.log.append(("kill", pid))
         self.running = False
+
+    def auto_cfg(self):
+        return self.cfg
 
     def launch(self, scene, exe=""):
         self.log.append(("launch", Path(scene).name, exe))
@@ -63,13 +68,20 @@ class FakeApi:
         self._rt = types.SimpleNamespace(mapping={}, running=True) if rt else None
         self._ctl_scene, self.calls, self.ctl, self.running = "", [], list(ctl), False
         self._fio_pid_at, self._fio_srv, self._fio_srv_at = 1.0, {"old": 1}, 1.0
+        self._fio_ctl, self.deaf, self.overwritten = {"old": 1}, False, False
 
     def fio_connect(self, cfg):
         self.calls.append(("connect", cfg["fio_port"]))
         return {"ok": True}
 
-    def fio_controls(self):
-        return {"ok": True, "controls": self.ctl}
+    def fio_disconnect(self):
+        self.calls.append(("disconnect",))
+        return {"ok": True}
+
+    def _ctl_use(self, path):
+        addr = {"run": 1, "running": 0}
+        self._fio_ctl = {"server": {"host": "h", "port": 1}, "scene": str(path),
+                         "ctl": {k: {"table": "outputs" if k == "run" else "inputs", "addr": addr[k]} for k in self.ctl}}
 
     def fio_control(self, action, value=None):
         self.calls.append((action, value))
@@ -77,7 +89,7 @@ class FakeApi:
         return {"ok": True}
 
     def fio_ctl_state(self):
-        return {"ok": True, "state": {"running": self.running}}
+        return {"ok": True, "state": {"running": self.running and not self.deaf, "run": self.running and not self.overwritten}}
 
 
 def _scene(tmp_path):
@@ -113,7 +125,51 @@ def test_refresh_closes_reopens_connects_runs_and_checks(tmp_path, monkeypatch):
     assert api.calls == [("connect", 504), ("run", True)] and api._ctl_scene == str(p)
     assert api._settings.data["fio_exe"] == "C:/FIO/Factory IO.exe" and api._fio_srv is None      # 실행 파일을 기억, 예전에 기억한 서버는 버림
     assert factoryio.read_scene(p)["modbus_server"]                                               # 드라이버도 맞춰 둠
-    assert "S.factoryio" in r.view()["steps"][0]["note"]
+    note = r.view()["steps"][0]["note"]
+    assert "S.factoryio" in note and "auto.cfg" in note and ops.cfg.read_text(encoding="utf-8") == fiorefresh.AUTO_LINE + "\n"
+    assert "Run(Coil 1) = 1, Running(Input 0) = 1" in r.view()["steps"][5]["note"] and api._fio_ctl["scene"] == str(p)   # 주소는 이 장면 파일에서
+
+
+def test_auto_cfg_keeps_the_users_own_lines(tmp_path):
+    f = tmp_path / "Factory IO" / "auto.cfg"
+    assert fiorefresh.set_auto_connect(f) == {"changed": True, "backup": ""} and f.read_text(encoding="utf-8") == fiorefresh.AUTO_LINE + "\n"
+    assert fiorefresh.set_auto_connect(f) == {"changed": False, "backup": ""}
+    f.write_text("video.quality = 'Low'\ndrivers.modbustcp_server.auto_connect = False\ndrivers.modbustcp_server.port = 504\n", encoding="utf-8")
+    d = fiorefresh.set_auto_connect(f)
+    assert d["changed"] and Path(d["backup"]).read_text(encoding="utf-8").count("False") == 1
+    assert f.read_text(encoding="utf-8") == "video.quality = 'Low'\ndrivers.modbustcp_server.port = 504\n" + fiorefresh.AUTO_LINE + "\n"
+    assert not fiorefresh.set_auto_connect(f)["changed"]
+
+
+def test_launch_uses_the_documented_load_and_run_arguments(tmp_path, monkeypatch):
+    exe = tmp_path / "Factory IO.exe"
+    exe.write_bytes(b"")
+    got = []
+    monkeypatch.setattr(fiorefresh.subprocess, "Popen", lambda cmd, cwd=None: got.append((cmd, cwd)))
+    how = fiorefresh.Ops().launch(r"C:\My Scenes\A B.factoryio", str(exe))
+    assert got == [([str(exe), r"load:C:\My Scenes\A B.factoryio", "run"], str(tmp_path))] and "load:" in how
+    monkeypatch.setattr(fiorefresh.Ops, "find_exe", lambda self: "")
+    with pytest.raises(OSError, match="실행 파일"):
+        fiorefresh.Ops().launch("x.factoryio", "")
+
+
+def test_a_project_made_for_another_scene_is_not_connected_and_wrong_scene_is_named(tmp_path, monkeypatch):
+    p = _scene(tmp_path)
+    monkeypatch.setattr(factoryio, "find_server", lambda s=None: ({}, {"host": "127.0.0.1", "port": 504}, {"inputs": [True]}))
+    api = FakeApi(tmp_path)
+    api._rt.mapping["scene"] = str(tmp_path / "Other.factoryio")
+    api.deaf = True                                                                              # Run을 켜도 Running이 안 켜진다(열린 장면이 다르다)
+    r = fiorefresh.Refresh(api, {"path": str(p), "reopen": False, "wait_run": 0}, FakeOps())
+    st = _run(r)
+    assert st["link"] == "skip" and ("disconnect",) in api.calls and not any(c[0] == "connect" for c in api.calls)
+    assert "Other" in r.view()["steps"][4]["note"]
+    assert st["run"] == "fail" and "다른 것 같습니다" in r.view()["steps"][5]["note"] and "Running(Input 0) = 0" in r.view()["steps"][5]["note"]
+    api = FakeApi(tmp_path)
+    api._rt.mapping["scene"] = str(p)                                                            # 같은 장면의 프로젝트는 연결한다
+    api.overwritten = api.deaf = True
+    r = fiorefresh.Refresh(api, {"path": str(p), "reopen": False, "wait_run": 0}, FakeOps())
+    st = _run(r)
+    assert st["link"] == "ok" and st["run"] == "fail" and "되돌아갑니다" in r.view()["steps"][5]["note"]
 
 
 def test_refresh_asks_for_connect_when_the_server_does_not_come_up_and_continues_after(tmp_path, monkeypatch):
@@ -130,8 +186,8 @@ def test_refresh_asks_for_connect_when_the_server_does_not_come_up_and_continues
     st = _run(r)
     assert any("CONNECT" in n for n in seen) and r.need == ""                                     # 기다리는 동안 알리고, 끝나면 지운다
     assert st["close"] == "skip" and st["open"] == "ok" and st["driver"] == "ok" and "CONNECT" in r.view()["steps"][3]["note"]
-    assert st["link"] == "skip" and st["run"] == "fail" and st["check"] == "ok"                   # 프로젝트 없음 · Run 태그 없음
-    assert r.state == "failed" and "실행" in r.summary and ops.log == [("launch", "S.factoryio", "C:/FIO/Factory IO.exe")]
+    assert st["link"] == "skip" and st["run"] == "ok" and st["check"] == "ok"                     # 프로젝트 없음 · Run 태그 없음(run 인자로 켰다)
+    assert r.state == "done" and ops.log == [("launch", "S.factoryio", "C:/FIO/Factory IO.exe")]
 
 
 def test_refresh_reports_what_it_could_not_do(tmp_path, monkeypatch):

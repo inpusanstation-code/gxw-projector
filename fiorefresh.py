@@ -1,18 +1,23 @@
 """Factory IO 새로 고침 — 장면 파일을 고칠 때마다 손으로 하던 일을 한 번에(사용자: "설정 바꾸거나 새로운 파일 열 때마다 factory io 가서 새로 다시 파일 열고,
 modbus 연결하고 재생 누르고 앱 연동 확인하는 과정을 반복하는 게 너무 번거롭다 — 새로고침 버튼 하나로 자동화").
 
+**Factory IO 설명서에서 확인한 방법**(docs.factoryio.com/manual/console · community.factoryio.com/t/26 "Load a scene at startup" · /t/25 "configuration files"):
+  · 장면 열기: `Factory IO.exe "load:<장면 경로>"`, 실행 모드로 바로: 뒤에 `run`. (경로만 넘기면 안 열린다 — 사용자 PC에서 그랬다.)
+  · 드라이버 자동 연결: 콘솔 명령 `drivers.modbustcp_server.auto_connect = True`("automatically start the server"). 콘솔 명령은 시작할 때 읽는 문서 폴더의 `Factory IO/auto.cfg`에 적어 둘 수 있다
+    (config.cfg → 설치 폴더·ProgramData의 auto.cfg → 문서의 auto.cfg 순으로 읽는다). 드라이버 설정(자동 연결·포트)은 장면이 아니라 이 설정 파일들에 있다.
+  · 어느 드라이버를 쓰는지는 장면 파일에 있다(CurrentDriver) → `set_modbus_server_driver`.
+
 차례(`Refresh` 스레드, 화면은 view()를 0.5초마다 그린다):
-  scene  어느 장면 파일인지 · 장면이 Modbus TCP 서버 드라이버로 저장돼 있지 않으면 그렇게 고친다(CurrentDriver — 백업)
-  close  켜져 있는 Factory IO를 닫는다(저장 안 함 — 열려 있던 장면의 저장 안 한 변경은 사라진다. 그게 "저장하지 말고 다시 열기")
-  open   Factory IO를 그 장면 파일로 켠다(실행 파일 + 장면 경로, 실행 파일을 모르면 파일 연결 = 더블클릭과 같다) → 창이 뜰 때까지
-  driver Modbus 서버가 응답할 때까지 기다린다. **Factory IO의 CONNECT 단추를 밖에서 누를 길은 확인하지 못했다**(설명서 사이트가 안 열림, 장면 파일에 자동 연결 값이 없음)
-         → 얼마 기다려도 안 뜨면 "DRIVERS → CONNECT를 눌러 주세요"라고 알리고 계속 기다린다. 누르면 나머지는 자동으로 이어진다.
-  link   앱(PLC)을 그 서버에 연결한다(프로젝트가 열려 있을 때)
-  run    FACTORY I/O (Run) 태그로 실행(▶)한다(태그가 이어져 있을 때)
+  scene  어느 장면 파일인지 · 장면의 드라이버를 Modbus TCP 서버로(백업) · auto.cfg에 자동 연결 한 줄(`set_auto_connect` — 다른 줄은 그대로, 처음 고칠 때 백업)
+  close  켜져 있는 Factory IO를 닫는다(저장 안 함 — 그게 "저장하지 말고 다시 열기")
+  open   `Factory IO.exe "load:<장면>" run` → 창이 뜰 때까지
+  driver Modbus 서버가 응답할 때까지. 자동 연결이 안 먹어 한참 안 뜨면 "DRIVERS → CONNECT를 눌러 주세요"라고 알리고 계속 기다린다(누르면 이어진다)
+  link   앱(PLC)을 그 서버에 연결 — **열린 프로젝트가 다른 장면의 것이면 연결하지 않고, 붙어 있던 연결도 끊는다**(다른 장면의 매핑으로 코일을 쓰면 Run 코일까지 0으로 덮는다)
+  run    FACTORY I/O (Run) 태그로 실행 — **주소는 이 장면 파일에서 읽는다**(`Api._ctl_use`). 쓴 값·읽은 값을 그대로 적는다
   check  값을 읽어 연동을 확인한다
 
-**실제 Factory IO로는 못 돌려 봤다** — 장면 경로를 인자로 주면 그 장면이 열리는지, 드라이버가 저절로 연결되는지는 PC에서 확인이 필요하다. 그래서 단계마다 본 것을 그대로 적는다.
-Windows에 손대는 일은 `Ops`에 모아 두었다(시험은 가짜 Ops).
+사용자 PC에서 본 것: 경로만 넘겨 켜면 장면이 안 열린다 · 앱이 고른 파일과 Factory IO에 열린 장면이 다르면 "실행 중이 아닙니다"로 나온다(다른 파일의 주소를 읽으니까).
+**load:·run·자동 연결은 설명서에서 읽은 것이고 PC에서 돌려 보기 전이다.** Windows에 손대는 일은 `Ops`에 모아 두었다(시험은 가짜 Ops).
 """
 from __future__ import annotations
 
@@ -58,13 +63,25 @@ class Ops:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         subprocess.run(["taskkill", "/PID", str(int(pid)), "/F"], capture_output=True, timeout=15, creationflags=flags)
 
+    def find_exe(self) -> str:
+        """설치된 Factory IO 실행 파일(흔한 자리) — 없으면 빈 글"""
+        for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("ProgramW6432")):
+            if base:
+                f = Path(base) / "Real Games" / "Factory IO" / "Factory IO.exe"
+                if f.exists():
+                    return str(f)
+        return ""
+
     def launch(self, scene: str, exe: str = "") -> str:
-        """Factory IO를 장면 파일로 켠다 → 어떻게 켰는지(글). 못 켜면 OSError."""
-        if exe and Path(exe).exists():
-            subprocess.Popen([exe, scene], cwd=str(Path(exe).parent))
-            return "실행 파일에 장면 경로를 넘겨 켰습니다"
-        os.startfile(scene)                                       # type: ignore[attr-defined]  # 파일 연결(더블클릭과 같다)
-        return "장면 파일을 열었습니다(파일 연결)"
+        """Factory IO를 그 장면으로, 실행 모드로 켠다: `Factory IO.exe "load:<경로>" run`(설명서의 명령줄) → 어떻게 켰는지. 못 켜면 OSError."""
+        exe = exe if exe and Path(exe).exists() else self.find_exe()
+        if not exe:
+            raise OSError("Factory IO 실행 파일을 찾지 못했습니다 — Factory IO를 한 번 켜 둔 채로 새로 고침 하면 위치를 기억합니다")
+        subprocess.Popen([exe, f"load:{scene}", "run"], cwd=str(Path(exe).parent))
+        return "장면을 지정해 실행 모드로 켰습니다(load: · run)"
+
+    def auto_cfg(self) -> Path:
+        return factoryio.documents_dir() / "Factory IO" / "auto.cfg"
 
     def window(self, pid) -> bool:
         from gxw_ladder import fioview
@@ -107,6 +124,34 @@ def set_modbus_server_driver(path: str | Path) -> dict:
     return {"changed": True, "backup": str(backup)}
 
 
+AUTO_LINE = "drivers.modbustcp_server.auto_connect = True"
+
+
+def set_auto_connect(cfg: str | Path) -> dict:
+    """Factory IO가 시작할 때 읽는 auto.cfg에 'Modbus TCP 서버 자동 연결' 한 줄을 둔다 → {changed, backup}.
+    다른 줄은 건드리지 않는다(같은 설정을 다르게 적은 줄만 바꾼다). 파일이 있었으면 처음 고칠 때 `auto.cfg.bak-gxw`로 남긴다."""
+    import re
+    f = Path(cfg)
+    old = f.read_text(encoding="utf-8-sig", errors="replace") if f.exists() else ""
+    lines = [ln for ln in old.splitlines() if not re.match(r"\s*drivers\.modbustcp_server\.auto_connect\b", ln)]
+    new = "\n".join(lines + [AUTO_LINE]) + "\n"
+    if AUTO_LINE in old.splitlines() and len(lines) == len(old.splitlines()) - 1:
+        return {"changed": False, "backup": ""}
+    backup = ""
+    if f.exists():
+        b = f.with_name(f.name + ".bak-gxw")
+        if not b.exists():
+            b.write_bytes(f.read_bytes())
+        backup = str(b)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(new, encoding="utf-8")
+    return {"changed": True, "backup": backup}
+
+
+def same_file(a: str, b: str) -> bool:
+    return bool(a and b) and os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
 class Refresh(threading.Thread):
     def __init__(self, api, cfg: dict | None = None, ops: Ops | None = None):
         super().__init__(daemon=True)
@@ -116,6 +161,7 @@ class Refresh(threading.Thread):
         self.reopen = cfg.get("reopen", True) is not False      # False = Factory IO는 그대로 두고 연결·실행·확인만
         self.wait_window = float(cfg.get("wait_window", 120))
         self.wait_driver = float(cfg.get("wait_driver", 300))
+        self.wait_run = float(cfg.get("wait_run", 8))            # Run을 켠 뒤 Running이 켜지기를 기다리는 시간
         self.ask_after = float(cfg.get("ask_after", 15))        # 창이 뜬 뒤 이만큼 기다려도 서버가 없으면 CONNECT를 눌러 달라고 알린다
         self.stop = threading.Event()
         self.state = "running"                                   # running | done | failed | stopped
@@ -185,6 +231,11 @@ class Refresh(threading.Thread):
                     note += " — 드라이버를 Modbus TCP/IP Server로 맞췄습니다(백업을 남김)"
             except (ValueError, OSError) as e:
                 note += f" — 드라이버는 그대로 둠({e})"
+            try:
+                if set_auto_connect(ops.auto_cfg())["changed"]:
+                    note += " — Factory IO 시작 설정(auto.cfg)에 Modbus 서버 자동 연결을 넣었습니다"
+            except OSError as e:
+                note += f" — auto.cfg는 못 고침({e})"
         self._set("scene", "ok", note)
         api._ctl_scene = path
 
@@ -223,7 +274,7 @@ class Refresh(threading.Thread):
             if not got:
                 self._set("open", "fail", "창이 뜨지 않았습니다")
                 raise Refresh._Fail("Factory IO 창이 뜨지 않았습니다 — 직접 켜서 이 장면을 연 뒤, [연결만 다시]를 누르세요")
-            self._set("open", "ok", how + " — 열린 장면이 맞는지는 화면에서 확인하세요")
+            self._set("open", "ok", how)
 
         # 4. Modbus 서버
         self._set("driver", "run", "Factory IO의 Modbus 서버를 기다리는 중…")
@@ -232,7 +283,8 @@ class Refresh(threading.Thread):
         def server():
             _p, srv, _live = factoryio.find_server(api._settings.get())
             if not srv and time.time() - t_drv > self.ask_after and not self.need:
-                self.need = "Factory IO에서 FILE → DRIVERS → (Modbus TCP/IP Server) → CONNECT 를 눌러 주세요. 누르면 나머지는 자동으로 이어집니다."
+                self.need = (f"Modbus 서버가 저절로 켜지지 않았습니다. Factory IO에 '{Path(path).stem}' 장면이 열려 있는지 보고(아니면 FILE → Open), "
+                             "FILE → DRIVERS → Modbus TCP/IP Server → CONNECT 를 눌러 주세요. 누르면 나머지는 자동으로 이어집니다.")
                 self._set("driver", "run", "CONNECT를 기다리는 중 — 자동으로 연결되지 않았습니다")
             return srv
         srv = self._wait(server, self.wait_driver, 1.0)
@@ -245,8 +297,12 @@ class Refresh(threading.Thread):
         self._set("driver", "ok", f"{srv['host']}:{srv['port']}" + (" (CONNECT를 누른 뒤)" if asked else ""))
         self._reset_caches()
 
-        # 5. 앱 연결
-        if rt:
+        # 5. 앱 연결 — 이 장면으로 만든 프로젝트일 때만(다른 장면의 매핑으로 코일을 쓰면 엉뚱한 설비를 움직이고 Run 코일도 덮는다)
+        map_scene = (rt.mapping.get("scene") or "") if rt else ""
+        if rt and map_scene and not same_file(map_scene, path):
+            api.fio_disconnect()
+            self._set("link", "skip", f"열린 프로젝트는 다른 장면({Path(map_scene).stem})의 것이라 연결하지 않았습니다 — 이 장면으로 래더를 만들어 [프로젝트로 열기] 하면 연결됩니다")
+        elif rt:
             self._set("link", "run")
             r = api.fio_connect({"fio_host": srv["host"], "fio_port": srv["port"], "mb_master": "tcp"})
             if r.get("ok"):
@@ -256,20 +312,28 @@ class Refresh(threading.Thread):
         else:
             self._set("link", "skip", "열린 프로젝트가 없습니다(장면만 볼 때는 필요 없습니다)")
 
-        # 6. 실행
+        # 6. 실행 — 제어 태그 주소는 이 장면 파일에서(열린 프로젝트나 추측한 장면의 주소를 쓰면 엉뚱한 코일에 쓴다)
         self._set("run", "run")
-        c = api.fio_controls()
-        ctl = (c or {}).get("controls") or []
+        api._fio_ctl = None
+        api._ctl_use(path)
+        ctl = (api._fio_ctl or {}).get("ctl") or {}
         if "run" in ctl:
             r = api.fio_control("run", True)
             if not r.get("ok"):
                 self._set("run", "fail", r.get("error") or "실행하지 못했습니다")
             else:
-                running = None
-                if "running" in ctl:
-                    running = self._wait(lambda: (api.fio_ctl_state().get("state") or {}).get("running"), 6)
-                self._set("run", "ok" if running or "running" not in ctl else "fail",
-                          "실행 중" if running else ("실행을 보냈습니다" if "running" not in ctl else "실행을 보냈지만 Factory IO가 실행 중이 아닙니다 — ▶를 눌러 보세요"))
+                state = lambda: (api.fio_ctl_state().get("state") or {})  # noqa: E731
+                running = self._wait(lambda: state().get("running"), self.wait_run) if "running" in ctl else None
+                st = state()
+                seen = f"Run(Coil {ctl['run']['addr']}) = {int(bool(st.get('run')))}" + (f", Running(Input {ctl['running']['addr']}) = {int(bool(st.get('running')))}" if "running" in ctl else "")
+                if running or "running" not in ctl:
+                    self._set("run", "ok", ("실행 중" if running else "실행을 보냈습니다") + f" — {seen}")
+                elif not st.get("run"):
+                    self._set("run", "fail", f"Run 코일에 1을 썼는데 0으로 되돌아갑니다 — 다른 제어기(앱의 PLC 연결 등)가 그 코일을 0으로 쓰고 있습니다 ({seen})")
+                else:
+                    self._set("run", "fail", f"Run을 켰는데 Factory IO가 실행 중이라고 답하지 않습니다 ({seen}) — Factory IO에 열린 장면이 이 파일({Path(path).stem})과 다른 것 같습니다. FILE → Open으로 이 장면을 연 뒤 [연결만 다시]")
+        elif self.reopen:
+            self._set("run", "ok", "실행 모드로 켰습니다(run) — FACTORY I/O (Run) 태그가 이어져 있지 않아 앱에서 확인·제어는 못 합니다([앱이 대신 이어 주기])")
         else:
             self._set("run", "fail", "FACTORY I/O (Run) 태그가 이어져 있지 않습니다 — Factory IO에서 ▶를 누르거나 [앱이 대신 이어 주기]")
 
@@ -289,6 +353,7 @@ class Refresh(threading.Thread):
     def _reset_caches(self) -> None:
         api = self.api
         api._fio_pid_at, api._fio_srv, api._fio_srv_at = 0.0, None, 0.0
+        api._fio_ctl = None
         try:
             from gxw_ladder import fioview
             fioview._WIN["win"] = None
