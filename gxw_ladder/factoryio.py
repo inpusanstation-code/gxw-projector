@@ -246,3 +246,49 @@ def survey(settings: dict | None = None, scene_path: str | None = None, folder: 
     return {"process": proc, "server": server, "scenes": scenes[:20], "scene": scene,
             "scene_guess": bool(chosen) and not scene_path,
             "note": "어느 장면이 열려 있는지는 Factory IO가 알려 주지 않는다 — scenes는 지금 값과 맞는 순서의 후보이고, scene은 그중 고른 것이다. 다르면 사용자에게 물을 것."}
+
+
+# ---------------------------------------------------------------- Factory IO 조작 (화면 창의 단추)
+# Factory IO가 드라이버에 내놓는 제어 태그 — 장면에서 주소에 이어져 있어야 쓸 수 있다.
+CONTROL_TAGS = {"run": ("outputs", "FACTORY I/O (Run)"), "pause": ("outputs", "FACTORY I/O (Pause)"), "reset": ("outputs", "FACTORY I/O (Reset)"),
+                "camera": ("holding_registers", "FACTORY I/O (Camera Position)"),
+                "running": ("inputs", "FACTORY I/O (Running)"), "paused": ("inputs", "FACTORY I/O (Paused)"),
+                "time_scale": ("input_registers", "FACTORY I/O (Time Scale)")}
+
+
+def controls(scene: dict | None) -> dict:
+    """장면의 제어 태그 → {이름: {table, addr}} (이어져 있는 것만)"""
+    out = {}
+    for key, (table, name) in CONTROL_TAGS.items():
+        for x in ((scene or {}).get("tags") or {}).get(table) or []:
+            if x.get("name") == name:
+                out[key] = {"table": table, "addr": int(x["addr"])}
+                break
+    return out
+
+
+def write_control(host: str, port: int, unit: int, table: str, addr: int, value) -> None:
+    """제어 태그 하나 쓰기(코일 또는 Holding Register) — 따로 붙었다 끊는다"""
+    from .modbus import ModbusClient
+    c = ModbusClient(host, int(port), int(unit), timeout=1.5)
+    try:
+        if table == "outputs":
+            c.write_coils(int(addr), [bool(value)])
+        else:
+            c.write_registers(int(addr), [int(value)])
+    finally:
+        c.close()
+
+
+def read_control_state(host: str, port: int, unit: int, ctl: dict) -> dict:
+    """지금 상태: running·paused(센서 쪽), run·pause(코일에 써 있는 값), camera, time_scale — 이어진 것만"""
+    from .modbus import ModbusClient
+    c = ModbusClient(host, int(port), int(unit), timeout=1.5)
+    read = {"inputs": c.read_discrete_inputs, "outputs": c.read_coils, "input_registers": c.read_input_registers, "holding_registers": c.read_holding_registers}
+    out = {}
+    try:
+        for key, x in ctl.items():
+            out[key] = read[x["table"]](x["addr"], 1)[0]
+    finally:
+        c.close()
+    return out

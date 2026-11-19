@@ -39,7 +39,13 @@
 - `gxw_ladder/fioview.py` — **Factory IO 화면 보기 + AI의 눈**(사용자: "factory io화면도 앱으로 보면서 … 자동으로 공장 구축·수정·개선" — 3단계 계획의 1단계.
   2단계 = 장면 파일(.factoryio)의 설비 형식 배우기(사용자가 장면 파일 쌍을 보내기로 함), 3단계 = AI가 장면을 만들고 고치기. Factory IO는 열린 장면을 밖에서 못 고친다 → 파일을 고쳐 다시 여는 방식뿐):
   Windows ctypes로 Factory IO 창을 찍는다 — `find_window`(프로세스의 가장 큰 보이는 창, 없으면 제목) → `PrintWindow(PW_RENDERFULLCONTENT)`, 온통 검으면 화면에서 BitBlt → HALFTONE으로 줄여 JPEG(Pillow, 없으면 PNG).
-  **사용자 PC에서 확인: 화면이 잘 나온다**(2026-11-19 — 처음 판은 ctypes 함수를 사전의 열쇠로 써서 TypeError, 고친 뒤 됨). 리눅스에서는 tests/test_fioview.py의 가짜 user32·gdi32로 코드 경로만 돌린다. 보기 전용 — 이 창으로 Factory IO를 조작하지는 못한다. API `fio_view(max_w)`(data URL) · `_fio_shot()`(AI용 한 장, 설정 `ai_vision` 기본 켬).
+  **사용자 PC에서 확인: 화면이 잘 나온다**(2026-11-19 — 처음 판은 ctypes 함수를 사전의 열쇠로 써서 TypeError, 고친 뒤 됨). 리눅스에서는 tests/test_fioview.py의 가짜 user32·gdi32로 코드 경로만 돌린다. 
+  **창에서 Factory IO 조작**(사용자: "그 화면으로 컨트롤은 안 되나" → 둘 다 진행): ① 단추 `#fvBar` — 실행/정지·일시정지·리셋·카메라 번호 = Factory IO의 제어 태그
+  (`factoryio.CONTROL_TAGS`: FACTORY I/O (Run)·(Pause)·(Reset) 코일, (Camera Position) Holding Register, 상태는 (Running)·(Paused) — **장면의 드라이버에서 주소에 이어져 있어야** 켜진다, 아니면 `#fvWhy`에 이유. Time Scale은 센서 쪽이라 못 쓴다).
+  API `fio_controls`(survey로 주소 찾기 — 느려서 창 열 때·[↻]만) · `fio_ctl_state`(1.5초마다) · `fio_control(action, value)`: 그 주소가 PLC 장치에 매핑돼 있으면 장치에 쓰고, 아니면 직접 쓰고 `FactoryIOLink.extra`에도 둔다
+  (**링크는 매핑된 코일의 처음~끝을 한 번에 써서, 사이에 낀 주소는 extra가 없으면 스캔마다 꺼진다**). 리셋은 0.4초 뒤 뗀다.
+  ② **마우스 조작(실험)** `#fvMouse`: 그림 위의 클릭·끌기·휠 → 창 좌표(`cw`·`ch`)로 바꿔 `fio_input` → `fioview.send_input`(PostMessage WM_MOUSEMOVE/L·R·M BUTTON/WHEEL — 커서를 안 옮김).
+  **Factory IO(Unity)가 이 메시지를 받아 주는지는 아직 모른다 — PC에서 확인되면 여기 적을 것**(안 먹히면 이 기능은 뺀다). API `fio_view(max_w)`(data URL) · `_fio_shot()`(AI용 한 장, 설정 `ai_vision` 기본 켬).
   화면: 도구 모음 `#fioBtn` → 떠 있는 작은 창 `#fioView`(머리 끌어 옮김, 모서리로 크기, 간격 고르기, localStorage `gx_fio_view`, 보기 메뉴).
   AI에게: `llm`의 `images=[(바이트, MIME)]` → `wire_images`가 공급자별 모양으로(Claude API image 블록 · OpenAI 호환 image_url · Ollama images · 구독 CLI는 뗌).
   **그 모델이 그림을 못 받아 오류가 나면 그림 없이 한 번 더 보내고 `vision_error`에 이유** → 답 아래 `.vision-note`. 붙이는 곳: `fixer.propose`·`tutor_start`(modbus·opc·quiz·device 주제는 뺌), 글 끝에 `prompts.SHOT_NOTE`(태그·주소는 그림에서 짐작 말 것).

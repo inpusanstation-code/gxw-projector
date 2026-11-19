@@ -883,17 +883,66 @@ async function fvTick() {
     try {
       const r = await window.pywebview.api.fio_view(Math.round(el.clientWidth * Math.min(2, devicePixelRatio || 1)));
       const img = $("#fvImg"), msg = $("#fvMsg");
-      if (r?.ok) { img.src = r.src; img.hidden = false; msg.hidden = true; $("#fvInfo").textContent = `${r.w}×${r.h}`; }
+      if (r?.ok) { img.src = r.src; img.hidden = false; msg.hidden = true; $("#fvInfo").textContent = `${r.w}×${r.h}`; FV.cw = r.cw; FV.ch = r.ch; }
       else { img.hidden = true; msg.hidden = false; msg.textContent = r?.error || "화면을 받지 못했습니다"; $("#fvInfo").textContent = ""; }
     } catch (e) { /* 다음에 다시 */ }
     FV.busy = false;
   }
   FV.timer = setTimeout(fvTick, $("#fioView img[hidden]") ? 2000 : +$("#fvRate").value);
 }
+/* 조작 단추: Factory IO의 제어 태그(Run·Pause·Reset·Camera Position)에 쓴다 — 장면에서 주소에 이어져 있는 것만 켜진다 */
+function fvPaintCtl(state) {
+  const has = (k) => FV.controls?.includes(k);
+  $("#fvRun").disabled = !has("run"); $("#fvPause").disabled = !has("pause"); $("#fvReset").disabled = !has("reset");
+  $("#fvCam").disabled = !has("camera"); $("#fvCamBox").classList.toggle("off", !has("camera"));
+  if (state) FV.state = state;
+  const st = FV.state || {}, running = st.running ?? st.run, paused = st.paused ?? st.pause;
+  $("#fvRun").textContent = running ? "■ 정지" : "▶ 실행"; $("#fvRun").classList.toggle("on", !!running);
+  $("#fvPause").textContent = paused ? "▶ 계속" : "⏸ 일시정지"; $("#fvPause").classList.toggle("on", !!paused);
+  if (st.camera != null && document.activeElement !== $("#fvCam")) $("#fvCam").value = st.camera;
+  $("#fvState").textContent = !FV.controls?.length ? "" : running == null ? "" : paused ? "일시정지" : running ? "실행 중" : "정지";
+}
+async function fvLoadCtl() {
+  $("#fvState").textContent = "제어 태그 조사 중…";
+  const r = await api("fio_controls");
+  FV.controls = r?.ok ? r.controls : [];
+  const why = r?.ok ? r.why : r?.error || "";
+  $("#fvWhy").hidden = !why; $("#fvWhy").textContent = why ? `단추를 쓸 수 없는 이유: ${why}` : "";
+  fvPaintCtl(r?.state || {});
+}
+async function fvCtl(action, value) {
+  const r = await api("fio_control", action, value);
+  if (!r?.ok) { toast(r?.error || "Factory IO에 쓰지 못했습니다", true); return; }
+  if (r.device) toast(`${r.device}에 썼습니다 — 이 태그는 PLC 장치에 매핑돼 있어 프로그램이 다시 바꿀 수 있습니다`, false, 4000);
+  setTimeout(fvCtlState, 350);
+}
+async function fvCtlState() {
+  clearTimeout(FV.stTimer);
+  if ($("#fioView").hidden) return;
+  if (FV.controls?.length && !document.hidden) { try { const r = await window.pywebview.api.fio_ctl_state(); if (r?.state) fvPaintCtl(r.state); } catch (e) { /* 다음에 */ } }
+  FV.stTimer = setTimeout(fvCtlState, 1500);
+}
+/* 마우스 조작(실험): 그림 위의 클릭·끌기·휠을 Factory IO 창 좌표로 바꿔 보낸다. 움직임은 모아서 40ms마다 한 번 */
+function fvPoint(e) {
+  const r = $("#fvImg").getBoundingClientRect();
+  return { x: Math.round((e.clientX - r.left) / r.width * (FV.cw || r.width)), y: Math.round((e.clientY - r.top) / r.height * (FV.ch || r.height)) };
+}
+const fvButtons = (e) => (e.buttons & 1 ? "l" : "") + (e.buttons & 2 ? "r" : "") + (e.buttons & 4 ? "m" : "");
+function fvSend(ev) {
+  (FV.queue ||= []).push(ev);
+  if (FV.sendTimer) return;
+  FV.sendTimer = setTimeout(async () => {
+    const q = FV.queue; FV.queue = []; FV.sendTimer = 0;
+    const out = q.filter((x, i) => x.t !== "move" || q[i + 1]?.t !== "move");        // 이어진 움직임은 마지막 것만
+    let r = null; try { r = await window.pywebview.api.fio_input(out); } catch (e) { /* 다음 것에서 */ }
+    if (r && !r.ok && !FV.inputWarned) { FV.inputWarned = true; toast(r.error || "조작을 전달하지 못했습니다", true); }
+  }, 40);
+}
+function fvMouseOn() { return $("#fvMouse").checked && !$("#fvImg").hidden; }
 function fvToggle(on) {
   const el = $("#fioView"), show_ = on ?? el.hidden;
   el.hidden = !show_; $("#fioBtn").classList.toggle("on", show_);
-  if (show_) fvTick(); else clearTimeout(FV.timer);
+  if (show_) { fvTick(); fvLoadCtl().then(fvCtlState); } else { clearTimeout(FV.timer); clearTimeout(FV.stTimer); }
   fvSave(); renderMenubar();
 }
 (() => {
@@ -906,6 +955,19 @@ function fvToggle(on) {
   el.addEventListener("mouseup", fvSave);
   $("#fvRate").addEventListener("change", () => { fvSave(); fvTick(); });
   $("#fvClose").addEventListener("click", () => fvToggle(false));
+  $("#fvRun").addEventListener("click", () => fvCtl("run", !(FV.state?.running ?? FV.state?.run)));
+  $("#fvPause").addEventListener("click", () => fvCtl("pause", !(FV.state?.paused ?? FV.state?.pause)));
+  $("#fvReset").addEventListener("click", () => fvCtl("reset"));
+  $("#fvCam").addEventListener("change", (e) => fvCtl("camera", +e.target.value || 0));
+  $("#fvReload").addEventListener("click", fvLoadCtl);
+  $("#fvMouse").checked = lsGet("gx_fio_mouse") === "1"; el.classList.toggle("mouse", $("#fvMouse").checked);
+  $("#fvMouse").addEventListener("change", (e) => { lsSet("gx_fio_mouse", e.target.checked ? "1" : "0"); el.classList.toggle("mouse", e.target.checked); FV.inputWarned = false; });
+  const img = $("#fvImg"), DOWN = ["ldown", "mdown", "rdown"], UP = ["lup", "mup", "rup"];
+  img.addEventListener("pointerdown", (e) => { if (!fvMouseOn()) return; e.preventDefault(); img.setPointerCapture(e.pointerId); fvSend({ t: DOWN[e.button] || "ldown", ...fvPoint(e), b: fvButtons(e) }); });
+  img.addEventListener("pointermove", (e) => { if (fvMouseOn()) fvSend({ t: "move", ...fvPoint(e), b: fvButtons(e) }); });
+  img.addEventListener("pointerup", (e) => { if (fvMouseOn()) fvSend({ t: UP[e.button] || "lup", ...fvPoint(e), b: fvButtons(e) }); });
+  img.addEventListener("wheel", (e) => { if (!fvMouseOn()) return; e.preventDefault(); fvSend({ t: "wheel", ...fvPoint(e), d: -Math.sign(e.deltaY) * 120 }); }, { passive: false });
+  img.addEventListener("contextmenu", (e) => fvMouseOn() && e.preventDefault());
   $("#fioBtn").addEventListener("click", () => fvToggle());
   document.addEventListener("visibilitychange", () => !document.hidden && fvTick());
   if (st.open) setTimeout(() => fvToggle(true), 800);

@@ -179,4 +179,53 @@ def grab(max_w: int = 960, pid: int | None = None, quality: int = 72) -> dict:
         raise ViewError("Factory IO 창이 최소화돼 있습니다 — 창을 복원하세요(다른 창에 가려지는 것은 괜찮습니다)")
     bgra, w, h = _grab_bgra(win["hwnd"], int(max_w))
     data, mime = encode(bgra, w, h, quality)
-    return {"data": data, "mime": mime, "w": w, "h": h, "title": win["title"]}
+    return {"data": data, "mime": mime, "w": w, "h": h, "title": win["title"], "cw": win["w"], "ch": win["h"]}   # cw·ch = 창의 진짜 크기(입력 전달 좌표)
+
+
+# ---------------------------------------------------------------- 입력 전달 (실험)
+# 작은 창에서 한 마우스 조작을 Factory IO 창에 창 메시지(PostMessage)로 보낸다 — 커서를 옮기지 않고 Factory IO를 앞으로 꺼내지도 않는다.
+# Factory IO(Unity)가 이런 메시지를 받아 주는지는 PC에서 해 봐야 안다(게임 엔진은 장치를 직접 읽어 무시하기도 한다). 확인되면 여기 적을 것.
+WM = {"move": 0x0200, "ldown": 0x0201, "lup": 0x0202, "rdown": 0x0204, "rup": 0x0205, "mdown": 0x0207, "mup": 0x0208, "wheel": 0x020A}
+MK = {"l": 0x0001, "r": 0x0002, "m": 0x0010}
+MAX_EVENTS = 200
+
+
+def pack_events(events: list, cw: int, ch: int) -> list[tuple[str, int, int, int]]:
+    """화면이 보낸 [{t, x, y, b, d}] → [(종류, x, y, 값)] — 좌표는 창 안으로 자르고, 모르는 것은 버린다.
+    값 = 눌려 있는 단추(MK_*) 또는 휠 한 칸(±120의 배수)."""
+    out = []
+    for e in (events or [])[:MAX_EVENTS]:
+        if not isinstance(e, dict) or e.get("t") not in WM:
+            continue
+        try:
+            x = min(max(int(e.get("x", 0)), 0), max(cw - 1, 0))
+            y = min(max(int(e.get("y", 0)), 0), max(ch - 1, 0))
+            v = (int(e.get("d", 0)) if e["t"] == "wheel" else sum(MK[k] for k in str(e.get("b", "")) if k in MK))
+        except (TypeError, ValueError):
+            continue
+        out.append((e["t"], x, y, max(-1200, min(1200, v)) if e["t"] == "wheel" else v))
+    return out
+
+
+def send_input(events: list, pid: int | None = None) -> int:
+    """마우스 조작을 Factory IO 창에 보낸다 → 보낸 개수"""
+    if not WINDOWS:
+        raise ViewError("Factory IO 조작은 Windows에서만 됩니다")
+    win = find_window(pid) or (find_window(None) if pid else None)
+    if not win:
+        raise ViewError("Factory IO 창을 찾지 못했습니다")
+    ctypes, wt, u, _g = _api()
+    u.PostMessageW.argtypes = [ctypes.c_void_p, wt.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+    u.PostMessageW.restype = wt.BOOL
+    n = 0
+    for kind, x, y, v in pack_events(events, win["w"], win["h"]):
+        if kind == "wheel":                                   # 휠은 화면 좌표, 위쪽 워드에 굴린 양
+            pt = wt.POINT(x, y)
+            u.ClientToScreen(win["hwnd"], ctypes.byref(pt))
+            wparam, lparam = (v & 0xFFFF) << 16, ((pt.y & 0xFFFF) << 16) | (pt.x & 0xFFFF)
+        else:
+            wparam, lparam = v, (y << 16) | x
+        if u.PostMessageW(win["hwnd"], WM[kind], wparam, lparam):
+            n += 1
+    return n
+

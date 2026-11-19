@@ -167,6 +167,7 @@ class Api:
         self._upd_ready = None   # 받아 둔 업데이트(다시 시작 대기)
         self._rec = fixer.Recorder(self)             # 장치가 바뀐 순간의 기록 — 문제 고치기에서 AI의 눈
         self._fio_pid_at, self._fio_pid_val, self._fio_view_logged = 0.0, None, False
+        self._fio_ctl = None                         # 제어 태그 주소(fio_controls가 채움)
         self._fixes, self._fix_undo = {}, []         # 수정안 id → {state, plan, …} / 되돌리기 더미
         self._tutor_notes, self._tutor_rev = [], 0   # 앱 밖 AI가 보낸 해설 (tutor_note)
         self._ui_rev = 0         # AI(조작 창구)가 뭔가 바꾸면 올린다 → 화면이 plc_state에서 보고 다시 읽는다
@@ -461,7 +462,86 @@ class Api:
                 traceback.print_exc()
             return {"ok": False, "error": f"화면을 찍지 못했습니다 ({type(e).__name__}: {e}) — 자세한 것은 data\\app.log"}
         import base64
-        return {"ok": True, "src": f"data:{g['mime']};base64,{base64.b64encode(g['data']).decode('ascii')}", "w": g["w"], "h": g["h"], "title": g["title"]}
+        return {"ok": True, "src": f"data:{g['mime']};base64,{base64.b64encode(g['data']).decode('ascii')}", "w": g["w"], "h": g["h"], "title": g["title"], "cw": g["cw"], "ch": g["ch"]}
+
+    def fio_input(self, events):
+        """작은 창에서 한 마우스 조작을 Factory IO 창에 전달(실험 — 먹히는지는 Factory IO에 달렸다)"""
+        from gxw_ladder import fioview
+        try:
+            return {"ok": True, "sent": fioview.send_input(events, self._fio_pid())}
+        except fioview.ViewError as e:
+            return {"ok": False, "error": str(e)}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    def fio_controls(self):
+        """Factory IO 제어 태그(Run·Pause·Reset·카메라)가 이 장면에서 어느 주소에 이어져 있는지 + 지금 상태.
+        장면 조사(프로세스·포트·장면 파일)는 느리므로 화면 창을 열 때와 [↻]에서만 부른다 — 결과는 기억해 두고 fio_control이 쓴다."""
+        from gxw_ladder import factoryio
+        saved = (self._rt.mapping.get("scene") or "") if self._rt else ""
+        try:
+            sv = factoryio.survey(self._settings.get(), saved or None)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"Factory IO를 조사하지 못했습니다 ({type(e).__name__}: {e})"}
+        sc, server = sv.get("scene"), sv.get("server")
+        ctl = factoryio.controls(sc)
+        self._fio_ctl = {"server": server, "ctl": ctl}
+        why = ("" if server else "Factory IO의 Modbus 서버가 응답하지 않습니다 — FILE → DRIVERS → Modbus TCP/IP Server → CONNECT") or \
+              ("" if sc else "장면 파일을 찾지 못했습니다") or \
+              ("" if any(k in ctl for k in ("run", "pause", "reset", "camera")) else
+               "이 장면의 드라이버에 FACTORY I/O (Run)·(Pause)·(Reset) 태그가 주소에 이어져 있지 않습니다 — Factory IO의 DRIVERS 화면에서 Coils 칸에 끌어 놓으세요")
+        return {"ok": True, "controls": sorted(ctl), "why": why, "scene": (sc or {}).get("name"), "scene_guess": bool(sv.get("scene_guess")),
+                "state": self.fio_ctl_state().get("state")}
+
+    def fio_ctl_state(self):
+        c = self._fio_ctl
+        if not c or not c["server"] or not c["ctl"]:
+            return {"ok": True, "state": None}
+        from gxw_ladder import factoryio
+        s = self._settings.get()
+        try:
+            return {"ok": True, "state": factoryio.read_control_state(c["server"]["host"], c["server"]["port"], int(s["fio_unit"]), c["ctl"])}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"{type(e).__name__}: {e}", "state": None}
+
+    def fio_control(self, action, value=None):
+        """action: run(True/False) · pause(True/False) · reset(잠깐 켰다 끔) · camera(번호).
+        그 주소가 PLC 장치에 매핑돼 있으면 그 장치에 쓰고(프로그램이 덮어쓸 수 있다), 아니면 Factory IO에 직접 쓴다 —
+        연결이 켜져 있으면 스캔마다 같이 쓰도록 FactoryIOLink.extra에도 둔다(안 그러면 매핑 사이에 낀 주소는 다음 스캔에 꺼진다)."""
+        from gxw_ladder import factoryio
+        c = self._fio_ctl
+        x = (c or {}).get("ctl", {}).get(action) if action in ("run", "pause", "reset", "camera") else None
+        if not x or not c["server"]:
+            return {"ok": False, "error": "이 장면에서는 쓸 수 없는 조작입니다 (제어 태그가 이어져 있지 않음)"}
+        unit, host, port = int(self._settings.get()["fio_unit"]), c["server"]["host"], c["server"]["port"]
+        bit = x["table"] == "outputs"
+        val = (True if action == "reset" else bool(value)) if bit else int(value or 0)
+        back = {a: d for d, a in ((self._rt.mapping.get(x["table"]) or {}) if self._rt else {}).items()}
+        dev = back.get(x["addr"])
+        kind = "coils" if bit else "registers"
+
+        def put(v):
+            if dev:
+                self._rt.plc.write(dev, v)
+            else:
+                FactoryIOLink.extra[kind][x["addr"]] = v
+            if not dev or not (self._rt and self._rt.link and self._rt.link.connected and self._rt.running):
+                factoryio.write_control(host, port, unit, x["table"], x["addr"], v)
+
+        try:
+            put(val)
+            if action == "reset":                            # 누름 단추처럼: 잠깐 뒤에 뗀다
+                threading.Timer(0.4, lambda: self._quiet(put, False)).start()
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"Factory IO에 쓰지 못했습니다 ({type(e).__name__}: {e})"}
+        return {"ok": True, "device": dev, "value": val}
+
+    @staticmethod
+    def _quiet(fn, *a):
+        try:
+            fn(*a)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _fio_shot(self):
         """AI에게 줄 Factory IO 화면 한 장 [(바이트, MIME)] — 설정이 꺼져 있거나 못 찍으면 빈 목록"""

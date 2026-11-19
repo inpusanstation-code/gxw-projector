@@ -127,7 +127,7 @@ def _fake_windows(monkeypatch, printed=True, iconic=False, pid=4242):
     """user32·gdi32를 흉내 낸다: 창 하나(800×600), PrintWindow가 되면 회색 그림, 안 되면 검은 그림 → 화면 BitBlt로 회색"""
     import ctypes
     import types
-    state = {"filled": False}
+    state, posted = {"filled": False}, []
 
     def enum(cb, _l):
         cb(77, None)
@@ -160,7 +160,7 @@ def _fake_windows(monkeypatch, printed=True, iconic=False, pid=4242):
     u = types.SimpleNamespace(
         IsWindowVisible=_Fn(), IsIconic=_Fn(lambda h: int(iconic)), GetWindowTextLengthW=_Fn(lambda h: 11), GetWindowTextW=_Fn(text),
         GetWindowThreadProcessId=_Fn(owner), GetClientRect=_Fn(rect), ClientToScreen=_Fn(), GetDC=_Fn(lambda h: 9), ReleaseDC=_Fn(),
-        PrintWindow=_Fn(printw), EnumWindows=_Fn(enum))
+        PrintWindow=_Fn(printw), EnumWindows=_Fn(enum), PostMessageW=_Fn(lambda *a: posted.append(a) or 1), posted=posted)
     g = types.SimpleNamespace(
         CreateCompatibleDC=_Fn(lambda h: 5), CreateCompatibleBitmap=_Fn(lambda h, w, hh: 6), SelectObject=_Fn(lambda d, o: 3), DeleteObject=_Fn(),
         DeleteDC=_Fn(), SetStretchBltMode=_Fn(), BitBlt=_Fn(bitblt), StretchBlt=_Fn(), GetDIBits=_Fn(dibits))
@@ -189,3 +189,92 @@ def test_black_printwindow_falls_back_to_the_screen(monkeypatch):
     _fake_windows(monkeypatch, iconic=True)
     with pytest.raises(fioview.ViewError, match="최소화"):
         fioview.grab(800, 4242)
+
+
+def test_mouse_events_become_window_messages(monkeypatch):
+    u, _g = _fake_windows(monkeypatch)
+    n = fioview.send_input([{"t": "move", "x": 10, "y": 20, "b": ""}, {"t": "ldown", "x": 10, "y": 20, "b": "l"}, {"t": "move", "x": 5000, "y": -3, "b": "lr"},
+                            {"t": "lup", "x": 10, "y": 20}, {"t": "wheel", "x": 1, "y": 2, "d": -120}, {"t": "format-disk"}, "x"], 4242)
+    assert n == 5
+    assert u.posted[0] == (77, 0x0200, 0, (20 << 16) | 10) and u.posted[1] == (77, 0x0201, 1, (20 << 16) | 10)
+    assert u.posted[2] == (77, 0x0200, 3, (0 << 16) | 799)                 # 좌표는 창(800×600) 안으로, 단추 둘
+    assert u.posted[4][1] == 0x020A and u.posted[4][2] == ((-120) & 0xFFFF) << 16
+    assert fioview.pack_events([{"t": "wheel", "x": 0, "y": 0, "d": 999999}], 10, 10)[0][3] == 1200
+    assert fioview.grab(400, 4242)["cw"] == 800
+
+
+def test_control_tags_run_pause_reset_camera(tmp_path, monkeypatch):
+    import threading
+    import time
+    from gxw_ladder import factoryio
+    from gxw_ladder.modbus import ModbusDataStore, ModbusServer
+    from gxw_ladder.runtime import FactoryIOLink
+    scene = {"name": "S", "tags": {"outputs": [{"addr": 0, "name": "Conveyor"}, {"addr": 43, "name": "FACTORY I/O (Run)"}, {"addr": 49, "name": "FACTORY I/O (Reset)"}],
+                                   "holding_registers": [{"addr": 42, "name": "FACTORY I/O (Camera Position)"}],
+                                   "inputs": [{"addr": 7, "name": "FACTORY I/O (Running)"}], "input_registers": []}}
+    ctl = factoryio.controls(scene)
+    assert ctl == {"run": {"table": "outputs", "addr": 43}, "reset": {"table": "outputs", "addr": 49},
+                   "camera": {"table": "holding_registers", "addr": 42}, "running": {"table": "inputs", "addr": 7}}
+    assert factoryio.controls(None) == {}
+    store = ModbusDataStore()
+    srv = ModbusServer("127.0.0.1", 0, store)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    host, port = srv.server_address
+    app = pytest.importorskip("app")
+    monkeypatch.setattr(app, "DATA", tmp_path)
+    monkeypatch.setattr(app, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(app, "MAPS", tmp_path / "maps")
+    monkeypatch.setattr(app, "EDITS", tmp_path / "edits")
+    monkeypatch.setattr(FactoryIOLink, "extra", {"coils": {}, "registers": {}})
+    api = app.Api()
+    api._mcp.file = tmp_path / "mcp.json"
+    try:
+        assert api.open_project(str(ROOT / "examples" / "factoryIO5.gxw"))["ok"]
+        assert not api.fio_control("run", True)["ok"]                         # 아직 조사 전
+        monkeypatch.setattr(factoryio, "survey", lambda s, scene_path=None, folder=None: {"scene": scene, "server": {"host": host, "port": port}, "scene_guess": True})
+        store.discrete[7] = True
+        r = api.fio_controls()
+        assert r["controls"] == ["camera", "reset", "run", "running"] and r["why"] == "" and r["state"]["running"] is True and r["state"]["run"] is False
+        assert api.fio_control("run", True)["ok"] and store.coils[43] is True
+        assert api.fio_control("camera", 2)["ok"] and store.holding[42] == 2
+        assert api.fio_control("reset")["ok"] and store.coils[49] is True
+        time.sleep(0.7)
+        assert store.coils[49] is False                                         # 누름 단추처럼 떼어진다
+        assert not api.fio_control("pause", True)["ok"] and not api.fio_control("rm -rf", 1)["ok"]   # 이어지지 않은 것·모르는 것
+        # 연결된 링크가 매핑 사이에 낀 Run 코일을 끄지 않는다 (40~45를 한 번에 쓰는데 43번은 extra 값 — 프로젝트 매핑에 없는 주소)
+        link = FactoryIOLink({"inputs": {}, "outputs": {"Y20": 40, "Y21": 45}, "input_registers": {}, "holding_registers": {}})
+        link.client.host, link.client.port = host, port
+        link.write_outputs(api._rt.plc)
+        assert store.coils[43] is True and store.coils[41] is False
+        api.fio_control("run", False)
+        link.write_outputs(api._rt.plc)
+        assert store.coils[43] is False
+        link.close()
+        monkeypatch.setattr(factoryio, "survey", lambda s, scene_path=None, folder=None: {"scene": {"name": "S", "tags": {}}, "server": {"host": host, "port": port}})
+        assert "이어져 있지 않습니다" in api.fio_controls()["why"]
+    finally:
+        api.shutdown()
+        srv.shutdown()
+
+
+def test_control_mapped_to_a_plc_device_goes_through_the_plc(tmp_path, monkeypatch):
+    """Run 코일이 PLC 장치에 매핑돼 있으면(새 프로젝트가 그렇게 만든다) 그 장치에 쓴다"""
+    app = pytest.importorskip("app")
+    from gxw_ladder import factoryio
+    monkeypatch.setattr(app, "DATA", tmp_path)
+    monkeypatch.setattr(app, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(app, "MAPS", tmp_path / "maps")
+    monkeypatch.setattr(app, "EDITS", tmp_path / "edits")
+    wrote = []
+    monkeypatch.setattr(factoryio, "write_control", lambda *a: wrote.append(a))
+    api = app.Api()
+    api._mcp.file = tmp_path / "mcp.json"
+    try:
+        assert api.open_project(str(ROOT / "examples" / "factoryIO5.gxw"))["ok"]
+        dev, addr = next(iter(api._rt.mapping["outputs"].items()))
+        api._fio_ctl = {"server": {"host": "127.0.0.1", "port": 1}, "ctl": {"run": {"table": "outputs", "addr": addr}}}
+        r = api.fio_control("run", True)
+        assert r["ok"] and r["device"] == dev and api._rt.plc.read(dev) is True
+        assert wrote and wrote[0][3:] == ("outputs", addr, True)                # 연결이 꺼져 있으니 Factory IO에도 직접
+    finally:
+        api.shutdown()

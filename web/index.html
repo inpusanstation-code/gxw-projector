@@ -305,7 +305,17 @@
   <div class="fv-head"><b>Factory IO 화면</b><small id="fvInfo"></small><span class="grow"></span>
     <select id="fvRate" title="새로 고침 간격"><option value="250">빠르게</option><option value="600" selected>보통</option><option value="1500">느리게</option></select>
     <button id="fvClose" title="닫기">×</button></div>
-  <div class="fv-body"><img id="fvImg" alt="Factory IO 화면" hidden><p id="fvMsg">Factory IO 창을 찾는 중…</p></div>
+  <div class="fv-bar" id="fvBar">
+    <button id="fvRun" data-ctl="run" title="Factory IO 실행 / 정지 (FACTORY I/O (Run) 태그) — 정지하면 장면이 처음 상태로 돌아간다">▶ 실행</button>
+    <button id="fvPause" data-ctl="pause" title="일시정지 / 계속 (FACTORY I/O (Pause) 태그)">⏸ 일시정지</button>
+    <button id="fvReset" data-ctl="reset" title="리셋 (FACTORY I/O (Reset) 태그를 잠깐 켠다)">⟲ 리셋</button>
+    <label id="fvCamBox" title="Factory IO에 저장해 둔 카메라 번호로 전환 (FACTORY I/O (Camera Position) 태그)">카메라 <input type="number" id="fvCam" min="0" max="99" value="0"></label>
+    <span class="fv-state" id="fvState"></span><span class="grow"></span>
+    <label class="fv-mouse" title="이 창에서 한 클릭·끌기·휠을 Factory IO 창에 전달한다(실험). Factory IO가 받아 주지 않으면 아무 일도 안 일어난다 — 그때는 Factory IO 창에서 직접 조작"><input type="checkbox" id="fvMouse"> 마우스 조작(실험)</label>
+    <button id="fvReload" title="제어 태그를 다시 조사 (장면·드라이버를 바꿨을 때)">↻</button>
+  </div>
+  <div class="fv-why" id="fvWhy" hidden></div>
+  <div class="fv-body"><img id="fvImg" alt="Factory IO 화면" hidden draggable="false"><p id="fvMsg">Factory IO 창을 찾는 중…</p></div>
 </section>
 
 <!-- 설정 -->

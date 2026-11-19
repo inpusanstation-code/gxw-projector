@@ -106,17 +106,27 @@ class FactoryIOLink:
             for dev, addr in ir.items():
                 plc.write(dev, vals[addr - lo])
 
+    # 매핑에 없는 주소에 앱이 직접 쓴 값(Factory IO의 Run·Pause·Reset 코일, 카메라 번호 — 화면 창의 단추).
+    # 코일은 매핑된 주소의 처음~끝을 한 번에 쓰므로, 그 사이에 낀 주소는 여기 값이 없으면 스캔마다 꺼진다.
+    extra: dict = {"coils": {}, "registers": {}}
+
     def write_outputs(self, plc: PLC) -> None:
         co, hr = self.map["outputs"], self.map["holding_registers"]
         if co:
             lo, cnt = _span(co)
             vals = [False] * cnt
+            for addr, v in self.extra["coils"].items():
+                if lo <= addr < lo + cnt:
+                    vals[addr - lo] = bool(v)
             for dev, addr in co.items():
                 vals[addr - lo] = bool(plc.read(dev))
             self.client.write_coils(lo, vals)
         if hr:
             lo, cnt = _span(hr)
             vals = [0] * cnt
+            for addr, v in self.extra["registers"].items():
+                if lo <= addr < lo + cnt:
+                    vals[addr - lo] = int(v)
             for dev, addr in hr.items():
                 vals[addr - lo] = int(plc.read(dev))
             self.client.write_registers(lo, vals)
