@@ -334,3 +334,14 @@ def test_force_holds_against_program_and_io():
     assert p.read("Y0") is False and p.read("D0") == 5
     p.unforce()
     assert not p.forced
+
+
+@pytest.mark.parametrize("x0,x3,x4,x5,y1,y20", [
+    (True, True, True, False, True, True), (True, False, False, True, False, True),
+    (True, True, False, False, True, False), (False, True, True, True, False, False)])
+def test_branch_after_mpp_with_ld_anb(x0, x3, x4, x5, y1, y20):
+    """GX Works2가 만드는 'MPP 뒤 LD…ANB' 갈래: Y20 = X0 AND (X4 OR X5) — 출력 뒤 LD에서 스택을 비우면 틀린다"""
+    src = "LD X0\nMPS\nAND X3\nOUT Y1\nMPP\nLD X4\nOR X5\nANB\nOUT Y20\nLD X3\nOUT Y30\nEND"
+    plc = run(src, setup=lambda p: p.bits.update(X0=x0, X3=x3, X4=x4, X5=x5))
+    assert not plc.warnings, plc.warnings
+    assert plc.bits["Y1"] is y1 and plc.bits["Y20"] is y20 and plc.bits["Y30"] is x3   # 뒤의 새 회로는 따로
