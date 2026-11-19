@@ -114,3 +114,10 @@ def test_branch_after_mpp_with_ld_anb():
         ns["B"].update(X0=x0, X4=x4, X5=False)
         ns["scan"](10.0)
         assert ns["B"]["Y20"] is want, (x0, x4)
+
+
+def test_branch_after_mpp_matches_simulator():
+    """시뮬레이터도 'MPP 뒤 LD…ANB'를 바르게 돌린다 — 생성 코드와 같은 값"""
+    ins = parse_il_text("LD X0\nMPS\nAND X3\nOUT Y1\nMRD\nLD X4\nOR X5\nANB\nOUT Y2\nMPP\nLD X6\nORI X7\nANB\nOUT Y20\nLD X3\nOUT Y30\nEND")
+    out = _run_same(ins, scans=300, seed=3)
+    assert not out["unsupported"]

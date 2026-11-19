@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 
 from .decoder import Instruction
-from .ladder import CMP, CMP_TYPES, kind
+from .ladder import CMP, CMP_TYPES, _joins_back, kind
 
 BIT_DEVS = {"X", "Y", "M", "L", "F", "V", "B", "S", "SM", "SB", "TS", "TC", "CS", "CC", "SS", "SC"}
 WORD_DEVS = {"D", "W", "R", "ZR", "SD", "SW", "Z", "TN", "CN", "SN"}
@@ -169,6 +169,9 @@ class PLC:
 
     def __init__(self, instrs: list[Instruction]):
         self.instrs = instrs
+        # 출력 뒤 LD가 새 회로가 아니라 같은 회로의 갈래(MPP 뒤 `LD X4 / OR X5 / ANB / OUT Y20`)인 자리 —
+        # 거기서는 스택을 비우지 않고 앞 결과를 쌓는다(회로 나누기 ladder.split_rungs와 같은 판단)
+        self.branch_loads = {i for i, ins in enumerate(instrs) if kind(ins.op) == "load" and _joins_back(instrs, i)}
         self.lock = threading.RLock()
         self.bits: dict[str, bool] = {}
         self.words: dict[str, int] = {}
@@ -549,10 +552,10 @@ class PLC:
                         if k in ("label", "note"):
                             in_out = True
                         elif k == "load":
-                            if in_out:
-                                stack, mps = [], []
+                            if in_out and i not in self.branch_loads:
+                                stack, mps = [], []      # 새 회로
                             else:
-                                stack.append(acc)
+                                stack.append(acc)        # 같은 회로 안의 새 블록(ANB/ORB로 앞 결과와 합친다)
                             in_out = False
                             acc = self._contact(i, ins)
                             self.contact_state[i] = acc

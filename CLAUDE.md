@@ -108,6 +108,8 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
 - `plc.py` — 스캔 실행기. `parse_operand`(K4M0·D0.F·D0Z1·K/H/E/"문자열"·포인터), rw/rdw/rf/rd64/rs 읽기·쓰기,
   흐름(CJ/CALL/FOR/MC, 레이블 표), 명령 표 `HANDLERS`(@reg로 등록, 뒤 P는 자동 펄스), `NOOP`(특수 모듈·통신: 건너뜀+알림).
   새 명령은 `@reg("이름")` 함수 하나 + tests/test_instructions.py에 한 줄.
+  출력 뒤 LD는 보통 새 회로라 블록 스택·MPS를 비우지만, 뒤에서 ANB/ORB로 앞 결과에 붙는 갈래(`MPP / LD X4 / OR X5 / ANB / OUT Y20` — GX Works2가 만드는 모양)면 쌓는다:
+  `PLC.branch_loads` = `ladder._joins_back`이 참인 LD 자리(회로 나누기와 같은 판단). 예전엔 여기서 'pop from empty list' 경고와 함께 틀린 값을 냈다.
 - `ladedit.py` — 래더 격자 ↔ 명령(화면의 키보드 편집용). `grid_from_layout`(배치 → 칸), `compile_grid`(칸 → 명령: 선으로 이어진 점을 한 마디로 묶고
   접점을 간선으로 보아 직렬·병렬로 줄임, 출력이 여럿이면 지배 마디에서 MPS/MRD/MPP), `compile_segments`(안 고친 회로는 원래 명령 그대로).
   tests/test_ladedit.py: 예제 두 파일의 모든 회로가 격자를 거쳐도 같은 명령으로 돌아와야 한다. `ladder.split_rungs`는 출력 뒤 `LD…ANB`(갈래 안 병렬)를 같은 회로로 본다.
@@ -131,7 +133,7 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
 - `pycode.py` — **래더 → pymodbus 파이썬 코드**(사용자: "레더 보기 옆에 pymodbus에서 작성된 코드도 동시에 볼 수 있도록, vscode처럼 색깔"): 지금 래더와 **똑같이 동작하는** 독립 실행 파일
   (`scan()` 안에 회로마다 한 덩어리 + I/O 매핑 + `main()`이 pymodbus로 Factory IO와 주고받음, 3.10 `device_id`/`slave` 둘 다). 시뮬레이터와 같은 규칙: 출력 앞에서 조건을 `cN`에 담고,
   펄스 접점은 그 자리에서 `eN = rise(i, …)`(단락 평가로 이전 값이 안 바뀌는 일 없게), 펄스·카운터 열쇠 = 명령 번호, 타이머 100 ms(OUTH 10)·ST 유지.
-  회로 안의 LD는 늘 앞 값을 쌓는다(MPP 뒤 LD…ANB) — **시뮬레이터(plc.py)는 출력 뒤 LD에서 스택을 비워 이 모양에서 경고가 난다**(따로 고칠 일).
+  회로 안의 LD는 늘 앞 값을 쌓는다(MPP 뒤 LD…ANB) — 시뮬레이터도 같은 판단(`PLC.branch_loads`).
   옮기지 못하는 것(흐름 제어·특수 모듈·인덱스 Z·32비트 대부분)은 `# ⚠` 주석 + `unsupported`. `generate()`가 회로 ↔ 줄(`rungs` line0~line1, `lines` 줄 → 명령)도 준다.
   tests/test_pycode.py: 예제 파일마다 시뮬레이터와 생성 코드를 같은 무작위 입력으로 400스캔 돌려 모든 비트·워드가 같은지.
   화면: 래더 도구 모음 `{ }` 단추(`#codeBtn`, Ctrl+Shift+P, 보기 메뉴) → `#codePane`(래더 오른쪽, `#codeSplit` 끌어 폭 `--code-w`), API `pycode` · 저장은 `export_file("py")`.
