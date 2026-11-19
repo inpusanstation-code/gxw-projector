@@ -793,3 +793,14 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sp-line > summary { cursor: pointer; }
 .sp-line[open] > summary { margin-bottom: 4px; }
 .aw-tail.ok { color: #0B6B6B; }
+
+/* 옮기는 설비(푸셔·집게·분류기·멈춤) — 흐름과 다른 색(자주) */
+.sc-map .route .hd { pointer-events: none; }
+.sc-map .route .hd circle { fill: #B5179E; stroke: #fff; stroke-width: 0.08; opacity: 0.9; }
+.sc-map .route .hd.sorter circle { fill: #fff; stroke: #B5179E; stroke-width: 0.16; } .sc-map .route .hd.sorter text { fill: #8E1280; }
+.sc-map .route .hd.stop circle { fill: #6D597A; }
+.sc-map .route .hd text { font-size: 0.62px; font-weight: 700; fill: #fff; text-anchor: middle; }
+.sc-map .route .hd line { stroke: #B5179E; stroke-width: 0.2; }
+.sc-map .route .hd path { fill: #B5179E; }
+.aw-key.hd { background: #B5179E; } .aw-stat.hd { border-color: #B5179E; color: #8E1280; }
+.aw-line.hd > b { color: #8E1280; } .aw-chip.hd { border-color: #B5179E; }

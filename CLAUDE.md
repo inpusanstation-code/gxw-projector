@@ -80,6 +80,11 @@
   `scRenderFlow`(`#scAutoWhy`) = 한 줄 요약(본 흐름 설비·단계·병렬 시작점·분기점·못 정한 설비 수) + 접는 묶음 `details.aw-sec`(본 흐름의 설비 순서 `scPathChips` · 병렬 시작점마다 한 줄 · 자동으로 못 정한 설비) — `why` 글은 이제 화면에 안 쓰고 설계의 note(AI용)에만.
   `spAlways` = '늘 켜 둘 설비'를 줄마다 묶어(본 흐름 · 시작 N · 분기 N — `route.feeders[].runs`·`branches[].runs`) 10개가 넘으면 접어 둔다(`SC.alwaysOpen`). 단계 카드는 아날로그 줄을 쓸 때만 보이고([＋ 아날로그]), 위에 "단계 N개" 머리.
   **누르면 배치도와 Factory IO 화면이 그 자리로**(`scGoPart`·`scGoDev` → `scSelectPart(center)` + 가까운 카메라): 단계 번호 `[data-spgostep]`(넘어가는 조건의 센서 → 없으면 켜는 첫 설비, 그 카드에 `.cur`) · 설비 칩의 이름 `[data-spgo]` · 흐름·분기의 이름 `[data-gopart]`.
+  **옮기는 설비**(사용자: "pickNplace, pusher 등과 같은 분류기(불량 제거 등)는 흐름도에 포함은 시키되, 별도의 색과 방향으로 표기"): `flowauto.handlers(layout, lines)` — 이름(prefab)으로 `HANDLERS`
+  푸셔(Pusher, 2.4 m) · 집게(PickNPlace·Palletizer…, 3.2 m) · 분류기(Sorter·Turntable…, 1.2 m) · 멈춤(StopBlade·RollerStop, 1.5 m) 가운데 어느 줄(본 흐름·시작 N·분기 N) 곁에 있는 것 →
+  {part, kind, label, name, x, z, to, line, at, devices}. **방향 `to`는 어림**: 설비 자리 → 가장 가까운 줄의 점 쪽 — 푸셔는 줄을 가로질러 1.6 m 더(밀어내는 쪽), 집게는 그 점까지(양쪽 화살표), 줄 위에 놓인 분류기·멈춤은 방향 없음.
+  사용자 장면: QC 푸셔 → 리젝트 컨베이어 쪽, 집게 2, 분류기 5, 멈춤 4. 배치도에 **자주색**(`.route .hd` — 고리 + 종류 첫 글자 + 화살표), `scRenderFlow`의 "옮기는 설비 N개" 묶음(종류·이름·어느 줄의 어디 곁·태그, [분류에 넣기] = '늘 보는 분류'에 한 줄 — 조건은 사용자가).
+  설계에는 자동으로 넣지 않는다(언제 밀고 집을지는 배치만으로 모른다).
   **Emitter가 여럿 = 시작점이 여럿인 병렬 공장**(사용자: "당연히 시작점도 여러 개가 병렬로 진행되는 공장인 거니까 함께 인식하고 표현"): 고른 시작점의 줄이 본 흐름(단계로 나누는 줄), 나머지 Emitter의 줄은 `feeders`
   [{emitter, name, parts(본 흐름과 만나기 전까지), joins | end, runs, text}] — 같은 컨베이어의 Emitter는 한 줄. 사용자 장면: 팔레트 공급 → PL Index pallet에서 합류, 재작업 → Feed merge에서 합류.
   **공정 설계는 순서 하나라서** 공급 라인의 Emitter·컨베이어는 `always_on`에 넣는다— 이것은 센서가 모자란 줄만. 센서가 둘 이상인 줄은 아래 '병렬 줄'로 따로 돈다.

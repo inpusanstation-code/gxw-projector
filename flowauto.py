@@ -170,6 +170,52 @@ def branches(layout: dict, lines: list[tuple[str, list[int], list]]) -> list[dic
     return out
 
 
+# 흐름 위에서 물건을 옮기거나 막는 설비(사용자: "pickNplace, pusher 등과 같은 분류기(불량 제거 등)는 흐름도에 포함은 시키되, 별도의 색과 방향으로 표기").
+# 종류는 설비 이름(prefab)으로: 푸셔 = 줄 밖으로 밀어낸다 · 집게 = 집어서 옮긴다 · 분류기 = 갈라 보낸다 · 멈춤 = 막아 세운다.
+HANDLERS = [("pusher", "푸셔", re.compile(r"Pusher", re.I), 2.4), ("picker", "집게", re.compile(r"PickNPlace|PickAndPlace|Palletizer|Gantry", re.I), 3.2),
+            ("sorter", "분류기", re.compile(r"Sorter|Turntable|ChainTransfer|Diverter", re.I), 1.2), ("stop", "멈춤", re.compile(r"StopBlade|RollerStop|Stopper", re.I), 1.5)]
+
+
+def handlers(layout: dict, lines: list[tuple[str, list[int]]]) -> list[dict]:
+    """줄(lines = [(이름, 설비들)]) 곁의 옮기는 설비 → [{part, kind, label, name, x, z, to[x, z] 또는 None(방향 없음), line, at(그 줄의 설비), devices[{device, name}]}].
+    방향은 **어림**: 설비 자리에서 가장 가까운 줄의 점 쪽으로 — 푸셔는 줄을 가로질러 더 나아가고(밀어내는 쪽), 집게는 그 점까지(줄과 설비 사이를 오간다).
+    줄 위에 놓인 것(분류기·멈춤)은 방향이 없다(분류기가 보내는 쪽은 분기 점선이 보여 준다)."""
+    parts, out = layout["parts"], []
+    for q in parts:
+        hit = next((h for h in HANDLERS if h[2].search(q["prefab"])), None)
+        if not hit:
+            continue
+        kind, label, _rx, reach = hit
+        best = None
+        for name, ps in lines:
+            for i in ps:
+                d = _seg_dist((q["x"], q["z"]), parts[i])
+                if d <= reach and (best is None or d < best[0]):
+                    best = (d, name, i)
+        if not best:
+            continue
+        d, line, at = best
+        c = parts[at]
+        e = _ends(c)
+        if e:                                                 # 그 줄(곧은 컨베이어) 위에서 가장 가까운 점
+            (ax, az), (bx, bz) = e
+            L2 = (bx - ax) ** 2 + (bz - az) ** 2
+            t = max(0.0, min(1.0, ((q["x"] - ax) * (bx - ax) + (q["z"] - az) * (bz - az)) / L2)) if L2 else 0.0
+            px, pz = ax + (bx - ax) * t, az + (bz - az) * t
+        else:
+            px, pz = c["x"], c["z"]
+        to = None
+        if d > 0.35 and kind in ("pusher", "picker"):
+            ux, uz = (px - q["x"]) / d, (pz - q["z"]) / d
+            ext = 1.6 if kind == "pusher" else 0.0            # 푸셔는 줄 너머까지(밀어내는 쪽), 집게는 줄까지
+            to = [round(px + ux * ext, 2), round(pz + uz * ext, 2)]
+        devs = [{"device": t["device"], "name": t["name"]} for t in q["tags"] if t["table"] == "outputs" and t.get("device")]
+        out.append({"part": q["i"], "kind": kind, "label": label, "name": (q["tags"][0]["name"].split(" | ")[0] if q["tags"] else q["prefab"]), "prefab": q["prefab"],
+                    "x": q["x"], "z": q["z"], "to": to, "line": line, "at": at, "devices": devs})
+    order = {k: n for n, (k, *_r) in enumerate(HANDLERS)}
+    return sorted(out, key=lambda h: (order[h["kind"]], h["part"]))
+
+
 def _sensors(layout: dict, route: list[int]) -> list[dict]:
     """경로 위의 센서를 지나가는 순서로 → [{part, dev, name, at(경로에서 몇 번째 설비), t}]"""
     parts = layout["parts"]
@@ -321,6 +367,13 @@ def suggest(scene: dict, layout: dict, emitter: int | None = None) -> dict:
     if brs:
         why.append(f"분기점 {len(brs)}곳을 찾았습니다(줄마다 곧게 가는 쪽을 그 줄로 잡았습니다): " + " / ".join(f"[{b['line']}] {b['from_name']}에서 {b['text'].split(' → ')[0]} 쪽" for b in brs)
                    + " — 아래 [분기점]에서 보내는 조건을 정해 넣으세요. 못 찾은 곳은 배치도에서 우클릭으로 짚을 수 있습니다.")
+    hs = handlers(layout, [("본 흐름", tr["parts"])] + [(f"시작 {n}", fd["parts"]) for n, fd in enumerate(feeders, 2)] + [(f"분기 {n}", b["parts"]) for n, b in enumerate(brs, 1)])
+    if hs:
+        kinds = {}
+        for h in hs:
+            kinds.setdefault(h["label"], []).append(h["name"])
+        why.append("흐름 곁의 옮기는 설비: " + " / ".join(f"{k} {len(v)}개({', '.join(dict.fromkeys(v))})" for k, v in kinds.items())
+                   + " — 배치도에 자주색으로, 옮기는 방향은 화살표로 그렸습니다(방향은 자리로 어림한 것). 언제 움직일지는 단계나 '늘 보는 분류'에 넣어 정하세요.")
     if loose:
         why.append("자동으로 정하지 못한 설비(분류 방향·가공 시작·되돌리기 등): " + ", ".join(f"{d} {names.get(d, '')}".strip() for x in loose for d in x["devices"]))
     if len(starts) > 1:
@@ -330,7 +383,7 @@ def suggest(scene: dict, layout: dict, emitter: int | None = None) -> dict:
     spec = {"start_btn": sb, "stop_btn": pb, "stop_nc": True, "auto_start": not sb, "start": start_dev, "end": end_dev, "repeat": True,
             "always_on": always, "rules": [], "steps": steps, "lines": lines, "note": note}
     return {"ok": True, "spec": spec, "route": {"parts": tr["parts"], "sensors": [s["part"] for s in sens], "end": tr["end"], "emitter": em["i"]},
-            "starts": starts, "why": why, "loose": loose, "branches": brs, "spans": spans, "feeders": feeders}
+            "starts": starts, "why": why, "loose": loose, "branches": brs, "spans": spans, "feeders": feeders, "handlers": hs}
 
 
 # ---------------------------------------------------------------- 사용자의 말대로 AI가 고친다

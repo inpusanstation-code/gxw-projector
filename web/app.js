@@ -548,7 +548,7 @@ async function scAuto(emitter, apply) {
   sel.innerHTML = (r?.starts || []).map((x) => `<option value="${x.emitter}" ${r.route?.emitter === x.emitter ? "selected" : ""}>본 흐름: ${esc(x.name)} — 컨베이어 ${x.conveyors}개${x.reaches_remover ? ", 끝까지" : ""}</option>`).join("");
   sel.parentElement.hidden = (r?.starts || []).length < 2;
   if (!r?.ok) { if (apply && r?.error) { why.hidden = false; why.innerHTML = `<div class="warn">${esc(r.error)}</div>`; } return; }
-  SC.route = { ...r.route, branches: r.branches || [], spans: r.spans || [], feeders: r.feeders || [], loose: r.loose || [], stop: (r.why || [])[2] || "" };
+  SC.route = { ...r.route, branches: r.branches || [], spans: r.spans || [], feeders: r.feeders || [], handlers: r.handlers || [], loose: r.loose || [], stop: (r.why || [])[2] || "" };
   SCMAP.setRoute(SC.route);
   scRenderBranches();
   if (apply) { SC.spec = r.spec; $("#scGoal").value = ""; scMarkPicks(); }
@@ -569,20 +569,33 @@ function scRenderFlow(open) {
   const P = SC.layout?.parts || [], names = Object.fromEntries(Object.values(SC.tags || {}).flat().map((x) => [x.device, x.name]));
   const endName = R.end != null && P[R.end] ? (P[R.end].tags?.[0]?.name || "Remover") : "";
   const emName = P[R.emitter]?.tags?.[0]?.name || "Emitter";
+  const hands = R.handlers || [];
   const feeders = R.feeders || [], loose = (R.loose || []).flatMap((x) => x.devices.map((d) => ({ d, part: x.part })));
   box.innerHTML = `<div class="aw-head"><b>앱이 잡은 흐름</b><span class="aw-stat">본 흐름 설비 ${R.parts.length}개</span><span class="aw-stat">단계 ${SC.spec?.steps?.length || 0}개</span>${(SC.spec?.lines || []).length ? `<span class="aw-stat fd">따로 도는 병렬 줄 ${SC.spec.lines.length}개</span>` : ""}`
     + (feeders.length ? `<span class="aw-stat fd">병렬 시작점 ${feeders.length}곳</span>` : "") + ((R.branches || []).length ? `<span class="aw-stat br">분기점 ${R.branches.length}곳</span>` : "")
-    + (loose.length ? `<span class="aw-stat warn">못 정한 설비 ${loose.length}개</span>` : "") + `</div>`
+    + (hands.length ? `<span class="aw-stat hd">옮기는 설비 ${hands.length}개</span>` : "") + (loose.length ? `<span class="aw-stat warn">못 정한 설비 ${loose.length}개</span>` : "") + `</div>`
     + `<details class="aw-sec" ${open ? "open" : ""}><summary><i class="aw-key main"></i>본 흐름 — <b>${esc(emName.split(" | ")[0])}</b>에서 ${endName ? `<b>${esc(endName.split(" | ")[0])}</b>(Remover)까지` : "이어지는 곳까지"}</summary>
         <div class="aw-path">${scPathChips([R.emitter, ...R.parts, R.end].filter((i) => i != null))}</div></details>`
     + (feeders.length ? `<details class="aw-sec"><summary><i class="aw-key fd"></i>병렬 시작점 ${feeders.length}곳 — 다른 Emitter에서 오는 줄 </summary>`
         + feeders.map((f, n) => `<div class="aw-line"><b>시작 ${n + 2}</b><div class="aw-path">${scPathChips([f.emitter, ...f.parts])}<span class="aw-tail">${f.joins != null ? `→ <button class="aw-chip join" data-gopart="${f.joins}">${esc(scPartName(f.joins))}</button>에서 본 흐름에 합류`
             : f.end != null ? "→ 본 흐름과 만나지 않고 Remover까지" : "→ 본 흐름과 만나지 않음"}</span>
             <span class="aw-tail ${f.line != null ? "ok" : ""}">${f.line != null ? `· 따로 도는 단계 ${f.steps}개 (아래 병렬 줄 ${f.line + 1})` : "· 센서가 모자라 단계 없이 늘 돕니다"}</span></div></div>`).join("") + `</details>` : "")
+    + (hands.length ? `<details class="aw-sec"><summary><i class="aw-key hd"></i>옮기는 설비 ${hands.length}개 — ${Object.entries(hands.reduce((m, h) => ((m[h.label] = (m[h.label] || 0) + 1), m), {})).map(([k, v]) => `${k} ${v}`).join(" · ")} (불량 제거·옮겨 싣기·갈라 보내기)</summary>`
+        + hands.map((h) => `<div class="aw-line hd"><b>${esc(h.label)}</b><div class="aw-path"><button class="aw-chip hd" data-gopart="${h.part}" title="배치도와 화면을 이 설비로">${esc(h.name)}</button><span class="aw-tail">${esc(h.line)}의 <button class="aw-chip" data-gopart="${h.at}">${esc(scPartName(h.at))}</button> 곁${h.to ? (h.kind === "pusher" ? " — 줄 밖으로 밀어냄" : " — 줄과 오가며 옮김") : ""}</span>
+            ${h.devices.length ? `<span class="aw-tail">· ${h.devices.slice(0, 4).map((d) => esc(d.device) + " " + esc(d.name.split(" | ").pop())).join(", ")}${h.devices.length > 4 ? " …" : ""}</span><button class="sp-mini" data-hdrule="${h.part}" title="'늘 보는 분류'에 한 줄을 넣는다 — 어떤 조건일 때 이 설비를 움직일지 거기서 고른다">분류에 넣기</button>` : ""}</div></div>`).join("") + `</details>` : "")
     + (loose.length ? `<details class="aw-sec"><summary><i class="aw-key warn"></i>자동으로 정하지 못한 설비 ${loose.length}개 — 분류 방향·가공 시작·되돌리기 (쓰려면 단계에 넣거나 [흐름 고치기]에 적으세요)</summary>
         <div class="aw-path">${loose.map((x) => `<button class="aw-chip" data-gopart="${x.part}" title="배치도와 화면을 이 설비로">${esc(x.d)} ${esc(names[x.d] || "")}</button>`).join("")}</div></details>` : "")
-    + `<div class="sp-hint">배치도: 주황 = 본 흐름, 청록 = 병렬 시작점, 점선 = 분기. 이름을 누르면 배치도와 Factory IO 화면이 그 설비로 갑니다. 다른 점은 아래 [흐름 고치기]에 말로 적거나 단계를 직접 고치세요.</div>`;
+    + `<div class="sp-hint">배치도: 주황 = 본 흐름, 청록 = 병렬 시작점, 점선 = 분기, 자주 = 옮기는 설비(화살표 = 옮기는 방향). 이름을 누르면 배치도와 Factory IO 화면이 그 설비로 갑니다. 다른 점은 아래 [흐름 고치기]에 말로 적거나 단계를 직접 고치세요.</div>`;
 }
+document.addEventListener("click", (e) => {                 // 옮기는 설비 → '늘 보는 분류'에 한 줄(조건은 사용자가 고른다). 켤 설비는 그 설비의 첫 액추에이터를 넣어 두고 고치게 한다
+  const b = e.target.closest("#scAutoWhy [data-hdrule]"); if (!b) return;
+  const h = (SC.route?.handlers || []).find((x) => x.part === +b.dataset.hdrule); if (!h) return;
+  (SC.spec.rules ||= []).push({ when: { type: "on", dev: "" }, outs: h.devices.slice(0, 1).map((d) => d.device) });
+  scRenderSpec();
+  const row = $$("#scSpec .sp-row.sort")[SC.spec.rules.length - 1];
+  row?.scrollIntoView({ block: "center", behavior: "smooth" }); row?.classList.add("flash"); setTimeout(() => row?.classList.remove("flash"), 2500);
+  toast(`'늘 보는 분류'에 ${h.name}을(를) 넣었습니다 — 어떤 조건일 때 움직일지, 켤 설비가 맞는지 고르세요`, false, 7000);
+});
 function scGoPart(i) { if (SC.layout?.parts?.[i]) scSelectPart(i, { center: true, filter: false }); }
 function scGoDev(dev) { const q = dev && SCMAP.partOf(dev); if (q) scGoPart(q.i); return !!q; }
 document.addEventListener("click", (e) => {
@@ -762,7 +775,17 @@ class LayoutMap {
       if (q.length < 2) return "";
       return `<polyline class="fd" points="${q.map((v) => v.join(",")).join(" ")}"/><text class="fdtx" x="${q[0][0]}" y="${q[0][1] - 1}">시작 ${n + 2}</text>`;
     }).join("");
-    g.innerHTML = feed + side + `<polyline points="${pts.map((q) => q.join(",")).join(" ")}"/>${arrows}${tx(pts[0], "시작")}${r.end != null ? tx(pts[pts.length - 1], "끝") : ""}`;
+    const hand = (r.handlers || []).map((h) => {                // 옮기는 설비(푸셔·집게·분류기·멈춤): 자주색 고리 + 옮기는 방향 화살표(집게는 양쪽)
+      const [x, y] = this.xy(h.x, h.z);
+      let arrow = "";
+      if (h.to) {
+        const [tx2, ty2] = this.xy(h.to[0], h.to[1]), len = Math.hypot(tx2 - x, ty2 - y) || 1, ux = (tx2 - x) / len, uy = (ty2 - y) / len;
+        const head = (px, py, sx) => `<path d="M${px} ${py}L${px - sx * ux * 0.55 - uy * 0.3} ${py - sx * uy * 0.55 + ux * 0.3}L${px - sx * ux * 0.55 + uy * 0.3} ${py - sx * uy * 0.55 - ux * 0.3}z"/>`;
+        arrow = `<line x1="${x}" y1="${y}" x2="${tx2}" y2="${ty2}"/>${head(tx2, ty2, 1)}${h.kind === "picker" ? head(x, y, -1) : ""}`;
+      }
+      return `<g class="hd ${h.kind}" data-gopart="${h.part}"><title>${esc(h.label)} — ${esc(h.name)} (${esc(h.line)})</title>${arrow}<circle cx="${x}" cy="${y}" r="0.62"/><text x="${x}" y="${y + 0.24}">${h.label[0]}</text></g>`;
+    }).join("");
+    g.innerHTML = feed + side + hand + `<polyline points="${pts.map((q) => q.join(",")).join(" ")}"/>${arrows}${tx(pts[0], "시작")}${r.end != null ? tx(pts[pts.length - 1], "끝") : ""}`;
   }
   setMarks(m) {                                              // {start: 장치, end: 장치} → 초록·빨강 고리
     this.marks = m || {};

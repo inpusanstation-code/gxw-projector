@@ -221,3 +221,20 @@ def test_a_parallel_line_with_sensors_gets_its_own_steps():
     assert any("따로 도는 단계 2개" in w for w in r["why"])
     il = flowgen.build_il(flowgen.normalize(sp, scene), scene)["il"]
     assert "D220" in il and "OUT Y43" in il
+
+
+def test_pushers_pickers_and_sorters_are_listed_beside_their_line_with_a_direction():
+    scene, lay = world()
+    P = lay["parts"]
+    P += [part(14, "Pusher", 7, -1.0, tags=[("QC pusher | Extend", "outputs", "Y50"), ("QC pusher | Extended", "inputs", "X20")]),      # B(z = 0) 아래쪽에서 위로 민다
+          part(15, "TwoAxisPickNPlace", 10.0, 3.0 - 0.0 + 0.0, tags=[("Gantry | Grab", "outputs", "Y51")]),                       # C 바로 위에 놓인 집게(줄 위 → 방향 없음)
+          part(16, "TwoAxisPickNPlace", 12.0, 3.0, tags=[("Loader | Grab", "outputs", "Y52")]),                                   # C 옆 2 m
+          part(17, "Pusher", 40, 40, tags=[("Far pusher | Extend", "outputs", "Y53")])]                                           # 어느 줄에서도 멀다
+    r = flowauto.suggest(scene, lay)
+    hs = {h["part"]: h for h in r["handlers"]}
+    assert set(hs) == {2, 14, 15, 16}                                             # 분류기(2)도, 먼 푸셔(17)는 빼고
+    push = hs[14]
+    assert (push["kind"], push["label"], push["line"], push["at"]) == ("pusher", "푸셔", "본 흐름", 3) and push["to"] == [7.0, 1.6]          # 줄(z = 0)을 가로질러 1.6 m 더
+    assert hs[16]["kind"] == "picker" and hs[16]["to"] == [10.0, 3.0] and hs[15]["to"] is None and hs[2]["kind"] == "sorter" and hs[2]["to"] is None
+    assert [d["device"] for d in push["devices"]] == ["Y50"] and any("푸셔 1개" in w and "집게 2개" in w for w in r["why"])
+    assert [h["kind"] for h in r["handlers"]] == ["pusher", "picker", "picker", "sorter"]                                              # 종류 순
