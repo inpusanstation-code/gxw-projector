@@ -8,6 +8,7 @@ Five Ways·Code Tutor·Story Writer에서 고쳐 온 것을 처음부터 넣은 
 - history: 이전 질문·답변을 함께 보내 이어 묻기 맥락을 유지한다
 - stream(): 조각을 받는 대로 돌려준다(첫 조각 전 붐빔은 재시도, stop 이벤트로 멈춤)
 """
+import base64
 import json
 import re
 import threading
@@ -131,11 +132,48 @@ def clean_text(text):
     return re.sub(r"<br\s*/?>", "\n", text or "", flags=re.I)
 
 
-def _messages(system, user, history):
-    """system + 이전 대화(history: [{"role": "user"|"assistant", "content"}]) + 이번 질문"""
+def _messages(system, user, history, images=None):
+    """system + 이전 대화(history: [{"role": "user"|"assistant", "content"}]) + 이번 질문.
+    images: JPEG 바이트 목록 — 이번 질문에 붙는 그림(Factory IO 화면 캡처). 공급자별 모양은 `wire_images`가 만든다."""
     msgs = [{"role": "system", "content": system}] if system else []
     msgs += [{"role": m["role"], "content": m["content"]} for m in history or [] if m.get("content")]
-    return msgs + [{"role": "user", "content": user}]
+    last = {"role": "user", "content": user}
+    if images:
+        last["images"] = [{"mime": b[1] if isinstance(b, tuple) else "image/jpeg",          # (바이트, MIME) 또는 JPEG 바이트
+                           "data": base64.b64encode(b[0] if isinstance(b, tuple) else b).decode("ascii")} for b in images]
+    return msgs + [last]
+
+
+def wire_images(msgs, provider):
+    """그림이 붙은 메시지를 공급자의 모양으로. 그림이 없으면 그대로.
+    - Claude API: content = [{type: image, source: {type: base64, media_type, data}}, {type: text}] (그림이 글 앞)
+    - Ollama: 메시지의 images = [base64] (그대로)
+    - OpenAI 호환(OpenAI·OpenRouter·Gemini의 OpenAI 호환 주소): content = [{type: text}, {type: image_url, image_url: {url: data:…}}]
+    - 구독 CLI: 그림을 못 보낸다 → 뗀다"""
+    if not any(m.get("images") for m in msgs):
+        return msgs
+    out = []
+    for m in msgs:
+        imgs = m.get("images")
+        if not imgs:
+            out.append(m)
+        elif provider == "ollama":
+            out.append({**m, "images": [b["data"] for b in imgs]})
+        elif provider == "cli":
+            out.append({"role": m["role"], "content": m["content"]})
+        elif provider == "anthropic":
+            out.append({"role": m["role"], "content": [
+                *({"type": "image", "source": {"type": "base64", "media_type": b["mime"], "data": b["data"]}} for b in imgs),
+                {"type": "text", "text": m["content"]}]})
+        else:
+            out.append({"role": m["role"], "content": [
+                {"type": "text", "text": m["content"]},
+                *({"type": "image_url", "image_url": {"url": f"data:{b['mime']};base64,{b['data']}"}} for b in imgs)]})
+    return out
+
+
+def _no_images(msgs):
+    return [{k: v for k, v in m.items() if k != "images"} for m in msgs]
 
 
 def is_local(cfg):
@@ -170,8 +208,8 @@ class LLM:
             return f"구독 · {t['name']}{' · ' + m if m else ''}"
         return f"OpenAI 호환 · {self.cfg.get('openai_model')}"
 
-    def chat_json(self, system, user, max_tokens=900, temperature=0.4, timeout=90, history=None):
-        text = self.chat(system, user, max_tokens, temperature, timeout, want_json=True, history=history)
+    def chat_json(self, system, user, max_tokens=900, temperature=0.4, timeout=90, history=None, images=None):
+        text = self.chat(system, user, max_tokens, temperature, timeout, want_json=True, history=history, images=images)
         try:
             return as_object(extract_json(text))
         except LLMError:  # 깨진 JSON(가벼운 모델이 가끔): 한 번 더 묻는다
@@ -179,10 +217,13 @@ class LLM:
                              max_tokens, min(temperature, 0.2), timeout, want_json=True, history=history)
             return as_object(extract_json(text))
 
-    def chat(self, system, user, max_tokens=900, temperature=0.4, timeout=90, want_json=False, history=None):
-        """서버가 붐비면(503 등) 취소할 때까지 기다렸다가 다시 보낸다"""
+    def chat(self, system, user, max_tokens=900, temperature=0.4, timeout=90, want_json=False, history=None, images=None):
+        """서버가 붐비면(503 등) 취소할 때까지 기다렸다가 다시 보낸다.
+        images(JPEG 바이트들)를 주면 이번 질문에 그림을 붙인다 — 그 모델이 그림을 못 받아 오류가 나면 그림 없이 한 번 더 보내고
+        `vision_error`에 이유를 적는다(부른 쪽이 '그림은 못 봤다'고 알릴 수 있게)."""
         key, attempt = uuid.uuid4().hex[:10], 0
-        msgs = _messages(system, user, history)
+        msgs = _messages(system, user, history, images)
+        self.vision_error = "구독 CLI로는 그림을 보낼 수 없습니다" if images and self.provider == "cli" else ""
         try:
             while True:
                 try:
@@ -190,14 +231,19 @@ class LLM:
                 except Busy as e:
                     attempt += 1
                     _wait_busy(key, self.label, e, attempt)
+                except LLMError as e:
+                    if not any(m.get("images") for m in msgs):
+                        raise
+                    self.vision_error, msgs = str(e), _no_images(msgs)      # 그림 없이 다시
         finally:
             _wait_done(key)
 
-    def stream(self, system, user, max_tokens=1500, temperature=0.5, timeout=120, history=None, stop=None):
+    def stream(self, system, user, max_tokens=1500, temperature=0.5, timeout=120, history=None, stop=None, images=None):
         """답변 조각을 받는 대로 돌려준다. 첫 조각 전에 서버가 붐비면 기다렸다가 다시 연결한다.
         stop: threading.Event — 켜지면 그 자리에서 멈춘다(받은 데까지는 이미 돌려준 상태)"""
         key, attempt = uuid.uuid4().hex[:10], 0
-        msgs = _messages(system, user, history)
+        msgs = _messages(system, user, history, images)
+        self.vision_error = "구독 CLI로는 그림을 보낼 수 없습니다" if images and self.provider == "cli" else ""
         try:
             while True:
                 gen = self._stream_once(msgs, max_tokens, temperature, timeout)
@@ -207,6 +253,10 @@ class LLM:
                 except Busy as e:
                     attempt += 1
                     _wait_busy(key, self.label, e, attempt)
+                except LLMError as e:
+                    if not any(m.get("images") for m in msgs):
+                        raise
+                    self.vision_error, msgs = str(e), _no_images(msgs)      # 그 모델이 그림을 못 받는다 → 그림 없이 다시
                 except requests.exceptions.ConnectionError:
                     raise LLMError(f"{self.label}에 연결할 수 없습니다. 주소와 실행 상태를 확인하세요.") from None
                 except requests.exceptions.Timeout:
@@ -229,6 +279,7 @@ class LLM:
             raise LLMError(str(e)) from None
 
     def _chat_once(self, msgs, max_tokens, temperature, timeout, want_json):
+        msgs = wire_images(msgs, self.provider)
         if self.provider == "cli":                  # 구독 플랜: CLI가 답을 통째로 준다
             return self._cli(msgs, timeout)
         try:
@@ -476,6 +527,7 @@ class LLM:
     # ---------- 스트리밍 ----------
     def _stream_once(self, msgs, max_tokens, temperature, timeout):
         p = self.provider
+        msgs = wire_images(msgs, p)
         if p == "cli":                              # 조각으로 주지 않으니 다 받은 뒤 한 번에
             yield self._cli(msgs, timeout)
             return

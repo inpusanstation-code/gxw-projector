@@ -36,6 +36,13 @@
   → `build`(회로 단위 고침을 지금 프로그램에 입힘 — 뒤에서부터, 전후 `diff`, `check_il`로 새로 생긴 오류만 `errors`; 걸리면 AI에게 한 번 되돌려 묻는다).
   API `fix_start`(스레드) · `fix_poll` · `fix_apply`(수정안을 만든 뒤 프로그램이 바뀌었으면 거절, 되돌리기 더미 `_fix_undo`) · `fix_undo` · `recent_events`. `fix_start({verify_of})` = 적용 뒤 기록으로 고쳐졌는지 확인(같은 대화 history).
   화면: 해설 패널 아래 [문제 고치기](Ctrl+Enter) · [자동 적용](설정 `fix_auto`: 바로 넣고 8초 뒤 확인, 최대 3번) · [되돌리기] · [기록 보기]. **Factory IO 장면은 못 고친다**(scene_advice로 알려만). MCP에는 `gxw_recent_events`(보기). tests/test_fixer.py는 가짜 AI.
+- `gxw_ladder/fioview.py` — **Factory IO 화면 보기 + AI의 눈**(사용자: "factory io화면도 앱으로 보면서 … 자동으로 공장 구축·수정·개선" — 3단계 계획의 1단계.
+  2단계 = 장면 파일(.factoryio)의 설비 형식 배우기(사용자가 장면 파일 쌍을 보내기로 함), 3단계 = AI가 장면을 만들고 고치기. Factory IO는 열린 장면을 밖에서 못 고친다 → 파일을 고쳐 다시 여는 방식뿐):
+  Windows ctypes로 Factory IO 창을 찍는다 — `find_window`(프로세스의 가장 큰 보이는 창, 없으면 제목) → `PrintWindow(PW_RENDERFULLCONTENT)`, 온통 검으면 화면에서 BitBlt → HALFTONE으로 줄여 JPEG(Pillow, 없으면 PNG).
+  **Windows 쪽은 리눅스 개발 환경에서 못 돌려 봤다 — 실제 PC에서 확인되면 여기 적을 것.** API `fio_view(max_w)`(data URL) · `_fio_shot()`(AI용 한 장, 설정 `ai_vision` 기본 켬).
+  화면: 도구 모음 `#fioBtn` → 떠 있는 작은 창 `#fioView`(머리 끌어 옮김, 모서리로 크기, 간격 고르기, localStorage `gx_fio_view`, 보기 메뉴).
+  AI에게: `llm`의 `images=[(바이트, MIME)]` → `wire_images`가 공급자별 모양으로(Claude API image 블록 · OpenAI 호환 image_url · Ollama images · 구독 CLI는 뗌).
+  **그 모델이 그림을 못 받아 오류가 나면 그림 없이 한 번 더 보내고 `vision_error`에 이유** → 답 아래 `.vision-note`. 붙이는 곳: `fixer.propose`·`tutor_start`(modbus·opc·quiz·device 주제는 뺌), 글 끝에 `prompts.SHOT_NOTE`(태그·주소는 그림에서 짐작 말 것).
 - `gxw_ladder/factoryio.py` — **이 PC의 Factory IO 조사**(실제 PC에서 확인한 것): Modbus 서버 포트는 502가 아닐 수 있다(이 PC는 504) → `find_process`(tasklist + netstat로 프로세스가 듣는 포트).
   태그 이름·주소는 Modbus가 아니라 **장면 파일**(문서\Factory IO\My Scenes\*.factoryio, XML)에 있다 → `read_scene`: `<Drivers CurrentDriver="32">`(32 = Modbus TCP Server — 확인된 번호만 `DRIVERS`에),
   `<ModbusTCPServer>`의 BitInputN/BitOutputN/NumericInputN/NumericOutputN(PointIOKey) ↔ `<Object>` 안 태그의 Key·Name, Run/Running 같은 것은 Drivers의 *Key 속성(`SPECIAL`).

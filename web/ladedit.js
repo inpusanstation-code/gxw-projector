@@ -52,7 +52,7 @@ function drawLadder() {
       L.geo.push({ y0, rh: h, rows: 1 }); svg.append(g); y0 += h; return;
     }
     const rows = blk.grid.rows, h = rows.length * RH;
-    const midY = (y) => y0 + y * RH + RH * 0.62;
+    const midY = (y) => y0 + y * RH + RH * MID;
     g.append(svgEl("rect", { class: "rung-hit", x: LEFT, y: y0, width: railR - LEFT, height: h }));
     g.append(svgEl("text", { class: "step", x: LEFT - 8, y: midY(0) + 4, "text-anchor": "end" }, blk.dirty ? "*" : blk.step ?? blk.first));
     rows.forEach((row, y) => {
@@ -104,8 +104,8 @@ function markSelected(scroll = false) {
   if (!geo) return;
   let r;
   if (!blk.grid) r = { x: LEFT + 1, y: geo.y0 + 1, width: d.railR - LEFT - 2, height: geo.rh - 2 };
-  else if (x >= d.cols) r = { x: d.outX + 1, y: geo.y0 + y * RH + 5, width: OUTC * CW - 2, height: RH - 8 };
-  else r = { x: LEFT + x * CW + 1, y: geo.y0 + y * RH + 5, width: (blk.grid.rows[y].cells[x]?.w || 1) * CW - 2, height: RH - 8 };
+  else if (x >= d.cols) r = { x: d.outX + 1, y: geo.y0 + y * RH + 1, width: OUTC * CW - 2, height: CELL_UP + CELL_DN };
+  else r = { x: LEFT + x * CW + 1, y: geo.y0 + y * RH + 1, width: (blk.grid.rows[y].cells[x]?.w || 1) * CW - 2, height: CELL_UP + CELL_DN };
   const rect = svgEl("rect", { class: "cursor", ...r });
   $("#ladder").append(rect);
   if (scroll) rect.scrollIntoView({ block: "nearest", inline: "nearest" });

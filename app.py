@@ -92,6 +92,7 @@ DEFAULTS = {
     "fio_port": 502,
     "fio_unit": 1,
     "scan_ms": 20,
+    "ai_vision": True,                          # 해설·문제 고치기에 Factory IO 화면 캡처를 함께 보낸다(그림을 읽는 모델만 — 못 받으면 그림 없이)
     "fix_auto": False,                          # 문제 고치기: AI의 수정안을 확인 없이 바로 적용(기본은 확인 후 적용)
     "ai_enabled": False,                        # AI 도우미(질문 창) — 이 앱은 조작·제어 도구라 기본은 숨김
     "open_autorun": False,                      # 파일을 열면 바로 RUN
@@ -165,6 +166,7 @@ class Api:
         self._upd_info = None    # 마지막 확인 결과
         self._upd_ready = None   # 받아 둔 업데이트(다시 시작 대기)
         self._rec = fixer.Recorder(self)             # 장치가 바뀐 순간의 기록 — 문제 고치기에서 AI의 눈
+        self._fio_pid_at, self._fio_pid_val = 0.0, None
         self._fixes, self._fix_undo = {}, []         # 수정안 id → {state, plan, …} / 되돌리기 더미
         self._tutor_notes, self._tutor_rev = [], 0   # 앱 밖 AI가 보낸 해설 (tutor_note)
         self._ui_rev = 0         # AI(조작 창구)가 뭔가 바꾸면 올린다 → 화면이 plc_state에서 보고 다시 읽는다
@@ -401,12 +403,19 @@ class Api:
         qid = uuid.uuid4().hex[:10]
         stop = self._stops[qid] = threading.Event()
         lv = self._settings.get()["level"]
+        shots = [] if str(req.get("topic")) in ("modbus", "opc", "quiz", "device") else self._fio_shot()   # 원리·문제 주제에는 화면이 필요 없다
 
         def run():
             try:
-                for piece in self._llm().stream(prompts.tutor_system(lv), user, history=history, stop=stop):
+                ai = self._llm()
+                if shots:
+                    gen = ai.stream(prompts.tutor_system(lv), user + prompts.SHOT_NOTE, history=history, stop=stop, images=shots)
+                else:
+                    gen = ai.stream(prompts.tutor_system(lv), user, history=history, stop=stop)
+                for piece in gen:
                     self._js("onChunk", qid, piece)
-                self._js("onDone", qid, {"ok": True, "stopped": stop.is_set()})
+                self._js("onDone", qid, {"ok": True, "stopped": stop.is_set(),
+                                         "vision": {"sent": bool(shots), "error": getattr(ai, "vision_error", "") if shots else ""}})
             except llm.LLMError as e:
                 self._js("onDone", qid, {"ok": False, "error": str(e)})
             except Exception as e:  # 예상 못 한 오류도 화면이 기다리지 않게 알린다
@@ -424,6 +433,42 @@ class Api:
         del self._tutor_notes[:-20]
         self._tutor_rev += 1
         return {"ok": True, "rev": self._tutor_rev}
+
+    # ---------- Factory IO 화면 보기 (gxw_ladder/fioview.py) ----------
+    def _fio_pid(self):
+        """Factory IO 프로세스 번호 — 찾는 데 tasklist·netstat을 쓰므로 10초 동안 기억한다"""
+        now = time.time()
+        if now - self._fio_pid_at > 10:
+            from gxw_ladder import factoryio
+            try:
+                self._fio_pid_val = (factoryio.find_process() or {}).get("pid")
+            except Exception:  # noqa: BLE001
+                self._fio_pid_val = None
+            self._fio_pid_at = now
+        return self._fio_pid_val
+
+    def fio_view(self, max_w=960):
+        """Factory IO 창을 한 장 찍어 data URL로 (화면 속 작은 창이 주기적으로 부른다)"""
+        from gxw_ladder import fioview
+        try:
+            g = fioview.grab(max(240, min(1920, int(max_w or 960))), self._fio_pid())
+        except fioview.ViewError as e:
+            return {"ok": False, "error": str(e)}
+        except Exception as e:  # noqa: BLE001 — 찍기는 곁다리: 화면에 이유만
+            return {"ok": False, "error": f"화면을 찍지 못했습니다 ({type(e).__name__}: {e})"}
+        import base64
+        return {"ok": True, "src": f"data:{g['mime']};base64,{base64.b64encode(g['data']).decode('ascii')}", "w": g["w"], "h": g["h"], "title": g["title"]}
+
+    def _fio_shot(self):
+        """AI에게 줄 Factory IO 화면 한 장 [(바이트, MIME)] — 설정이 꺼져 있거나 못 찍으면 빈 목록"""
+        if not self._settings.get().get("ai_vision", True):
+            return []
+        from gxw_ladder import fioview
+        try:
+            g = fioview.grab(1024, self._fio_pid(), quality=70)
+            return [(g["data"], g["mime"])]
+        except Exception:  # noqa: BLE001
+            return []
 
     # ---------- 문제 고치기 (fixer.py) ----------
     def fix_start(self, req):
@@ -443,7 +488,7 @@ class Api:
 
         def run():
             try:
-                plan, hist = fixer.propose(self, self._llm(), self._rec, problem, history, since)
+                plan, hist = fixer.propose(self, self._llm(), self._rec, problem, history, since, images=self._fio_shot())
                 job.update(state="ready", plan=plan, history=hist, base="\n".join(str(i) for i in self._loaded.instructions))
             except llm.LLMError as e:
                 job.update(state="error", error=str(e))

@@ -187,12 +187,17 @@ def build(api, out: dict) -> dict:
     return plan
 
 
-def propose(api, llm, rec: Recorder, problem: str, history=None, since: float | None = None) -> tuple[dict, list]:
-    """수정안과, 다음에 이어 물을 history. since가 있으면 확인(verify): 고친 뒤의 기록으로 고쳐졌는지 묻는다."""
+def propose(api, llm, rec: Recorder, problem: str, history=None, since: float | None = None, images=None) -> tuple[dict, list]:
+    """수정안과, 다음에 이어 물을 history. since가 있으면 확인(verify): 고친 뒤의 기록으로 고쳐졌는지 묻는다.
+    images = Factory IO 화면 캡처 [(바이트, MIME)] — 있으면 AI가 기록과 함께 화면도 본다(plan["vision"]에 봤는지·못 본 이유)."""
     lv = api._settings.get().get("level")
     user = prompts.fix_user(problem, context(api, rec, since), verify=since is not None)
-    out = llm.chat_json(prompts.fix_system(lv), user, max_tokens=3000, temperature=0.2, timeout=150, history=history)
+    if images:
+        out = llm.chat_json(prompts.fix_system(lv), user + prompts.SHOT_NOTE, max_tokens=3000, temperature=0.2, timeout=150, history=history, images=images)
+    else:
+        out = llm.chat_json(prompts.fix_system(lv), user, max_tokens=3000, temperature=0.2, timeout=150, history=history)
     plan = build(api, out)
+    plan["vision"] = {"sent": bool(images), "error": getattr(llm, "vision_error", "") if images else ""}
     hist = list(history or []) + [{"role": "user", "content": user}, {"role": "assistant", "content": json.dumps(out, ensure_ascii=False)}]
     if plan["errors"]:                                       # 검사에 걸리면 한 번 더: 무엇이 걸렸는지 알려 준다
         again = ("Your edits do not pass the program check:\n" + "\n".join(plan["errors"][:10])
@@ -200,6 +205,7 @@ def propose(api, llm, rec: Recorder, problem: str, history=None, since: float | 
         out2 = llm.chat_json(prompts.fix_system(lv), again, max_tokens=3000, temperature=0.1, timeout=150, history=hist)
         plan2 = build(api, out2)
         if not plan2["errors"]:
+            plan2["vision"] = plan["vision"]
             plan = plan2
             hist += [{"role": "user", "content": again}, {"role": "assistant", "content": json.dumps(out2, ensure_ascii=False)}]
     return plan, hist[-8:]

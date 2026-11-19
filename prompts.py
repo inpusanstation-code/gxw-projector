@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 5
+VERSION = 6
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -147,3 +147,8 @@ def fix_user(problem, context, verify=False):
     head = ("[확인] 아래는 고친 뒤의 상황과 기록이다. 학생이 말한 문제가 사라졌는지 판단하고, 아니면 다음 수정을 내라."
             if verify else "[학생이 Factory IO에서 본 문제]")
     return f"{head}\n{problem}\n\n{context}"
+
+
+# Factory IO 화면 캡처를 함께 보낼 때 질문 글 끝에 붙인다(해설·문제 고치기 공통)
+SHOT_NOTE = ("\n\n[첨부 그림] 지금 Factory IO 화면 캡처 1장. 설비의 배치와 물건(상자·팔레트)이 어디에 있는지, 어디서 막혔는지 볼 수 있다. "
+             "태그 이름·주소·장치 번호는 그림에서 짐작하지 말고 위의 글에서만 가져올 것. 그림에서 본 것을 근거로 쓸 때는 '화면에서 보면'이라고 밝힐 것.")

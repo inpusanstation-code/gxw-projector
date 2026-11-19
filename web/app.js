@@ -59,6 +59,7 @@ const MENUS = () => [
     ["축소", "Ctrl+휠↓", () => setZoom(P.zoom - 0.1)],
     ["100%", "", () => setZoom(1)],
     "-",
+    ["Factory IO 화면 (작은 창)", "", () => fvToggle(), false, !$("#fioView").hidden],
     ["다크 모드", "", () => saveSettings({ theme: document.documentElement.dataset.theme === "dark" ? "light" : "dark" }), false, document.documentElement.dataset.theme === "dark"],
     ["pymodbus 코드 (래더 옆)", "Ctrl+Shift+P", () => codeToggle(), !P.proj, !$("#codePane").hidden],
     "-",
@@ -560,7 +561,19 @@ $("#recent").addEventListener("click", async (e) => {
    파이썬(ladder.layout_rung)이 격자 좌표를 준다: contact(x,y,i,w) · hline(x,y,w) · vline(x,y1,y2) · coil(x,y,i).
    GX Works2처럼: 흰 바탕·가는 선, 왼쪽 여백에 스텝 번호, 장치 이름은 접점 위, 출력은 오른쪽 레일에 붙은 ( Y0 ) / [SET  M3 ],
    비교 접점은 [= D4 K4] 3칸, 회로 설명문은 초록 글, 클릭 = 파란 커서, 더블클릭 = 비트 ON/OFF(장치 테스트). */
-const CW = 78, RH = 50, LEFT = 54, TOPPAD = 8, OUTC = 3, MINCOLS = 9, STMT_H = 20;
+const CW = 78, RH = 60, LEFT = 54, TOPPAD = 8, OUTC = 3, MINCOLS = 9, STMT_H = 20;
+/* 한 칸(행) 안의 세로 배치 — 모든 글자가 칸(=선택 상자) 안에 들어오게 한 곳에서 정한다.
+   y = 선 높이. 위로: 장치 설명(CMT) → 장치 이름(DEV) → 기호(±9) → 아래: 모니터 값(MVAL). */
+const MID = 0.6, CELL_UP = RH * MID - 1, CELL_DN = RH * (1 - MID) - 1;   // 선택 상자 = [y-CELL_UP, y+CELL_DN]
+const CMT_DY = -24, DEV_DY = -13, TXT_DY = 4, MVAL_DY = 18;
+const textW = (s, px) => [...s].reduce((w, ch) => w + (ch.charCodeAt(0) > 0x2e7f ? px : px * 0.6), 0);
+const fit = (s, maxW, px = 11) => {                     // 너비(px)에 맞게 자르기(한글은 2칸)
+  s = String(s ?? "");
+  if (textW(s, px) <= maxW) return s;
+  while (s && textW(s + "…", px) > maxW) s = s.slice(0, -1);
+  return s + "…";
+};
+const cellHit = (x, y, w) => svgEl("rect", { class: "hit", x, y: y - CELL_UP, width: w, height: CELL_UP + CELL_DN });
 const CMP_RE = /^(LD|AND|OR)(D|E|ED|\$)?(=|<>|>=|<=|>|<)$/;
 const isCmp = (op) => CMP_RE.test(op);
 const svgEl = (tag, attrs, text) => {
@@ -592,18 +605,18 @@ function drawContact(ins, i, x, y, w) {
   const g = svgEl("g", { class: "el contact" + (ins.known === false ? " unknown" : ""), "data-i": i ?? "" });
   if (/^(LDI|ANI|ORI)$/.test(ins.op)) g.dataset.neg = "1";
   const W = w * CW;
-  g.append(svgEl("rect", { class: "hit", x, y: y - 24, width: W, height: 40 }));
+  g.append(cellHit(x, y, W));
   if (isCmp(ins.op)) {                                   // [= D4 K4]
     const [, , typ = "", c] = ins.op.match(CMP_RE);
     g.dataset.dev = "";
     g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: x + 6, y2: y }), svgEl("line", { class: "wire", x1: x + W - 6, y1: y, x2: x + W, y2: y }));
     g.append(svgEl("rect", { class: "mon", x: x + 6, y: y - 9, width: W - 12, height: 18, opacity: 0 }));
     g.append(bracket(x + 6, y, false), bracket(x + W - 6, y, true));
-    g.append(svgEl("text", { class: "mn", x: x + 12, y: y + 4 }, typ + c));
+    g.append(svgEl("text", { class: "mn", x: x + 12, y: y + TXT_DY }, typ + c));
     ins.args.forEach((a, k) => {
       const cx = x + W * (0.45 + 0.33 * k);
-      g.append(svgEl("text", { class: "op", x: cx, y: y + 4, "text-anchor": "middle" }, a));
-      const m = mval(a, cx, y + 19); if (m) g.append(m);
+      g.append(svgEl("text", { class: "op", x: cx, y: y + TXT_DY, "text-anchor": "middle" }, fit(a, W * 0.3)));
+      const m = mval(a, cx, y + MVAL_DY); if (m) g.append(m);
     });
     return g;
   }
@@ -612,7 +625,7 @@ function drawContact(ins, i, x, y, w) {
     g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: x + CW, y2: y }));
     if (op === "INV") g.append(svgEl("line", { class: "pin", x1: cx - 6, y1: y + 7, x2: cx + 6, y2: y - 7 }));
     else g.append(svgEl("text", { class: "edge", x: cx, y: y - 4, "text-anchor": "middle" }, /P$/.test(op) ? "↑" : "↓"));
-    if (ins.args[0]) g.append(svgEl("text", { class: "dev", x: cx, y: y - 14, "text-anchor": "middle" }, ins.args[0]));
+    if (ins.args[0]) g.append(svgEl("text", { class: "dev", x: cx, y: y + DEV_DY, "text-anchor": "middle" }, fit(ins.args[0], CW - 6)));
     return g;
   }
   const dev = ins.args[0] || "";
@@ -623,37 +636,37 @@ function drawContact(ins, i, x, y, w) {
   if (/^(LDI|ANI|ORI)$|PI$|FI$/.test(op)) g.append(svgEl("line", { class: "pin", x1: cx - 6, y1: y + 8, x2: cx + 6, y2: y - 8 }));
   if (/^(LD|AND|OR)PI?$/.test(op)) g.append(svgEl("text", { class: "edge", x: cx, y: y + 4, "text-anchor": "middle" }, "↑"));
   if (/^(LD|AND|OR)FI?$/.test(op)) g.append(svgEl("text", { class: "edge", x: cx, y: y + 4, "text-anchor": "middle" }, "↓"));
-  g.append(svgEl("text", { class: "dev", x: cx, y: y - 13, "text-anchor": "middle" }, dev));
+  g.append(svgEl("text", { class: "dev", x: cx, y: y + DEV_DY, "text-anchor": "middle" }, fit(dev, CW - 6)));
   const nm = devName(dev);
-  if (nm) g.append(svgEl("text", { class: "cmt", x: cx, y: y - 25, "text-anchor": "middle" }, nm.length > 12 ? nm.slice(0, 11) + "…" : nm));
-  if (/^(T|ST|C)\d+$/i.test(dev)) { const m = mval(dev, cx, y + 19); if (m) g.append(m); }
+  if (nm) g.append(svgEl("text", { class: "cmt", x: cx, y: y + CMT_DY, "text-anchor": "middle" }, fit(nm, CW - 6, 10)));
+  if (/^(T|ST|C)\d+$/i.test(dev)) { const m = mval(dev, cx, y + MVAL_DY); if (m) g.append(m); }
   return g;
 }
 function drawOutput(ins, i, x, railR, y) {
   const g = svgEl("g", { class: "el coil" + (ins.known === false ? " unknown" : ""), "data-i": i ?? "" });
-  g.append(svgEl("rect", { class: "hit", x, y: y - 22, width: railR - x, height: 38 }));
+  g.append(cellHit(x, y, railR - x));
   if (ins.op === "OUT") {                                 // ( Y22 ) — 레일에 붙음, 설정값(K8)은 위 오른쪽
     const dev = ins.args[0] || "", lx = railR - CW * 1.05;
     g.dataset.dev = /^(T|ST|C)\d/i.test(dev) ? "" : dev;
     g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: lx, y2: y }));
     g.append(svgEl("path", { class: "cbar", d: `M${lx + 4} ${y - 9} Q${lx - 3} ${y} ${lx + 4} ${y + 9} M${railR - 9} ${y - 9} Q${railR - 2} ${y} ${railR - 9} ${y + 9}` }));
-    g.append(svgEl("text", { class: "dev", x: lx + 8, y: y + 4 }, dev));
-    if (ins.args[1]) g.append(svgEl("text", { class: "kval", x: railR - 4, y: y - 13, "text-anchor": "end" }, ins.args.slice(1).join(" ")));
+    g.append(svgEl("text", { class: "dev", x: lx + 8, y: y + TXT_DY }, fit(dev, railR - lx - 20)));
+    if (ins.args[1]) g.append(svgEl("text", { class: "kval", x: railR - 4, y: y + DEV_DY, "text-anchor": "end" }, fit(ins.args.slice(1).join(" "), CW - 8, 10)));
     const nm = devName(dev);
-    if (nm) g.append(svgEl("text", { class: "cmt", x: lx + 8, y: y - 13 }, nm.length > 14 ? nm.slice(0, 13) + "…" : nm));
-    if (/^(T|ST|C)\d+$/i.test(dev)) { const m = mval(dev, lx + 8, y + 18, "start"); if (m) g.append(m); }
+    if (nm) g.append(svgEl("text", { class: "cmt", x: railR - 4, y: y + CMT_DY, "text-anchor": "end" }, fit(nm, railR - x - 8, 10)));
+    if (/^(T|ST|C)\d+$/i.test(dev)) { const m = mval(dev, lx + 8, y + MVAL_DY, "start"); if (m) g.append(m); }
     return g;
   }
   g.dataset.dev = "";                                     // [SET  M3 ] / [MOV K1 D100 ] / [END ]
   const bx = x + 4, ex = railR - 3;
   g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: bx, y2: y }));
   g.append(bracket(bx, y, false), bracket(ex, y, true));
-  g.append(svgEl("text", { class: "mn", x: bx + 7, y: y + 4 }, ins.op));
+  g.append(svgEl("text", { class: "mn", x: bx + 7, y: y + TXT_DY }, ins.op));
   const args = ins.args, s0 = bx + Math.max(CW * 0.85, 9 + ins.op.length * 7.5), step = (ex - 6 - s0) / Math.max(args.length, 1);
   args.forEach((a, k) => {
     const cx = s0 + step * (k + 0.5);
-    g.append(svgEl("text", { class: "op", x: cx, y: y + 4, "text-anchor": "middle" }, a.length > 14 ? a.slice(0, 13) + "…" : a));
-    const m = mval(a, cx, y + 19); if (m) g.append(m);
+    g.append(svgEl("text", { class: "op", x: cx, y: y + TXT_DY, "text-anchor": "middle" }, fit(a, step - 6)));
+    const m = mval(a, cx, y + MVAL_DY); if (m) g.append(m);
   });
   return g;
 }
@@ -817,6 +830,7 @@ async function tutorRunFirst(card, req, rec) {
       if (!res.ok) { a.classList.add("err"); a.textContent = (res.error || "실패했습니다") + "\n→ 상태 막대의 AI 칩(또는 설정)에서 AI 연결을 확인하세요."; card.turns.pop(); }
       else if (first) a.textContent = "(빈 답변)";
       else card.ctxStep = tutorLinkify(a, card.ctxStep);       // 이 답이 말한 스텝을 다음 답의 문맥으로
+      if (res.ok && res.vision?.sent) a.insertAdjacentHTML("afterend", visionNote(res.vision));
     },
   };
 }
@@ -852,6 +866,52 @@ async function tutorIncoming() {                         // 앱 밖의 AI가 해
   const r = await api("tutor_topics"); if (r?.ok) { if ((r.notes || []).length < (Tutor.shown || 0)) Tutor.shown = 0; tutorNotes(r); }
   tutorButtons();
 }
+/* ---------------- Factory IO 화면 (떠 있는 작은 창) ----------------
+   파이썬(gxw_ladder/fioview.py)이 Factory IO 창을 찍어 주고, 열려 있는 동안 간격을 두고 다시 받는다(앞 장을 받은 뒤에 다음 장).
+   보기 전용. 같은 화면을 해설·문제 고치기 때 AI에게도 보낸다(설정 ai_vision). */
+const FV = { timer: 0, busy: false };
+function fvSave() {
+  const el = $("#fioView"), r = el.getBoundingClientRect();
+  lsSet("gx_fio_view", JSON.stringify({ open: !el.hidden, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), rate: $("#fvRate").value }));
+}
+async function fvTick() {
+  clearTimeout(FV.timer);
+  const el = $("#fioView");
+  if (el.hidden) return;
+  if (!document.hidden && !FV.busy) {
+    FV.busy = true;
+    try {
+      const r = await window.pywebview.api.fio_view(Math.round(el.clientWidth * Math.min(2, devicePixelRatio || 1)));
+      const img = $("#fvImg"), msg = $("#fvMsg");
+      if (r?.ok) { img.src = r.src; img.hidden = false; msg.hidden = true; $("#fvInfo").textContent = `${r.w}×${r.h}`; }
+      else { img.hidden = true; msg.hidden = false; msg.textContent = r?.error || "화면을 받지 못했습니다"; $("#fvInfo").textContent = ""; }
+    } catch (e) { /* 다음에 다시 */ }
+    FV.busy = false;
+  }
+  FV.timer = setTimeout(fvTick, $("#fioView img[hidden]") ? 2000 : +$("#fvRate").value);
+}
+function fvToggle(on) {
+  const el = $("#fioView"), show_ = on ?? el.hidden;
+  el.hidden = !show_; $("#fioBtn").classList.toggle("on", show_);
+  if (show_) fvTick(); else clearTimeout(FV.timer);
+  fvSave(); renderMenubar();
+}
+(() => {
+  let st = {}; try { st = JSON.parse(lsGet("gx_fio_view") || "{}"); } catch (e) { /* 처음 */ }
+  const el = $("#fioView");
+  if (st.w) Object.assign(el.style, { width: st.w + "px", height: st.h + "px" });
+  if (st.x != null) Object.assign(el.style, { left: Math.max(0, Math.min(innerWidth - 120, st.x)) + "px", top: Math.max(0, Math.min(innerHeight - 60, st.y)) + "px", right: "auto", bottom: "auto" });
+  if (st.rate) $("#fvRate").value = st.rate;
+  dragBy($(".fv-head", el), el);
+  el.addEventListener("mouseup", fvSave);
+  $("#fvRate").addEventListener("change", () => { fvSave(); fvTick(); });
+  $("#fvClose").addEventListener("click", () => fvToggle(false));
+  $("#fioBtn").addEventListener("click", () => fvToggle());
+  document.addEventListener("visibilitychange", () => !document.hidden && fvTick());
+  if (st.open) setTimeout(() => fvToggle(true), 800);
+})();
+const visionNote = (v) => !v?.sent ? "" : `<div class="vision-note">${v.error ? "Factory IO 화면은 AI가 받지 못했습니다 — " + esc(String(v.error).slice(0, 140)) : "Factory IO 화면 캡처도 함께 보았습니다"}</div>`;
+
 /* ---------------- 문제 고치기 ----------------
    Factory IO에서 본 문제를 적으면 AI가 기록(장치가 바뀐 순간)과 래더에서 원인을 찾아 회로 단위 수정안을 낸다(파이썬 fixer.py).
    기본은 전/후를 보고 [적용]. [자동 적용]이 켜져 있으면 바로 넣고, 몇 초 뒤 고쳐졌는지 확인해 안 됐으면 다시(최대 FIX_ROUNDS번). */
@@ -877,6 +937,7 @@ function fixRender(body, r, id) {
   if (p.scene_advice) h += `<h5>Factory IO 장면에서 직접 손볼 것</h5><div class="tutor-a">${esc(p.scene_advice)}</div>`;
   const warn = [...(p.errors || []), ...(p.problems || [])];
   if (warn.length) h += `<h5>걸린 것</h5><div class="tutor-a err">${esc(warn.join("\n"))}</div>`;
+  h += visionNote(p.vision);
   h += `<div class="fix-acts">${p.can_apply ? `<button class="btn primary small" data-fixapply="${id}">적용</button><button class="btn small" data-fixdrop>버리기</button>` : p.fixed === true ? "" : st("", p.errors?.length ? "검사에 걸려 적용할 수 없습니다" : "고칠 것을 내지 않았습니다 — 문제를 더 자세히 적거나 한 번 더 돌려 기록에 남겨 보세요")}</div>`;
   body.innerHTML = h;
   $$(".tutor-a", body).forEach((a) => !a.classList.contains("err") && tutorLinkify(a));
