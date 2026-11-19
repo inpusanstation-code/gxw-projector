@@ -326,3 +326,63 @@ def test_scene_live_values_and_actuator_pulse(tmp_path, monkeypatch):
     finally:
         api.shutdown()
         srv.shutdown()
+
+
+LAYOUT_XML = """<FactoryIO Type="MySavedScene" Version="2.5.6">
+  <Camera>
+    <CameraPosition Name="01 - Line" Type="OrbitCamera"><Data><CameraPosition X="2" Y="5" Z="2" /><PivotPosition X="10" Y="1" Z="23.5" /></Data></CameraPosition>
+    <CameraPosition Name="02 - Far" Type="OrbitCamera"><Data><CameraPosition X="40" Y="5" Z="2" /><PivotPosition X="48" Y="1" Z="6" /></Data></CameraPosition>
+    <CameraPosition Name="Current" Type="OrbitCamera"><Data><CameraPosition X="1" Y="1" Z="1" /><PivotPosition X="0" Y="0" Z="0" /></Data></CameraPosition>
+  </Camera>
+  <Object><Proxy PrefabName="BeltConveyor4M" Key="k1"><Position X="80" Y="3" Z="188" /><Forward X="1" Y="0" Z="0" /></Proxy>
+    <BinaryOutput Name="IN Feed | Run" Key="00000000-0000-0000-0000-00000000000b" /></Object>
+  <Object><Proxy PrefabName="DiffusePhotoelectricSensor" Key="k2"><Position X="96" Y="8" Z="192" /><Forward X="0" Y="0" Z="1" /></Proxy>
+    <BinaryInput Name="IN Approach | Detected" Key="00000000-0000-0000-0000-00000000000a" /></Object>
+  <Object><Proxy PrefabName="MetalCorner" Key="k3"><Position X="400" Y="1" Z="40" /></Proxy></Object>
+  <Object><Proxy PrefabName="NoPosition" Key="k4" /></Object>
+  <Drivers CurrentDriver="0" CameraIndexOutputKey="00000000-0000-0000-0000-00000000000c">
+    <ModbusTCPServer>
+      <PointIOOffset BitInputOffset="0" BitOutputOffset="0" NumericInputOffset="0" NumericOutputOffset="0" />
+      <BitInput4 PointIOKey="00000000-0000-0000-0000-00000000000a" /><BitOutput2 PointIOKey="00000000-0000-0000-0000-00000000000b" />
+      <NumericOutput1 PointIOKey="00000000-0000-0000-0000-00000000000c" />
+    </ModbusTCPServer>
+  </Drivers>
+</FactoryIO>"""
+
+
+def test_layout_gives_positions_in_metres_with_tags_and_saved_cameras(tmp_path, monkeypatch):
+    from gxw_ladder import factoryio
+    p = tmp_path / "L.factoryio"
+    p.write_text(LAYOUT_XML, encoding="utf-8")
+    L = factoryio.read_layout(p)
+    conv, sens, scen = L["parts"]                                           # 위치 없는 물체는 빠진다
+    assert (conv["kind"], conv["x"], conv["z"], conv["len"], conv["fx"], conv["group"]) == ("conveyor", 10.0, 23.5, 4.0, 1.0, "IN Feed")      # 1/8 m, 길이는 이름의 4M
+    assert conv["tags"] == [{"name": "IN Feed | Run", "table": "outputs", "addr": 2, "device": "Y22"}]
+    assert sens["kind"] == "io" and sens["tags"][0]["device"] == "X4" and (sens["x"], sens["z"]) == (12.0, 24.0)
+    assert scen["kind"] == "scenery" and scen["tags"] == []
+    assert [c["name"] for c in L["cameras"]] == ["01 - Line", "02 - Far"] and L["cameras"][0]["x"] == 10.0      # 'Current'는 뺀다
+    assert L["bounds"] == [10.0, 5.0, 50.0, 24.0]
+    # 앱: 장면 정보에 배치가 따라오고, 카메라 전환은 카메라 태그 주소(Holding Register 1)에 번호 + 첫 번호를 쓴다
+    app = pytest.importorskip("app")
+    monkeypatch.setattr(app, "DATA", tmp_path)
+    monkeypatch.setattr(app, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(app, "MAPS", tmp_path / "maps")
+    monkeypatch.setattr(app, "EDITS", tmp_path / "edits")
+    api = app.Api()
+    api._mcp.file = tmp_path / "mcp.json"
+    wrote = []
+    monkeypatch.setattr(factoryio, "write_control", lambda *a: wrote.append(a[3:]))
+    try:
+        info = api.scene_info(str(p))
+        assert info["ok"] and len(info["layout"]["parts"]) == 3 and info["cam_base"] == 0
+        sc = factoryio.read_scene(p)
+        monkeypatch.setattr(factoryio, "survey", lambda s, scene_path=None, folder=None: {"scene": sc, "server": {"host": "127.0.0.1", "port": 1}, "scene_guess": True})
+        monkeypatch.setattr(factoryio, "read_control_state", lambda *a: {})
+        assert api.scene_camera(1)["ok"] and wrote[-1] == ("holding_registers", 1, 1)
+        api._settings.update(fio_cam_base=1)
+        assert api.scene_camera(0)["ok"] and wrote[-1] == ("holding_registers", 1, 1)
+        assert not api.scene_camera("x")["ok"]
+        api._fio_ctl = {"server": {"host": "h", "port": 1}, "ctl": {}}
+        assert "Camera Position" in api.scene_camera(0)["error"]                # 카메라 태그가 안 이어진 장면
+    finally:
+        api.shutdown()

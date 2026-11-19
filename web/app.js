@@ -531,6 +531,8 @@ function scShowScene(r) {
   SC.spec.always_on ||= [];
   if (typeof SC.spec.note === "string" && !$("#scGoal").value) $("#scGoal").value = SC.spec.note;
   scRenderSpec();
+  SC.layout = r.layout; SC.camBase = r.cam_base || 0; MAP.vb = null; MAP.sel = null; MAP.cam = -1; MAP.camWarned = false;
+  scRenderMap();
   scMarkPicks(); scLiveTick();
 }
 async function openSceneDlg(path) {
@@ -554,12 +556,127 @@ function scRenderIo(tags) {
     || `<div class="bad" style="padding:8px">이 장면의 Modbus TCP Server 드라이버에 이어진 태그가 없습니다 — Factory IO의 DRIVERS 화면에서 센서·액추에이터를 주소에 끌어 놓고 저장하세요.</div>`;
   SC.last = {}; SC.recent = []; $("#scRecent").textContent = ""; $("#scFilter").value = ""; syncClear($("#scFilter"));
 }
+/* ---- 배치도: 장면 파일의 설비 위치(파이썬 factoryio.read_layout — 미터)를 위에서 본 그림으로.
+   설비를 누르면 그 입출력만 목록에 남고, 목록의 줄을 누르면 배치도가 그 설비로 가고, 둘 다 Factory IO를 가장 가까운 저장 카메라로 바꾼다(카메라 태그가 이어져 있을 때).
+   컨베이어만 길이를 안다(이름의 4M) — 폭과 다른 설비 크기는 대략의 표시다. 방향이 Factory IO와 다르면 [돌리기]·[뒤집기]. ---- */
+const MAP = { vb: null, rot: 0, flip: false, sel: null, cam: -1 };
+const mapXY = (x, z) => { let px = MAP.flip ? -x : x, py = -z; for (let k = 0; k < MAP.rot; k++) [px, py] = [-py, px]; return [px, py]; };
+function scRenderMap() {
+  const L = SC.layout, box = $("#scMapBox"), svg = $("#scMap");
+  box.hidden = !L?.parts?.length;
+  if (box.hidden) return;
+  const pts = L.parts.map((p) => mapXY(p.x, p.z));
+  const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+  MAP.full = [Math.min(...xs) - 2.5, Math.min(...ys) - 2.5, Math.max(...xs) - Math.min(...xs) + 5, Math.max(...ys) - Math.min(...ys) + 5];
+  MAP.vb ||= [...MAP.full];
+  const shape = (p, k) => {
+    const [cx, cy] = pts[k];
+    if (p.kind === "scenery") return `<circle class="scn" cx="${cx}" cy="${cy}" r="0.14"/>`;
+    const title = `<title>${esc(p.prefab)}${p.names.length ? "\n" + esc(p.names.join("\n")) : ""}</title>`;
+    let body;
+    if (p.kind === "conveyor") {
+      const [fx, fy] = (() => { const a = mapXY(p.fx, p.fz), o = mapXY(0, 0); return [a[0] - o[0], a[1] - o[1]]; })();
+      const len = p.len || 2, ang = Math.atan2(fy, fx) * 180 / Math.PI, w = p.len ? 1 : 2;
+      body = `<rect class="conv" x="${-len / 2}" y="${-w / 2}" width="${len}" height="${w}" rx="0.12" transform="translate(${cx} ${cy}) rotate(${ang})"/>`;
+    } else if (p.tags.some((t) => t.table === "inputs") && !p.tags.some((t) => t.table === "outputs")) body = `<circle class="sens" cx="${cx}" cy="${cy}" r="0.3"/>`;
+    else body = `<rect class="io" x="${cx - 0.4}" y="${cy - 0.4}" width="0.8" height="0.8" rx="0.08"/>`;
+    return `<g class="part" data-part="${p.i}">${title}${body}</g>`;
+  };
+  const order = { scenery: 0, conveyor: 1, io: 2 };
+  const idx = L.parts.map((p, k) => k).sort((a, b) => order[L.parts[a].kind] - order[L.parts[b].kind]);
+  const cams = (L.cameras || []).map((c, i) => { const [x, y] = mapXY(c.x, c.z); return `<g class="cam" data-cam="${i}"><title>카메라 ${esc(c.name)} — 눌러서 Factory IO 화면 전환</title><path d="M${x - 0.5} ${y - 0.32}h0.7v0.64h-0.7zM${x + 0.2} ${y}l0.4 -0.3v0.6z"/></g>`; }).join("");
+  svg.innerHTML = idx.map((k) => shape(L.parts[k], k)).join("") + cams + `<g id="scMapMarks"></g>`;
+  $("#scCamBar").innerHTML = (L.cameras || []).length
+    ? `<span class="sp-hint">저장된 카메라</span>` + L.cameras.map((c, i) => `<button data-cam="${i}" title="Factory IO 화면을 이 카메라로">${esc(c.name)}</button>`).join("")
+      + `<span class="grow"></span><label title="입출력이나 설비를 누르면 가장 가까운 저장 카메라로 Factory IO 화면을 바꾼다"><input type="checkbox" id="scCamAuto" ${lsGet("gx_cam_auto") === "0" ? "" : "checked"}> 누르면 전환</label>`
+      + `<label title="Factory IO가 카메라를 0부터 세는지 1부터 세는지 — 엉뚱한 카메라로 가면 바꿔 보세요">첫 번호 <select id="scCamBase"><option value="0">0</option><option value="1">1</option></select></label>`
+    : `<span class="sp-hint">이 장면에는 저장된 카메라가 없습니다 — Factory IO에서 카메라 위치를 저장해 두면 여기서 전환할 수 있습니다.</span>`;
+  if ($("#scCamBase")) $("#scCamBase").value = String(SC.camBase || 0);
+  mapView(); scMapMarks();
+}
+function mapView() { $("#scMap").setAttribute("viewBox", MAP.vb.map((v) => v.toFixed(3)).join(" ")); }
+function scMapMarks() {                                     // 시작·끝 지점 표시
+  const g = $("#scMapMarks"); if (!g || !SC.layout) return;
+  const mark = (dev, cls, text) => {
+    const p = dev && SC.layout.parts.find((q) => q.tags.some((t) => t.device === dev)); if (!p) return "";
+    const [x, y] = mapXY(p.x, p.z);
+    return `<circle class="mark ${cls}" cx="${x}" cy="${y}" r="0.75"/><text class="marktx ${cls}" x="${x + 0.9}" y="${y + 0.2}">${text}</text>`;
+  };
+  g.innerHTML = mark(SC.spec?.start, "start", "시작") + mark(SC.spec?.end, "end", "끝");
+}
+function scMapLive(live) {                                  // 켜진 센서·움직이는 설비를 배치도에서도
+  if (!SC.layout || $("#scMapBox").hidden) return;
+  $$("#scMap .part").forEach((el) => {
+    const p = SC.layout.parts[+el.dataset.part];
+    el.classList.toggle("on", !!live && p.tags.some((t) => (t.table === "inputs" || t.table === "outputs") && live[t.table]?.[t.addr]));
+  });
+}
+function scNearestCam(p) {
+  const cams = SC.layout?.cameras || []; let best = -1, bd = 1e9;
+  cams.forEach((c, i) => { const d = (c.x - p.x) ** 2 + (c.z - p.z) ** 2; if (d < bd) { bd = d; best = i; } });
+  return best;
+}
+async function scCamera(i, quiet) {
+  if (i < 0 || i === MAP.cam && quiet) return;
+  const r = await window.pywebview.api.scene_camera(i);
+  if (r?.ok) { MAP.cam = i; $$("#scCamBar [data-cam], #scMap .cam").forEach((b) => b.classList.toggle("cur", +b.dataset.cam === i)); }
+  else if (!quiet || !MAP.camWarned) { MAP.camWarned = true; toast(r?.error || "카메라를 바꾸지 못했습니다", true, 7000); }
+}
+/* 설비 하나를 고른다: 배치도에서 강조하고(멀면 그리로 옮김), 목록에는 그 설비의 입출력만, Factory IO는 가까운 카메라로 */
+function scSelectPart(i, { center = false, filter = true } = {}) {
+  const p = SC.layout?.parts[i]; if (!p) return;
+  MAP.sel = i;
+  $$("#scMap .part").forEach((el) => el.classList.toggle("sel", +el.dataset.part === i));
+  if (center) { const [x, y] = mapXY(p.x, p.z), w = Math.min(MAP.full[2], 16), h = w * MAP.full[3] / MAP.full[2]; MAP.vb = [x - w / 2, y - h / 2, w, h]; mapView(); }
+  if (filter) {
+    const devs = new Set(p.tags.map((t) => t.device));
+    $("#scFilter").value = ""; syncClear($("#scFilter"));
+    $$("#scTags .io").forEach((el) => (el.hidden = devs.size > 0 && !devs.has(el.dataset.dev)));
+    $("#scLiveState").textContent = devs.size ? `${p.group || p.prefab} — ${devs.size}개만 보는 중 (거르기 칸을 비우면 전부)` : `${p.prefab} — 이어진 입출력 없음`;
+  }
+  if ($("#scCamAuto")?.checked) scCamera(scNearestCam(p), true);
+}
+(() => {
+  const svg = $("#scMap"); let drag = null;
+  const toMap = (e) => { const r = svg.getBoundingClientRect(), s = Math.max(MAP.vb[2] / r.width, MAP.vb[3] / r.height); return [MAP.vb[0] + MAP.vb[2] / 2 + (e.clientX - r.left - r.width / 2) * s, MAP.vb[1] + MAP.vb[3] / 2 + (e.clientY - r.top - r.height / 2) * s, s]; };
+  svg.addEventListener("wheel", (e) => {
+    if (!MAP.vb) return; e.preventDefault();
+    const [mx, my] = toMap(e), k = e.deltaY > 0 ? 1.25 : 0.8, w = Math.min(MAP.full[2] * 1.5, Math.max(3, MAP.vb[2] * k)), f = w / MAP.vb[2];
+    MAP.vb = [mx - (mx - MAP.vb[0]) * f, my - (my - MAP.vb[1]) * f, w, MAP.vb[3] * f]; mapView();
+  }, { passive: false });
+  svg.addEventListener("pointerdown", (e) => { if (e.button !== 0) return; drag = { x: e.clientX, y: e.clientY, vb: [...MAP.vb], moved: false }; svg.setPointerCapture(e.pointerId); });
+  svg.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const s = toMap(e)[2], dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; svg.classList.add("drag"); }
+    if (drag.moved) { MAP.vb = [drag.vb[0] - dx * s, drag.vb[1] - dy * s, drag.vb[2], drag.vb[3]]; mapView(); }
+  });
+  svg.addEventListener("pointerup", (e) => {
+    const was = drag; drag = null; svg.classList.remove("drag");
+    if (was?.moved) return;
+    const el = document.elementFromPoint(e.clientX, e.clientY), part = el?.closest?.(".part"), cam = el?.closest?.(".cam");
+    if (cam) scCamera(+cam.dataset.cam);
+    else if (part) scSelectPart(+part.dataset.part);
+    else { MAP.sel = null; $$("#scMap .part.sel").forEach((x) => x.classList.remove("sel")); $$("#scTags .io").forEach((x) => (x.hidden = false)); }
+  });
+  $("#scMapRot").addEventListener("click", () => { MAP.rot = (MAP.rot + 1) % 4; MAP.vb = null; lsSet("gx_map_view", JSON.stringify([MAP.rot, MAP.flip])); scRenderMap(); });
+  $("#scMapFlip").addEventListener("click", () => { MAP.flip = !MAP.flip; MAP.vb = null; lsSet("gx_map_view", JSON.stringify([MAP.rot, MAP.flip])); scRenderMap(); });
+  $("#scMapFit").addEventListener("click", () => { MAP.vb = [...MAP.full]; mapView(); });
+  $("#scCamBar").addEventListener("click", (e) => { const b = e.target.closest("button[data-cam]"); if (b) scCamera(+b.dataset.cam); });
+  $("#scCamBar").addEventListener("change", async (e) => {
+    if (e.target.id === "scCamAuto") lsSet("gx_cam_auto", e.target.checked ? "1" : "0");
+    if (e.target.id === "scCamBase") { SC.camBase = +e.target.value; await saveSettings({ fio_cam_base: SC.camBase }); MAP.cam = -1; }
+  });
+  try { const v = JSON.parse(lsGet("gx_map_view") || "[0,false]"); MAP.rot = v[0] | 0; MAP.flip = !!v[1]; } catch (e) { /* 처음 */ }
+})();
+
 function scMarkPicks() {                                    // 시작·끝 지점으로 고른 센서를 목록에 표시
   $$("#scTags .io[data-t='inputs']").forEach((el) => {
     const d = el.dataset.dev, st = SC.spec?.start === d, en = SC.spec?.end === d;
     el.classList.toggle("pick", st || en);
     $("[data-scpick='start']", el)?.classList.toggle("is", st); $("[data-scpick='end']", el)?.classList.toggle("is", en);
   });
+  scMapMarks();
 }
 function scApplyLive(live) {
   const now = Date.now();
@@ -575,6 +692,7 @@ function scApplyLive(live) {
     } else { const s = $(".val", el); if (s) s.textContent = v === undefined ? "" : v; }
     if (v !== undefined) SC.last[key] = v;
   });
+  scMapLive(live);
   SC.recent = SC.recent.filter((r) => now - r.at < 20000);
   $("#scRecent").innerHTML = SC.recent.length ? "방금 바뀐 센서: " + SC.recent.map((r) => `<button data-scgo="${esc(r.dev)}" title="${esc(r.name)} — 눌러서 목록에서 보기">${esc(r.dev)} ${r.on ? "켜짐" : "꺼짐"}</button>`).join("") : "";
 }
@@ -584,7 +702,7 @@ async function scLiveTick() {
   if (!document.hidden) {
     try {
       const r = await window.pywebview.api.scene_live();
-      if (r?.ok) { scApplyLive(r.live); $("#scLiveState").textContent = `● 실시간 (${r.server.host}:${r.server.port})`; }
+      if (r?.ok) { scApplyLive(r.live); if (MAP.sel == null) $("#scLiveState").textContent = `● 실시간 (${r.server.host}:${r.server.port})`; }
       else { scApplyLive(null); $("#scLiveState").textContent = "지금 값을 못 읽음"; $("#scLiveState").title = r?.error || ""; }
       const img = $("#scImg"), msg = $("#scImgMsg"), box = $(".sc-view");
       const v = await window.pywebview.api.fio_view(Math.round(box.clientWidth * Math.min(2, devicePixelRatio || 1)));
@@ -594,7 +712,7 @@ async function scLiveTick() {
   }
   SC.liveTimer = setTimeout(scLiveTick, SC.liveOk ? 600 : 2500);
 }
-$("#scFilter").addEventListener("input", (e) => { const q = e.target.value.trim().toLowerCase(); $$("#scTags .io").forEach((el) => (el.hidden = !!q && !el.dataset.q.includes(q))); });
+$("#scFilter").addEventListener("input", (e) => { const q = e.target.value.trim().toLowerCase(); MAP.sel = null; $$("#scTags .io").forEach((el) => (el.hidden = !!q && !el.dataset.q.includes(q))); });
 $("#scRecent").addEventListener("click", (e) => {
   const b = e.target.closest("[data-scgo]"); if (!b) return;
   $("#scFilter").value = ""; $$("#scTags .io").forEach((el) => (el.hidden = false));
@@ -602,6 +720,11 @@ $("#scRecent").addEventListener("click", (e) => {
 });
 $("#scTags").addEventListener("click", async (e) => {
   const row = e.target.closest(".io"), pick = e.target.closest("[data-scpick]"), pulse = e.target.closest("[data-scpulse]");
+  if (row && !pick && !pulse && SC.layout) {                 // 줄을 누르면 배치도가 그 설비로 가고 Factory IO는 가까운 카메라로
+    const p = SC.layout.parts.find((q) => q.tags.some((t) => t.device === row.dataset.dev));
+    if (p) { scSelectPart(p.i, { center: true, filter: false }); $$("#scTags .io.cur").forEach((x) => x.classList.remove("cur")); row.classList.add("cur"); }
+    return;
+  }
   if (pick && row) { const k = pick.dataset.scpick; SC.spec[k] = SC.spec[k] === row.dataset.dev ? "" : row.dataset.dev; scRenderSpec(); scMarkPicks(); return; }
   if (pulse) {
     pulse.disabled = true;

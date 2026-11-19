@@ -94,6 +94,7 @@ DEFAULTS = {
     "fio_unit": 1,
     "scan_ms": 20,
     "ai_vision": True,                          # 해설·문제 고치기에 Factory IO 화면 캡처를 함께 보낸다(그림을 읽는 모델만 — 못 받으면 그림 없이)
+    "fio_cam_base": 0,                          # 저장된 카메라의 첫 번호(0 또는 1) — Factory IO의 Camera Position 태그가 몇부터 세는지(PC에서 확인 필요)
     "fix_auto": False,                          # 문제 고치기: AI의 수정안을 확인 없이 바로 적용(기본은 확인 후 적용)
     "ai_enabled": False,                        # AI 도우미(질문 창) — 이 앱은 조작·제어 도구라 기본은 숨김
     "open_autorun": False,                      # 파일을 열면 바로 RUN
@@ -679,7 +680,12 @@ class Api:
             sc = factoryio.read_scene(path)
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"장면 파일을 읽지 못했습니다 ({type(e).__name__}: {e})"}
-        return {"ok": True, "scene": {**factoryio.scene_summary(sc), "tags": sc["tags"], "notes": sc["notes"]}, "spec": self._spec_load(path),
+        try:
+            layout = factoryio.read_layout(path, sc)         # 위에서 본 배치(설비 위치·저장된 카메라) — 못 읽어도 나머지는 된다
+        except Exception:  # noqa: BLE001
+            layout = None
+        return {"ok": True, "scene": {**factoryio.scene_summary(sc), "tags": sc["tags"], "notes": sc["notes"]}, "spec": self._spec_load(path), "layout": layout,
+                "cam_base": int(self._settings.get().get("fio_cam_base", 0)),
                 "ai_label": self._llm().label, "template": str(scenegen.DEFAULT_TEMPLATE) if scenegen.DEFAULT_TEMPLATE.exists() else ""}
 
     def _spec_file(self, scene_path):
@@ -760,6 +766,22 @@ class Api:
             return {"ok": False, "error": f"Factory IO에 쓰지 못했습니다 ({type(e).__name__}: {e})"}
         threading.Timer(sec, lambda: self._quiet(put, False)).start()
         return {"ok": True, "device": dev if through_plc else None, "sec": sec}
+
+    def scene_camera(self, index):
+        """Factory IO를 저장된 카메라로 전환(FACTORY I/O (Camera Position) 태그) — index = 장면 파일의 카메라 순서(0부터) + 설정 fio_cam_base.
+        제어 태그 주소는 처음 한 번 조사한다(fio_controls)."""
+        if self._fio_ctl is None:
+            r = self.fio_controls()
+            if not r.get("ok"):
+                return r
+        if "camera" not in (self._fio_ctl or {}).get("ctl", {}):
+            return {"ok": False, "quiet": True, "error": "이 장면의 드라이버에 FACTORY I/O (Camera Position) 태그가 주소에 이어져 있지 않아 카메라를 바꿀 수 없습니다 — "
+                                                         "Factory IO의 DRIVERS 화면에서 Holding Registers 칸에 끌어 놓으세요"}
+        try:
+            n = int(index) + int(self._settings.get().get("fio_cam_base", 0))
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "카메라 번호가 잘못됐습니다"}
+        return self.fio_control("camera", n)
 
     def scene_scenes(self):
         """이 PC의 장면 파일 목록(최근 저장 순) — 고르기 쉽게"""

@@ -56,7 +56,11 @@
   `#sceneDlg` 오른쪽 칸(`.sc-right`): Factory IO 화면(`fio_view`) + 입출력 목록 `#scTags`(`scRenderIo`) — 센서는 지금 켜짐/꺼짐 불(`scene_live` 0.6초마다, 창이 열려 있을 때만), 바뀌면 노랑 + `#scRecent`("방금 바뀐 센서"),
   센서 줄의 [시작]·[끝] = 시작·끝 지점으로(`scMarkPicks`), 액추에이터 줄의 [잠깐 켜기] = `scene_pulse(addr, 1.5)`(직접 쓰고 시간 뒤 끔 — 앱이 연결돼 RUN 중이고 매핑된 주소면 PLC 장치를 잠깐 강제), `#scFilter`로 거르기.
   `factoryio.find_server`(응답하는 Modbus 서버 — `Api._fio_server`가 15초 기억). 시작·정지 버튼은 그 종류가 하나뿐일 때만 미리 고른다(큰 장면에서 엉뚱한 것을 고르지 않게).
-  **방법 2를 위한 사실**(사용자가 보낸 Base-Lid-Main.factoryio — 설비 212개, 센서 83·액추에이터 115·아날로그 29·13): `<Object><Proxy PrefabName Key><Position X Y Z/><Rotation X Y Z W/><Forward/><Up/><Right/>` —
+  **방법 2 = 배치도**(만듦): `factoryio.read_layout`(설비마다 위치(m)·Forward·길이(이름의 4M)·이어진 태그·"구역", 저장된 카메라의 Pivot) → `scene_info`의 `layout` → `#scMap`(SVG, `scRenderMap` — 컨베이어는 Forward 쪽으로 긴 네모, 센서는 동그라미, 태그 있는 설비는 네모, 태그 없는 것은 회색 점).
+  휠 = 확대 · 끌기 = 이동 · [돌리기]/[뒤집기](Factory IO에서 보는 방향과 맞추기, localStorage `gx_map_view`) · 켜진 센서·설비는 초록(`scMapLive`) · 시작/끝 지점 표시(`scMapMarks`).
+  설비를 누르면 그 입출력만 목록에(`scSelectPart`), 목록의 줄을 누르면 배치도가 그 설비로 — 둘 다 **가장 가까운 저장 카메라로 Factory IO 화면 전환**(`scNearestCam` → `scene_camera(i)` = Camera Position 태그에 i + 설정 `fio_cam_base`).
+  **카메라 번호가 0부터인지 1부터인지는 확인 못 함**(설명서 사이트가 이 환경에서 안 열림) → 화면의 [첫 번호]로 바꾸게 함. 카메라 태그가 드라이버에 안 이어진 장면에서는 이유를 한 번 알려 준다. 폭·컨베이어 아닌 설비의 크기는 모른다(대략의 표시).
+  **장면 파일에서 확인한 사실**(사용자가 보낸 Base-Lid-Main.factoryio — 설비 212개, 센서 83·액추에이터 115·아날로그 29·13): `<Object><Proxy PrefabName Key><Position X Y Z/><Rotation X Y Z W/><Forward/><Up/><Right/>` —
   **위치 단위는 1/8 m**(MachiningCenter X=196 → 24.5 ≈ 저장된 카메라 '01 - Machining'의 Pivot X=24). `<Camera><CameraPosition Name Type="OrbitCamera"><Data><CameraPosition X Y Z/><PivotPosition X Y Z/>`(미터) = 저장된 카메라들.
   태그 이름은 "구역 | 이름" 꼴. 이 장면은 CurrentDriver=0(없음)으로 저장돼 있어도 ModbusTCPServer 칸에 태그가 이어져 있다. 이 파일은 사용자 것이라 저장소에 넣지 않았다.
 - `gxw_ladder/fioview.py` — **Factory IO 화면 보기 + AI의 눈**(사용자: "factory io화면도 앱으로 보면서 … 자동으로 공장 구축·수정·개선" — 3단계 계획의 1단계.

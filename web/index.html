@@ -567,6 +567,12 @@
    </div>
    <aside class="sc-right" aria-label="실물로 알아보기">
     <div class="sc-view"><img id="scImg" alt="Factory IO 화면" hidden draggable="false"><p id="scImgMsg">Factory IO 화면을 찾는 중…</p></div>
+    <div class="sc-mapbox" id="scMapBox" hidden>
+      <div class="sc-mapbar"><b>배치도</b><span class="sp-hint">위에서 본 그림 · 휠 = 확대, 끌기 = 이동, 설비를 누르면 그 입출력만</span><span class="grow"></span>
+        <button class="sp-mini" id="scMapRot" title="배치도를 90° 돌린다 (Factory IO에서 보는 방향과 맞추기)">돌리기</button><button class="sp-mini" id="scMapFlip" title="좌우를 뒤집는다">뒤집기</button><button class="sp-mini" id="scMapFit" title="전체 보기">전체</button></div>
+      <svg id="scMap" class="sc-map" xmlns="http://www.w3.org/2000/svg"></svg>
+      <div class="sc-cambar" id="scCamBar"></div>
+    </div>
     <div class="sc-livebar"><input type="text" id="scFilter" class="clearable" placeholder="이름·장치로 거르기 (예: CNC, X1A)"><span id="scLiveState" class="sp-hint"></span></div>
     <div class="sc-recent" id="scRecent" title="Factory IO에서 상자를 센서 앞에 가져가 보세요 — 방금 바뀐 센서가 여기 나옵니다"></div>
     <div class="sc-io" id="scTags"></div>

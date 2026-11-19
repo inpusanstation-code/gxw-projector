@@ -137,7 +137,7 @@ def read_scene(path: str | Path) -> dict:
             addr = int(el.tag[len(prefix):]) + off
             name, part = keys.get(key, ("", ""))
             out["tags"][t].append({"addr": addr, "name": name if name and name != "-" else f"({part or '이름 없음'})", "part": part,
-                                   "device": suggest_device(t, addr)})
+                                   "device": suggest_device(t, addr), "key": key})
         out["tags"][t].sort(key=lambda x: x["addr"])
         out["counts"][t] = len(out["tags"][t])
     if cnt is not None and any(int(cnt.get(k) or 0) for k in ("FloatInputCount", "FloatOutputCount", "IntInputCount", "IntOutputCount")):
@@ -298,3 +298,62 @@ def read_control_state(host: str, port: int, unit: int, ctl: dict) -> dict:
     finally:
         c.close()
     return out
+
+
+# ---------------------------------------------------------------- 장면 배치 (위에서 본 그림용)
+# 사용자가 보낸 실제 장면(Base-Lid-Main.factoryio, 설비 212개)에서 확인한 것:
+#   <Object><Proxy PrefabName Key><Position X Y Z/><Forward X Y Z/><Right …/>   위치 단위 = 1/8 m (MachiningCenter X=196 → 24.5 m ≈ 저장된 카메라의 Pivot X=24),
+#   컨베이어는 Forward 쪽으로 길다(Z가 같은 줄에 X로 늘어선 컨베이어들의 Forward = (1, 0)), 위치는 가운데.
+#   <Camera><CameraPosition Name Type><Data><CameraPosition X Y Z/><PivotPosition X Y Z/> = 저장된 카메라(미터). 'Current'는 지금 보던 자리.
+# 길이는 이름 끝의 숫자(BeltConveyor4M = 4 m)에서만 안다. 폭과 다른 설비의 크기는 모른다 — 그림에서는 대략의 표시일 뿐이다.
+UNIT = 0.125
+SCENERY = ("MetalCorner", "PlatformPillar", "PlatformS", "PlatformL", "SafeguardL", "SafeguardS", "Column", "ElectricSwitchboard", "RetroreflectiveMirror")
+
+
+def read_layout(path: str | Path, scene: dict | None = None) -> dict:
+    """장면 파일 → {parts[{i, prefab, kind, x, z, y, fx, fz, len, tags[{name, table, addr, device}], group}], cameras[{name, x, z}], bounds[x0, z0, x1, z1]} (미터).
+    위치가 없는 물체는 뺀다. kind: conveyor(길이를 아는 것) · io(태그가 있는 설비) · scenery(태그 없는 것)."""
+    import re
+    p = Path(path)
+    root = ET.parse(p).getroot()
+    if root.tag != "FactoryIO":
+        raise ValueError("Factory IO 장면 파일이 아닙니다")
+    sc = scene or read_scene(p)
+    by_key = {x["key"]: {"name": x["name"], "table": t, "addr": x["addr"], "device": x["device"]} for t in TABLES for x in sc["tags"][t] if x.get("key")}
+    parts = []
+    for obj in root.iter("Object"):
+        proxy = obj.find("Proxy")
+        pos = proxy.find("Position") if proxy is not None else None
+        if pos is None:
+            continue
+        try:
+            x, y, z = (float(pos.get(k) or 0) * UNIT for k in "XYZ")
+            fwd = proxy.find("Forward")
+            fx, fz = (float(fwd.get("X") or 1), float(fwd.get("Z") or 0)) if fwd is not None else (1.0, 0.0)
+        except ValueError:
+            continue
+        prefab = proxy.get("PrefabName", "")
+        tags, named = [], []
+        for el in obj.iter():
+            if el.get("Key") and el.tag.endswith(("Input", "Output")):
+                if el.get("Key") in by_key:
+                    tags.append(by_key[el.get("Key")])
+                if el.get("Name") and el.get("Name") != "-":
+                    named.append(el.get("Name"))
+        m = re.search(r"Conveyor(\d+)M$", prefab)
+        length = float(m.group(1)) if m else 0.0
+        kind = "conveyor" if length or "Conveyor" in prefab else "io" if tags or named else "scenery"
+        groups = {n.split("|")[0].strip() for n in named if "|" in n}
+        parts.append({"i": len(parts), "prefab": prefab, "kind": kind, "x": round(x, 3), "z": round(z, 3), "y": round(y, 3), "fx": fx, "fz": fz, "len": length,
+                      "tags": tags, "names": named[:6], "group": sorted(groups)[0] if groups else ""})
+    cams = []
+    cam_root = root.find("Camera")
+    for c in (cam_root if cam_root is not None else []):
+        piv = c.find("Data/PivotPosition")
+        if c.get("Name") and c.get("Name") != "Current" and piv is not None:
+            try:
+                cams.append({"name": c.get("Name"), "x": float(piv.get("X") or 0), "z": float(piv.get("Z") or 0)})
+            except ValueError:
+                continue
+    xs, zs = [q["x"] for q in parts] or [0.0], [q["z"] for q in parts] or [0.0]
+    return {"parts": parts, "cameras": cams, "bounds": [min(xs), min(zs), max(xs), max(zs)]}
