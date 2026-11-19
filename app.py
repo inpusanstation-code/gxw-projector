@@ -740,7 +740,7 @@ class Api:
         scene, spec = self._design()
         if not scene:
             return {"ok": False, "error": spec}
-        problem = str(req.get("problem") or "").strip()[:3000]
+        problem = str(req.get("problem") or "").strip()[:9000]         # 실험 결과 글이 뒤에 붙는다
         answers = []                                         # QA에서 정하는 설정: AI가 임의로 정했던 것(ui.assumed)의 몇 번째를 어떤 값으로 → 문제 글에 "답: 질문 → 값" 줄로
         assumed = (spec.get("ui") or {}).get("assumed") or []
         for a in req.get("answers") or []:
@@ -867,6 +867,50 @@ class Api:
         self._qa_seen, self._qa_far = {}, {}
         scene, why = self._design()
         return {"ok": True, "steps": steps, "design": bool(scene), "why": "" if scene else why}
+
+    def qa_probe_start(self, req=None):
+        """QA 실험: 멈춘 자리(req = {line, k})나 고른 설비(req = {part})에 관련된 액추에이터를 하나씩 잠깐 뒤집어 보고 바뀐 센서를 적는다 → qa_probe_poll. 결과 글은 AI에게 줄 문제 글에 붙인다."""
+        import flowgen
+        import probe
+        import tutor
+        from gxw_ladder import factoryio
+        req = req or {}
+        rt = self._rt
+        if not self._loaded or not rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        if not (rt.running and rt.link and rt.link.connected):
+            return {"ok": False, "error": "실험은 Factory IO에 연결돼 RUN 중일 때만 할 수 있습니다"}
+        old = getattr(self, "_probe", None)
+        if old and old.state == "working":
+            return {"ok": False, "error": "실험이 이미 진행 중입니다"}
+        scene, spec = self._design()
+        if not scene:
+            return {"ok": False, "error": spec}
+        try:
+            sc = factoryio.read_scene(scene)
+            norm = flowgen.normalize(spec, sc)
+        except (OSError, ValueError) as e:
+            return {"ok": False, "error": f"설계를 읽지 못했습니다: {e}"}
+        lay = tutor.project_layout(self, scene)
+        names = {t["device"]: t["name"] for p in (lay or {}).get("parts", []) for t in p["tags"] if t.get("device")}
+        devs = probe.candidates(norm, lay, req.get("line"), req.get("k"), req.get("part"))
+        if not devs:
+            return {"ok": False, "error": "실험해 볼 액추에이터를 찾지 못했습니다 (이 범위에 매핑된 출력이 없습니다)"}
+        self._probe = probe.Probe(self, devs, names).start()
+        return {"ok": True, "devices": [{"dev": d, "name": names.get(d, "")} for d in devs], "seconds": round(len(devs) * (probe.HOLD + probe.SETTLE), 1)}
+
+    def qa_probe_poll(self):
+        import probe
+        p = getattr(self, "_probe", None)
+        if not p:
+            return {"ok": False, "error": "실험이 없습니다"}
+        return {"ok": True, "state": p.state, "error": p.error, "progress": p.progress, "results": p.results, "text": probe.text(p.results) if p.state != "working" else ""}
+
+    def qa_probe_stop(self):
+        p = getattr(self, "_probe", None)
+        if p:
+            p.stop()
+        return {"ok": True}
 
     def qa_restart(self):
         """처음부터 다시: 줄마다 단계·복사를 0으로, Factory IO의 Run을 껐다 켠다(끄면 장면이 처음 상태로 돌아간다). Run 태그가 없으면 단계만 — reset False."""

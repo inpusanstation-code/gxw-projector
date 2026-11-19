@@ -524,7 +524,7 @@ def fix_design(llm, scene: dict, layout: dict, spec: dict, problem: str, observe
     shown = {k: v for k, v in spec.items() if k not in ("ui", "note")}
     import fioparts
     user = "\n\n".join(x for x in [scenegen.brief(scene), layout_brief(layout), fioparts.notes(layout), "[지금 공정 설계(JSON) — path의 번호는 이 JSON의 자리(0부터)]\n" + json.dumps(shown, ensure_ascii=False, indent=1),
-                                     settings, ("[돌려 본 기록]\n" + observed) if observed else "", "[사용자가 본 문제]\n" + str(problem).strip()[:3000]] if x)
+                                     settings, ("[돌려 본 기록]\n" + observed) if observed else "", "[사용자가 본 문제]\n" + str(problem).strip()[:9000]] if x)
 
     return _ask_ops(llm, prompts.DESIGN_FIX_SYSTEM, user, spec, scene, images)
 

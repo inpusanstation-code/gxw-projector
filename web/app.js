@@ -2773,7 +2773,41 @@ function qaAutoRetry(r) {
   if (t.passes || t.fixes >= QA_AUTO_MAX || t.autoAt === t.fixes) return;
   const x = qaTargetZone(r); if (!x?.l || !qaStalled(x.l) || !(x.z.from <= x.l.k && x.l.k <= x.z.to)) return;
   t.autoAt = t.fixes;
-  qaFixAsk(qaTargetProblem(x, ""), `${x.z.part != null ? "설비 " + x.z.name : x.z.name + " 구역"} · 수정 ${t.fixes}번 뒤에도 멈춤 → 자동으로 다시 (${t.fixes + 1}/${QA_AUTO_MAX})`);
+  toast(`수정 ${t.fixes}번 뒤에도 멈춤 → 실험해 보고 자동으로 다시 고칩니다 (${t.fixes + 1}/${QA_AUTO_MAX})`, false, 6000);
+  qaProbeFix(true);                                        // 한 번 틀렸으니 이번에는 공장을 직접 건드려 본 결과와 함께
+}
+/* 실험하고 고치게(사용자: "실험 기능도 만들어줘"): AI에게 묻기 전에 앱이 지금 범위의 액추에이터를 하나씩 잠깐 뒤집어 보고(`qa_probe_start` → probe.py) 바뀐 센서를 적어, 그 결과 글을 문제 글에 붙여 묻는다.
+   범위 = 고른 설비 / 고른 구역에서 줄이 서 있는 단계 / 고른 것이 없으면 멈춘 첫 줄의 단계. 실패하면(연결 안 됨·출력 없음) 알리고 실험 없이 묻지는 않는다 — auto면 실험 없이 그냥 묻는다. */
+async function qaProbeRun(x) {
+  const req = x?.z?.part != null ? { part: x.z.part, line: x.l ? x.li : null, k: x.l ? x.l.k : null } : x?.l ? { line: x.li, k: x.l.k } : null;
+  if (!req) return { error: "실험할 범위가 없습니다 — 배치도에서 설비를 고르거나 멈춘 줄이 있어야 합니다" };
+  const s = await api("qa_probe_start", req);
+  if (!s?.ok) return { error: s?.error || "실험을 시작하지 못했습니다" };
+  let r = null;
+  for (;;) {
+    r = await api("qa_probe_poll");
+    if (!r?.ok || r.state !== "working") break;
+    QA.busy = `🧪 ${r.progress || "실험 중…"} — 설비가 잠깐씩 움직입니다 (모두 약 ${Math.round(s.seconds)}초)`; qaPaint();
+    if (!QA.on) { api("qa_probe_stop"); break; }
+    await new Promise((res) => setTimeout(res, 400));
+  }
+  QA.busy = ""; qaPaint();
+  if (!r?.ok || r.state === "error") return { error: r?.error || "실험이 실패했습니다" };
+  return { text: r.text || "", n: (r.results || []).length, hits: (r.results || []).filter((q) => q.changes.length).length };
+}
+async function qaProbeFix(auto) {
+  if (QA.fix.state === "asking" || QA.busy || Tutor.busy) return;
+  const st = QA.st; let x = qaTargetZone(st);
+  if (!x) { const li = (st?.lines || []).findIndex(qaStalled); if (li >= 0) { const l = st.lines[li]; x = { l, li, z: qaZone(l) || { name: l.name, from: l.k, to: l.k, steps: [] }, loose: true }; } }
+  const input = $("#tutorInput"), note = input.value.trim();
+  QA.busy = "🧪 실험을 준비하는 중…"; qaPaint();
+  const pr = await qaProbeRun(x); QA.busy = ""; qaPaint();
+  if (pr.error && !auto) { toast(pr.error, true, 7000); return; }
+  if (!QA.on) return;
+  input.value = ""; syncClear(input);
+  const base = x.loose ? `사용자가 범위를 고르지 않았다. 지금 멈춰 있는 줄:\n${qaProblem(x.l)}` + (note ? `\n사용자가 본 것: ${note}` : "") : qaTargetProblem(x, note);
+  const shown = (x.z.part != null ? `설비 ${x.z.name}` : `${x.l.name} · ${x.z.name}`) + (pr.error ? " · 실험 못 함" : ` · 🧪 실험 ${pr.n}개(센서가 바뀐 것 ${pr.hits}개)`) + (note ? ` · 본 것: ${note}` : "");
+  qaFixAsk(base + (pr.text ? "\n\n" + pr.text : ""), shown, pr.error ? null : { text: pr.text, n: pr.n, hits: pr.hits });
 }
 function qaTargetProblem(x, note) {                          // AI에게 줄 글: 이 구역(또는 이 설비)만
   if (x.z.part != null) {
@@ -2810,7 +2844,8 @@ function qaNowHTML(r) {
   if (f.state === "ready") {
     const p = f.plan;
     return box(p.can_apply ? "todo" : "bad", p.can_apply ? "②" : "✖", p.can_apply ? "AI의 수정안이 왔습니다 — 아직 적용 전입니다" : "AI가 적용할 수 있는 수정을 내지 못했습니다",
-      (p.cause ? `<div class="qa2-lab">원인</div><div class="qa2-text">${esc(p.cause)}</div>` : "")
+      (f.probe ? `<details class="qa2-probe"><summary>🧪 실험 결과 — 액추에이터 ${f.probe.n}개를 뒤집어 봄 · 센서가 바뀐 것 ${f.probe.hits}개 (AI가 이것을 보고 진단했습니다)</summary><pre>${esc(f.probe.text.split("\n").slice(1).join("\n"))}</pre></details>` : "")
+      + (p.cause ? `<div class="qa2-lab">원인</div><div class="qa2-text">${esc(p.cause)}</div>` : "")
       + (p.summary ? `<div class="qa2-lab">고칠 것${p.ops ? ` (설계 ${p.ops}군데)` : ""}</div><div class="qa2-text">${esc(p.summary)}</div>` : "")
       + sceneSetHTML(p.scene)
       + (p.cannot ? `<div class="qa2-lab">직접 해야 하는 것 <span class="qa2-sub">— 설비·센서 위치는 Factory IO에서 옮겨야 합니다</span></div><div class="qa2-text">${esc(p.cannot)}</div>` : "")
@@ -2940,6 +2975,7 @@ $("#qaSend").addEventListener("click", qaSend);
 $("#qaApply").addEventListener("click", () => qaFixApply());
 $("#qaNextBtn").addEventListener("click", () => qaNextZone());
 $("#qaRerun").addEventListener("click", () => qaReset());
+$("#qaProbe").addEventListener("click", () => qaProbeFix());
 $("#fvMapBox2").addEventListener("click", (e) => {            // 꺼짐 → 끌어서 넣기 → 끌어서 빼기 → 꺼짐
   FVMAP.boxMode = !FVMAP.boxMode ? "add" : FVMAP.boxMode === "add" ? "sub" : false;
   const b = e.currentTarget; b.classList.toggle("on", FVMAP.boxMode === "add"); b.classList.toggle("sub", FVMAP.boxMode === "sub");
@@ -2971,16 +3007,16 @@ async function sceneSetAfter(r) {                            // design_fix_apply
   return true;
 }
 /* 수정안을 상황판의 '지금 할 일'에서 받는다(해설 목록의 카드가 아니라) */
-async function qaFixAsk(problem, shown) {
+async function qaFixAsk(problem, shown, probe) {
   if (QA.fix.state === "asking" || Tutor.busy) return;
   const extra = $("#tutorInput").value.trim(); if (extra) { problem += "\n사용자가 본 것: " + extra; $("#tutorInput").value = ""; syncClear($("#tutorInput")); }
-  QA.fix = { state: "asking", shown: shown + (extra ? ` · 본 것: ${extra}` : ""), problem }; qaPaint();
+  QA.fix = { state: "asking", shown: shown + (extra ? ` · 본 것: ${extra}` : ""), problem, probe }; qaPaint();
   const s = await api("design_fix_start", { problem, focus: Tutor.focus?.text, answers: [] });
   let r = s;
   while (r?.ok && s?.id) { r = await api("design_fix_poll", s.id); if (!r?.ok || r.state !== "working") break; await new Promise((res) => setTimeout(res, 600)); }
   if (!QA.on) return;
   if (!r?.ok || r.state === "error") { QA.fix = { state: "error", error: r?.error || "실패했습니다", problem, shown }; qaPaint(); return; }
-  QA.fix = { state: "ready", id: s.id, plan: r.plan, problem, shown }; qaPaint();
+  QA.fix = { state: "ready", id: s.id, plan: r.plan, problem, shown, probe }; qaPaint();
   if ($("#fixAuto").checked && r.plan.can_apply) qaFixApply();          // [자동 적용]: 오는 대로 넣고 처음부터 다시
 }
 async function qaFixApply() {

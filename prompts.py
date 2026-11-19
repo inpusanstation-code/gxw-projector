@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 21
+VERSION = 22
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -196,6 +196,7 @@ How to reason:
 - Typical fixes: add a missing actuator to a step's "outs"; change an "until" (wrong sensor, or a normally-ON sensor that needs "off"); insert a step (e.g. start a machine and wait for it: outs [Start], until Busy off); add a rule for a diverter/pusher/stopper; move something between "always_on" and a step.
 - Read "[Factory IO 설명서 …]" for the unit involved BEFORE deciding: it says what each tag of that unit does and which signals can ever turn on. Check the stuck step against it (waiting for a signal that is already on at rest, a pulse-like "Moving" signal, a machine that needs raw material at its entry bay, a sorter without its drive output, a raised stop, a clamp never released). Name the manual fact you relied on in "cause".
 - Check the record, not only the design: if the awaited sensor NEVER changed in the record while the step's actuators were on, either the part cannot physically reach it (wrong conveyor, wrong direction, blocked, or nothing was emitted) or it is the wrong sensor. Look at which sensors DID change last — the part is near the last one.
+- "[실험 결과 …]" (when present) is what the app just measured on the live factory: it flipped each related actuator for a few seconds and listed the sensors that changed. This is the STRONGEST evidence you have — it outranks tag names and guesses. Use it to decide which actuator really moves the part toward the awaited sensor (that one must be in the step's "outs"), which sensor really sees the part (that one belongs in "until"), and which polarity it has. If no actuator changed the awaited sensor, the part is not there or cannot reach it — say so in "cause"/"cannot" instead of guessing another wiring.
 - "[앞서 적용했지만 풀리지 않은 수정]" lists fixes already applied to this place that did NOT help. Do not propose the same idea again. The earlier diagnosis was probably wrong — look for a different cause. If after two failed attempts you still cannot tell why the awaited signal does not come, make the line robust instead: replace that "until" by a time long enough for the move (say so in "summary" and tell the user in "cannot" what to check by eye).
 - Use ONLY devices from the scene's tag list, exactly as written. Never invent a device.
 - Change as little as possible. Do not rewrite the design.

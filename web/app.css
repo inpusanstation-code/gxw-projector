@@ -1017,3 +1017,5 @@ img.cam-drag { cursor: grab; touch-action: none; user-select: none; } img.cam-dr
 
 .sc-map .selbox.sub { fill: rgba(197, 34, 31, 0.12); stroke: #C5221F; }
 #fvMapBox2.sub { background: #FDECEC; border-color: #C5221F; color: #C5221F; font-weight: 700; }
+
+.qa2-probe { margin: 6px 0; font-size: 12px; } .qa2-probe > summary { cursor: pointer; color: var(--accent); } .qa2-probe pre { white-space: pre-wrap; margin: 4px 0 0; font-size: 11.5px; max-height: 220px; overflow: auto; }

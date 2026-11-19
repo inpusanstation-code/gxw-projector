@@ -303,7 +303,15 @@
   `notes(layout, only)` = 그 장면에 있는 설비의 항목만 + 설비마다 "이 장면: [구역] 장치 = 태그 이름"(태그가 둘 이상인 것) → `flowauto.fill_design`의 head와 `fix_design`의 user 글에 붙는다(사용자 장면에서 약 1만 1천 자).
   `DESIGN_FIX_SYSTEM`: 이 글을 먼저 읽고 근거로 삼을 것 · 기다리는 센서가 기록에서 한 번도 안 바뀌었으면 부품이 못 닿는 것 · **"[앞서 적용했지만 풀리지 않은 수정]"**은 되풀이하지 말고 다른 원인을, 두 번 실패하면 그 until을 시간으로 바꿔 줄이 서지 않게.
   화면: 적용한 수정의 원인·요약을 `QA.target.tries`에 모아 `qaTriesText`가 다음 질문에 붙인다(통과하면 안 붙임). **[자동 적용]이 켜져 있으면 `qaAutoRetry`**(qaTick): 적용 뒤 고른 범위가 또 멈추면 스스로 다시 묻는다(수정 `QA_AUTO_MAX` 3번까지, `autoAt`으로 한 번씩만).
-  tests/test_fioparts.py. **실제 AI가 이 글로 더 잘 고치는지는 PC에서 확인 전.** 다음 후보(사용자에게 제안함, 아직 안 만듦): AI가 수정안을 내기 전에 설비를 잠깐 켜 보고 센서를 보는 '실험'.
+  tests/test_fioparts.py. **실제 AI가 이 글로 더 잘 고치는지는 PC에서 확인 전.**
+- `probe.py` — **QA 실험**(사용자: "실험 기능도 만들어줘" — 기록만 보고 추리하지 않고 공장을 직접 건드려 본 결과를 AI에게): `candidates(norm, layout, line, k, part)` = 실험할 장치(매핑된 비트 출력, 많아야 8) —
+  고른 설비의 출력 / 멈춘 단계의 outs + 기다리는 센서가 달린 설비와 그 곁 1.6 m 설비의 출력. **Emitter·Remover·FACTORY I/O 제어 태그는 뺀다.**
+  `Probe`(스레드): 장치마다 **뒤집어 본다**(꺼져 있으면 `plc.force(dev, True)`, 래더가 켜 두고 있으면 False) 2.5초 → 풀고 1.2초, 그동안 매핑된 센서(inputs·input_registers)를 50 ms마다 읽어 바뀐 것 {dev, a→b, t, phase hold|release}.
+  끝나면(멈춰도·오류여도) 강제를 모두 푼다. `text(results)` = "[실험 결과 …]" 글(공장이 도는 중이라 상관없는 변화가 섞일 수 있다고 적음).
+  API `qa_probe_start({line, k, part})`(연결돼 RUN 중일 때만) · `qa_probe_poll` · `qa_probe_stop`. 화면: QA 단추 줄의 **[🧪 실험하고 고치게]** `#qaProbe` → `qaProbeFix`(`qaProbeRun` — 진행은 `#qaBusy`) → 결과 글을 문제 글 뒤에 붙여 `qaFixAsk(problem, shown, probe)`;
+  수정안 카드에 접힌 "🧪 실험 결과"(`details.qa2-probe`). 범위 = 고른 설비 / 고른 구역에서 줄이 서 있는 단계 / 고른 것이 없으면 멈춘 첫 줄. **자동 재시도(`qaAutoRetry`)는 실험부터 한다**(실험을 못 하면 그냥 묻는다).
+  `DESIGN_FIX_SYSTEM`: 실험 결과가 가장 강한 근거 — 부품을 그 센서로 보내는 액추에이터를 outs에, 실제로 부품을 보는 센서를 until에. 문제 글 한도는 9000자로 늘렸다(실험 글이 잘리지 않게).
+  tests/test_probe.py(가짜 PLC). **실제 Factory IO에서 강제가 설비를 움직이고 센서 변화가 잡히는지는 PC에서 확인 전**(미리보기에서는 연결이 없어 API를 흉내 내 단추 흐름만 봄).
 - `trial.py` — **자동 시운전**(사용자: "돌려 보고 시작→끝 확인해서 고치기 되풀이도 만들어줘"): `Trial`(스레드) 한 번의 흐름 = ① 처음 상태로(FACTORY I/O (Run) 태그가 이어져 있으면 껐다 켜서 장면 리셋 + PLC 0, 없으면 이어서 돌리고 그렇게 적음)
   ② PLC RUN + 시작 버튼을 0.5초 대신 누름(PLC의 그 입력을 잠깐 강제) ③ `fixer.Recorder`의 기록에서 **시작 지점 센서가 켜진 뒤 끝 지점 센서가 켜지면 성공**, 제한 시간이 지나면 실패
   ④ 실패면 `fixer.propose(…, record_since=t0, images=화면 캡처)`(문제 글 = 목표·본 것·리셋 여부·공정 설계 글) → 수정안을 `Api.fix_apply`로 **확인 없이 바로 적용** → 다음 번. 마지막 번에는 AI를 안 부른다.
