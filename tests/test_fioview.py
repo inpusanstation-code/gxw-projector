@@ -718,3 +718,30 @@ def test_cameras_added_by_hand_survive_area_regeneration_and_can_be_removed(tmp_
         assert not api.scene_camera_edit(str(p), {"op": "add"})["ok"] and not api.scene_camera_edit(None, {"op": "add", "x": 1, "z": 1})["ok"]
     finally:
         api.shutdown()
+
+
+def test_dragging_a_camera_moves_only_where_it_stands(tmp_path, monkeypatch):
+    from gxw_ladder import factoryio
+    p = tmp_path / "L.factoryio"
+    p.write_bytes(b"\xef\xbb\xbf" + LAYOUT_XML.encode("utf-8"))
+    before = p.read_bytes()
+    c0 = factoryio.read_layout(p)["cameras"]
+    r = factoryio.move_camera(p, "02 - Far", 3.456, -7)
+    assert (r["cx"], r["cz"]) == (3.46, -7.0) and Path(r["backup"]).read_bytes() == before
+    c1 = factoryio.read_layout(p)["cameras"]
+    assert c1[0] == c0[0] and (c1[1]["cx"], c1[1]["cz"], c1[1]["x"], c1[1]["z"]) == (3.46, -7.0, c0[1]["x"], c0[1]["z"])      # 다른 카메라·보는 점은 그대로
+    diff = [(a, b) for a, b in zip(before.decode("utf-8-sig").splitlines(), p.read_bytes().decode("utf-8-sig").splitlines()) if a != b]
+    assert len(diff) == 1 and 'X="3.46"' in diff[0][1] and 'Z="-7"' in diff[0][1] and diff[0][0].split('Y="')[1].split('"')[0] == diff[0][1].split('Y="')[1].split('"')[0]   # 그 한 줄, 높이는 그대로
+    for bad in ("없는 카메라", "Current", ""):
+        with pytest.raises(ValueError):
+            factoryio.move_camera(p, bad, 1, 1)
+    app = pytest.importorskip("app")
+    monkeypatch.setattr(app, "DATA", tmp_path)
+    monkeypatch.setattr(app, "SETTINGS_FILE", tmp_path / "settings.json")
+    api = app.Api()
+    api._mcp.file = tmp_path / "mcp.json"
+    try:
+        r = api.scene_camera_edit(str(p), {"op": "move", "name": "01 - Line", "cx": 1, "cz": 2})
+        assert r["ok"] and (r["cx"], r["cz"]) == (1.0, 2.0) and not api.scene_camera_edit(str(p), {"op": "move", "name": "x", "cx": 1, "cz": 2})["ok"]
+    finally:
+        api.shutdown()

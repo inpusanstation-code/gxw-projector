@@ -423,7 +423,7 @@
 :root[data-theme="dark"][data-dark="warm"] .sc-map .cam text { fill: #26211D; }
 :root[data-theme="dark"][data-dark="warm"] .sc-map .cam:hover circle, :root[data-theme="dark"][data-dark="warm"] .sc-map .cam.cur circle { stroke: #E0D7CD; }
 :root[data-theme="dark"][data-dark="warm"] .sc-map .camview line { stroke: #E0D7CD; }
-:root[data-theme="dark"][data-dark="warm"] .sc-map .camview .eye { fill: #E0D7CD; }
+:root[data-theme="dark"][data-dark="warm"] .sc-map .camview .eye { fill: #E0D7CD; stroke: #26211D; }
 :root[data-theme="dark"][data-dark="warm"] .sc-map .camview .top { fill: none; stroke: #E0D7CD; }
 :root[data-theme="dark"][data-dark="warm"] .sc-map .grp { fill: #958E86; }
 :root[data-theme="dark"][data-dark="warm"] .sc-cambar { border-top: 1px solid var(--line); }
@@ -910,7 +910,7 @@
 :root[data-theme="dark"][data-dark="gray"] .sc-map .cam text { fill: #2B2B2B; }
 :root[data-theme="dark"][data-dark="gray"] .sc-map .cam:hover circle, :root[data-theme="dark"][data-dark="gray"] .sc-map .cam.cur circle { stroke: #CECECE; }
 :root[data-theme="dark"][data-dark="gray"] .sc-map .camview line { stroke: #CECECE; }
-:root[data-theme="dark"][data-dark="gray"] .sc-map .camview .eye { fill: #CECECE; }
+:root[data-theme="dark"][data-dark="gray"] .sc-map .camview .eye { fill: #CECECE; stroke: #2B2B2B; }
 :root[data-theme="dark"][data-dark="gray"] .sc-map .camview .top { fill: none; stroke: #CECECE; }
 :root[data-theme="dark"][data-dark="gray"] .sc-map .grp { fill: #868B93; }
 :root[data-theme="dark"][data-dark="gray"] .sc-cambar { border-top: 1px solid var(--line); }
@@ -1397,7 +1397,7 @@
 :root[data-theme="dark"][data-dark="navy"] .sc-map .cam text { fill: #151C28; }
 :root[data-theme="dark"][data-dark="navy"] .sc-map .cam:hover circle, :root[data-theme="dark"][data-dark="navy"] .sc-map .cam.cur circle { stroke: #CDD8EA; }
 :root[data-theme="dark"][data-dark="navy"] .sc-map .camview line { stroke: #CDD8EA; }
-:root[data-theme="dark"][data-dark="navy"] .sc-map .camview .eye { fill: #CDD8EA; }
+:root[data-theme="dark"][data-dark="navy"] .sc-map .camview .eye { fill: #CDD8EA; stroke: #151C28; }
 :root[data-theme="dark"][data-dark="navy"] .sc-map .camview .top { fill: none; stroke: #CDD8EA; }
 :root[data-theme="dark"][data-dark="navy"] .sc-map .grp { fill: #878E98; }
 :root[data-theme="dark"][data-dark="navy"] .sc-cambar { border-top: 1px solid var(--line); }
@@ -1884,7 +1884,7 @@
 :root[data-theme="dark"][data-dark="forest"] .sc-map .cam text { fill: #1D2620; }
 :root[data-theme="dark"][data-dark="forest"] .sc-map .cam:hover circle, :root[data-theme="dark"][data-dark="forest"] .sc-map .cam.cur circle { stroke: #CCDDD1; }
 :root[data-theme="dark"][data-dark="forest"] .sc-map .camview line { stroke: #CCDDD1; }
-:root[data-theme="dark"][data-dark="forest"] .sc-map .camview .eye { fill: #CCDDD1; }
+:root[data-theme="dark"][data-dark="forest"] .sc-map .camview .eye { fill: #CCDDD1; stroke: #1D2620; }
 :root[data-theme="dark"][data-dark="forest"] .sc-map .camview .top { fill: none; stroke: #CCDDD1; }
 :root[data-theme="dark"][data-dark="forest"] .sc-map .grp { fill: #85948C; }
 :root[data-theme="dark"][data-dark="forest"] .sc-cambar { border-top: 1px solid var(--line); }
@@ -2371,7 +2371,7 @@
 :root[data-theme="dark"][data-dark="contrast"] .sc-map .cam text { fill: #0D0D0D; }
 :root[data-theme="dark"][data-dark="contrast"] .sc-map .cam:hover circle, :root[data-theme="dark"][data-dark="contrast"] .sc-map .cam.cur circle { stroke: #ECECEC; }
 :root[data-theme="dark"][data-dark="contrast"] .sc-map .camview line { stroke: #ECECEC; }
-:root[data-theme="dark"][data-dark="contrast"] .sc-map .camview .eye { fill: #ECECEC; }
+:root[data-theme="dark"][data-dark="contrast"] .sc-map .camview .eye { fill: #ECECEC; stroke: #0D0D0D; }
 :root[data-theme="dark"][data-dark="contrast"] .sc-map .camview .top { fill: none; stroke: #ECECEC; }
 :root[data-theme="dark"][data-dark="contrast"] .sc-map .grp { fill: #878F9D; }
 :root[data-theme="dark"][data-dark="contrast"] .sc-cambar { border-top: 1px solid var(--line); }

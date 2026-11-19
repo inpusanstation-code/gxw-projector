@@ -630,8 +630,12 @@ def _camera_edit(path: str | Path, change) -> dict:
         strip = lambda sc: {t: [(x["addr"], x["key"]) for x in sc["tags"][t]] for t in TABLES}  # noqa: E731
         if strip(after_scene) != strip(before_scene) or len(after_lay["parts"]) != len(before_lay["parts"]):
             raise ValueError("고친 파일에서 예전 내용이 달라져 저장하지 않았습니다 (원본은 그대로입니다)")
-        backup = p.with_name(p.name + ".bak-" + _t.strftime("%Y%m%d-%H%M%S"))
-        backup.write_bytes(raw)
+        recent = sorted((b for b in p.parent.glob(p.name + ".bak-*") if _t.time() - b.stat().st_mtime < 600), key=lambda b: b.stat().st_mtime)
+        if recent:                                            # 카메라를 여러 번 고칠 때마다 백업이 쌓이지 않게: 10분 안에 만든 백업이 있으면 그것으로 충분하다
+            backup = recent[-1]
+        else:
+            backup = p.with_name(p.name + ".bak-" + _t.strftime("%Y%m%d-%H%M%S"))
+            backup.write_bytes(raw)
         tmp.replace(p)
     finally:
         if tmp.exists():
@@ -681,3 +685,27 @@ def remove_camera(path: str | Path, name: str) -> dict:
     if not gone:
         raise ValueError("그 카메라를 장면 파일에서 찾지 못했습니다")
     return {"removed": gone, "backup": r["backup"], "path": r["path"]}
+
+
+def move_camera(path: str | Path, name: str, cx: float, cz: float) -> dict:
+    """저장된 카메라가 서 있는 자리를 옮긴다(보는 점·높이는 그대로) → {name, cx, cz, backup, path}. 사용자: "카메라가 바라보는 각도(검은 점선과 검은 점)를 직접 잡아서 움직이면".
+    그 카메라의 `<CameraPosition X Z>` 두 값만 고친다(백업 · 다시 읽어 확인). **Factory IO에는 장면을 다시 열어야 반영된다** — 열려 있는 장면의 카메라를 밖에서 움직일 길은 없다
+    (설명서의 콘솔·Web API에는 저장된 카메라 번호로 전환(camera.position_index)과 태그 읽기·쓰기뿐이다)."""
+    import re
+    name, cx, cz = str(name or ""), round(float(cx), 2), round(float(cz), 2)
+    fmt = lambda v: f"{v:.2f}".rstrip("0").rstrip(".")  # noqa: E731
+    pat = re.compile(rf'(<CameraPosition Name="{re.escape(name)}" Type="[^"]*">.*?<CameraPosition )X="[^"]*"( Y="[^"]*" )Z="[^"]*"', re.S)
+
+    def change(block, nl, ind):
+        new, n = pat.subn(lambda m: f'{m.group(1)}X="{fmt(cx)}"{m.group(2)}Z="{fmt(cz)}"', block, count=1)
+        if n != 1:
+            raise ValueError("그 카메라를 장면 파일에서 찾지 못했습니다")
+        return new
+
+    if not name or name == "Current":
+        raise ValueError("옮길 카메라를 알 수 없습니다")
+    r = _camera_edit(path, change)
+    got = next((c for c in r["after"] if c["name"] == name), None)
+    if [c["name"] for c in r["after"]] != [c["name"] for c in r["before"]] or not got or abs(got.get("cx", 1e9) - cx) > 0.02 or abs(got.get("cz", 1e9) - cz) > 0.02:
+        raise ValueError("카메라가 예상대로 고쳐지지 않았습니다 — 백업 파일로 되돌리세요: " + r["backup"])
+    return {"name": name, "cx": cx, "cz": cz, "backup": r["backup"], "path": r["path"]}

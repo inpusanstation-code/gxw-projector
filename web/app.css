@@ -623,7 +623,7 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sc-map .cam text { font-size: 0.72px; font-weight: 700; fill: #fff; text-anchor: middle; pointer-events: none; }
 .sc-map .cam:hover circle, .sc-map .cam.cur circle { opacity: 1; stroke: #111; stroke-width: 0.14; }
 .sc-map .camview line { stroke: #111; stroke-width: 0.16; stroke-dasharray: 0.5 0.3; opacity: 0.75; }
-.sc-map .camview .eye { fill: #111; } .sc-map .camview .top { fill: none; stroke: #111; stroke-width: 0.16; stroke-dasharray: 0.5 0.3; }
+.sc-map .camview .eye { fill: #111; stroke: #fff; stroke-width: 0.1; cursor: move; } .sc-map.eyedrag { cursor: move; } .sc-map .camview .top { fill: none; stroke: #111; stroke-width: 0.16; stroke-dasharray: 0.5 0.3; }
 .sc-map .grp { font: 0.5px var(--sans); fill: #7A8494; pointer-events: none; }
 .sc-cambar { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 6px 8px; font-size: 0.86rem; border-top: 1px solid var(--line); }
 .sc-cambar button { font: inherit; border: 1px solid #B7BCC4; background: #fff; border-radius: 4px; padding: 0 9px; height: 26px; cursor: pointer; white-space: nowrap; }

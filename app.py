@@ -998,6 +998,8 @@ class Api:
         try:
             if o.get("op") == "remove":
                 return {"ok": True, **factoryio.remove_camera(path, o.get("name"))}
+            if o.get("op") == "move":                        # 배치도에서 카메라 자리(검은 점)를 끌어 옮김
+                return {"ok": True, **factoryio.move_camera(path, o.get("name"), float(o["cx"]), float(o["cz"]))}
             return {"ok": True, **factoryio.add_camera(path, float(o["x"]), float(o["z"]), o.get("label") or "", float(o.get("dist") or 1.0), bool(o.get("views")))}
         except (ValueError, KeyError, TypeError) as e:
             return {"ok": False, "error": str(e) if isinstance(e, ValueError) else "카메라를 둘 자리를 알 수 없습니다"}

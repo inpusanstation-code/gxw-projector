@@ -655,7 +655,7 @@ class LayoutMap {
     if (!c || c.cx == null) { g.innerHTML = ""; return; }
     const [x, y] = this.xy(c.x, c.z), [ex, ey] = this.xy(c.cx, c.cz);
     g.innerHTML = Math.hypot(ex - x, ey - y) < 1.6 ? `<circle class="top" cx="${x}" cy="${y}" r="1.25"/>`           // 위에서 보는 카메라
-      : `<line x1="${ex}" y1="${ey}" x2="${x}" y2="${y}"/><circle class="eye" cx="${ex}" cy="${ey}" r="0.42"/>`;
+      : `<line x1="${ex}" y1="${ey}" x2="${x}" y2="${y}"/><circle class="eye" cx="${ex}" cy="${ey}" r="0.55"><title>카메라가 서 있는 자리 — 끌어서 옮기면 보는 방향이 바뀝니다(장면 파일에 저장, Factory IO에는 새로 고침 뒤 반영)</title></circle>`;
   }
   view() { if (this.vb) this.svg.setAttribute("viewBox", this.vb.map((v) => v.toFixed(3)).join(" ")); }
   fit() { if (this.full) { this.vb = [...this.full]; this.view(); } }
@@ -717,9 +717,21 @@ class LayoutMap {
       const [mx, my] = toMap(e), k = e.deltaY > 0 ? 1.25 : 0.8, w = Math.min(this.full[2] * 1.5, Math.max(3, this.vb[2] * k)), f = w / this.vb[2];
       this.vb = [mx - (mx - this.vb[0]) * f, my - (my - this.vb[1]) * f, w, this.vb[3] * f]; this.view();
     }, { passive: false });
-    svg.addEventListener("pointerdown", (e) => { if (e.button !== 0 || !this.vb) return; e.stopPropagation(); drag = { x: e.clientX, y: e.clientY, vb: [...this.vb], moved: false }; svg.setPointerCapture(e.pointerId); });
+    let eye = null;                                           // 카메라 자리(검은 점)를 끄는 중
+    svg.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || !this.vb) return;
+      e.stopPropagation();
+      if (e.target.closest?.(".camview .eye") && this.cb.onCamMove) { eye = { cam: MAPVIEW.cam, moved: false }; svg.setPointerCapture(e.pointerId); svg.classList.add("eyedrag"); return; }
+      drag = { x: e.clientX, y: e.clientY, vb: [...this.vb], moved: false }; svg.setPointerCapture(e.pointerId);
+    });
     svg.addEventListener("mousedown", (e) => e.stopPropagation());             // 창을 끌어 옮기는 것과 섞이지 않게
     svg.addEventListener("pointermove", (e) => {
+      if (eye) {                                              // 점과 점선을 따라 움직인다 — 놓을 때 저장
+        const [mx, my] = toMap(e), ln = svg.querySelector(".camview line"), dot = svg.querySelector(".camview .eye");
+        eye.moved = true; eye.at = [mx, my];
+        ln?.setAttribute("x1", mx); ln?.setAttribute("y1", my); dot?.setAttribute("cx", mx); dot?.setAttribute("cy", my);
+        return;
+      }
       if (!drag) return;
       const s = toMap(e)[2], dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; svg.classList.add("drag"); }
@@ -734,6 +746,15 @@ class LayoutMap {
       this.cb.onMenu?.({ x: MAPVIEW.flip ? -px : px, z: -py, part: part && svg.contains(part) ? +part.dataset.part : null, cam: cam && svg.contains(cam) ? +cam.dataset.cam : null, cx: e.clientX, cy: e.clientY });
     });
     svg.addEventListener("pointerup", (e) => {
+      if (eye) {
+        const was = eye; eye = null; svg.classList.remove("eyedrag");
+        if (was.moved && was.at) {
+          let [px, py] = was.at;
+          for (let k = 0; k < MAPVIEW.rot; k++) [px, py] = [py, -px];            // xy()를 거꾸로
+          this.cb.onCamMove(was.cam, MAPVIEW.flip ? -px : px, -py);
+        }
+        return;
+      }
       const was = drag; drag = null; svg.classList.remove("drag");
       if (!was || was.moved) return;
       const el = document.elementFromPoint(e.clientX, e.clientY), part = el?.closest?.(".part"), cam = el?.closest?.(".cam");
@@ -829,7 +850,7 @@ function camBarHTML(L, base, camTag = true) {
     + `<label title="구역마다 방향이 다른 카메라 다섯 개(처음 방향 · 90°씩 돌린 셋 · 위에서)를 저장한다 — 가려서 안 보일 때 [돌려 보기]로 바로 바꿀 수 있다. 끄면 구역마다 하나"><input type="checkbox" data-camopt="views" ${o.views ? "checked" : ""}> 돌려 볼 수 있게 방향마다 저장 (구역마다 5개)</label>`
     + `<button class="cam-go" data-camgen title="장면 파일에 구역 카메라를 넣는다 (원본은 백업)">구역 카메라 자동으로 만들기</button></div></div>`
     + `<div class="cam-box"><b>원하는 자리에 직접 넣기</b><span>배치도에서 보고 싶은 설비나 자리를 <b>우클릭 → 카메라 추가</b>. 넣은 카메라(주황 M1, M2 …) 위에서 우클릭하면 지울 수 있습니다. 거리와 방향 저장은 위 설정을 따릅니다.</span></div>`
-    + `<div class="cam-box"><b>배치도 표시</b><span><i class="cam-key orig"></i> C1 … 장면에 원래 있던 카메라 · <i class="cam-key area"></i> 숫자 = 구역 카메라 · <i class="cam-key mine"></i> M1 … 내가 넣은 카메라 · 굵은 선 = 지금 카메라가 서 있는 자리에서 보는 곳까지</span></div>`
+    + `<div class="cam-box"><b>배치도 표시</b><span><i class="cam-key orig"></i> C1 … 장면에 원래 있던 카메라 · <i class="cam-key area"></i> 숫자 = 구역 카메라 · <i class="cam-key mine"></i> M1 … 내가 넣은 카메라 · 점선 = 지금 카메라가 서 있는 자리(검은 점)에서 보는 곳까지 — <b>검은 점을 끌면 보는 방향을 바꿀 수 있습니다</b>(장면 파일에 저장, 새로 고침 뒤 반영)</span></div>`
     + `<div class="cam-box"><b>엉뚱한 카메라로 갈 때만</b><div class="cam-row"><label title="Factory IO가 카메라를 0부터 세는지 1부터 세는지 — 보통 0">카메라 번호의 시작 <select data-cambase><option value="0" ${base ? "" : "selected"}>0 (보통)</option><option value="1" ${base ? "selected" : ""}>1</option></select></label></div></div>`
     + `</details>`;
 }
@@ -924,6 +945,19 @@ function ctxMenu(x, y, items) {
   m.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { close(); items[+b.dataset.i].run(); } });
   setTimeout(() => { document.addEventListener("pointerdown", away, true); document.addEventListener("keydown", key, true); }, 0);
 }
+/* 카메라 자리(검은 점)를 끌어 옮김 → 장면 파일의 그 카메라에 저장(파이썬 factoryio.move_camera). Factory IO에는 새로 고침 뒤에 보인다 — 여러 대를 옮기고 한 번만 새로 고치면 된다. */
+async function camMoved(map, i, x, z, scene) {
+  const c = map.L?.cameras?.[i];
+  if (!c) return;
+  const r = await api("scene_camera_edit", scene || null, { op: "move", name: c.name, cx: x, cz: z });
+  if (!r?.ok) { map.camView(); return; }                     // 못 고쳤으면 그림을 되돌린다
+  c.cx = r.cx; c.cz = r.cz;
+  MAPVIEW.maps.forEach((m) => { const o = m.L?.cameras?.[i]; if (o && o.name === c.name) { o.cx = r.cx; o.cz = r.cz; } m.camView(); });
+  $$(".sc-camstat").forEach((el) => {
+    el.innerHTML = `<b>${esc(camNice(c))}</b> 카메라의 자리를 옮겨 장면 파일에 저장했습니다. Factory IO 화면에는 장면을 다시 열어야 보입니다 — 다른 카메라도 옮긴 뒤 한 번에 <button class="sp-mini fio-refresh" data-fiorefresh>⟳ Factory IO 새로 고침</button>`;
+    el.classList.remove("bad"); el.hidden = false;
+  });
+}
 function mapMenu(map, ev, scene, after) {
   const L = map.L, part = ev.part != null ? L.parts[ev.part] : null, cam = ev.cam != null ? L.cameras[ev.cam] : null, o = camOpts();
   const at = part ? { x: part.x, z: part.z } : { x: ev.x, z: ev.z };
@@ -990,6 +1024,7 @@ function camBarBind(el) {
 const SCMAP = new LayoutMap($("#scMap"), {
   onPart: (i) => scSelectPart(i), onCam: (i) => fioCamera(i),             // 배치도에서 누른 것은 이미 보이는 자리 — 화면을 옮기지 않는다
   onMenu: (ev) => mapMenu(SCMAP, ev, SC.path, $("#scCamBar")._afterWire),
+  onCamMove: (i, x, z) => camMoved(SCMAP, i, x, z, SC.path),
   onBlank: () => { $$("#scTags .io").forEach((x) => (x.hidden = false)); },
 });
 function scRenderMap() {
@@ -1663,7 +1698,8 @@ function fvSend(ev) {
 /* Factory IO 화면 창의 배치도: 이 프로젝트에 이어진 장면(매핑의 scene)의 설비 위치. 설비를 누르면 그 입출력(이 프로젝트의 PLC 장치)이 나오고,
    장치를 누르면 래더에서 그 장치를 쓰는 자리로, [이 설비로 묻기·고치기]는 AI 해설 패널에 '가리킨 설비'로 넘긴다. Factory IO는 가까운 저장 카메라로. */
 const FVMAP = new LayoutMap($("#fvMap"), { onPart: (i) => fvPart(i), onCam: (i) => fioCamera(i), onBlank: () => fvPart(null),
-  onMenu: (ev) => mapMenu(FVMAP, ev, FV.layout?.path || "", $("#fvCamBar")._afterWire) });
+  onMenu: (ev) => mapMenu(FVMAP, ev, FV.layout?.path || "", $("#fvCamBar")._afterWire),
+  onCamMove: (i, x, z) => camMoved(FVMAP, i, x, z, FV.layout?.path || "") });
 const FV_PART_HINT = "설비를 누르면 그 입출력과, 래더에서 쓰이는 자리를 볼 수 있습니다.";
 async function fvMapLoad() {
   if ($("#fvMapBox").hidden) return;
