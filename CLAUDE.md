@@ -44,6 +44,12 @@
   → `Api.scene_open` = `new_project`(매핑·이름은 장면대로, 매핑의 `scene`에 경로). API `scene_info`·`scene_pick`·`scene_scenes`·`scene_generate`(스레드)·`scene_generate_poll`.
   화면: 프로젝트 메뉴 [Factory IO 장면에서 래더 만들기…] 또는 열기 창에서 .factoryio를 고르면 `#sceneDlg` → [AI로 래더 만들기] → [프로젝트로 열기] → 래더 옆 pymodbus 코드 창이 열리고, 체크돼 있으면 .gxw 저장 창(본 파일 = 기본 본 파일).
   프롬프트의 약속: FACTORY I/O (Run)이 액추에이터에 있으면 늘 켠다(`LD M999 / ORI M999 / OUT …`), 정지 버튼·반사형 센서는 평소 ON. **AI가 쓴 래더가 공장을 제대로 돌리는지는 돌려 봐야 안다** → [문제 고치기]로. tests/test_scenegen.py는 가짜 AI(만들기 → 열기 → .gxw 저장 → 다시 읽기까지).
+  **AI로 만들 때 생긴 일과 고침**(사용자가 Twin-Cell에서 [AI로 래더 만들기] 결과를 보냄 — "이런 게 잔뜩 뜨는데": 안 쓴 액추에이터 150줄이 모두 같은 이유, 그리고 래더는 `LD= D200 K1 / OUT Y20` … `LD= D200 K2 / OUT Y20`처럼
+  **같은 출력에 OUT을 단계마다 따로** 써서 앞 단계에서 켠 것이 꺼지는데도 "검사 통과"였다):
+  ① `check`가 Y·M·L·B·F에 OUT이 둘 이상이면 오류("같은 출력에 OUT을 여러 번" — 타이머·카운터는 안 셈) → AI에게 되묻는다. 프롬프트에도 "NEVER write OUT for the same device twice".
+  ② **설계가 있고 '추가 설명'(note)이 비어 있으면 AI를 부르지 않고 `from_spec`**(규칙으로 만든 것이 그 설계 그대로다) — `notes`에 그렇게 적는다. 추가 설명이 있을 때만 AI.
+  ③ 설계가 있는데 AI의 래더가 되물은 뒤에도 검사에 걸리면 **규칙으로 만든 래더로 바꾼다**(`ai_failed`, 걸린 것을 notes에). ④ 설계에 없는 액추에이터는 `unused`에 "공정 설계에 없는 설비"를 앱이 채운다(`_spec_devices` — AI가 일일이 적느라 토큰을 쓰지 않게, silent로 되묻지도 않게).
+  ⑤ 화면: 안 쓴 액추에이터는 같은 이유끼리 묶어 접는다(`scUnusedHTML` → `details.sc-unused`).
 - `flowgen.py` — **공정 설계 → 래더**(사용자: "유저가 정한 시작과 끝지점, 유저가 정한 흐름을 바탕으로 컨베이어 방향·분류 기준 등을 세부 설정하고 그걸 바탕으로 래더를 자동으로 짜는 과정이 선행돼야" —
   장면 파일만으로는 AI가 시작·끝을 모른다). 설계 `spec`(모양은 모듈 머리말): start_btn·stop_btn(stop_nc)·auto_start · start(부품이 오는 센서)·end(완료 센서)·repeat · always_on ·
   steps[{name, outs(그 단계 동안 켤 설비 — **방향은 +/− 태그 가운데 가는 쪽을 고르는 것**), sets[{dev, value}](아날로그 출력), until{on|off|time|cmp}, sort[{when, outs}](분류 기준)}] · note.

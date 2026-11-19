@@ -1480,6 +1480,16 @@ $("#scSpec").addEventListener("click", (e) => {
 const spFilled = () => !!SC.spec?.steps?.some((s) => (s.outs || []).length || s.until?.dev || s.until?.sec);
 $("#scList").addEventListener("change", async (e) => scShowScene(await api("scene_info", e.target.value)));
 $("#scPick").addEventListener("click", async () => scShowScene(await api("scene_pick")));
+/* 안 쓴 액추에이터: 같은 이유끼리 묶어 접어 둔다(장면이 크면 150줄이 넘는다 — 사용자: "AI로 래더 만들기 했더니 이런 게 잔뜩 뜨는데") */
+function scUnusedHTML(unused) {
+  const ent = Object.entries(unused || {});
+  if (!ent.length) return "";
+  const by = new Map();
+  for (const [d, r] of ent) { const k = String(r).lastIndexOf(" — "), why = k < 0 ? "" : String(r).slice(k + 3), nm = k < 0 ? String(r) : String(r).slice(0, k); (by.get(why) || by.set(why, []).get(why)).push(`${d} ${nm}`); }
+  const groups = [...by.entries()].sort((a, b) => b[1].length - a[1].length);
+  return `<details class="sc-unused"><summary><b>쓰지 않은 액추에이터 ${ent.length}개</b> <span class="sp-hint">— ${groups.slice(0, 3).map(([w, l]) => `${esc(w || "이유 없음")} ${l.length}개`).join(" · ")}${groups.length > 3 ? " …" : ""} (눌러서 보기)</span></summary>`
+    + groups.map(([w, l]) => `<div class="un-group"><div class="un-why">${esc(w || "이유 없음")} <span class="sp-hint">${l.length}개</span></div><div class="un-list">${l.map((x) => `<span>${esc(x)}</span>`).join("")}</div></div>`).join("") + `</details>`;
+}
 async function scGenerate(mode) {
   if (!SC.path) { toast("장면 파일을 고르세요", true); return; }
   const b = $(mode === "rule" ? "#scRule" : "#scMake"), label = b.textContent, box = $("#scResult");
@@ -1498,8 +1508,8 @@ async function scGenerate(mode) {
     + (p.summary ? `<h5>이 래더가 하는 일</h5><div style="white-space:pre-wrap">${esc(p.summary)}</div>` : "")
     + (c.errors.length ? `<h5>고쳐야 하는 것</h5><div class="bad">${esc(c.errors.join("\n"))}</div>` : "")
     + (c.warnings.length ? `<h5>참고${c.silent?.length ? " — 빠진 설비는 [원하는 공정]에 그 동작을 적고 다시 만들면 들어갑니다" : ""}</h5><div class="warn">${esc(c.warnings.join("\n"))}</div>` : "")
-    + (Object.keys(c.unused || {}).length ? `<h5>AI가 일부러 쓰지 않은 액추에이터와 이유</h5><div style="white-space:pre-wrap">${esc(Object.entries(c.unused).map(([d, r]) => `- ${d}: ${r}`).join("\n"))}</div>` : "")
-    + (p.notes.length ? `<h5>AI가 적은 확인할 점</h5><div style="white-space:pre-wrap">${esc(p.notes.map((n) => "- " + n).join("\n"))}</div>` : "")
+    + scUnusedHTML(c.unused)
+    + (p.notes.length ? `<h5>${p.by === "rule" ? "알아 둘 점" : "AI가 적은 확인할 점"}</h5><div style="white-space:pre-wrap">${esc(p.notes.map((n) => "- " + n).join("\n"))}</div>` : "")
     + `<h5>명령 목록</h5><pre>${esc(p.il)}</pre>`;
   $("#scOpen").disabled = !p.il;
   box.scrollIntoView({ block: "start", behavior: "smooth" });

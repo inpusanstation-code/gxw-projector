@@ -74,6 +74,17 @@ def check(api, il: str, scene: dict, template: Path | None = None, unused: dict 
                 parse_operand(t)
             except Exception:  # noqa: BLE001 — check_il이 이미 적었다
                 pass
+    # 같은 출력에 OUT을 여러 번 쓰면 스캔마다 마지막 것만 남는다(이중 코일) — AI가 단계마다 OUT을 따로 써서 앞 단계에서 켠 것이 꺼지는 일이 있었다
+    # (사용자의 Twin-Cell: `LD= D200 K1 / OUT Y20` … `LD= D200 K2 / OUT Y20` → 1단계에서 Y20이 안 켜진다). 타이머·카운터의 OUT은 세지 않는다.
+    seen_out: dict[str, int] = {}
+    for i in ins:
+        if i.op == "OUT" and i.operands and i.operands[0].text[:1].upper() in "YMLBF":
+            d = i.operands[0].text.upper()
+            seen_out[d] = seen_out.get(d, 0) + 1
+    dup = [d for d, n in seen_out.items() if n > 1]
+    if dup:
+        errors.append(f"같은 출력에 OUT을 여러 번 썼습니다 — 스캔마다 마지막 OUT만 남아 앞에서 켠 것이 꺼집니다. 장치마다 OUT은 하나로 하고 조건을 OR로 묶을 것: "
+                      + ", ".join(f"{d}({seen_out[d]}번)" for d in dup[:14]) + (f" 외 {len(dup) - 14}개" if len(dup) > 14 else ""))
     outs = [x["device"] for x in scene["tags"].get("outputs") or [] if x["name"] not in OPTIONAL]
     idle = [d for d in outs if d not in used_io]             # 래더가 한 번도 안 쓰는 액추에이터 (주소 순)
     reasons = {d: r for d, r in (unused or {}).items() if d in idle and str(r).strip()}
@@ -138,12 +149,26 @@ def generate(api, llm, scene_path: str, goal: str = "", spec=None) -> dict:
     if spec:
         import flowgen
         norm = flowgen.normalize(spec, scene)
+        if not norm["note"].strip():                         # 설계만 있고 AI에게 맡길 말이 없다 → 규칙으로 만든 것이 그 설계 그대로다(AI가 다시 쓰면 틀릴 일만 생긴다)
+            plan = from_spec(api, scene_path, spec)
+            plan["notes"] = ["'추가 설명'이 비어 있어 공정 설계대로 규칙으로 만들었습니다(AI를 부르지 않음) — 같은 설계면 AI가 다시 쓰는 것보다 정확합니다. "
+                             "설계에 없는 동작을 AI에게 맡기려면 '추가 설명'에 적고 다시 누르세요."]
+            return plan
         goal = ("아래 설계를 그대로 구현할 것 — 단계 번호 레지스터 하나(D200)로 도는 순서 회로로, 단계마다 적힌 설비만 그 단계에서 켜고, 적힌 조건으로 다음 단계로 넘어간다. "
                 "한 스캔에 한 단계만 넘어가게 할 것.\n" + flowgen.spec_text(norm, scene))
     lv = api._settings.get().get("level")
     user = prompts.scenegen_user(brief(scene), goal, ALLOWED)
     raw = llm.chat_json(prompts.SCENEGEN_SYSTEM, user, max_tokens=8000, temperature=0.2, timeout=300)
     plan = clean(raw)
+    in_spec = _spec_devices(norm) if norm else None
+
+    def fill(pl):                                            # 설계에 없는 액추에이터는 AI가 일일이 이유를 적지 않아도 된다
+        if in_spec is not None:
+            for x in scene["tags"].get("outputs") or []:
+                if x["device"] not in in_spec:
+                    pl["unused"].setdefault(x["device"], "공정 설계에 없는 설비")
+        return pl
+    fill(plan)
     plan["check"] = check(api, plan["il"], scene, unused=plan["unused"])
     c = plan["check"]
     if c["errors"] or c["silent"]:                           # 한 번 되돌려 묻는다 — 검사에 걸린 것과, 이유 없이 빠진 액추에이터
@@ -158,13 +183,28 @@ def generate(api, llm, scene_path: str, goal: str = "", spec=None) -> dict:
                            "or put it in \"unused\" with a concrete reason. Do not leave any of them out silently.")
         again = "\n\n".join(parts) + "\n\nReturn the corrected JSON in the same format (the whole program again)."
         hist = [{"role": "user", "content": user}, {"role": "assistant", "content": json.dumps(raw, ensure_ascii=False)}]
-        plan2 = clean(llm.chat_json(prompts.SCENEGEN_SYSTEM, again, max_tokens=8000, temperature=0.1, timeout=300, history=hist))
+        plan2 = fill(clean(llm.chat_json(prompts.SCENEGEN_SYSTEM, again, max_tokens=8000, temperature=0.1, timeout=300, history=hist)))
         plan2["check"] = check(api, plan2["il"], scene, unused=plan2["unused"])
         c2 = plan2["check"]
         if plan2["il"] and (len(c2["errors"]), len(c2["silent"])) < (len(c["errors"]), len(c["silent"])):
             plan2["asked_again"] = True
             plan = plan2
+    if norm and plan["check"]["errors"]:                     # 설계가 있는데 AI가 쓴 것이 검사에 걸린다 → 설계대로 규칙으로 만든 래더를 준다(돌아가는 것이 먼저다)
+        failed = plan["check"]["errors"][:4]
+        plan = from_spec(api, scene_path, spec)
+        plan["notes"] = ["AI가 쓴 래더가 검사에 걸려, 공정 설계대로 규칙으로 만든 래더로 바꿨습니다('추가 설명'의 내용은 들어 있지 않습니다). AI의 래더에서 걸린 것: " + " / ".join(failed)]
+        plan["ai_failed"] = True
+        return plan
     plan["scene"] = {**factoryio.scene_summary(scene), "tags": scene["tags"]}
     plan["template"] = str(DEFAULT_TEMPLATE) if DEFAULT_TEMPLATE.exists() else ""
     plan["level"], plan["by"], plan["spec"] = lv, "ai", norm
     return plan
+
+
+def _spec_devices(norm: dict) -> set:
+    """공정 설계에 나오는 액추에이터(늘 켜 둘 설비 · 늘 보는 분류 · 모든 줄의 단계와 분류)"""
+    out = set(norm["always_on"]) | {d for r in norm.get("rules") or [] for d in r["outs"]}
+    for q in [norm] + list(norm.get("lines") or []):
+        for st in q["steps"]:
+            out |= set(st["outs"]) | {d for r in st["sort"] for d in r["outs"]}
+    return out

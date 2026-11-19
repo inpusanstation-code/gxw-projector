@@ -138,7 +138,7 @@ def test_generated_ladder_passes_the_scene_check_and_writes_gxw(scene, tmp_path,
                 return {"summary": "s", "il": r["il"]}
 
         fake = Fake()                                       # AI로 만들 때는 설계가 글로 들어간다
-        plan = scenegen.generate(api, fake, scene["path"], "무시되는 글", SPEC)
+        plan = scenegen.generate(api, fake, scene["path"], "무시되는 글", {**SPEC, "note": "경고등도 켜 줘"})      # '추가 설명'이 있을 때만 AI에게 간다(없으면 규칙으로)
         assert "아래 설계를 그대로 구현" in fake.calls[0] and "1단계 [이송]" in fake.calls[0] and plan["by"] == "ai" and plan["check"]["errors"] == []
     finally:
         api.shutdown()

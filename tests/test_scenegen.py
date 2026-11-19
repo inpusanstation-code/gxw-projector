@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
+import scenegen  # noqa: E402
 from test_factoryio import scene_xml  # noqa: E402
 
 GOOD = {"summary": "시작을 누르면 컨베이어가 돈다", "names": {"m0": "운전 중", "T0": "지연"}, "notes": ["정지 버튼은 B접점으로 보았다"],
@@ -143,3 +144,56 @@ def test_silently_skipped_actuators_are_sent_back_once(api, scene, monkeypatch):
     monkeypatch.setattr(api, "_llm", lambda: fake2)
     r = wait(api, api.scene_generate({"path": str(scene)})["id"])
     assert not r["plan"].get("asked_again") and r["plan"]["check"]["silent"] == ["Y20", "Y22"] and len(fake2.calls) == 2
+
+
+def test_same_output_written_by_several_out_is_an_error(api, scene):
+    sc = scenegen.load_scene(scene)
+    outs = [x["device"] for x in sc["tags"]["outputs"]]
+    y = outs[0]
+    bad = f"LD= D200 K1\nOUT {y}\nLD= D200 K2\nOUT {y}\nLD M0\nOUT T1 K10\nLD M1\nOUT T1 K10\nEND"
+    c = scenegen.check(api, bad, sc)
+    assert any("OUT을 여러 번" in e and f"{y}(2번)" in e for e in c["errors"]) and not any("T1" in e for e in c["errors"])       # 타이머는 세지 않는다
+    good = f"LD= D200 K1\nOR= D200 K2\nOUT {y}\nEND"
+    assert not any("OUT을 여러 번" in e for e in scenegen.check(api, good, sc)["errors"])
+
+
+def test_with_a_design_and_no_extra_note_the_rule_built_ladder_is_used_without_calling_ai(api, scene, monkeypatch):
+    spec = {"auto_start": True, "start": "", "end": "", "always_on": [], "steps": [{"name": "이송", "outs": ["Y21"], "until": {"type": "time", "sec": 1}}], "note": ""}
+
+    class NoAI:
+        label = "x"
+
+        def chat_json(self, *a, **k):
+            raise AssertionError("AI를 부르면 안 된다")
+    r = scenegen.generate(api, NoAI(), str(scene), "", spec)
+    assert r["by"] == "rule" and "OUT Y21" in r["il"] and "규칙으로" in r["notes"][0] and not r["check"]["errors"]
+
+
+def test_ai_ladder_that_fails_the_check_falls_back_to_the_design(api, scene):
+    spec = {"auto_start": True, "start": "", "end": "", "always_on": [], "steps": [{"name": "이송", "outs": ["Y21"], "until": {"type": "time", "sec": 1}}], "note": "경고등도 켜 줘"}
+    asked = []
+
+    class BadAI:
+        label = "x"
+
+        def chat_json(self, system, user, **k):
+            asked.append(user)
+            return {"summary": "s", "il": "LD= D200 K1\nOUT Y21\nLD= D200 K2\nOUT Y21\nEND", "names": {}, "notes": [], "unused": {}}
+    r = scenegen.generate(api, BadAI(), str(scene), "", spec)
+    assert len(asked) == 2 and "OUT을 여러 번" in asked[1]                      # 걸린 것을 주고 한 번 되물었다
+    assert r["by"] == "rule" and r.get("ai_failed") and "OUT을 여러 번" in r["notes"][0] and "LD= D200 K1" in r["il"] and r["il"].count("OUT Y21") == 1
+
+
+def test_actuators_outside_the_design_need_no_reason_from_ai(api, scene):
+    spec = {"auto_start": True, "start": "", "end": "", "always_on": [], "steps": [{"name": "이송", "outs": ["Y21"], "until": {"type": "time", "sec": 1}}], "note": "그대로"}
+    asked = []
+
+    class OkAI:
+        label = "x"
+
+        def chat_json(self, system, user, **k):
+            asked.append(user)
+            return {"summary": "s", "il": "LD M999\nORI M999\nOUT Y22\nLD= D200 K1\nOUT Y21\nEND", "names": {}, "notes": [], "unused": {}}
+    r = scenegen.generate(api, OkAI(), str(scene), "", spec)
+    assert len(asked) == 1 and r["by"] == "ai" and not r["check"]["silent"]      # 설계에 없는 Y20은 이유를 채워 주어 되묻지 않는다
+    assert "공정 설계에 없는 설비" in r["check"]["unused"]["Y20"]

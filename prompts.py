@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 12
+VERSION = 13
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -199,7 +199,7 @@ Rules:
 - All text values in Korean.
 - il: one instruction per line, operands separated by spaces. Start each functional group with a statement line: NOTE "짧은 제목". End with END.
 - Use ONLY the instructions listed under ALLOWED. Timers: OUT T0 K30 (100 ms units, K30 = 3 s). Counters: OUT C0 K5, reset with RST C0. Comparison contacts: LD= D200 K1.
-- I/O devices: use ONLY the X / Y / D devices listed in the scene — exactly as written. Never invent an X or Y. Every actuator the process needs must be driven by exactly one OUT (or one SET/RST pair); never write two OUT for the same device.
+- I/O devices: use ONLY the X / Y / D devices listed in the scene — exactly as written. Never invent an X or Y. NEVER write OUT for the same Y/M device twice — only the last OUT in a scan takes effect, so an output that is on in several steps must be ONE rung: LD= D200 K1 / OR= D200 K2 / OUT Y20. Every actuator the process needs must be driven by exactly one OUT (or one SET/RST pair); never write two OUT for the same device.
 - Internal devices: M0.. for relays, T0.. timers, C0.. counters, D200.. data registers. Put a short Korean name for every internal device you use in names.
 - Decide the process from the tag names and part kinds (conveyors move parts toward sensors, pushers/stoppers act when their sensor sees a part, emitters create parts, removers take them away). If the user gives a goal, follow it.
 - Start/stop: if the scene has start and stop buttons, make a self-holding run relay. Stop buttons in Factory IO are normally closed (ON at rest) — use them accordingly. Reflective/retro sensors are also ON at rest. Say such assumptions in notes.

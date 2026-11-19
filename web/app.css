@@ -826,3 +826,11 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sc-map.cams-dim .camview { opacity: 0.55; }
 .sc-map.cams-off .cam, .sc-map.cams-off .camview { display: none; }
 .sp-mini[data-mapcams].on { border-color: var(--accent); color: var(--accent); }
+
+/* 결과: 안 쓴 액추에이터 묶음 */
+.sc-unused { border: 1px solid var(--line); border-radius: 5px; padding: 5px 9px; margin: 8px 0; }
+.sc-unused > summary { cursor: pointer; }
+.un-group { border-top: 1px dashed var(--line); margin-top: 6px; padding-top: 5px; }
+.un-why { font-weight: 600; }
+.un-list { display: flex; flex-wrap: wrap; gap: 3px 5px; margin-top: 3px; font-size: 0.8rem; color: var(--muted); }
+.un-list span { border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; white-space: nowrap; }
