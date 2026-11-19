@@ -19,6 +19,7 @@ document.addEventListener("click", (e) => { if (e.target.closest("[data-ask]") &
 const MENUS = () => [
   ["프로젝트(P)", [
     ["프로젝트 열기…", "Ctrl+O", () => openFile()],
+    ["Factory IO 장면에서 래더 만들기…", "", () => openSceneDlg()],
     ["최근 파일", "", () => show("home")],
     "-",
     [".gxw로 저장… (실험)", "", () => $("#gxwExport").click(), !P.proj],
@@ -509,7 +510,67 @@ const P = { proj: null, state: null, sel: null, zoom: 1, mapDraft: null, mapDirt
 async function openFile() {
   const r = await api("open_dialog");
   if (r?.ok && r.project) loadedProject(r);
+  else if (r?.ok && r.scene) openSceneDlg(r.scene);          // .factoryio를 골랐다 → 래더 만들기
 }
+/* ---------------- Factory IO 장면에서 래더 만들기 ----------------
+   장면 파일의 태그를 보여 주고 → AI가 래더를 쓰고(파이썬 scenegen.py, 검사 포함) → 새 프로젝트로 열고 → pymodbus 코드 창 · .gxw 저장 창 */
+const SC = { path: "", job: null };
+const SC_KIND = { inputs: "센서", outputs: "액추에이터", input_registers: "아날로그 센서", holding_registers: "아날로그 출력" };
+function scShowScene(r) {
+  if (!r?.ok || !r.scene) return;
+  SC.path = r.scene.path; SC.job = null;
+  $("#scAi").textContent = `— ${r.ai_label || "AI 연결 없음"}`;
+  const list = $("#scList");
+  if (![...list.options].some((o) => o.value === SC.path)) list.add(new Option(r.scene.name, SC.path), 0);
+  list.value = SC.path;
+  $("#scTags").innerHTML = Object.entries(SC_KIND).map(([t, label]) => {
+    const rows = r.scene.tags[t] || [];
+    return rows.length ? `<div><h5>${label} ${rows.length}개</h5>${rows.map((x) => `<div><span>${esc(x.device)}</span>${esc(x.name)}${x.part ? ` <small>· ${esc(x.part)}</small>` : ""}</div>`).join("")}</div>` : "";
+  }).join("") || `<div class="bad">이 장면의 Modbus TCP Server 드라이버에 이어진 태그가 없습니다 — Factory IO의 DRIVERS 화면에서 센서·액추에이터를 주소에 끌어 놓고 저장하세요.</div>`;
+  $("#scResult").hidden = true; $("#scOpen").disabled = true;
+}
+async function openSceneDlg(path) {
+  const dlg = $("#sceneDlg");
+  if (!dlg.open) dlg.showModal();
+  const l = await api("scene_scenes"), list = $("#scList");
+  list.innerHTML = (l?.scenes || []).map((x) => `<option value="${esc(x.path)}">${esc(x.name)}</option>`).join("");
+  const first = path || list.value;
+  if (first) scShowScene(await api("scene_info", first));
+  else { $("#scTags").innerHTML = `<div>이 PC에서 장면 파일을 찾지 못했습니다 — [다른 파일…]로 고르세요.</div>`; $("#scAi").textContent = ""; }
+}
+$("#scList").addEventListener("change", async (e) => scShowScene(await api("scene_info", e.target.value)));
+$("#scPick").addEventListener("click", async () => scShowScene(await api("scene_pick")));
+$("#scMake").addEventListener("click", async () => {
+  if (!SC.path) { toast("장면 파일을 고르세요", true); return; }
+  const b = $("#scMake"), box = $("#scResult");
+  b.disabled = true; b.innerHTML = `<span class="spin"></span> AI가 래더를 쓰는 중…`; $("#scOpen").disabled = true;
+  box.hidden = false; box.innerHTML = `<span class="spin"></span> 장면의 입출력으로 래더를 쓰고, 시뮬레이터와 .gxw 쓰기 검사를 합니다. 1~2분 걸릴 수 있습니다…`;
+  let r = await api("scene_generate", { path: SC.path, goal: $("#scGoal").value });
+  const id = r?.id;
+  while (r?.ok && id) { r = await window.pywebview.api.scene_generate_poll(id); if (r?.state !== "working") break; await new Promise((res) => setTimeout(res, 700)); }
+  b.disabled = false; b.textContent = "다시 만들기";
+  if (!r?.ok || r.state === "error") { box.innerHTML = `<div class="bad">${esc(r?.error || "만들지 못했습니다")}</div>`; return; }
+  const p = r.plan, c = p.check; SC.job = id;
+  box.innerHTML = `<div>${c.errors.length ? `<span class="bad">검사에 걸린 것이 있습니다 (${c.errors.length})</span>` : `<span class="okc">검사 통과</span>`} · ${c.steps}스텝 · ${c.gxw_ok ? ".gxw로 저장 가능" : ".gxw 저장은 확인 필요"}</div>`
+    + (p.summary ? `<h5>이 래더가 하는 일</h5><div style="white-space:pre-wrap">${esc(p.summary)}</div>` : "")
+    + (c.errors.length ? `<h5>고쳐야 하는 것</h5><div class="bad">${esc(c.errors.join("\n"))}</div>` : "")
+    + (c.warnings.length ? `<h5>참고</h5><div class="warn">${esc(c.warnings.join("\n"))}</div>` : "")
+    + (p.notes.length ? `<h5>AI가 적은 확인할 점</h5><div style="white-space:pre-wrap">${esc(p.notes.map((n) => "- " + n).join("\n"))}</div>` : "")
+    + `<h5>명령 목록</h5><pre>${esc(p.il)}</pre>`;
+  $("#scOpen").disabled = !p.il;
+});
+$("#scOpen").addEventListener("click", async () => {
+  if (!SC.job) return;
+  const r = await api("scene_open", SC.job);
+  if (!r?.ok) return;
+  $("#sceneDlg").close(); loadedProject(r); show("ladder");
+  if (typeof codeToggle === "function" && $("#codePane").hidden) codeToggle(true);      // 래더 옆에 pymodbus 코드
+  toast("장면에서 만든 래더를 열었습니다 — I/O 매핑과 이름은 장면대로 채웠습니다", false, 5000);
+  if ($("#scGxw").checked) {
+    if (r.template) $("#gxwTemplate").value = r.template;
+    setTimeout(() => $("#gxwExport").click(), 400);
+  }
+});
 async function openPath(path) {
   const r = await api("open_project", path);
   if (r?.ok) loadedProject(r);

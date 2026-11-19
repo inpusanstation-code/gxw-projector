@@ -533,3 +533,16 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .fv-why { flex: none; padding: 3px 6px; background: #FFF6D6; color: #6B4A00; font-size: 0.8rem; border-bottom: 1px solid #E6CF8A; }
 .fv-why[hidden] { display: none; }
 #fioView.mouse .fv-body img { cursor: crosshair; outline: 2px solid #E07F00; outline-offset: -2px; }
+/* ---------------- 장면에서 래더 만들기 ---------------- */
+.scene-dlg { width: min(900px, 94vw); }
+.scene-dlg #scList { flex: 1; min-width: 0; }
+.sc-tags { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; font-size: 0.86rem; max-height: 170px; overflow: auto; border: 1px solid var(--line); padding: 6px 8px; background: var(--surface-2); }
+.sc-tags:empty { display: none; }
+.sc-tags h5 { margin: 0 0 2px; font-size: 0.82rem; color: var(--muted); }
+.sc-tags div span { font-family: var(--mono); display: inline-block; min-width: 3.4em; color: var(--accent); }
+.sc-result { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.sc-result h5 { margin: 8px 0 2px; font-size: 0.84rem; color: var(--muted); }
+.sc-result pre { margin: 0; max-height: 220px; overflow: auto; padding: 6px 8px; background: var(--surface-2); border: 1px solid var(--line); font: 0.84rem/1.45 var(--mono); }
+.sc-result .bad { color: var(--bad); white-space: pre-wrap; } .sc-result .warn { color: var(--warn); white-space: pre-wrap; }
+.sc-result .okc { color: var(--ok); font-weight: 600; }
+.sc-auto { display: flex; align-items: center; gap: 5px; font-size: 0.88rem; color: var(--muted); }

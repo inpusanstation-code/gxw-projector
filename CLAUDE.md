@@ -36,6 +36,12 @@
   → `build`(회로 단위 고침을 지금 프로그램에 입힘 — 뒤에서부터, 전후 `diff`, `check_il`로 새로 생긴 오류만 `errors`; 걸리면 AI에게 한 번 되돌려 묻는다).
   API `fix_start`(스레드) · `fix_poll` · `fix_apply`(수정안을 만든 뒤 프로그램이 바뀌었으면 거절, 되돌리기 더미 `_fix_undo`) · `fix_undo` · `recent_events`. `fix_start({verify_of})` = 적용 뒤 기록으로 고쳐졌는지 확인(같은 대화 history).
   화면: 해설 패널 아래 [문제 고치기](Ctrl+Enter) · [자동 적용](설정 `fix_auto`: 바로 넣고 8초 뒤 확인, 최대 3번) · [되돌리기] · [기록 보기]. **Factory IO 장면은 못 고친다**(scene_advice로 알려만). MCP에는 `gxw_recent_events`(보기). tests/test_fixer.py는 가짜 AI.
+- `scenegen.py` — **Factory IO 장면(.factoryio) → 래더 자동 만들기 → .gxw 저장**(사용자: ".factoryio 파일을 열어서 자동으로 pymodbus로 레더 구현하고, gxw로 저장되게"):
+  `brief`(장면 태그: 장치·주소·이름·설비 종류) → `generate`(앱의 AI 연결, `prompts.SCENEGEN_SYSTEM` — JSON {summary, il, names, notes})
+  → `check`(명령은 `ALLOWED`만 · **X/Y는 장면에 있는 장치만** · 시뮬레이터가 읽는지 · **기본 본 파일 `examples/train_Q2_3.gxw`(Q02/Q02H)로 .gxw에 써지는지** — 걸리면 AI에게 한 번 되돌려 묻는다)
+  → `Api.scene_open` = `new_project`(매핑·이름은 장면대로, 매핑의 `scene`에 경로). API `scene_info`·`scene_pick`·`scene_scenes`·`scene_generate`(스레드)·`scene_generate_poll`.
+  화면: 프로젝트 메뉴 [Factory IO 장면에서 래더 만들기…] 또는 열기 창에서 .factoryio를 고르면 `#sceneDlg` → [AI로 래더 만들기] → [프로젝트로 열기] → 래더 옆 pymodbus 코드 창이 열리고, 체크돼 있으면 .gxw 저장 창(본 파일 = 기본 본 파일).
+  프롬프트의 약속: FACTORY I/O (Run)이 액추에이터에 있으면 늘 켠다(`LD M999 / ORI M999 / OUT …`), 정지 버튼·반사형 센서는 평소 ON. **AI가 쓴 래더가 공장을 제대로 돌리는지는 돌려 봐야 안다** → [문제 고치기]로. tests/test_scenegen.py는 가짜 AI(만들기 → 열기 → .gxw 저장 → 다시 읽기까지).
 - `gxw_ladder/fioview.py` — **Factory IO 화면 보기 + AI의 눈**(사용자: "factory io화면도 앱으로 보면서 … 자동으로 공장 구축·수정·개선" — 3단계 계획의 1단계.
   2단계 = 장면 파일(.factoryio)의 설비 형식 배우기(사용자가 장면 파일 쌍을 보내기로 함), 3단계 = AI가 장면을 만들고 고치기. Factory IO는 열린 장면을 밖에서 못 고친다 → 파일을 고쳐 다시 여는 방식뿐):
   Windows ctypes로 Factory IO 창을 찍는다 — `find_window`(프로세스의 가장 큰 보이는 창, 없으면 제목) → `PrintWindow(PW_RENDERFULLCONTENT)`, 온통 검으면 화면에서 BitBlt → HALFTONE으로 줄여 JPEG(Pillow, 없으면 PNG).

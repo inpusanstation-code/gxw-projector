@@ -47,6 +47,7 @@ import llm
 import prompts
 import tutor
 import fixer
+import scenegen
 from webview2 import require_webview2
 
 APP_NAME = "GXW Ladder"
@@ -167,6 +168,7 @@ class Api:
         self._upd_ready = None   # 받아 둔 업데이트(다시 시작 대기)
         self._rec = fixer.Recorder(self)             # 장치가 바뀐 순간의 기록 — 문제 고치기에서 AI의 눈
         self._fio_pid_at, self._fio_pid_val, self._fio_view_logged = 0.0, None, False
+        self._scene_jobs = {}                        # 장면에서 래더 만들기 작업(scene_generate)
         self._fio_ctl = None                         # 제어 태그 주소(fio_controls가 채움)
         self._fixes, self._fix_undo = {}, []         # 수정안 id → {state, plan, …} / 되돌리기 더미
         self._tutor_notes, self._tutor_rev = [], 0   # 앱 밖 AI가 보낸 해설 (tutor_note)
@@ -647,14 +649,89 @@ class Api:
     # ---------- 프로젝트 열기 ----------
     def open_dialog(self):
         """파일 고르기 — 대화상자는 이 창에서 연다"""
-        types = ("GX Works2 프로젝트 (*.gxw)", "명령어 목록 (*.csv;*.txt;*.il)", "모든 파일 (*.*)")
+        types = ("GX Works2 프로젝트 (*.gxw)", "명령어 목록 (*.csv;*.txt;*.il)", "Factory IO 장면 (*.factoryio)", "모든 파일 (*.*)")
         try:
             r = self._window.create_file_dialog(OPEN_DLG, file_types=types)
         except Exception as e:
             return {"ok": False, "error": f"파일 창을 열지 못했습니다: {e}"}
         if not r:
             return {"ok": True, "cancel": True}
-        return self.open_project(r[0] if isinstance(r, (list, tuple)) else r)
+        path = r[0] if isinstance(r, (list, tuple)) else r
+        if str(path).lower().endswith(".factoryio"):         # 장면 파일 → 래더 만들기 창으로 (화면이 scene을 보고 연다)
+            return {"ok": True, "scene": str(path)}
+        return self.open_project(path)
+
+    # ---------- 장면에서 래더 만들기 (scenegen.py) ----------
+    def scene_pick(self):
+        try:
+            r = self._window.create_file_dialog(OPEN_DLG, file_types=("Factory IO 장면 (*.factoryio)", "모든 파일 (*.*)"))
+        except Exception as e:
+            return {"ok": False, "error": f"파일 창을 열지 못했습니다: {e}"}
+        if not r:
+            return {"ok": True, "cancel": True}
+        return self.scene_info(r[0] if isinstance(r, (list, tuple)) else r)
+
+    def scene_info(self, path):
+        """장면 파일의 태그(센서·액추에이터와 래더에서 쓸 장치 이름) — 만들기 전에 보여 준다"""
+        from gxw_ladder import factoryio
+        try:
+            sc = factoryio.read_scene(path)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"장면 파일을 읽지 못했습니다 ({type(e).__name__}: {e})"}
+        return {"ok": True, "scene": {**factoryio.scene_summary(sc), "tags": sc["tags"], "notes": sc["notes"]},
+                "ai_label": self._llm().label, "template": str(scenegen.DEFAULT_TEMPLATE) if scenegen.DEFAULT_TEMPLATE.exists() else ""}
+
+    def scene_scenes(self):
+        """이 PC의 장면 파일 목록(최근 저장 순) — 고르기 쉽게"""
+        from gxw_ladder import factoryio
+        try:
+            return {"ok": True, "scenes": [{"path": x["path"], "name": x["name"]} for x in factoryio.rank_scenes(None)[:40]]}
+        except Exception:  # noqa: BLE001
+            return {"ok": True, "scenes": []}
+
+    def scene_generate(self, req):
+        """req = {path, goal}. AI가 래더를 쓰는 데 오래 걸리므로 스레드에서 — 화면은 scene_generate_poll로 묻는다."""
+        req = req or {}
+        path = str(req.get("path") or "")
+        if not path:
+            return {"ok": False, "error": "장면 파일을 고르세요"}
+        jid = uuid.uuid4().hex[:10]
+        job = self._scene_jobs[jid] = {"state": "working", "path": path}
+        for k in list(self._scene_jobs)[:-6]:
+            self._scene_jobs.pop(k, None)
+
+        def run():
+            try:
+                job.update(state="ready", plan=scenegen.generate(self, self._llm(), path, str(req.get("goal") or "")[:3000]))
+            except (ValueError, llm.LLMError) as e:
+                job.update(state="error", error=str(e))
+            except Exception as e:  # noqa: BLE001
+                job.update(state="error", error=f"{type(e).__name__}: {e}")
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "id": jid}
+
+    def scene_generate_poll(self, jid):
+        job = self._scene_jobs.get(jid)
+        if not job:
+            return {"ok": False, "error": "그 작업이 없습니다"}
+        plan = job.get("plan")
+        return {"ok": True, "state": job["state"], "error": job.get("error"),
+                "plan": {k: v for k, v in plan.items() if k != "scene"} if plan else None}
+
+    def scene_open(self, jid, name=""):
+        """만든 래더를 새 프로젝트로 연다(매핑·이름은 장면대로, Factory IO가 켜져 있으면 그 Modbus 주소도)"""
+        job = self._scene_jobs.get(jid)
+        if not job or job.get("state") != "ready":
+            return {"ok": False, "error": "열 래더가 없습니다"}
+        plan = job["plan"]
+        if not plan["il"]:
+            return {"ok": False, "error": "AI가 래더를 내지 않았습니다"}
+        stem = re.sub(r"[^0-9A-Za-z가-힣_\- ]", "", str(name or plan["scene"]["name"] or "scene")).strip() or "scene"
+        r = self.new_project(stem, plan["il"], job["path"], plan["names"])
+        if r.get("ok"):
+            r["template"] = plan["template"]
+        return r
 
     def open_project(self, path, program=None):
         path = os.path.abspath(str(path))               # 최근 파일·매핑 파일 이름이 어디서 켰는지에 따라 달라지지 않게

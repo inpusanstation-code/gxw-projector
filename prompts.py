@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 6
+VERSION = 7
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -152,3 +152,29 @@ def fix_user(problem, context, verify=False):
 # Factory IO 화면 캡처를 함께 보낼 때 질문 글 끝에 붙인다(해설·문제 고치기 공통)
 SHOT_NOTE = ("\n\n[첨부 그림] 지금 Factory IO 화면 캡처 1장. 설비의 배치와 물건(상자·팔레트)이 어디에 있는지, 어디서 막혔는지 볼 수 있다. "
              "태그 이름·주소·장치 번호는 그림에서 짐작하지 말고 위의 글에서만 가져올 것. 그림에서 본 것을 근거로 쓸 때는 '화면에서 보면'이라고 밝힐 것.")
+
+
+# 장면에서 래더 만들기(scenegen.py): Factory IO 장면의 태그 + (있으면) 사용자가 적은 공정 설명 → 래더 명령 목록(JSON 하나)
+SCENEGEN_SYSTEM = """You write a Mitsubishi MELSEC (Q series) ladder program, as an instruction list, that controls a Factory IO scene.
+You get the scene's I/O read from the scene file: every sensor and actuator with the PLC device to use, its Modbus address, its tag name and the kind of part.
+Reply with ONE JSON object, nothing else:
+{"summary": "이 래더가 공장을 어떻게 돌리는지 — 순서대로, 학생이 읽는 설명 (한국어)",
+ "il": "NOTE \"시작·정지\"\nLD X0\nOR M0\nANI X1\nOUT M0\n...\nEND",
+ "names": {"M0": "운전 중", "T0": "배출 지연"},
+ "notes": ["확인이 필요한 가정, 한 줄씩 (한국어)"]}
+Rules:
+- All text values in Korean.
+- il: one instruction per line, operands separated by spaces. Start each functional group with a statement line: NOTE "짧은 제목". End with END.
+- Use ONLY the instructions listed under ALLOWED. Timers: OUT T0 K30 (100 ms units, K30 = 3 s). Counters: OUT C0 K5, reset with RST C0. Comparison contacts: LD= D200 K1.
+- I/O devices: use ONLY the X / Y / D devices listed in the scene — exactly as written. Never invent an X or Y. Every actuator the process needs must be driven by exactly one OUT (or one SET/RST pair); never write two OUT for the same device.
+- Internal devices: M0.. for relays, T0.. timers, C0.. counters, D200.. data registers. Put a short Korean name for every internal device you use in names.
+- Decide the process from the tag names and part kinds (conveyors move parts toward sensors, pushers/stoppers act when their sensor sees a part, emitters create parts, removers take them away). If the user gives a goal, follow it.
+- Start/stop: if the scene has start and stop buttons, make a self-holding run relay. Stop buttons in Factory IO are normally closed (ON at rest) — use them accordingly. Reflective/retro sensors are also ON at rest. Say such assumptions in notes.
+- If an actuator is named FACTORY I/O (Run), keep it ON at all times with:  LD M999 / ORI M999 / OUT <that device>  (Factory IO stops and resets the scene when it goes OFF). Leave FACTORY I/O (Pause) and (Reset) unused unless the goal asks.
+- Keep MPS/MPP and LD/ANB/ORB balanced. Prefer simple rungs a student can read over clever ones.
+- Do not claim it was tested. In notes, list what the student should check when running it in Factory IO."""
+
+
+def scenegen_user(brief, goal, allowed):
+    g = goal.strip() if goal and goal.strip() else "(따로 없음 — 태그 이름과 설비 종류로 가장 자연스러운 공정을 정할 것)"
+    return f"[ALLOWED]\n{' '.join(allowed)}\n\n[사용자가 바라는 공정]\n{g}\n\n[장면의 입출력]\n{brief}"

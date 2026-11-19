@@ -547,6 +547,24 @@
   <div class="dlg-foot"><button class="btn" data-close>닫기</button><button class="btn primary" id="asApply" disabled>적용</button></div>
 </dialog>
 
+<!-- Factory IO 장면에서 래더 만들기 -->
+<dialog id="sceneDlg" class="scene-dlg">
+  <div class="dlg-head"><h2>Factory IO 장면에서 래더 만들기 <small id="scAi"></small></h2><button class="btn ghost small" data-close aria-label="닫기">✕</button></div>
+  <div class="dlg-body">
+    <p class="note">장면 파일(.factoryio)의 센서·액추에이터를 읽어 AI가 래더를 쓰고, 새 프로젝트로 엽니다(I/O 매핑·이름은 장면대로). 그다음 래더 옆 <b>pymodbus 코드</b>로 보고, <b>.gxw</b>로 저장합니다.
+      AI가 쓴 래더는 돌려 보기 전에는 맞는지 알 수 없습니다 — Factory IO에 붙여 돌려 보고 [문제 고치기]로 다듬으세요.</p>
+    <div class="form">
+      <label>장면 파일 <span class="row"><select id="scList" title="이 PC의 장면(최근 저장 순)"></select><button class="btn small" id="scPick">다른 파일…</button></span></label>
+      <div class="sc-tags" id="scTags"></div>
+      <label>원하는 공정 (선택 — 비우면 태그 이름으로 AI가 정합니다)
+        <textarea id="scGoal" class="clearable" rows="3" placeholder="예: 시작 버튼을 누르면 입구 컨베이어가 돌고, 상자가 끝 센서에 닿으면 멈춘 뒤 푸셔가 밀어낸다. 정지 버튼으로 모두 멈춘다."></textarea></label>
+    </div>
+    <div class="sc-result" id="scResult" hidden></div>
+  </div>
+  <div class="dlg-foot"><label class="sc-auto"><input type="checkbox" id="scGxw" checked> 연 뒤 바로 .gxw 저장 창 열기</label><span class="grow"></span>
+    <button class="btn" id="scMake">AI로 래더 만들기</button><button class="btn primary" id="scOpen" disabled>프로젝트로 열기</button><button class="btn" data-close>닫기</button></div>
+</dialog>
+
 <dialog id="gxwDlg">
   <div class="dlg-head"><h2>.gxw로 저장 <small class="beta">실험 기능</small></h2><button class="btn ghost small" data-close aria-label="닫기">✕</button></div>
   <div class="dlg-body">
