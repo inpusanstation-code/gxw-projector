@@ -681,3 +681,39 @@ def test_area_cameras_pick_the_side_not_hidden_by_tall_equipment_and_can_save_ev
     r = factoryio.add_area_cameras(p, radius=5, dist=0.5)                               # 다시 만들면 방향 카메라도 지우고 새로
     assert r["added"] == 1 and len(factoryio.read_layout(p)["cameras"]) == 3
     assert '<CameraPosition X="10" Y="5" Z="20.75" />' in p.read_bytes().decode("utf-8-sig")                                # 거리 절반
+
+
+def test_cameras_added_by_hand_survive_area_regeneration_and_can_be_removed(tmp_path, monkeypatch):
+    from gxw_ladder import factoryio
+    p = tmp_path / "L.factoryio"
+    p.write_bytes(b"\xef\xbb\xbf" + LAYOUT_XML.encode("utf-8"))
+    before = p.read_bytes()
+    r = factoryio.add_camera(p, 30.126, 12, '입구 "A" <1>', views=True)
+    assert r["cameras"] == [f"MY 01{v} - 입구 'A' (1)" for v in ("", "b", "c", "d", "t")] and Path(r["backup"]).read_bytes() == before
+    text = p.read_bytes().decode("utf-8-sig")
+    assert '<PivotPosition X="30.13" Y="1" Z="12" />' in text and '<CameraPosition X="28.13" Y="9" Z="6" />' in text and p.read_bytes()[:3] == b"\xef\xbb\xbf"
+    assert factoryio.add_camera(p, 5, 5)["cameras"] == ["MY 02 - camera"]
+    names = lambda: [c["name"] for c in factoryio.read_layout(p)["cameras"]]  # noqa: E731
+    assert names()[:2] == ["01 - Line", "02 - Far"] and names()[-1] == "MY 02 - camera" and len(names()) == 8
+    factoryio.add_area_cameras(p)                                               # 구역 카메라를 다시 만들어도 내 카메라는 남는다
+    assert [n for n in names() if n.startswith("MY ")] == r["cameras"] + ["MY 02 - camera"] and names()[-1].startswith("GXW 01")
+    g = factoryio.remove_camera(p, "MY 01c - 입구 'A' (1)")                      # 방향 카메라 하나를 골라도 그 번호를 통째로
+    assert g["removed"] == r["cameras"] and [n for n in names() if n.startswith("MY ")] == ["MY 02 - camera"]
+    assert factoryio.add_camera(p, 1, 1, "x")["cameras"] == ["MY 03 - x"]       # 번호는 다시 쓰지 않는다(남은 것 다음)
+    with pytest.raises(ValueError, match="MY"):
+        factoryio.remove_camera(p, "01 - Line")                                 # 원래 있던 카메라는 못 지운다
+    with pytest.raises(ValueError, match="찾지 못했습니다"):
+        factoryio.remove_camera(p, "MY 09 - 없음")
+    assert factoryio.read_scene(p)["tags"]["outputs"][0]["name"] == "IN Feed | Run"
+    app = pytest.importorskip("app")
+    monkeypatch.setattr(app, "DATA", tmp_path)
+    monkeypatch.setattr(app, "SETTINGS_FILE", tmp_path / "settings.json")
+    api = app.Api()
+    api._mcp.file = tmp_path / "mcp.json"
+    try:
+        r = api.scene_camera_edit(str(p), {"op": "add", "x": 3, "z": 4, "label": "here"})
+        assert r["ok"] and r["cameras"] == ["MY 04 - here"]
+        assert api.scene_camera_edit(str(p), {"op": "remove", "name": "MY 04 - here"})["removed"] == ["MY 04 - here"]
+        assert not api.scene_camera_edit(str(p), {"op": "add"})["ok"] and not api.scene_camera_edit(None, {"op": "add", "x": 1, "z": 1})["ok"]
+    finally:
+        api.shutdown()

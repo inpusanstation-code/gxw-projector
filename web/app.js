@@ -649,6 +649,14 @@ class LayoutMap {
       if (Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; svg.classList.add("drag"); }
       if (drag.moved) { this.vb = [drag.vb[0] - dx * s, drag.vb[1] - dy * s, drag.vb[2], drag.vb[3]]; this.view(); }
     });
+    svg.addEventListener("contextmenu", (e) => {               // 우클릭: 그 자리에 카메라 넣기 / 넣은 카메라 지우기
+      if (!this.vb || !this.L) return;
+      e.preventDefault(); e.stopPropagation();
+      let [px, py] = toMap(e);
+      for (let k = 0; k < MAPVIEW.rot; k++) [px, py] = [py, -px];              // xy()를 거꾸로
+      const el = document.elementFromPoint(e.clientX, e.clientY), part = el?.closest?.(".part"), cam = el?.closest?.(".cam");
+      this.cb.onMenu?.({ x: MAPVIEW.flip ? -px : px, z: -py, part: part && svg.contains(part) ? +part.dataset.part : null, cam: cam && svg.contains(cam) ? +cam.dataset.cam : null, cx: e.clientX, cy: e.clientY });
+    });
     svg.addEventListener("pointerup", (e) => {
       const was = drag; drag = null; svg.classList.remove("drag");
       if (!was || was.moved) return;
@@ -663,7 +671,7 @@ class LayoutMap {
 /* 구역 카메라의 방향(파이썬 factoryio.add_area_cameras(views)): 'GXW 03 - …'가 기본(덜 가리는 방향), 'GXW 03b'·'c'·'d' = 90°씩 돈 것, 't' = 위에서.
    방향 카메라는 목록·배치도에 따로 그리지 않고 [보는 방향] 단추로 고른다. 고른 방향은 구역마다 기억한다(MAPVIEW.dirs — 그 구역의 설비를 다시 누르면 그 방향으로). */
 const CAMDIRS = [["", "기본", "이 구역에서 높은 설비에 가장 덜 가리는 방향"], ["b", "↻ 90°", "기본에서 90° 돌아서 본다"], ["c", "↻ 180°", "반대쪽에서 본다"], ["d", "↻ 270°", "기본에서 270° 돌아서 본다"], ["t", "위", "거의 바로 위에서 내려다본다"]];
-function camVar(name) { const m = /^GXW (\d+)([a-z]?) - /.exec(name || ""); return m ? { n: m[1], v: m[2] } : null; }
+function camVar(name) { const m = /^((?:GXW|MY) \d+)([a-z]?) - /.exec(name || ""); return m ? { n: m[1], v: m[2] } : null; }   // MY = 배치도에서 우클릭으로 넣은 것
 const camIsVar = (c) => !!camVar(c.name)?.v;
 function camLayout() { return $("#sceneDlg").open ? SC.layout : FV.layout; }
 function camFind(L, n, v) { return (L?.cameras || []).findIndex((c) => { const k = camVar(c.name); return k && k.n === n && k.v === v; }); }
@@ -739,6 +747,47 @@ async function wireControls(path, after) {
   alert(`장면 파일에 이어 주었습니다:\n\n${list}\n\n이제 Factory IO에서 이 장면을 저장하지 말고 다시 여세요(FILE → Open). 그다음 DRIVERS 화면에서 Modbus TCP/IP Server를 CONNECT 하면 됩니다.\n\n백업: ${r.backup}`);
   after?.();
 }
+/* 배치도 우클릭 메뉴(파이썬 factoryio.add_camera·remove_camera): 그 자리(설비 위면 그 설비)를 보는 카메라를 장면 파일에 넣는다 — 이름 'MY 01 - …'.
+   거리·방향 여럿은 카메라 막대의 설정(camOpts)을 따른다. 여러 개를 넣은 뒤 Factory IO에서 장면을 한 번만 다시 열면 된다. */
+function ctxMenu(x, y, items) {
+  $(".ctx-menu")?.remove();
+  const m = document.createElement("div");
+  m.className = "ctx-menu";
+  m.innerHTML = items.map((it, i) => it.note ? `<div class="note">${esc(it.note)}</div>` : `<button data-i="${i}">${esc(it.label)}</button>`).join("");
+  ($("dialog[open]") || document.body).appendChild(m);       // 열린 창(dialog) 위에 보이게
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + "px"; m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + "px";
+  const close = () => { m.remove(); document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", key, true); };
+  const away = (e) => { if (!m.contains(e.target)) close(); };
+  const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); close(); } };
+  m.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { close(); items[+b.dataset.i].run(); } });
+  setTimeout(() => { document.addEventListener("pointerdown", away, true); document.addEventListener("keydown", key, true); }, 0);
+}
+function mapMenu(map, ev, scene, after) {
+  const L = map.L, part = ev.part != null ? L.parts[ev.part] : null, cam = ev.cam != null ? L.cameras[ev.cam] : null, o = camOpts();
+  const at = part ? { x: part.x, z: part.z } : { x: ev.x, z: ev.z };
+  let near = part;
+  if (!near) { let bd = 1e9; L.parts.forEach((q) => { if (q.kind === "scenery") return; const d = (q.x - at.x) ** 2 + (q.z - at.z) ** 2; if (d < bd) { bd = d; near = q; } }); }
+  const dflt = near ? (near.group || near.tags?.[0]?.name || near.prefab) : "camera";
+  const items = [{ label: part ? `이 설비를 보는 카메라 추가${o.views ? " (방향 다섯 개)" : ""}` : `여기를 보는 카메라 추가${o.views ? " (방향 다섯 개)" : ""}`, run: async () => {
+    const label = prompt("카메라 이름 (목록에 'MY 01 - 이름'으로 보입니다)", dflt);
+    if (label == null) return;
+    const r = await api("scene_camera_edit", scene || null, { op: "add", x: at.x, z: at.z, label, dist: o.dist, views: o.views });
+    if (!r?.ok) return;
+    toast(`${r.cameras[0]} 을(를) 장면 파일에 넣었습니다 — Factory IO에서 저장하지 말고 장면을 다시 열어야 쓸 수 있습니다 (더 넣은 뒤 한 번만 다시 열면 됩니다)`, false, 9000);
+    MAPVIEW.cam = -1; after?.();
+  } }];
+  if (cam && cam.name.startsWith("MY ")) items.push({ label: `카메라 지우기: ${cam.name}`, run: async () => {
+    if (!confirm(`${cam.name} 카메라를 장면 파일에서 지웁니다(방향 카메라도 같이). 원본은 백업으로 남습니다.\n\n지우면 그 뒤 카메라의 번호가 당겨지므로, Factory IO에서 장면을 다시 열기 전에는 카메라 전환이 어긋날 수 있습니다.`)) return;
+    const r = await api("scene_camera_edit", scene || null, { op: "remove", name: cam.name });
+    if (!r?.ok) return;
+    toast(`${r.removed.length}개를 지웠습니다 — Factory IO에서 저장하지 말고 장면을 다시 여세요`, false, 7000);
+    MAPVIEW.cam = -1; after?.();
+  } });
+  else if (cam) items.push({ note: "이 카메라는 원래 장면에 있던 것이거나 구역 카메라라 여기서 지우지 않습니다" });
+  items.push({ note: `거리 ${o.dist === 0.6 ? "가까이" : o.dist === 1.5 ? "멀리" : "보통"} · 방향 ${o.views ? "여럿" : "하나"} — 아래 카메라 줄의 설정을 따릅니다` });
+  ctxMenu(ev.cx, ev.cy, items);
+}
 /* 구역마다 저장 카메라 만들기(파이썬 factoryio.add_area_cameras) — 고친 뒤 Factory IO에서 장면을 다시 열어야 한다 */
 async function areaCameras(path, after) {
   const o = camOpts();
@@ -774,6 +823,7 @@ function camBarBind(el) {
 /* 공정 설계 창의 배치도 */
 const SCMAP = new LayoutMap($("#scMap"), {
   onPart: (i) => scSelectPart(i), onCam: (i) => fioCamera(i),             // 배치도에서 누른 것은 이미 보이는 자리 — 화면을 옮기지 않는다
+  onMenu: (ev) => mapMenu(SCMAP, ev, SC.path, $("#scCamBar")._afterWire),
   onBlank: () => { $$("#scTags .io").forEach((x) => (x.hidden = false)); },
 });
 function scRenderMap() {
@@ -1446,7 +1496,8 @@ function fvSend(ev) {
 }
 /* Factory IO 화면 창의 배치도: 이 프로젝트에 이어진 장면(매핑의 scene)의 설비 위치. 설비를 누르면 그 입출력(이 프로젝트의 PLC 장치)이 나오고,
    장치를 누르면 래더에서 그 장치를 쓰는 자리로, [이 설비로 묻기·고치기]는 AI 해설 패널에 '가리킨 설비'로 넘긴다. Factory IO는 가까운 저장 카메라로. */
-const FVMAP = new LayoutMap($("#fvMap"), { onPart: (i) => fvPart(i), onCam: (i) => fioCamera(i), onBlank: () => fvPart(null) });
+const FVMAP = new LayoutMap($("#fvMap"), { onPart: (i) => fvPart(i), onCam: (i) => fioCamera(i), onBlank: () => fvPart(null),
+  onMenu: (ev) => mapMenu(FVMAP, ev, FV.layout?.path || "", $("#fvCamBar")._afterWire) });
 const FV_PART_HINT = "설비를 누르면 그 입출력과, 래더에서 쓰이는 자리를 볼 수 있습니다.";
 async function fvMapLoad() {
   if ($("#fvMapBox").hidden) return;

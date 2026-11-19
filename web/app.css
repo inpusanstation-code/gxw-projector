@@ -624,9 +624,13 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sc-cambar button { font: inherit; border: 1px solid #B9A8E6; background: #F3EFFC; border-radius: 3px; padding: 0 6px; height: 20px; cursor: pointer; white-space: nowrap; }
 .sc-cambar button.cur { background: #6B4FB8; color: #fff; }
 .sc-cambar label { display: flex; align-items: center; gap: 3px; color: var(--muted); white-space: nowrap; }
-.sc-cambar select { font: inherit; height: 20px; }
+.sc-cambar select { font: inherit; height: 20px; width: auto; flex: none; }
 .sc-camdir { display: inline-flex; gap: 3px; align-items: center; margin-left: 6px; padding-left: 6px; border-left: 1px solid var(--line); }
 .sc-camdir[hidden] { display: none; }
+.ctx-menu { position: fixed; z-index: 9999; min-width: 200px; max-width: 380px; padding: 4px; background: #fff; border: 1px solid var(--line); border-radius: 5px; box-shadow: 0 6px 22px rgba(0, 0, 0, 0.22); font-size: 0.85rem; }
+.ctx-menu button { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-radius: 3px; padding: 5px 9px; cursor: pointer; }
+.ctx-menu button:hover { background: #E8F0FB; }
+.ctx-menu .note { padding: 4px 9px; color: var(--muted); font-size: 0.78rem; border-top: 1px solid var(--line); margin-top: 3px; }
 .sc-io .io.cur { background: #FFE7B8; }
 .sc-io .io { cursor: pointer; }
 /* Factory IO 화면 창 안의 배치도 (문제 고치기·해설을 하면서 본다) */

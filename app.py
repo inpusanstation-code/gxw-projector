@@ -927,6 +927,24 @@ class Api:
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"장면 파일을 고치지 못했습니다 ({type(e).__name__}: {e})"}
 
+    def scene_camera_edit(self, path=None, req=None):
+        """배치도에서 우클릭: 고른 자리에 카메라를 넣거나({op "add", x, z, label, dist, views}) 넣은 것을 지운다({op "remove", name}) — 장면 파일을 고친다(백업)."""
+        from gxw_ladder import factoryio
+        path = path or ((self._rt.mapping.get("scene") or "") if self._rt else "")
+        o = req if isinstance(req, dict) else {}
+        if not path:
+            return {"ok": False, "error": "어느 장면 파일인지 알 수 없습니다 — [Factory IO 장면에서 래더 만들기] 창에서 장면을 고른 뒤 하세요"}
+        try:
+            if o.get("op") == "remove":
+                return {"ok": True, **factoryio.remove_camera(path, o.get("name"))}
+            return {"ok": True, **factoryio.add_camera(path, float(o["x"]), float(o["z"]), o.get("label") or "", float(o.get("dist") or 1.0), bool(o.get("views")))}
+        except (ValueError, KeyError, TypeError) as e:
+            return {"ok": False, "error": str(e) if isinstance(e, ValueError) else "카메라를 둘 자리를 알 수 없습니다"}
+        except OSError as e:
+            return {"ok": False, "error": f"장면 파일을 고치지 못했습니다 — Factory IO가 그 파일을 잡고 있으면 장면을 닫고 다시 하세요 ({e})"}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"장면 파일을 고치지 못했습니다 ({type(e).__name__}: {e})"}
+
     def _ctl_use(self, path):
         """제어 태그 주소를 이 장면 파일에서 읽어 둔다(추측하지 않는다) — 이미 그 장면이면 그대로"""
         import os

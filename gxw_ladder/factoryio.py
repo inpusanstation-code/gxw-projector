@@ -595,3 +595,86 @@ def add_area_cameras(path: str | Path, radius: float = 5.0, dist: float = 1.0, v
         if tmp.exists():
             tmp.unlink()
     return {"added": len(made), "areas": len(clusters), "backup": str(backup), "path": str(p), "cameras": [m[0] for m in made]}
+
+
+# ---------------------------------------------------------------- 내가 고른 자리에 카메라 넣기
+# 사용자: "배치도에서 우클릭해서 카메라 추가 생성 하게 못하나?" — 구역으로 묶은 카메라가 마음에 안 드는 자리에 직접 넣는다.
+# 이름은 'MY NN - 글'(방향 여럿이면 'MY NNb'·'c'·'d'·'t'도). 'GXW '가 아니라서 [구역마다 카메라 만들기]를 다시 눌러도 지워지지 않는다.
+# 넣는 자리는 Current 바로 앞(맨 뒤) — 다른 카메라의 번호는 안 바뀐다. 지우면 그 뒤 카메라의 번호가 당겨진다(어차피 장면을 다시 열어야 한다).
+MY_PREFIX = "MY "
+
+
+def _camera_edit(path: str | Path, change) -> dict:
+    """<Camera> 칸만 고친다: change(block, nl, ind) → 새 block. 백업을 남기고, 다시 읽어 태그·설비가 그대로인지 확인(어긋나면 ValueError, 파일은 그대로)."""
+    import time as _t
+    p = Path(path)
+    raw = p.read_bytes()
+    bom = raw[:3] == b"\xef\xbb\xbf"
+    text = raw[3:].decode("utf-8") if bom else raw.decode("utf-8")
+    a, b = text.find("<Camera>"), text.find("</Camera>")
+    if a < 0 or b < 0:
+        raise ValueError("이 장면 파일에는 카메라 칸이 없습니다 — Factory IO에서 카메라 위치를 하나 저장한 뒤 다시 하세요")
+    import re
+    block = text[a:b]
+    nl = "\r\n" if "\r\n" in block else "\n"
+    m = re.search(r'([ \t]*)<CameraPosition Name="', block)
+    block = change(block, nl, m.group(1) if m else "    ")
+    before_scene, before_lay = read_scene(p), read_layout(p)
+    tmp = p.with_name(p.name + ".camtmp")
+    tmp.write_bytes((b"\xef\xbb\xbf" if bom else b"") + (text[:a] + block + text[b:]).encode("utf-8"))
+    try:
+        after_scene, after_lay = read_scene(tmp), read_layout(tmp)
+        strip = lambda sc: {t: [(x["addr"], x["key"]) for x in sc["tags"][t]] for t in TABLES}  # noqa: E731
+        if strip(after_scene) != strip(before_scene) or len(after_lay["parts"]) != len(before_lay["parts"]):
+            raise ValueError("고친 파일에서 예전 내용이 달라져 저장하지 않았습니다 (원본은 그대로입니다)")
+        backup = p.with_name(p.name + ".bak-" + _t.strftime("%Y%m%d-%H%M%S"))
+        backup.write_bytes(raw)
+        tmp.replace(p)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return {"backup": str(backup), "path": str(p), "before": before_lay["cameras"], "after": after_lay["cameras"]}
+
+
+def add_camera(path: str | Path, x: float, z: float, label: str = "", dist: float = 1.0, views: bool = False) -> dict:
+    """(x, z)(미터)를 보는 카메라를 넣는다 → {added, cameras, backup, path}. 방향은 best_view(덜 가리는 쪽), views면 다섯 개."""
+    import re
+    x, z, dist = float(x), float(z), max(0.4, min(2.5, float(dist)))
+    lay = read_layout(path)
+    used = [int(m.group(1)) for c in lay["cameras"] if (m := re.match(rf"{re.escape(MY_PREFIX)}(\d+)", c["name"]))]
+    head = f"{MY_PREFIX}{max(used, default=0) + 1:02d}"
+    label = re.sub(r"\s+", " ", str(label or "")).strip()[:40].replace('"', "'").replace("<", "(").replace(">", ")").replace("&", "+") or "camera"
+    k0 = best_view(lay, x, z, dist)
+    made = [(f"{head} - {label}", view_offset(k0, dist))]
+    if views:
+        made += [(f"{head}{VIEW_KEYS[j]} - {label}", view_offset(k0 + j, dist)) for j in (1, 2, 3)]
+        made.append((f"{head}t - {label}", tuple(v * dist for v in TOP_OFFSET)))
+    fmt = lambda v: f"{v:.2f}".rstrip("0").rstrip(".")  # noqa: E731
+
+    def change(block, nl, ind):
+        new = "".join(
+            f'{ind}<CameraPosition Name="{name}" Type="OrbitCamera">{nl}{ind}  <Data>{nl}'
+            f'{ind}    <CameraPosition X="{fmt(x + o[0])}" Y="{fmt(1 + o[1])}" Z="{fmt(z + o[2])}" />{nl}'
+            f'{ind}    <PivotPosition X="{fmt(x)}" Y="1" Z="{fmt(z)}" />{nl}{ind}  </Data>{nl}{ind}</CameraPosition>{nl}' for name, o in made)
+        cur = re.search(r'[ \t]*<CameraPosition Name="Current"', block)
+        at = cur.start() if cur else len(block.rstrip(" \t"))
+        return block[:at] + new + block[at:]
+
+    r = _camera_edit(path, change)
+    if [c["name"] for c in r["after"]] != [c["name"] for c in r["before"]] + [m[0] for m in made]:
+        raise ValueError("카메라가 예상대로 들어가지 않았습니다 — 백업 파일로 되돌리세요: " + r["backup"])
+    return {"added": len(made), "cameras": [m[0] for m in made], "backup": r["backup"], "path": r["path"]}
+
+
+def remove_camera(path: str | Path, name: str) -> dict:
+    """내가 넣은 카메라(MY NN …)를 지운다 — 같은 번호의 방향 카메라도 같이. → {removed[이름], backup, path}"""
+    import re
+    m = re.match(rf"({re.escape(MY_PREFIX)}\d+)[a-z]? - ", str(name or ""))
+    if not m:
+        raise ValueError("우클릭으로 넣은 카메라(MY …)만 지울 수 있습니다")
+    pat = rf'[ \t]*<CameraPosition Name="{re.escape(m.group(1))}[a-z]? - [^"]*" Type="[^"]*">.*?</CameraPosition>'
+    r = _camera_edit(path, lambda block, nl, ind: re.sub(pat + nl, "", block, flags=re.S))
+    gone = [c["name"] for c in r["before"] if c not in r["after"]]
+    if not gone:
+        raise ValueError("그 카메라를 장면 파일에서 찾지 못했습니다")
+    return {"removed": gone, "backup": r["backup"], "path": r["path"]}

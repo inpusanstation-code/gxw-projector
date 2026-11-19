@@ -86,6 +86,10 @@
   화면: 방향 카메라는 목록·배치도에 안 그리고(`camIsVar`) `.sc-camdir` [보는 방향] 단추(`CAMDIRS`, `camDir`)로 바로 전환 — 구역마다 고른 방향을 기억(`MAPVIEW.dirs`, `camWithDir`).
   만들기 설정(카메라 막대, localStorage `gx_cam_opts`): 구역 크게 5 / 보통 3.5 / 작게 2.5 m(사용자 장면 17 / 28 / 39구역) · 거리 0.6 / 1 / 1.5배 · 방향 여럿(기본 켬). API `scene_add_cameras(path, opts)`.
   **Factory IO가 카메라 100개 넘게 저장된 장면을 잘 여는지, 고른 방향이 실제로 덜 가리는지는 PC에서 확인 전.** 카메라를 밖에서 자유롭게 돌릴 길은 여전히 없다(저장된 카메라끼리 바꾸기뿐).
+  **우클릭으로 카메라 넣기**(사용자: "배치도에서 우클릭해서 카메라 추가 생성 하게 못하나?"): `LayoutMap`의 contextmenu → `cb.onMenu({x, z(미터 — xy()를 거꾸로), part, cam, cx, cy})` → `mapMenu` → `ctxMenu`(작은 메뉴 `.ctx-menu`, 열린 dialog 안에 붙임).
+  [이 설비를/여기를 보는 카메라 추가] = `factoryio.add_camera(path, x, z, label, dist, views)` — 이름 `MY NN - 글`(방향 여럿이면 b·c·d·t도, `camVar`가 GXW와 같이 다룬다), Current 바로 앞에 넣는다.
+  'GXW '가 아니라 구역 카메라를 다시 만들어도 남는다. 넣은 카메라 위에서 우클릭 → [카메라 지우기] = `remove_camera`(그 번호의 방향 카메라도 같이, MY만). 둘 다 `_camera_edit`(백업 · 다시 읽어 태그·설비 확인). API `scene_camera_edit(path, {op, …})`.
+  거리·방향 여럿은 카메라 막대의 설정(`camOpts`)을 따른다. 여러 개 넣고 Factory IO에서 장면을 한 번만 다시 열면 된다(알림에 적음).
   **배치도는 누를 때 확대를 바꾸지 않는다**(사용자: "zoom은 유저가 정한 것에서 임의로 바뀌지 않도록") — 목록의 줄을 누르면 그 설비가 가운데 오게 옮기기만 하고, 배치도에서 누르면 그대로.
   **화면·배치도가 가운데**(사용자: "화면과 배치도를 메인으로 두는 게 직관적"): `#sceneDlg` = `.sc-main`(Factory IO 화면 + 큰 배치도, 창 높이를 채움) | `.sc-side`(장면 고르기 · 입출력 목록 `details.sc-box` · 공정 설계 · 결과).
   단계는 표가 아니라 카드(`.sp-step`). 배치도에서 설비를 누르면 배치도도 그 설비로 다가간다. **카메라 태그가 안 이어진 장면**(사용자 PC에서 "눌러도 화면 변화가 없다" — 원인이 이것, 그리고 Factory IO 창이 최소화돼 있었다):
