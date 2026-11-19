@@ -506,7 +506,7 @@ class Api:
             return {"ok": False, "error": "Factory IO 창을 찾지 못했습니다 — Factory IO를 켜 두세요"}
         if win["min"]:
             return {"ok": False, "error": "Factory IO 창이 최소화돼 있습니다 — 창을 복원하세요(다른 창에 가려지는 것은 괜찮습니다)"}
-        return {"ok": True, "cw": win["w"], "ch": win["h"], "title": win["title"]}
+        return {"fps": round(self._stream.fps(), 1) if self._stream else 0, "ok": True, "cw": win["w"], "ch": win["h"], "title": win["title"]}
 
     def fio_input(self, events):
         """작은 창에서 한 마우스 조작을 Factory IO 창에 전달(실험 — 먹히는지는 Factory IO에 달렸다)"""
@@ -812,6 +812,87 @@ class Api:
         del self._fix_undo[:-10]
         job["applied_at"] = time.time()
         return {"ok": True, "steps": self._project_json()["step_total"], "can_undo": True}
+
+    # ---------- QA 세션: 붙여 돌리면서 줄마다 지금 단계를 본다 ----------
+    def qa_start(self):
+        """QA 세션 준비를 한 번에: Factory IO 연결 → PLC RUN → Factory IO 실행. 된 것·안 된 것을 steps[{what, ok, note}]로(안 된 것이 있어도 세션은 연다)."""
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        steps = []
+        linked = bool(self._rt.link and self._rt.link.connected)
+        note = "이미 연결돼 있습니다"
+        if not linked:
+            try:
+                srv = self._fio_server()
+                r = self.fio_connect({"fio_host": srv["host"], "fio_port": srv["port"], "mb_master": "tcp"} if srv else None)
+            except Exception as e:  # noqa: BLE001
+                r = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+            linked = bool(r.get("ok"))
+            note = (f"{srv['host']}:{srv['port']}" if srv else "") if linked else "Factory IO에서 장면을 열고 DRIVERS → Modbus TCP/IP Server → CONNECT 한 뒤 다시 누르세요" + (f" ({r.get('error')})" if r.get("error") else "")
+        steps.append({"what": "Factory IO 연결", "ok": linked, "note": note})
+        self._rt.running = True
+        steps.append({"what": "PLC RUN", "ok": True, "note": ""})
+        try:
+            self.fio_controls()
+            r = self.fio_control("run", True)
+        except Exception as e:  # noqa: BLE001
+            r = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        steps.append({"what": "Factory IO 실행(▶)", "ok": bool(r.get("ok")), "note": "" if r.get("ok") else (r.get("error") or "") + " — Factory IO에서 ▶를 직접 누르세요"})
+        self._qa_seen = {}
+        scene, why = self._design()
+        return {"ok": True, "steps": steps, "design": bool(scene), "why": "" if scene else why}
+
+    def qa_state(self):
+        """QA 상황판: 줄마다 지금 몇 단계인지 · 무엇을 기다리는지(그 장치의 지금 값) · 그 단계에 머문 시간 · 완료 횟수, Emitter가 켜져 있는지. 화면이 0.7초마다 묻는다."""
+        import flowgen
+        from gxw_ladder import factoryio
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        plc = self._rt.plc
+
+        def rd(d, default=0):
+            try:
+                return plc.read(d)
+            except Exception:  # noqa: BLE001
+                return default
+
+        out = {"ok": True, "run": bool(self._rt.running), "linked": bool(self._rt.link and self._rt.link.connected), "design": False, "why": "", "lines": [], "emitters": [], "m0": False}
+        scene, spec = self._design()
+        if not scene:
+            out["why"] = spec
+            return out
+        try:
+            key = (scene, Path(scene).stat().st_mtime, json.dumps(spec, sort_keys=True, ensure_ascii=False))
+            c = getattr(self, "_qa_cache", None)
+            if not c or c[0] != key:
+                sc = factoryio.read_scene(scene)
+                c = self._qa_cache = (key, sc, flowgen.normalize(spec, sc))
+            sc, norm = c[1], c[2]
+        except (OSError, ValueError) as e:
+            out["why"] = f"설계를 읽지 못했습니다: {e}"
+            return out
+        names = {x["device"]: x["name"] for t in sc["tags"].values() for x in t if x.get("device")}
+        seen, now = getattr(self, "_qa_seen", None), time.time()
+        if seen is None:
+            seen = self._qa_seen = {}
+        dev = lambda d: {"dev": d, "name": names.get(d, ""), "on": bool(rd(d))}      # noqa: E731
+        for q, sq in enumerate([norm] + list(norm.get("lines") or [])):
+            sd = flowgen.seq_devs(q)
+            k, n = int(rd(sd["step"]) or 0), len(sq["steps"])
+            if q not in seen or seen[q][0] != k:
+                seen[q] = (k, now)
+            st = sq["steps"][k - 1] if 1 <= k <= n else None
+            u = st["until"] if st else ({"type": "on", "dev": sq.get("start")} if k == 0 and sq.get("start") else None)
+            wait = None
+            if u:
+                wait = {"type": u["type"], "sec": u.get("sec"), "op": u.get("op"), "value": u.get("value")}
+                if u.get("dev"):
+                    wait.update(dev=u["dev"], name=names.get(u["dev"], ""), now=rd(u["dev"]))
+            out["lines"].append({"name": "본 흐름" if q == 0 else (sq.get("name") or f"병렬 줄 {q}"), "k": k, "n": n, "step": st["name"] if st else ("부품을 기다리는 중" if k == 0 else "끝남"),
+                                 "wait": wait, "outs": [dev(d) for d in (st["outs"] if st else [])], "secs": round(now - seen[q][1], 1), "done": int(rd(sd["done"]) or 0)})
+        out["emitters"] = [dev(x["device"]) for x in sc["tags"].get("outputs") or [] if x.get("device") and x.get("part") == "Emitter"]
+        out.update(design=True, m0=bool(rd(flowgen.M_RUN)), scene=Path(scene).stem)
+        return out
 
     # ---------- 자동 시운전 (trial.py) ----------
     def trial_info(self):

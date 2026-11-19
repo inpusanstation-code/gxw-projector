@@ -56,6 +56,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self.wfile.write(b"\r\n")
                 self.wfile.flush()
                 owner.frames += 1
+                owner.stamps.append(time.monotonic())
+                del owner.stamps[:-45]
                 rest = period - (time.monotonic() - t0)
                 if rest > 0 and owner.stopped.wait(rest):
                     break
@@ -72,12 +74,18 @@ class Stream:
         self.token = secrets.token_urlsafe(18)
         self.stopped = threading.Event()
         self.clients = self.frames = 0
+        self.stamps: list[float] = []                        # 보낸 장의 시각(최근 것만) — 실제 초당 장수를 화면에 보여 주려고
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         self.httpd.daemon_threads = True
         self.httpd.owner = self                              # type: ignore[attr-defined]
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
+
+    def fps(self) -> float:
+        """최근 3초 동안 실제로 보낸 초당 장수"""
+        now = time.monotonic()
+        return len([t for t in self.stamps if now - t <= 3.0]) / 3.0
     def grab(self, w: int) -> dict:
         return self._grab(w)
 

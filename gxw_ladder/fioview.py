@@ -203,8 +203,9 @@ def window(pid: int | None = None, ttl: float = 2.0) -> dict | None:
     return _WIN["win"]
 
 
-def grab_fast(max_w: int = 960, pid: int | None = None, quality: int = 68) -> dict:
-    """연속 영상 한 장: 창 전체를 줄이지 않고 한 번에 읽은 뒤 Pillow로 줄여 JPEG(GDI의 HALFTONE 줄이기보다 빠르다). Pillow가 없으면 grab과 같다."""
+def grab_fast(max_w: int = 960, pid: int | None = None, quality: int = 62) -> dict:
+    """연속 영상 한 장: 창 전체를 한 번에 읽은 뒤 Pillow로 줄여 JPEG. Pillow가 없으면 grab과 같다.
+    창이 목표의 두 배 넘게 크면(4K 창 → 1280) **정수배로 먼저 줄인다**(`Image.reduce` — 칸을 묶어 평균만 내 큰 그림에서 훨씬 싸다), 나머지만 BILINEAR."""
     if not WINDOWS:
         raise ViewError("Factory IO 화면 보기는 Windows에서만 됩니다")
     try:
@@ -226,7 +227,11 @@ def grab_fast(max_w: int = 960, pid: int | None = None, quality: int = 68) -> di
     im = Image.frombuffer("RGB", (w, h), bgra, "raw", "BGRX", 0, 1)
     tw, th = fit(w, h, int(max_w))
     if (tw, th) != (w, h):
-        im = im.resize((tw, th), Image.BILINEAR)
+        k = w // tw
+        if k >= 2:
+            im = im.reduce(k)
+        if im.size != (tw, th):
+            im = im.resize((tw, th), Image.BILINEAR)
     out = io.BytesIO()
     im.save(out, "JPEG", quality=quality)
     return {"data": out.getvalue(), "mime": "image/jpeg", "w": tw, "h": th, "title": win["title"], "cw": w, "ch": h}

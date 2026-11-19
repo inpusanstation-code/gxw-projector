@@ -210,6 +210,16 @@
   지금 래더가 설계에서 나온 그대로가 아니면 `hand_edits`) · `design_fix_poll` · `design_fix_apply`(`apply_il`로 바꿔 넣고 `scene_spec_save`, 되돌리기 더미에 예전 프로그램과 **예전 설계**) — `fix_undo`가 설계도 되돌린다.
   화면: 해설 패널의 [설계 고치기] `#designSend`(Ctrl+Shift+Enter, 설계가 있는 프로젝트에서만 보임 `designCheck`) → 카드에 원인·설계에서 고칠 곳(＋/－ 줄 `.design-diff`)·설계로 못 고치는 것 → [설계에 적용하고 래더 다시 만들기].
   tests/test_designfix.py(가짜 AI: 고침 입히기 · 되묻기 · 적용 · 되돌리기). **실제 AI·실제 Factory IO로는 확인 전.**
+- **QA 세션**(사용자: "래더 적용해서 factory io를 보면서 qa를 실시간으로 할 수 있는 세션을 만들어줘"): 해설 패널 아래 [QA 세션] `#qaBtn` → `qaStart` = 해설 패널 + Factory IO 화면 창 + 배치도를 띄우고
+  `Api.qa_start`(Factory IO 연결(`_fio_server`의 포트) → PLC RUN → `fio_control("run")` — 된 것·안 된 것을 `steps`로, 안 돼도 세션은 연다). 상황판 `#qaBoard`(해설 패널 위)가 0.7초마다 `Api.qa_state`를 그린다:
+  줄마다 {지금 단계 k/n · 단계 이름 · 기다리는 것(`wait` — 그 장치의 지금 값) · 그 단계에 머문 시간(`_qa_seen`: 단계가 바뀐 때부터) · 완료 수} + 장면의 Emitter가 켜져 있는지(`emitters` — 꺼진 것은 빨강, [모두 켜게 고치기]).
+  한 단계에 '멈춤 기준'(기본 25초, `gx_qa_stall`)보다 오래 머물면(시간 대기는 빼고) **멈춤** → [AI에게 고치게] = `qaProblem`(어느 줄 몇 단계·몇 초·기다리는 조건·켜는 설비) → `designAsk`(설계 고치기와 같은 수정안 → 적용).
+  줄을 누르면 배치도·화면이 기다리는 센서로, 배치도에는 줄마다 기다리는 센서에 "대기" 고리(`FVMAP.setFocus`). 상황판은 계속 다시 그리므로 단추는 `pointerdown`에서 받는다. 설계가 없는 프로젝트는 상황판 없이 화면·배치도 + [문제 고치기].
+  `qa_state`는 장면·설계를 `_qa_cache`에 기억(파일 시각·설계가 바뀌면 다시). **실제 Factory IO로는 확인 전**(미리보기·가짜 AI로 뜨는 것만 봄, '멈춤 → 고치게' 단추는 눌러 보지 못했다).
+  같이: `flowauto.suggest`가 **장면의 모든 Emitter**를 늘 켜 둘 설비에 넣는다(사용자: "emitter에서 아이템들이 한꺼번에 나오질 않는다" — 곁에 컨베이어를 못 찾은 Emitter는 빠져 있었다. 사용자 장면에서 이것이 원인인지는 확인 전).
+  **Factory IO 화면 창은 보기만**(사용자: "프레임이 너무 떨어진다 … 카메라 이동, 각도 조절, 재생 일시정지 새로 고침 정도만"): 리셋·카메라 번호·마우스 조작(실험)·다시 조사 단추를 뺐다(`.fv-x`, `fvMouseOn` = false).
+  프레임: 영상 폭은 1280까지(`STREAM_MAX_W`), `grab_fast`가 큰 창(사용자 창 3840×2054)은 `Image.reduce`로 정수배 먼저 줄임, JPEG 품질 62, 창 머리에 실제 "초당 N장"(`Stream.fps` → `fio_view_info`의 fps).
+  **얼마나 빨라졌는지는 PC에서 확인 전** — 4K 창을 PrintWindow로 찍는 시간 자체는 못 줄인다(Factory IO 창을 작게 하면 더 부드럽다고 title에 적음).
 - `trial.py` — **자동 시운전**(사용자: "돌려 보고 시작→끝 확인해서 고치기 되풀이도 만들어줘"): `Trial`(스레드) 한 번의 흐름 = ① 처음 상태로(FACTORY I/O (Run) 태그가 이어져 있으면 껐다 켜서 장면 리셋 + PLC 0, 없으면 이어서 돌리고 그렇게 적음)
   ② PLC RUN + 시작 버튼을 0.5초 대신 누름(PLC의 그 입력을 잠깐 강제) ③ `fixer.Recorder`의 기록에서 **시작 지점 센서가 켜진 뒤 끝 지점 센서가 켜지면 성공**, 제한 시간이 지나면 실패
   ④ 실패면 `fixer.propose(…, record_since=t0, images=화면 캡처)`(문제 글 = 목표·본 것·리셋 여부·공정 설계 글) → 수정안을 `Api.fix_apply`로 **확인 없이 바로 적용** → 다음 번. 마지막 번에는 AI를 안 부른다.

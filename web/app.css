@@ -899,3 +899,22 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .ai-body { margin: 0; padding-left: 16px; line-height: 1.6; } .ai-body li { margin: 1px 0; }
 .ai-item:not(:has(.ai-head)) { grid-template-columns: 1fr; }
 @media (max-width: 1500px) { .ai-item { grid-template-columns: 1fr; } }
+
+/* QA 세션 상황판 */
+.pane-btn.qa { border-color: #14803C; color: #0E5E2B; font-weight: 700; } .pane-btn.qa.on { background: #DDF3E4; }
+.qa-board { border-bottom: 2px solid #14803C; padding: 6px 8px; max-height: 46vh; overflow: auto; font-size: 0.9em; }
+.qa-head { display: flex; flex-wrap: wrap; gap: 5px 8px; align-items: center; } .qa-head .grow { flex: 1; }
+.qa-head span.ok, .qa-pre span.ok { color: #14803C; } .qa-head span.bad, .qa-pre span.bad { color: #C5221F; font-weight: 600; }
+.qa-head input { width: 54px; }
+.qa-pre { display: flex; flex-wrap: wrap; gap: 3px 10px; margin-top: 3px; } .qa-note { flex-basis: 100%; color: #8A4B00; margin-top: 3px; }
+.qa-em { margin-top: 5px; padding: 3px 6px; border-radius: 4px; background: #EEF7F0; } .qa-em.bad { background: #FDECEC; }
+.qa-lines { display: grid; gap: 4px; margin-top: 5px; }
+.qa-line { border: 1px solid var(--line); border-left: 4px solid #14803C; border-radius: 4px; padding: 3px 7px; cursor: pointer; }
+.qa-line.idle { border-left-color: #9AA0A6; } .qa-line.stall { border-left-color: #D98A00; background: #FFF6E3; }
+.qa-l1 { display: flex; gap: 8px; align-items: center; } .qa-step { white-space: nowrap; } .qa-done { white-space: nowrap; color: var(--muted); }
+.qa-bar { flex: 1; height: 6px; border-radius: 3px; background: #E3E6EA; overflow: hidden; min-width: 40px; } .qa-bar i { display: block; height: 100%; background: #14803C; }
+.qa-line.stall .qa-bar i { background: #D98A00; }
+.qa-l2 { color: var(--muted); margin-top: 1px; } .qa-name { color: inherit; font-weight: 600; } .qa-secs { white-space: nowrap; }
+.qa-warn { color: #9A5B00; }
+
+.fv-x { display: none !important; }   /* Factory IO 화면 창에서 뺀 단추(리셋·카메라 번호·마우스 조작·다시 조사) — 카메라는 배치도 아래 카메라 줄로 */

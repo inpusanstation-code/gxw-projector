@@ -337,6 +337,9 @@ def suggest(scene: dict, layout: dict, emitter: int | None = None) -> dict:
         always += [d for d in feeders[-1]["runs"] if d not in always]
         for i in own:
             line_of.setdefault(i, f"시작 {len(feeders) + 1}")
+    for e in emitters:                                        # 줄을 못 찾은 Emitter(곁에 컨베이어가 없거나 다른 Emitter와 같은 컨베이어)도 운전 중에는 낸다 —
+        if (t := _run_tag(e)) and t["device"] not in always:  # 사용자: "돌리니까 emitter에서 아이템들이 한꺼번에 나오질 않는다"
+            always.append(t["device"])
     ls = _line_steps(layout, tr["parts"], always)             # 본 흐름을 센서로 나눈 단계 (spans[k] = k번째 단계가 맡는 경로 구간)
     steps, spans, start_dev, end_dev = ls["steps"], ls["spans"], ls["start"], ls["end"]
     if not steps:

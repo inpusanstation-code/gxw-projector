@@ -88,6 +88,9 @@ def test_design_fix_rebuilds_the_ladder_saves_the_design_and_can_be_undone(scene
         api.scene_spec_save(str(scene_path), SPEC)
         assert api.design_info()["has"] and api.design_info()["steps"] == 2 and not api.design_fix_start({"problem": ""})["ok"]
         api._rt.plc.write("D200", 1)                                                    # 1단계에서 멈춰 있다
+        q = api.qa_state()                                                              # QA 상황판: 줄마다 지금 단계·기다리는 것
+        assert q["ok"] and q["design"] and len(q["lines"]) == 1 and q["lines"][0]["k"] == 1 and q["lines"][0]["n"] == 2 and q["lines"][0]["step"] == "이송"
+        assert q["lines"][0]["wait"]["type"] in ("on", "off", "time", "cmp") and q["lines"][0]["secs"] >= 0 and isinstance(q["emitters"], list)
         s = api.design_fix_start({"problem": "상자가 안 움직인다"})
         assert s["ok"]
         for _ in range(300):

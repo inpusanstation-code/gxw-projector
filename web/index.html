@@ -266,10 +266,10 @@
     <div class="tutor-grip" id="tutorGrip" title="끌어서 폭 조절 · 두 번 누르면 기본 폭"></div>
     <div class="pane-title"><span>AI 해설 <small id="tutorAi"></small></span><button class="pane-btn" id="tutorFontDown" title="글자 작게">가−</button><button class="pane-btn" id="tutorFontUp" title="글자 크게">가+</button><button class="pane-btn" id="tutorWide" title="넓게 / 기본 폭">넓게</button><button class="pane-btn" id="tutorLevel" title="설명 수준">초급</button><button class="pane-x" id="tutorClose" title="닫기 (F1 옆 해설 메뉴에서 다시)">×</button></div>
     <div class="tutor-topics" id="tutorTopics"></div>
-    <div class="tutor-list view-scroll" id="tutorList"><p class="tutor-empty">아래 칸에 바로 물어보세요 — 이 파일과 이어진 Factory IO 장면·지금 값을 바탕으로 답합니다.<br>위 단추는 자주 묻는 주제입니다. 회로·장치 해설은 래더에서 먼저 그 자리를 누릅니다.</p></div>
+    <div class="qa-board" id="qaBoard" hidden></div><div class="tutor-list view-scroll" id="tutorList"><p class="tutor-empty">아래 칸에 바로 물어보세요 — 이 파일과 이어진 Factory IO 장면·지금 값을 바탕으로 답합니다.<br>위 단추는 자주 묻는 주제입니다. 회로·장치 해설은 래더에서 먼저 그 자리를 누릅니다.</p></div>
     <div class="tutor-foot"><div class="tutor-focus" id="tutorFocus" hidden></div><textarea id="tutorInput" class="clearable" rows="2" placeholder="무엇이든 바로 물어보기 (Enter) · 앞 대화와 상관없이 새로 묻기 Alt+Enter · Factory IO에서 본 문제를 적고 [문제 고치기]"></textarea>
       <div class="tutor-btns"><button class="btn primary small" id="tutorSend" title="지금 카드에 이어서 묻기 (Enter) — 카드가 없으면 새 질문">보내기</button><button class="btn small" id="tutorNew" title="앞 대화와 상관없이 새로 묻기 (Alt+Enter)">새 질문</button><button class="btn small" id="tutorStop" hidden>멈춤</button><button class="btn small fix" id="fixSend" title="적은 문제를 AI가 기록과 래더에서 찾아 고칠 안을 낸다 (Ctrl+Enter)">문제 고치기</button><button class="btn small fix" id="assumeBtn" hidden title="래더를 만들 때 AI가 임의로 정한 분류 기준·방향·시간을 돌려 본 뒤 정한다 — 바꾼 값으로 설계와 래더를 고친다">분류·설정 정하기</button><button class="btn small fix" id="designSend" hidden title="돌려 본 뒤: 적은 문제를 AI가 기록에서 찾아 공정 설계를 고치고, 고친 설계로 래더를 다시 만든다 — 수정이 설계에 남는다 (Ctrl+Shift+Enter)">설계 고치기</button></div></div>
-    <div class="tutor-opts"><label title="켜면 AI의 수정안을 확인 없이 바로 넣고, 몇 초 뒤 고쳐졌는지 보고 안 됐으면 다시 고친다(최대 3번)"><input type="checkbox" id="fixAuto"> 자동 적용</label><button class="pane-btn" id="fixUndo" disabled title="마지막으로 적용한 수정을 되돌린다">되돌리기</button><button class="pane-btn" id="trialBtn" title="래더를 Factory IO에 붙여 돌려 보고, 시작 지점에서 끝 지점까지 가는지 확인해서 안 되면 AI가 고치고 다시 돌린다">자동 시운전…</button><button class="pane-btn" id="fixRecord" title="AI가 보는 기록: 장치가 바뀐 순간">기록 보기</button></div>
+    <div class="tutor-opts"><label title="켜면 AI의 수정안을 확인 없이 바로 넣고, 몇 초 뒤 고쳐졌는지 보고 안 됐으면 다시 고친다(최대 3번)"><input type="checkbox" id="fixAuto"> 자동 적용</label><button class="pane-btn" id="fixUndo" disabled title="마지막으로 적용한 수정을 되돌린다">되돌리기</button><button class="pane-btn qa" id="qaBtn" title="래더를 Factory IO에 붙여 돌리면서(연결 · PLC RUN · ▶) Factory IO 화면과 배치도, 줄마다 지금 단계·기다리는 센서를 실시간으로 보고, 멈춘 곳을 그 자리에서 AI에게 고치게 한다">QA 세션</button><button class="pane-btn" id="trialBtn" title="래더를 Factory IO에 붙여 돌려 보고, 시작 지점에서 끝 지점까지 가는지 확인해서 안 되면 AI가 고치고 다시 돌린다">자동 시운전…</button><button class="pane-btn" id="fixRecord" title="AI가 보는 기록: 장치가 바뀐 순간">기록 보기</button></div>
   </aside>
 </main>
     <div class="split-h" id="watchSplit" title="끌어서 높이 조절"></div>
@@ -308,13 +308,13 @@
   <div class="fv-bar" id="fvBar">
     <button id="fvRun" data-ctl="run" title="Factory IO 실행 / 정지 (FACTORY I/O (Run) 태그) — 정지하면 장면이 처음 상태로 돌아간다">▶ 실행</button>
     <button id="fvPause" data-ctl="pause" title="일시정지 / 계속 (FACTORY I/O (Pause) 태그)">⏸ 일시정지</button>
-    <button id="fvReset" data-ctl="reset" title="리셋 (FACTORY I/O (Reset) 태그를 잠깐 켠다)">⟲ 리셋</button>
-    <label id="fvCamBox" title="Factory IO에 저장해 둔 카메라 번호로 전환 (FACTORY I/O (Camera Position) 태그)">카메라 <input type="number" id="fvCam" min="0" max="99" value="0"></label>
+    <button id="fvReset" class="fv-x" data-ctl="reset" title="리셋 (FACTORY I/O (Reset) 태그를 잠깐 켠다)">⟲ 리셋</button>
+    <label id="fvCamBox" class="fv-x" title="Factory IO에 저장해 둔 카메라 번호로 전환 (FACTORY I/O (Camera Position) 태그)">카메라 <input type="number" id="fvCam" min="0" max="99" value="0"></label>
     <button class="fio-refresh" data-fiorefresh title="Factory IO를 닫고 이 프로젝트의 장면을 다시 연 뒤, Modbus 서버가 뜨면 앱 연결 → 실행(▶) → 연동 확인까지 한 번에 한다">⟳ 새로 고침</button>
     <span class="fv-state" id="fvState"></span><span class="grow"></span>
-    <label class="fv-mouse" title="이 창에서 한 클릭·끌기·휠을 Factory IO 창에 전달한다(실험). Factory IO가 받아 주지 않으면 아무 일도 안 일어난다 — 그때는 Factory IO 창에서 직접 조작"><input type="checkbox" id="fvMouse"> 마우스 조작(실험)</label>
+    <label class="fv-mouse fv-x" title="이 창에서 한 클릭·끌기·휠을 Factory IO 창에 전달한다(실험). Factory IO가 받아 주지 않으면 아무 일도 안 일어난다 — 그때는 Factory IO 창에서 직접 조작"><input type="checkbox" id="fvMouse"> 마우스 조작(실험)</label>
     <button id="fvMapBtn" title="이 프로젝트에 이어진 장면의 배치도를 같이 본다 — 설비를 눌러 그 자리의 래더로 가거나 AI에게 그 설비에 대해 묻고 고친다">배치도</button>
-    <button id="fvReload" title="제어 태그를 다시 조사 (장면·드라이버를 바꿨을 때)">↻</button>
+    <button id="fvReload" class="fv-x" title="제어 태그를 다시 조사 (장면·드라이버를 바꿨을 때)">↻</button>
   </div>
   <div class="fv-why" id="fvWhy" hidden></div>
   <div class="fv-mapbox" id="fvMapBox" hidden>

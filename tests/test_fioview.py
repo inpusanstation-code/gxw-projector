@@ -630,7 +630,7 @@ def test_stream_api_is_off_where_it_cannot_capture(tmp_path, monkeypatch):
         assert "찾지 못했습니다" in api.fio_view_info()["error"]
         fioview._WIN["win"] = None
         monkeypatch.setattr(fioview, "find_window", lambda pid=None: {"hwnd": 1, "title": "Factory I/O", "w": 1600, "h": 900, "min": False})
-        assert api.fio_view_info() == {"ok": True, "cw": 1600, "ch": 900, "title": "Factory I/O"}
+        assert api.fio_view_info() == {"ok": True, "fps": 0, "cw": 1600, "ch": 900, "title": "Factory I/O"}
         r = api.fio_stream(5000)
         assert r["ok"] and r["url"].endswith("?w=1920") and api.fio_stream(640)["url"].split("?")[0] == r["url"].split("?")[0]   # 서버는 하나
     finally:
