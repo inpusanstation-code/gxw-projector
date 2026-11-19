@@ -829,6 +829,20 @@ class Api:
             return {"ok": False, "error": f"흐름을 잡지 못했습니다 ({type(e).__name__}: {e})"}
         return r
 
+    def scene_spec_branch(self, path, route, part):
+        """사용자가 배치도에서 짚은 설비에서 시작하는 분기(본 흐름 route = {parts, …}에서 갈라지는 것) — 앱이 못 찾은 분기점을 알려 줄 때"""
+        from gxw_ladder import factoryio
+        try:
+            sc = factoryio.read_scene(path)
+            lay = factoryio.read_layout(path, sc)
+            main = [int(i) for i in (route or {}).get("parts") or []]
+            b = flowauto.branch(lay, main, int(part))
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"분기를 따라가지 못했습니다 ({type(e).__name__}: {e})"}
+        if not b:
+            return {"ok": False, "error": "그 설비는 분기로 넣을 수 없습니다 — 본 흐름(주황 선)에 없는 컨베이어를, 본 흐름 가까이에서 갈라지는 것으로 고르세요"}
+        return {"ok": True, "branch": b}
+
     def scene_spec_revise(self, req):
         """지금 공정 설계를 사용자의 말대로 AI가 고친다 — req = {path, spec, feedback, route}. 오래 걸려 스레드에서, 화면은 scene_spec_poll로 묻는다."""
         from gxw_ladder import factoryio

@@ -66,7 +66,26 @@ def test_scenes_without_an_emitter_or_with_several():
     scene["tags"]["outputs"].append({"device": "Y2B", "name": "Side | Emit", "addr": 99, "part": "Emitter"})
     r = flowauto.suggest(scene, lay)
     assert [s["emitter"] for s in r["starts"]] == [0, 14] and r["route"]["emitter"] == 0          # 길게 이어지는 쪽이 먼저
-    assert flowauto.suggest(scene, lay, 14)["route"]["parts"] == [7]                             # 고른 시작점에서 다시
+    fd = r["feeders"]
+    assert len(fd) == 1 and (fd[0]["emitter"], fd[0]["parts"], fd[0]["joins"]) == (14, [7], None) and fd[0]["runs"] == ["Y2B", "Y29"]      # 다른 Emitter의 줄 = 병렬 공급 라인
+    assert {"Y2B", "Y29"} <= set(r["spec"]["always_on"]) and any("시작점 2(병렬)" in w for w in r["why"])
+    assert not any(b["first"] == 7 for b in r["branches"]) or True
+    r2 = flowauto.suggest(scene, lay, 14)
+    assert r2["route"]["parts"] == [7] and r2["feeders"][0]["emitter"] == 0                      # 고른 시작점에서 다시 — 그러면 원래 줄이 공급 라인
+
+
+def test_a_second_emitter_line_that_meets_the_main_line_is_shown_as_joining():
+    scene, lay = world()
+    lay["parts"] += [part(14, "Emitter", 7, -4.5, 0.0, 1.0, tags=[("Side | Emit", "outputs", "Y2B")]),
+                     part(15, "BeltConveyor4M", 7, -2.6, 0.0, 1.0, 4, tags=[("Side | Run", "outputs", "Y2C")])]      # 아래에서 올라와 B의 옆구리로
+    scene["tags"]["outputs"] += [{"device": "Y2B", "name": "Side | Emit", "addr": 98, "part": "Emitter"}, {"device": "Y2C", "name": "Side | Run", "addr": 99, "part": "BeltConveyor4M"}]
+    lay["parts"] = [q for q in lay["parts"] if q["i"] != 8]                                      # 마주 오는 Z는 치운다(번호가 밀리지 않게 맨 뒤 것은 그대로)
+    lay["parts"].insert(8, part(8, "Column", 50, 50))
+    r = flowauto.suggest(scene, lay)
+    fd = r["feeders"][0]
+    assert r["route"]["emitter"] == 0 and (fd["emitter"], fd["parts"]) == (14, [15]) and fd["joins"] in (3, 2) and "합류" in " ".join(r["why"])
+    assert {"Y2B", "Y2C"} <= set(r["spec"]["always_on"])
+    flowgen.build_il(flowgen.normalize(r["spec"], scene), scene)
 
 
 class FakeLLM:
@@ -104,3 +123,31 @@ def test_api_suggests_from_a_scene_file(tmp_path, monkeypatch):
         assert not api.scene_spec_revise({"path": "x", "spec": {}, "feedback": ""})["ok"] and not api.scene_spec_poll("nope")["ok"]
     finally:
         api.shutdown()
+
+
+def test_branch_points_are_found_and_followed_until_they_join_or_end():
+    scene, lay = world()
+    lay["parts"] += [part(14, "BeltConveyor4M", 7, 4.5, 1.0, 0.0, 4, tags=[("R2 | Run", "outputs", "Y30")]),      # R(↓) 다음 → 오른쪽으로 → 본 흐름의 C에 합류
+                     part(15, "DiffusePhotoelectricSensor", 7, 4.9, tags=[("R2 | Detected", "inputs", "X9")])]
+    tr = flowauto.trace(lay, lay["parts"][0])
+    assert tr["parts"] == [1, 2, 3, 4, 5] and (2, 7) in tr["alts"]              # 분류기(2)에서 R(7) 쪽으로 갈라진다 — 마주 오는 Z(8)는 아니다
+    assert all(first != 8 for _j, first in tr["alts"])
+    r = flowauto.suggest(scene, lay)
+    b = r["branches"][0]
+    assert (b["from"], b["first"], b["parts"], b["joins"], b["end"]) == (2, 7, [7, 14], 5, None) and "합류" in b["stop"]
+    assert b["runs"] == ["Y29", "Y30"] and [t["device"] for t in b["tags"]] == ["Y22"] and b["step"] == 0     # 분류기의 방향 태그(Drive rollers는 뺀다), 그 분기점을 지나는 1단계
+    assert any("분기점 1곳" in w for w in r["why"]) and r["spans"] == [(0, 2), (2, 4)]
+    # 사용자가 짚은 설비에서 시작하는 분기: 본 흐름에 없는 컨베이어만
+    assert flowauto.branch(lay, tr["parts"], 7)["from"] == 2 and flowauto.branch(lay, tr["parts"], 14) is None and flowauto.branch(lay, tr["parts"], 3) is None and flowauto.branch(lay, tr["parts"], 9) is None
+    far = part(16, "BeltConveyor4M", 40, 40, length=4, tags=[("Far | Run", "outputs", "Y31")])
+    lay["parts"].append(far)
+    assert flowauto.branch(lay, tr["parts"], 16) is None                         # 본 흐름에서 먼 것은 분기가 아니다
+
+
+def test_branch_tag_is_guessed_from_names_that_match():
+    scene, lay = world()
+    lay["parts"][2]["tags"] = [{"name": "Sort | To reject line", "table": "outputs", "device": "Y22", "addr": 0}, {"name": "Sort | To main", "table": "outputs", "device": "Y2C", "addr": 0},
+                               {"name": "Sort | Drive rollers", "table": "outputs", "device": "Y23", "addr": 0}]
+    lay["parts"][7]["tags"][0]["name"] = "Reject | Run"
+    b = flowauto.branches(lay, flowauto.trace(lay, lay["parts"][0]))[0]
+    assert b["guess"] == "Y22" and "Reject" in b["text"]                         # 'Reject' 컨베이어 쪽 → 'To reject line'

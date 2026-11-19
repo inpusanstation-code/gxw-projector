@@ -61,16 +61,17 @@ def _sensor_tag(p: dict) -> dict | None:
     return next((t for t in ins if re.search(r"detect|sensor|at |감지", t["name"], re.I)), ins[0] if ins else None)
 
 
-def trace(layout: dict, emitter: dict) -> dict:
-    """Emitter에서 흐름을 따라간다 → {parts[설비 번호 순서], end(Remover 번호 또는 None), stop(멈춘 이유)}"""
+def _walk(layout: dict, start: dict, d0, main: set | None = None) -> dict:
+    """start 설비에서 흐름을 따라간다 → {parts, end(Remover), stop, joins(본 흐름에 합류한 설비 번호), alts[(갈라지는 설비, 그쪽 첫 설비)]}.
+    main = 이미 잡은 본 흐름의 설비들 — 거기에 닿으면 '합류'로 끝낸다(분기를 따라갈 때)."""
     parts = layout["parts"]
     nodes = [p for p in parts if _is_conv(p) or p["prefab"] in PASS]
     removers = [p for p in parts if p["prefab"] == "Remover"]
-    start = min((p for p in nodes if _is_conv(p)), key=lambda p: _seg_dist((emitter["x"], emitter["z"]), p), default=None)
-    if not start or _seg_dist((emitter["x"], emitter["z"]), start) > 2.0:
-        return {"parts": [], "end": None, "stop": "Emitter 근처에 컨베이어가 없습니다"}
-    route, seen = [start], {start["i"]}
-    d = (start["fx"], start["fz"]) if start.get("len") else (emitter["fx"], emitter["fz"])
+    route, seen, alts, d = [start], {start["i"]}, [], d0
+
+    def done(stop, end=None, joins=None):
+        return {"parts": [p["i"] for p in route], "end": end, "stop": stop, "joins": joins, "alts": alts}
+
     while len(route) < 80:
         cur = route[-1]
         e = _ends(cur)
@@ -78,10 +79,14 @@ def trace(layout: dict, emitter: dict) -> dict:
         if e:
             d = (cur["fx"], cur["fz"])
         reach = 1.7 if e else PASS.get(cur["prefab"], 2.2)
+        if main:                           # 본 흐름의 설비 옆구리로 들어가는 것도 합류다(들어가는 끝이 아니어도) — Remover보다 먼저 본다
+            near = min(main, key=lambda i: _seg_dist(out, parts[i]))
+            if _seg_dist(out, parts[near]) < 1.3:
+                return done("본 흐름에 합류합니다", joins=near)
         end = next((r for r in removers if math.hypot(r["x"] - out[0], r["z"] - out[1]) < 1.6), None)
         if end:
-            return {"parts": [p["i"] for p in route], "end": end["i"], "stop": "Remover에 닿았습니다"}
-        best, score = None, 1e9
+            return done("Remover에 닿았습니다", end["i"])
+        cands = []
         for c in nodes:
             if c["i"] in seen:
                 continue
@@ -95,14 +100,68 @@ def trace(layout: dict, emitter: dict) -> dict:
             turn = 1 - (cd[0] * d[0] + cd[1] * d[1]) / n                      # 0 = 곧게, 1 = 직각, 2 = 되돌아감
             if ce and turn > 1.6:
                 continue                                                      # 마주 오는 컨베이어로는 안 넘어간다
-            s = dist + 0.8 * turn + (0.0 if ce else 0.15)
-            if s < score:
-                best, score = c, s
-        if not best:
-            return {"parts": [p["i"] for p in route], "end": None, "stop": "더 이어지는 컨베이어를 찾지 못했습니다"}
+            cands.append((dist + 0.8 * turn + (0.0 if ce else 0.15), c))
+        if not cands:
+            return done("더 이어지는 컨베이어를 찾지 못했습니다")
+        cands.sort(key=lambda x: x[0])
+        best = cands[0][1]
+        if main and best["i"] in main:
+            return done("본 흐름에 합류합니다", joins=best["i"])
+        # 갈림: 고르지 않은 쪽 가운데 곧은 컨베이어로 바로 들어가는 것(가까운 것만 — 멀리 스친 것은 뺀다)
+        if best["prefab"] not in PASS:                        # 분류기 앞에서는 적지 않는다 — 다음 번에 그 분류기에서 갈라지는 것으로 적힌다
+            alts += [(cur["i"], c["i"]) for sc, c in cands[1:] if _ends(c) and math.hypot(_ends(c)[0][0] - out[0], _ends(c)[0][1] - out[1]) <= 1.3 and (not main or c["i"] not in main)]
         route.append(best)
         seen.add(best["i"])
-    return {"parts": [p["i"] for p in route], "end": None, "stop": "경로가 너무 깁니다"}
+    return done("경로가 너무 깁니다")
+
+
+def trace(layout: dict, emitter: dict) -> dict:
+    """Emitter에서 흐름을 따라간다 → {parts[설비 번호 순서], end(Remover 번호 또는 None), stop(멈춘 이유), alts[(갈라지는 설비, 그쪽 첫 설비)]}"""
+    convs = [p for p in layout["parts"] if _is_conv(p)]
+    start = min(convs, key=lambda p: _seg_dist((emitter["x"], emitter["z"]), p), default=None)
+    if not start or _seg_dist((emitter["x"], emitter["z"]), start) > 2.0:
+        return {"parts": [], "end": None, "stop": "Emitter 근처에 컨베이어가 없습니다", "alts": [], "joins": None}
+    return _walk(layout, start, (start["fx"], start["fz"]) if start.get("len") else (emitter["fx"], emitter["fz"]))
+
+
+def branch(layout: dict, main: list[int], first: int, junction: int | None = None) -> dict | None:
+    """본 흐름(main)에서 갈라지는 분기 하나: first = 그쪽 첫 설비 → {from(갈라지는 설비), parts, joins, end, stop, text, tags(갈라지는 설비의 태그 — 보내는 방향을 고를 것), guess(이름이 닮은 태그), runs(분기 컨베이어의 장치)}.
+    junction을 안 주면(사용자가 배치도에서 짚은 경우) 그 설비로 들어가는 끝에서 가장 가까운 본 흐름의 설비."""
+    parts = layout["parts"]
+    if first in main or not (0 <= first < len(parts)) or not (_is_conv(parts[first]) or parts[first]["prefab"] in PASS):
+        return None
+    f = parts[first]
+    e = _ends(f)
+    into = e[0] if e else (f["x"], f["z"])
+    if junction is None:
+        junction = min(main, key=lambda i: _seg_dist(into, parts[i]), default=None)
+        if junction is None or _seg_dist(into, parts[junction]) > 3.0:
+            return None
+    w = _walk(layout, f, (f["fx"], f["fz"]), set(main))
+    j = parts[junction]
+    words = {x.lower() for i in w["parts"][:3] for t in parts[i]["tags"] for x in re.findall(r"[A-Za-z가-힣]{3,}", t["name"].split(" | ")[0])}
+    tags = [{"device": t["device"], "name": t["name"]} for t in j["tags"] if t["table"] == "outputs" and t.get("device") and not DRIVE.search(t["name"])]
+    guess = next((t["device"] for t in tags if any(x in t["name"].split(" | ")[-1].lower() for x in words)), "")
+    runs = [t["device"] for i in w["parts"] for t in (_run_tag(parts[i]),) if t]
+    name = lambda i: (parts[i]["tags"][0]["name"].split(" | ")[0] if parts[i]["tags"] else parts[i]["prefab"])  # noqa: E731
+    text = " → ".join(dict.fromkeys(name(i) for i in w["parts"]))
+    return {"from": junction, "from_name": name(junction), "first": first, "parts": w["parts"], "joins": w["joins"], "end": w["end"], "stop": w["stop"],
+            "text": text, "tags": tags, "guess": guess, "runs": list(dict.fromkeys(runs))}
+
+
+def branches(layout: dict, tr: dict) -> list[dict]:
+    """본 흐름에서 알아서 찾은 분기들(갈림마다 하나, 많아야 12개)"""
+    out, seen = [], set()
+    for junction, first in tr.get("alts") or []:
+        if first in seen:
+            continue
+        b = branch(layout, tr["parts"], first, junction)
+        if b:
+            out.append(b)
+            seen.update(b["parts"])
+        if len(out) >= 12:
+            break
+    return out
 
 
 def _sensors(layout: dict, route: list[int]) -> list[dict]:
@@ -161,7 +220,27 @@ def suggest(scene: dict, layout: dict, emitter: int | None = None) -> dict:
     always += [t["device"] for e in emitters if e["i"] != em["i"] and traced[e["i"]]["parts"][:1] == tr["parts"][:1] for t in (_run_tag(e),) if t and t["device"] not in always]
     if tr["end"] is not None and (t := _run_tag(parts[tr["end"]])):
         always.append(t["device"])
-    steps = []
+    # Emitter가 여럿 = 시작점이 여럿인(병렬로 도는) 공장. 고른 시작점의 줄이 본 흐름이고, 나머지 Emitter의 줄은 '공급 라인'으로 같이 잡는다:
+    # 본 흐름과 만나는 데까지가 그 줄의 몫(만나면 합류, 안 만나면 따로 끝까지 가는 줄). 공정 설계는 순서 하나라서 공급 라인의 Emitter·컨베이어는 '늘 켜 둘 설비'에 넣는다.
+    feeders, main_set, taken = [], set(tr["parts"]), {tr["parts"][0]}
+    for e in emitters:
+        t2 = traced[e["i"]]
+        if e["i"] == em["i"] or not t2["parts"] or t2["parts"][0] in taken:
+            continue
+        taken.add(t2["parts"][0])
+        if t2["parts"][0] in main_set:                        # 본 흐름의 설비 위에 바로 놓인 Emitter
+            own, joins, fend = [], t2["parts"][0], None
+        else:                                                 # 본 흐름과 만나는 데까지 따라간다(옆구리로 들어가는 것도 합류)
+            f0 = parts[t2["parts"][0]]
+            w = _walk(layout, f0, (f0["fx"], f0["fz"]) if f0.get("len") else (e["fx"], e["fz"]), main_set)
+            own, joins, fend = w["parts"], w["joins"], w["end"]
+        runs = [x["device"] for x in [_run_tag(o) for o in emitters if traced[o["i"]]["parts"][:1] == t2["parts"][:1]] + [_run_tag(parts[i]) for i in own] if x]
+        if fend is not None and (x := _run_tag(parts[fend])):
+            runs.append(x["device"])
+        feeders.append({"emitter": e["i"], "name": (e["tags"][0]["name"] if e["tags"] else "Emitter"), "parts": own, "joins": joins, "end": fend, "runs": list(dict.fromkeys(runs)),
+                        "text": " → ".join(dict.fromkeys((parts[i]["tags"][0]["name"].split(" | ")[0] if parts[i]["tags"] else parts[i]["prefab"]) for i in own)) or "(바로 합류)"})
+        always += [d for d in feeders[-1]["runs"] if d not in always]
+    steps, spans = [], []                                                     # spans[k] = k번째 단계가 맡는 경로 구간 (처음, 끝)
     if len(sens) >= 2:
         first = sens[0]
         always += [run[k]["device"] for k in range(first["at"] + 1) if run[k] and run[k]["device"] not in always]
@@ -176,13 +255,16 @@ def suggest(scene: dict, layout: dict, emitter: int | None = None) -> dict:
             if not outs and steps:
                 steps[-1]["until"] = {"type": "on", "dev": b["dev"]}          # 켤 것이 없는 구간은 앞 단계에 붙인다
                 steps[-1]["name"] = steps[-1]["name"].split(" → ")[0] + " → " + b["name"].split(" | ")[0]
+                spans[-1] = (spans[-1][0], b["at"])
                 continue
             steps.append({"name": f"{a['name'].split(' | ')[0]} → {b['name'].split(' | ')[0]}"[:40], "outs": outs, "sets": [], "sort": [], "until": {"type": "on", "dev": b["dev"]}})
-        steps = steps[:STEP_MAX]
+            spans.append((a["at"], b["at"]))
+        steps, spans = steps[:STEP_MAX], spans[:STEP_MAX]
         start_dev, end_dev = first["dev"], steps[-1]["until"]["dev"] if steps else sens[-1]["dev"]
     else:
         outs = [run[k]["device"] for k in run if run[k] and run[k]["device"] not in always]
         steps = [{"name": "이송", "outs": outs, "sets": [], "sort": [], "until": {"type": "time", "sec": 10}}]
+        spans = [(0, len(tr["parts"]) - 1)]
         start_dev, end_dev = (sens[0]["dev"] if sens else ""), ""
     used = set(always) | {d for s in steps for d in s["outs"]}
     loose = [{"part": i, "prefab": parts[i]["prefab"], "devices": [t["device"] for t in parts[i]["tags"] if t["table"] == "outputs" and t.get("device") and t["device"] not in used]}
@@ -194,15 +276,27 @@ def suggest(scene: dict, layout: dict, emitter: int | None = None) -> dict:
            f"흐름({len(tr['parts'])}개 설비): {path_names}",
            f"끝: {tr['stop']}" + (f" ({parts[tr['end']]['tags'][0]['name']})" if tr["end"] is not None and parts[tr["end"]]["tags"] else ""),
            f"경로 위의 센서 {len(sens)}개를 지나가는 순서로 단계 {len(steps)}개로 나눴습니다." if len(sens) >= 2 else "경로 위에 센서가 부족해 한 단계(10초)로 두었습니다 — 넘어가는 조건을 고치세요."]
+    for n, fd in enumerate(feeders, 2):
+        tail = (f"{(parts[fd['joins']]['tags'][0]['name'].split(' | ')[0] if parts[fd['joins']]['tags'] else parts[fd['joins']]['prefab'])}에서 본 흐름에 합류" if fd["joins"] is not None
+                else "본 흐름과 만나지 않고 따로 갑니다" + (" (Remover까지)" if fd["end"] is not None else ""))
+        why.append(f"시작점 {n}(병렬): {fd['name']} → {fd['text']} — {tail}. 이 줄의 Emitter·컨베이어는 '늘 켜 둘 설비'에 넣었습니다.")
+    brs = branches(layout, tr)
+    for b in brs:                                                             # 그 분기점을 지나는 단계(분류 기준을 넣을 곳) — 시작 지점 앞이면 1단계
+        at = tr["parts"].index(b["from"])
+        b["step"] = next((k for k, (lo, hi) in enumerate(spans) if lo <= at <= hi), 0 if not spans or at < spans[0][0] else len(spans) - 1)
+    if brs:
+        why.append(f"분기점 {len(brs)}곳을 찾았습니다(본 흐름은 곧게 가는 쪽으로 잡았습니다): " + " / ".join(f"{b['from_name']}에서 {b['text'].split(' → ')[0]} 쪽" for b in brs)
+                   + " — 아래 [분기점]에서 보내는 조건을 정해 넣으세요.")
     if loose:
         why.append("자동으로 정하지 못한 설비(분류 방향·가공 시작·되돌리기 등): " + ", ".join(f"{d} {names.get(d, '')}".strip() for x in loose for d in x["devices"]))
     if len(starts) > 1:
-        why.append(f"이 장면에는 Emitter가 {len(starts)}개 있습니다 — 가장 길게 이어지는 쪽을 골랐고, [시작점]에서 바꿀 수 있습니다.")
+        why.append(f"이 장면에는 Emitter가 {len(starts)}개 있습니다 — 가장 길게 이어지는 쪽을 본 흐름(단계로 나눈 줄)으로 골랐고 [시작점]에서 바꿀 수 있습니다. "
+                   "나머지는 병렬로 도는 공급 라인입니다(지금은 단계 없이 늘 돌립니다 — 멈추고 보내는 조건이 필요하면 [흐름 고치기]에 적으세요).")
     note = "앱이 배치에서 자동으로 잡은 흐름:\n" + "\n".join("- " + w for w in why)
     spec = {"start_btn": sb, "stop_btn": pb, "stop_nc": True, "auto_start": not sb, "start": start_dev, "end": end_dev, "repeat": True,
             "always_on": always, "steps": steps, "note": note}
     return {"ok": True, "spec": spec, "route": {"parts": tr["parts"], "sensors": [s["part"] for s in sens], "end": tr["end"], "emitter": em["i"]},
-            "starts": starts, "why": why, "loose": loose}
+            "starts": starts, "why": why, "loose": loose, "branches": brs, "spans": spans, "feeders": feeders}
 
 
 # ---------------------------------------------------------------- 사용자의 말대로 AI가 고친다

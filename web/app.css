@@ -747,3 +747,17 @@ body[data-lmode="write"] .mode-sb { color: #fff; background: #1D4FC0 !important;
 .sc-map .route polyline { fill: none; stroke: #E8780C; stroke-width: 0.28; stroke-linejoin: round; stroke-linecap: round; opacity: 0.85; pointer-events: none; }
 .sc-map .route path { fill: #B45309; pointer-events: none; }
 .sc-map .route text { font-size: 0.9px; font-weight: 700; fill: #B45309; text-anchor: middle; pointer-events: none; }
+
+/* 분기점 */
+.sc-branches { border: 1px solid var(--line); border-radius: 5px; padding: 6px 9px; margin: 0 0 8px; font-size: 0.86rem; }
+.sc-branch { border-top: 1px dashed var(--line); margin-top: 6px; padding-top: 6px; }
+.sc-branch.on { background: #F1FAF3; }
+.sc-branch .sp-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 2px; }
+.sc-branch select { max-width: 300px; }
+.sc-map .route polyline.br { stroke: #E8780C; stroke-width: 0.18; stroke-dasharray: 0.45 0.35; opacity: 0.8; }
+.sc-map .route polyline.br.on { stroke: #2E9E4F; }
+.sc-map .route .brdot { fill: #fff; stroke: #B45309; stroke-width: 0.14; }
+.sc-map .route text.brtx { font-size: 0.75px; }
+.sp-step.flash { outline: 2px solid #E8780C; outline-offset: 2px; }
+.sc-map .route polyline.fd { stroke: #0E8A8A; stroke-width: 0.22; opacity: 0.85; }
+.sc-map .route text.fdtx { fill: #0B6B6B; font-size: 0.8px; }

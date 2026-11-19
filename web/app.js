@@ -535,7 +535,7 @@ function scShowScene(r) {
   SC.layout = r.layout; SC.camBase = r.cam_base || 0; SC.camTag = r.cam_tag !== false; MAPVIEW.cam = -1; MAPVIEW.camWarned = false;
   scRenderMap();
   scMarkPicks(); scLiveTick();
-  SC.route = null; SC.specBefore = null; SCMAP.setRoute(null);
+  SC.route = null; SC.specBefore = null; SCMAP.setRoute(null); $("#scBranches").hidden = true;
   $("#scAutoWhy").hidden = $("#scFixOut").hidden = $("#scFixUndo").hidden = true; $("#scAutoStart").innerHTML = "";
   scAuto(null, !(r.spec && Array.isArray(r.spec.steps)));     // 저장해 둔 설계가 없으면 앱이 먼저 잡아 준다(있으면 경로만 그린다)
 }
@@ -545,15 +545,59 @@ async function scAuto(emitter, apply) {
   let r = null; try { r = await window.pywebview.api.scene_spec_suggest(path, emitter ?? null); } catch (e) { /* 예전 판의 파이썬 */ }
   if (path !== SC.path) return;
   const why = $("#scAutoWhy"), sel = $("#scAutoStart");
-  sel.innerHTML = (r?.starts || []).map((x) => `<option value="${x.emitter}" ${r.route?.emitter === x.emitter ? "selected" : ""}>${esc(x.name)} — 컨베이어 ${x.conveyors}개${x.reaches_remover ? ", 끝까지" : ""}</option>`).join("");
+  sel.innerHTML = (r?.starts || []).map((x) => `<option value="${x.emitter}" ${r.route?.emitter === x.emitter ? "selected" : ""}>본 흐름: ${esc(x.name)} — 컨베이어 ${x.conveyors}개${x.reaches_remover ? ", 끝까지" : ""}</option>`).join("");
   sel.parentElement.hidden = (r?.starts || []).length < 2;
   if (!r?.ok) { if (apply && r?.error) { why.hidden = false; why.innerHTML = `<div class="warn">${esc(r.error)}</div>`; } return; }
-  SC.route = r.route; SCMAP.setRoute(r.route);
+  SC.route = { ...r.route, branches: r.branches || [], spans: r.spans || [], feeders: r.feeders || [] }; SCMAP.setRoute(SC.route);
+  scRenderBranches();
   if (!apply) return;
   SC.spec = r.spec; $("#scGoal").value = "";
   scRenderSpec(); scMarkPicks();
   why.hidden = false;
   why.innerHTML = `<b>앱이 먼저 잡은 흐름</b> — 배치도의 주황 선입니다. 맞는지 보고, 다른 점은 아래 [흐름 고치기]에 말로 적거나 단계를 직접 고치세요.<ul>${r.why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`;
+}
+/* 분기점(파이썬 flowauto.branches·branch): 본 흐름에서 갈라지는 곳. 앱이 찾은 것 + 사용자가 배치도에서 짚은 것(우클릭 → 분기로 넣기).
+   [설계에 넣기] = 분기 컨베이어를 '늘 켜 둘 설비'에, 그 분기점을 지나는 단계에 분류 기준(조건 → 보내는 태그)을 하나 넣는다 — 조건은 사용자가 단계 카드에서 고른다. */
+function scRenderBranches() {
+  const box = $("#scBranches"), list = SC.route?.branches || [];
+  box.hidden = !SC.route;
+  if (!SC.route) return;
+  const names = Object.fromEntries((SC.tags?.outputs || []).map((x) => [x.device, x.name]));
+  box.innerHTML = `<b>분기점</b> <span class="sp-hint">— 본 흐름(주황 선)에서 갈라지는 곳입니다. 배치도에 점선으로 그려집니다. 앱이 못 찾은 곳은 배치도에서 그 컨베이어를 <b>우클릭 → 분기로 넣기</b>.</span>`
+    + (list.length ? "" : `<div class="sp-hint">찾은 분기점이 없습니다.</div>`)
+    + list.map((b, n) => `<div class="sc-branch${b.on ? " on" : ""}" data-br="${n}"><div><b>분기 ${n + 1}</b> · ${esc(b.from_name)}에서 갈라져 → ${esc(b.text)} <span class="sp-hint">(${esc(b.stop)})</span></div>
+      <div class="sp-row"><label>보내는 태그</label><select data-brtag>${`<option value="">— 고르기 —</option>` + b.tags.map((t) => `<option value="${esc(t.device)}" ${(b.tag ?? b.guess) === t.device ? "selected" : ""}>${esc(t.device)} ${esc(t.name)}</option>`).join("")}</select>
+        <span class="sp-hint">${b.tags.length ? "갈라지는 설비가 이 분기 쪽으로 보낼 때 켜는 것" : "갈라지는 설비에 방향 태그가 없습니다 — 조건만 정하면 됩니다"}</span><span class="grow"></span>
+        ${b.on ? `<span class="okc">설계에 넣음 — ${b.step + 1}단계의 분류 기준에서 조건을 고르세요</span>` : `<button class="btn small" data-bradd>설계에 넣기</button>`}${b.user ? `<button class="sp-mini" data-brdel title="이 분기를 목록에서 뺀다">×</button>` : ""}</div>
+      <div class="sp-hint">켜 둘 컨베이어: ${b.runs.map((d) => `${esc(d)} ${esc((names[d] || "").split(" | ")[0])}`).join(", ") || "없음"}</div></div>`).join("");
+}
+$("#scBranches").addEventListener("change", (e) => {
+  const row = e.target.closest("[data-br]"); if (!row || !("brtag" in e.target.dataset)) return;
+  SC.route.branches[+row.dataset.br].tag = e.target.value;
+});
+$("#scBranches").addEventListener("click", (e) => {
+  const row = e.target.closest("[data-br]"); if (!row) return;
+  const n = +row.dataset.br, b = SC.route.branches[n];
+  if (e.target.closest("[data-brdel]")) { SC.route.branches.splice(n, 1); SCMAP.setRoute(SC.route); scRenderBranches(); return; }
+  if (!e.target.closest("[data-bradd]")) return;
+  const tag = b.tag ?? b.guess, k = Math.min(b.step ?? 0, SC.spec.steps.length - 1), st = SC.spec.steps[k];
+  if (b.tags.length && !tag) { toast("이 분기 쪽으로 보낼 때 켜는 태그를 고르세요", true); return; }
+  for (const d of b.runs) if (!SC.spec.always_on.includes(d)) SC.spec.always_on.push(d);       // 분기 쪽 컨베이어는 운전 중 늘 돌린다
+  (st.sort ||= []).push({ when: { type: "on", dev: "" }, outs: tag ? [tag] : [] });
+  b.on = true; b.step = k;
+  scRenderSpec(); scRenderBranches(); SCMAP.setRoute(SC.route);
+  const card = $$("#scSpec .sp-step")[k]; card?.scrollIntoView({ block: "center", behavior: "smooth" }); card?.classList.add("flash"); setTimeout(() => card?.classList.remove("flash"), 2500);
+  toast(`${k + 1}단계에 분류 기준을 넣었습니다 — 어떤 조건일 때 이 분기로 보낼지 고르세요`, false, 7000);
+});
+async function scBranchAt(part) {                           // 배치도에서 짚은 설비를 분기의 첫 설비로
+  if (!SC.route) { toast("먼저 [흐름 자동으로 잡기]로 본 흐름을 잡으세요", true); return; }
+  const r = await api("scene_spec_branch", SC.path, SC.route, part);
+  if (!r?.ok) return;
+  const b = r.branch, at = SC.route.parts.indexOf(b.from);
+  b.user = true; b.step = Math.max(0, SC.spec.steps.findIndex((st, k) => at <= (SC.route.spans?.[k]?.[1] ?? -1)));
+  SC.route.branches = [...(SC.route.branches || []).filter((x) => x.first !== b.first), b];
+  SCMAP.setRoute(SC.route); scRenderBranches();
+  $("#scBranches").scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 $("#scAutoBtn").addEventListener("click", () => {
   if (spFilled() && !confirm("지금 공정 설계를 앱이 자동으로 잡은 흐름으로 바꿉니다. 계속할까요?")) return;
@@ -674,7 +718,18 @@ class LayoutMap {
       arrows += `<path d="M${mx + ux * 0.45} ${my + uy * 0.45}L${mx - ux * 0.3 - uy * 0.32} ${my - uy * 0.3 + ux * 0.32}L${mx - ux * 0.3 + uy * 0.32} ${my - uy * 0.3 - ux * 0.32}z"/>`;
     }
     const tx = (pt, t) => `<text x="${pt[0]}" y="${pt[1] - 1}">${t}</text>`;
-    g.innerHTML = `<polyline points="${pts.map((q) => q.join(",")).join(" ")}"/>${arrows}${tx(pts[0], "시작")}${r.end != null ? tx(pts[pts.length - 1], "끝") : ""}`;
+    const side = (r.branches || []).map((b, n) => {            // 분기: 갈라지는 설비 → 분기의 설비들 → (합류하는 설비) — 점선, 번호
+      const q = [b.from, ...b.parts, b.joins].filter((i) => i != null && P[i]).map((i) => this.xy(P[i].x, P[i].z));
+      if (q.length < 2) return "";
+      const m = q[Math.min(1, q.length - 1)];
+      return `<polyline class="br${b.on ? " on" : ""}" points="${q.map((v) => v.join(",")).join(" ")}"/><circle class="brdot" cx="${q[0][0]}" cy="${q[0][1]}" r="0.5"/><text class="brtx" x="${m[0] + 0.7}" y="${m[1] - 0.5}">분기 ${n + 1}</text>`;
+    }).join("");
+    const feed = (r.feeders || []).map((f, n) => {             // 다른 Emitter에서 오는 병렬 줄: Emitter → 그 줄의 설비들 → (합류하는 설비 또는 Remover)
+      const q = [f.emitter, ...f.parts, f.joins ?? f.end].filter((i) => i != null && P[i]).map((i) => this.xy(P[i].x, P[i].z));
+      if (q.length < 2) return "";
+      return `<polyline class="fd" points="${q.map((v) => v.join(",")).join(" ")}"/><text class="fdtx" x="${q[0][0]}" y="${q[0][1] - 1}">시작 ${n + 2}</text>`;
+    }).join("");
+    g.innerHTML = feed + side + `<polyline points="${pts.map((q) => q.join(",")).join(" ")}"/>${arrows}${tx(pts[0], "시작")}${r.end != null ? tx(pts[pts.length - 1], "끝") : ""}`;
   }
   setMarks(m) {                                              // {start: 장치, end: 장치} → 초록·빨강 고리
     this.marks = m || {};
@@ -998,6 +1053,8 @@ function mapMenu(map, ev, scene, after) {
     toast(`${r.cameras[0]} 을(를) 장면 파일에 넣었습니다 — 다 넣은 뒤 [⟳ Factory IO 새로 고침]을 누르면 Factory IO에 반영됩니다`, false, 9000);
     MAPVIEW.cam = -1; after?.();
   } }];
+  if (map === SCMAP && part && SC.route && !SC.route.parts.includes(part.i) && (part.kind === "conveyor" || /Sorter|Turntable|Transfer/.test(part.prefab)))
+    items.unshift({ label: `여기서 갈라지는 분기로 넣기 — ${(part.tags?.[0]?.name || part.prefab).split(" | ")[0]}`, run: () => scBranchAt(part.i) });
   if (cam && cam.name.startsWith("MY ")) items.push({ label: `카메라 지우기: ${cam.name}`, run: async () => {
     if (!confirm(`${cam.name} 카메라를 장면 파일에서 지웁니다(방향 카메라도 같이). 원본은 백업으로 남습니다.\n\n지우면 그 뒤 카메라의 번호가 당겨지므로, Factory IO에서 장면을 다시 열기 전에는 카메라 전환이 어긋날 수 있습니다.`)) return;
     const r = await api("scene_camera_edit", scene || null, { op: "remove", name: cam.name });

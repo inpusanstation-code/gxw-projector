@@ -64,6 +64,16 @@
   화면(`#scSpecBox`): [흐름 자동으로 잡기] `#scAutoBtn` · 시작점 `#scAutoStart` · 근거 `#scAutoWhy` · [흐름 고치기] `#scFix`/`#scFixBtn`(고친 요약 `#scFixOut`, [고치기 전으로] `SC.specBefore`).
   **저장해 둔 설계가 없는 장면을 열면 자동으로 잡아 넣는다**(`scAuto(null, true)`), 있으면 경로만 그린다. 배치도에는 주황 선 + 화살표(`LayoutMap.setRoute` — Emitter → 설비 가운데들 → Remover, "시작"·"끝").
   **어림이다**: 설비의 폭·분류기가 보내는 방향은 모른다. 갈림길에서는 곧은 쪽을 고른다. tests/test_flowauto.py(작은 배치 · 가짜 AI).
+  **분기점**(사용자: 본 흐름에서 아래로 갈라지는 컨베이어를 가리키며 "엄연히 흐름의 일부이고 분기점인데 알아서 인식하게 하거나 유저가 분기점임을 인식시키게"): `_walk`(따라가기 하나로 — `trace`도 이것)가
+  고르지 않은 쪽 가운데 곧은 컨베이어로 바로 들어가는 것(1.3 m 안)을 `alts[(갈라지는 설비, 그쪽 첫 설비)]`로 모은다(분류기 앞의 컨베이어에서는 안 적고 그 분류기에서 적는다).
+  `branch(layout, main, first, junction)` = 그 분기를 따라감 — 본 흐름의 설비에 닿거나 **옆구리로 들어가면 합류**(Remover보다 먼저 본다), 아니면 Remover·막다른 곳까지 →
+  {from, from_name, parts, joins, end, stop, text, tags(갈라지는 설비의 방향 태그 — DRIVE는 뺌), guess(분기 쪽 이름과 닮은 태그: 'Lid branch' ↔ 'To lid line'), runs(분기 컨베이어), step(그 분기점을 지나는 단계 — `spans`)}.
+  사용자 장면: Feed merge → IN Hold(Remover), IN Route → Lid branch … (본 흐름에 합류). QC 리젝트처럼 분류기에서 2 m 넘게 떨어진 것은 못 찾는다 → **사용자가 짚는다**: 공정 설계 창 배치도에서 그 컨베이어 우클릭 → [여기서 갈라지는 분기로 넣기]
+  (`scBranchAt` → API `scene_spec_branch(path, route, part)` — 들어가는 끝에서 3 m 안의 본 흐름 설비가 분기점). 화면 `#scBranches`(`scRenderBranches`): 분기마다 [보내는 태그] 고르기 + [설계에 넣기] =
+  분기 컨베이어를 '늘 켜 둘 설비'에 + 그 단계에 분류 기준 `{when: 빈 조건, outs: [태그]}` — **어떤 조건일 때 보낼지는 사용자가 단계 카드에서 고른다**(앱은 모른다). 배치도에는 점선 + "분기 N"(넣은 것은 초록).
+  **Emitter가 여럿 = 시작점이 여럿인 병렬 공장**(사용자: "당연히 시작점도 여러 개가 병렬로 진행되는 공장인 거니까 함께 인식하고 표현"): 고른 시작점의 줄이 본 흐름(단계로 나누는 줄), 나머지 Emitter의 줄은 `feeders`
+  [{emitter, name, parts(본 흐름과 만나기 전까지), joins | end, runs, text}] — 같은 컨베이어의 Emitter는 한 줄. 사용자 장면: 팔레트 공급 → PL Index pallet에서 합류, 재작업 → Feed merge에서 합류.
+  **공정 설계는 순서 하나라서** 공급 라인의 Emitter·컨베이어는 `always_on`에 넣는다(단계 없이 늘 돈다 — 줄마다 따로 도는 순서 회로는 아직 없다). 배치도에는 청록 선 + "시작 2"·"시작 3", `why`에 "시작점 N(병렬)".
 - **공정 설계할 때 실물로 알아보기**(사용자: "옆에 factoryio 화면을 보면서 직관적으로 시작점과 끝지점을 정하게, 입출력을 누르면 화면이 그에 맞춰 이동" → Factory IO 카메라를 밖에서 그 설비로 보낼 길은 없다 → **방법 1(이것) + 방법 2(배치도 — 아직)**):
   `#sceneDlg` 오른쪽 칸(`.sc-right`): Factory IO 화면(`fio_view`) + 입출력 목록 `#scTags`(`scRenderIo`) — 센서는 지금 켜짐/꺼짐 불(`scene_live` 0.6초마다, 창이 열려 있을 때만), 바뀌면 노랑 + `#scRecent`("방금 바뀐 센서"),
   센서 줄의 [시작]·[끝] = 시작·끝 지점으로(`scMarkPicks`), 액추에이터 줄의 [잠깐 켜기] = `scene_pulse(addr, 1.5)`(직접 쓰고 시간 뒤 끔 — 앱이 연결돼 RUN 중이고 매핑된 주소면 PLC 장치를 잠깐 강제), `#scFilter`로 거르기.
