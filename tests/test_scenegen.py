@@ -170,7 +170,7 @@ def test_with_a_design_ai_fills_the_design_and_the_ladder_is_built_by_rule(api, 
     import prompts
     r = scenegen.generate(api, FillAI(), str(scene), "", spec)
     assert len(asked) == 1 and asked[0][0] == prompts.DESIGN_FILL_SYSTEM and "돌아가도록 빠진 동작" in asked[0][1]         # 래더를 쓰게 하지 않는다
-    assert r["by"] == "design" and r["design"]["steps"][0]["outs"] == ["Y21"] and r["ai"] == {"summary": "1단계에 컨베이어를 넣었습니다", "ops": 1, "cannot": "경고등은 언제 켤지 모릅니다", "asked_again": False, "questions": []}
+    assert r["by"] == "design" and r["design"]["steps"][0]["outs"] == ["Y21"] and r["ai"] == {"summary": "1단계에 컨베이어를 넣었습니다", "ops": 1, "cannot": "경고등은 언제 켤지 모릅니다", "asked_again": False, "questions": [], "rounds": 1, "failed": []}
     assert r["il"].count("OUT Y21") == 1 and not r["check"]["errors"] and spec["steps"][0]["outs"] == []                 # 규칙으로 만든 래더 — 원래 설계는 그대로
     spec2 = {**spec, "note": "경고등도 켜 줘"}
     scenegen.generate(api, FillAI(), str(scene), "", spec2)

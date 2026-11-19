@@ -1312,7 +1312,7 @@ class Api:
                 if mode == "rule":                           # 공정 설계대로 규칙으로 (AI 없이)
                     job.update(state="ready", plan=scenegen.from_spec(self, path, spec))
                 else:
-                    plan = scenegen.generate(self, self._llm(), path, str(req.get("goal") or "")[:3000], spec)
+                    plan = scenegen.generate(self, self._llm(), path, str(req.get("goal") or "")[:3000], spec, progress=lambda t: job.update(progress=t))
                     if plan.get("design"):                   # AI가 채운 설계 — 이 장면의 설계로 저장(나중에 [설계 고치기]가 이 설계에서 이어 간다). 화면에서 고친 방향 같은 것은 그대로
                         if isinstance(spec, dict) and spec.get("ui"):
                             plan["design"]["ui"] = spec["ui"]
@@ -1333,7 +1333,7 @@ class Api:
         if not job:
             return {"ok": False, "error": "그 작업이 없습니다"}
         plan = job.get("plan")
-        return {"ok": True, "state": job["state"], "error": job.get("error"),
+        return {"ok": True, "state": job["state"], "error": job.get("error"), "progress": job.get("progress") or "",
                 "plan": {k: v for k, v in plan.items() if k not in ("scene", "spec")} if plan else None}
 
     def scene_open(self, jid, name=""):

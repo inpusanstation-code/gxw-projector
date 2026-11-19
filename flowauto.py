@@ -528,7 +528,7 @@ def fix_design(llm, scene: dict, layout: dict, spec: dict, problem: str, observe
     return _ask_ops(llm, prompts.DESIGN_FIX_SYSTEM, user, spec, scene, images)
 
 
-def _ask_ops(llm, system: str, user: str, spec: dict, scene: dict, images=None) -> dict:
+def _ask_ops(llm, system: str, user: str, spec: dict, scene: dict, images=None, timeout: int = 900) -> dict:
     """AI에게 고침 목록을 묻고 설계에 입힌다 → {spec, ops, cause, summary, cannot, asked_again, vision}. 입힌 설계가 검사에 걸리면 그 오류를 주고 한 번 되묻는다."""
     import prompts
 
@@ -543,7 +543,7 @@ def _ask_ops(llm, system: str, user: str, spec: dict, scene: dict, images=None) 
 
     vision = ""
     # 설비를 최대한 쓰게 한 뒤로 답이 길어졌다(큰 장면에서 구독 CLI가 4분을 넘겨 "응답 시간이 초과됐습니다" — 사용자 화면) → 15분까지 기다린다
-    kw = {"max_tokens": 12000, "temperature": 0.2, "timeout": 900}
+    kw = {"max_tokens": 12000, "temperature": 0.2, "timeout": timeout}
     try:
         raw = llm.chat_json(system, user + (prompts.SHOT_NOTE if images else ""), images=images, **kw) if images else llm.chat_json(system, user, **kw)
         vision = (getattr(llm, "vision_error", "") or "") if images else ""
@@ -554,7 +554,7 @@ def _ask_ops(llm, system: str, user: str, spec: dict, scene: dict, images=None) 
     except flowgen.SpecError as e:
         hist = [{"role": "user", "content": user}, {"role": "assistant", "content": json.dumps(raw, ensure_ascii=False)[:20000]}]
         again = f"그 고침은 설계에 입힐 수 없거나 검사에 걸렸습니다: {e}\n이 장면에 있는 장치만 쓰고, path는 위 JSON의 자리 그대로, 같은 JSON 모양으로 다시 내 주세요."
-        return {**take(llm.chat_json(system, again, max_tokens=12000, temperature=0.1, timeout=900, history=hist)), "asked_again": True, "vision": vision}
+        return {**take(llm.chat_json(system, again, max_tokens=12000, temperature=0.1, timeout=timeout, history=hist)), "asked_again": True, "vision": vision}
 
 
 def _questions(qs, scene: dict | None = None) -> list[dict]:
@@ -602,13 +602,56 @@ def handlers_text(hs: list[dict], layout: dict) -> str:
     return "[흐름 곁의 옮기는 설비 — 지금 설계에는 대부분 빠져 있다]\n" + "\n".join(rows) if rows else ""
 
 
-def fill_design(llm, scene: dict, layout: dict, spec: dict, request: str = "", hs: list | None = None) -> dict:
+def fill_rounds(spec: dict) -> list[tuple[str, str]]:
+    """큰 설계를 AI에게 한 번에 맡기면 답이 길어 시간 안에 못 온다(사용자: Twin-Cell에서 "Claude Code 응답 시간이 초과됐습니다" → "레더를 성공하게 만들어야지") →
+    **줄마다 한 차례씩** 나눠 묻는다: [(차례 이름, 그 차례의 범위 글)]. 작은 설계(병렬 줄이 없고 단계 25개 이하)는 한 차례(범위 글 없음)."""
+    lines = [ln for ln in spec.get("lines") or [] if isinstance(ln, dict)]
+    if not lines and len(spec.get("steps") or []) <= 25:
+        return [("전체", "")]
+    common = ("\n이 범위에 필요한 rules·always_on은 더해도 된다. 다른 범위의 단계는 건드리지 말 것(뒤 차례에서 따로 한다). "
+              "답은 짧게: ops는 이 범위 것만, summary는 이 범위에서 한 일만 설비마다 한 줄, questions는 이 범위에서 정한 것만 많아야 4개.")
+    out = [("본 흐름", "이번 차례에는 **본 흐름(맨 위의 steps)** 과 그 줄 곁의 설비(가공기·멈춤·클램프·푸셔·분류기·집게·턴테이블)만 채운다. lines.* 는 고치지 않는다." + common)]
+    for n, ln in enumerate(lines):
+        out.append((str(ln.get("name") or f"병렬 줄 {n + 1}")[:40],
+                    f"이번 차례에는 **병렬 줄 lines.{n} ({ln.get('name') or ''})** 의 단계와 그 줄 곁의 설비만 채운다. 맨 위의 steps와 다른 lines는 고치지 않는다." + common))
+    out.append(("나머지 설비", "이번 차례에는 **아직 어느 줄도 쓰지 않는 설비**만 본다: 옆으로 갈라지는 줄(분기 — 조립용 부품 줄 같은 것)을 새 병렬 줄(lines 끝에 append)로 만들기, "
+                           "리젝트·보조 컨베이어, 표시등, 창고·출하 쪽. 이미 있는 줄의 단계는 그 설비를 쓰는 데 꼭 필요할 때만 고친다. 앞 차례에서 이미 넣은 것은 그대로 둔다." + common))
+    return out
+
+
+def fill_design(llm, scene: dict, layout: dict, spec: dict, request: str = "", hs: list | None = None, progress=None, verify=None) -> dict:
     """[AI로 래더 만들기]: 앱이 잡은 설계(컨베이어를 센서 순서로 켜는 것뿐)에 **빠진 동작을 AI가 채운다** — 가공기 시작·집게·분류기·푸셔·멈춤, 그리고 사용자가 적은 추가 설명.
-    AI는 래더를 쓰지 않고 설계의 고칠 곳(ops)만 낸다 → 앱이 입혀 검사 → 래더는 규칙으로(부르는 쪽: scenegen.generate). → {spec, ops, summary, cannot, asked_again}"""
+    AI는 래더를 쓰지 않고 설계의 고칠 곳(ops)만 낸다 → 앱이 입혀 검사 → 래더는 규칙으로(부르는 쪽: scenegen.generate).
+    큰 설계는 `fill_rounds`의 차례대로: 차례마다 그때까지 채운 설계를 주고, 답을 입혀 `verify(설계)`(걸린 것 목록 — 래더로 만들어 검사)까지 통과한 것만 받아들인다.
+    한 차례가 실패(시간 초과·검사에 걸림)해도 그 차례만 버리고 계속한다 — 모두 실패했을 때만 오류. progress(글) = 지금 몇 번째 차례인지.
+    → {spec, ops, summary, cannot, questions, asked_again, failed[차례: 이유], rounds}"""
     import prompts
     import scenegen
-    shown = {k: v for k, v in spec.items() if k not in ("ui", "note")}
-    user = "\n\n".join(x for x in [scenegen.brief(scene), layout_brief(layout), handlers_text(hs or [], layout),
-                                     "[지금 공정 설계(JSON) — path의 번호는 이 JSON의 자리(0부터)]\n" + json.dumps(shown, ensure_ascii=False, indent=1),
-                                     "[사용자가 바라는 것]\n" + (str(request).strip()[:3000] or "따로 없음 — 이 공장이 시작에서 끝까지 돌아가도록 빠진 동작을 채워 줄 것")] if x)
-    return _ask_ops(llm, prompts.DESIGN_FILL_SYSTEM, user, spec, scene)
+    from llm import LLMError
+    rounds = fill_rounds(spec)
+    head = [scenegen.brief(scene), layout_brief(layout), handlers_text(hs or [], layout)]
+    want = "[사용자가 바라는 것]\n" + (str(request).strip()[:3000] or "따로 없음 — 이 공장이 시작에서 끝까지 돌아가도록 빠진 동작을 채워 줄 것")
+    cur, ops, summary, cannot, questions, failed, asked = spec, [], [], [], [], [], False
+    for n, (title, scope) in enumerate(rounds):
+        if progress:
+            progress(f"{n + 1}/{len(rounds)} 차례 · {title}" + (f" (앞에서 {len(ops)}군데 채움)" if ops else ""))
+        shown = {k: v for k, v in cur.items() if k not in ("ui", "note")}
+        user = "\n\n".join(x for x in head + ["[지금 공정 설계(JSON) — path의 번호는 이 JSON의 자리(0부터)]\n" + json.dumps(shown, ensure_ascii=False, indent=1), want,
+                                               ("[이번 차례의 범위]\n" + scope) if scope else ""] if x)
+        try:
+            r = _ask_ops(llm, prompts.DESIGN_FILL_SYSTEM, user, cur, scene, timeout=900 if len(rounds) == 1 else 480)
+            bad = verify(r["spec"]) if verify and r["ops"] else []
+            if bad:
+                raise ValueError("채운 설계로 만든 래더가 검사에 걸렸습니다: " + " / ".join(bad[:3]))
+        except (ValueError, LLMError) as e:                   # SpecError도 ValueError
+            failed.append(f"{title}: {e}")
+            continue
+        cur, asked = r["spec"], asked or r["asked_again"]
+        ops += r["ops"]
+        summary += [r["summary"].strip()] if r["summary"].strip() else []
+        cannot += [r["cannot"].strip()] if r["cannot"].strip() else []
+        questions += [q for q in r.get("questions") or [] if q["q"] not in {x["q"] for x in questions}]
+    if len(failed) == len(rounds):
+        raise ValueError(" / ".join(failed)[:1500])
+    return {"spec": cur, "ops": ops, "cause": "", "summary": "\n".join(summary), "cannot": "\n".join(cannot), "questions": questions[:12], "asked_again": asked, "vision": "",
+            "failed": failed, "rounds": len(rounds)}

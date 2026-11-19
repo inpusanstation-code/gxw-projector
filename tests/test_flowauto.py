@@ -293,3 +293,34 @@ def test_questions_say_which_devices_and_areas_they_are_about():
                              {"q": "WH Table이 회전한 뒤 어느 쪽?", "hint": "WH Table Y82 / Y83"}], scene)
     assert q[0]["devs"] == ["X4", "D3", "Y43", "YCD"] and q[0]["areas"] == ["QC", "QC 2"]            # 장면에 없는 D39·Y999는 빠진다
     assert q[1]["devs"] == ["Y82"] and q[1]["areas"] == ["WH Table"]
+
+
+def test_a_big_design_is_filled_line_by_line_and_a_failed_round_does_not_lose_the_rest():
+    scene, lay = world()
+    P = lay["parts"]
+    P += [part(14, "Emitter", 0, -10, tags=[("Up | Emit", "outputs", "Y40")]), part(15, "BeltConveyor4M", 2, -10, length=4, tags=[("U1 | Run", "outputs", "Y41")]),
+          part(16, "BeltConveyor4M", 6, -10, length=4, tags=[("U2 | Run", "outputs", "Y42")]), part(17, "BeltConveyor4M", 10, -10, length=4, tags=[("U3 | Run", "outputs", "Y43")]),
+          part(18, "Remover", 12.5, -10, tags=[("Up | Remove", "outputs", "Y44")]), part(19, "DiffusePhotoelectricSensor", 1, -9.6, tags=[("U1 | Detected", "inputs", "X10")]),
+          part(20, "DiffusePhotoelectricSensor", 7, -9.6, tags=[("U2 | Detected", "inputs", "X11")]), part(21, "DiffusePhotoelectricSensor", 11, -9.6, tags=[("U3 | Detected", "inputs", "X12")])]
+    for q in P[14:]:
+        for t in q["tags"]:
+            scene["tags"]["outputs" if t["table"] == "outputs" else "inputs"].append({"device": t["device"], "name": t["name"], "addr": 100 + q["i"], "part": q["prefab"]})
+    spec = flowauto.suggest(scene, lay)["spec"]
+    assert [t for t, _ in flowauto.fill_rounds(spec)][0] == "본 흐름" and len(flowauto.fill_rounds(spec)) == 3 and flowauto.fill_rounds({"steps": [{}]}) == [("전체", "")]
+    ai = FakeLLM([{"summary": "본 흐름: 1단계에 Y43", "ops": [{"op": "append", "path": "steps.0.outs", "value": "Y43"}], "cannot": "", "questions": [{"q": "기준?", "default": 5}]},
+                  {"summary": "x", "ops": [{"op": "append", "path": "lines.0.steps.0.outs", "value": "Y999"}], "cannot": ""},       # 장면에 없는 장치 → 되묻고
+                  {"summary": "x", "ops": [{"op": "append", "path": "lines.0.steps.0.outs", "value": "Y999"}], "cannot": ""},       # 또 틀림 → 이 차례만 버린다
+                  {"summary": "표시: U1을 늘 켬", "ops": [{"op": "append", "path": "lines.0.steps.1.outs", "value": "Y41"}], "cannot": "창고: 없음"}])
+    seen, said = [], []
+    r = flowauto.fill_design(ai, scene, lay, spec, "", [], progress=said.append, verify=lambda sp: seen.append(sp) or [])
+    assert len(ai.asked) == 4 and "[이번 차례의 범위]" in ai.asked[0][0] and "lines.0" in ai.asked[1][0] and "나머지" not in ai.asked[0][0]
+    assert '"Y43"' in ai.asked[1][0].split("[지금 공정 설계")[1]                      # 둘째 차례는 첫 차례가 채운 설계를 받는다
+    assert r["rounds"] == 3 and len(r["failed"]) == 1 and r["failed"][0].startswith("시작 2") and len(r["ops"]) == 2 and len(seen) == 2
+    assert "Y43" in r["spec"]["steps"][0]["outs"] and "Y41" in r["spec"]["lines"][0]["steps"][1]["outs"] and "Y999" not in str(r["spec"])
+    assert r["summary"].splitlines() == ["본 흐름: 1단계에 Y43", "표시: U1을 늘 켬"] and r["questions"][0]["q"] == "기준?" and said[0].startswith("1/3")
+    bad = FakeLLM([{"ops": [{"op": "append", "path": "steps.0.outs", "value": "Y999"}]}] * 6)
+    try:
+        flowauto.fill_design(bad, scene, lay, spec)
+        raise AssertionError("모든 차례가 실패하면 오류")
+    except ValueError as e:
+        assert "본 흐름" in str(e)

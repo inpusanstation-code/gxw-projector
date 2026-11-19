@@ -141,7 +141,7 @@ def from_spec(api, scene_path: str, spec) -> dict:
     return plan
 
 
-def generate(api, llm, scene_path: str, goal: str = "", spec=None) -> dict:
+def generate(api, llm, scene_path: str, goal: str = "", spec=None, progress=None) -> dict:
     """장면 파일 → {summary, il, names, notes, check, scene(요약), template}. 장면을 못 읽으면 ValueError.
     spec(공정 설계)이 있으면 그 글을 [사용자가 바라는 공정]으로 주고, 설계에 적힌 설비는 래더가 꼭 쓰게 한다."""
     scene = load_scene(scene_path)
@@ -160,13 +160,19 @@ def generate(api, llm, scene_path: str, goal: str = "", spec=None) -> dict:
                 hs = flowauto.suggest(scene, layout).get("handlers") or []
             except Exception:  # noqa: BLE001 — 옮기는 설비 목록은 도움말일 뿐
                 hs = []
-            r = flowauto.fill_design(llm, scene, layout, spec, norm["note"], hs)
+            r = flowauto.fill_design(llm, scene, layout, spec, norm["note"], hs, progress=progress,
+                                     verify=lambda sp: from_spec(api, scene_path, sp)["check"]["errors"])      # 차례마다 래더로 만들어 검사 — 걸린 차례만 버린다
+            if progress:
+                progress("채운 설계로 래더를 만들어 검사하는 중")
             plan = from_spec(api, scene_path, r["spec"])
             if plan["check"]["errors"]:
                 raise ValueError("채운 설계로 만든 래더가 검사에 걸렸습니다: " + " / ".join(plan["check"]["errors"][:3]))
             plan["by"], plan["design"] = "design", r["spec"]
-            plan["ai"] = {"summary": r["summary"], "ops": len(r["ops"]), "cannot": r["cannot"], "asked_again": r["asked_again"], "questions": r.get("questions") or []}
+            plan["ai"] = {"summary": r["summary"], "ops": len(r["ops"]), "cannot": r["cannot"], "asked_again": r["asked_again"], "questions": r.get("questions") or [],
+                          "rounds": r.get("rounds", 1), "failed": r.get("failed") or []}
             plan["notes"] = ([] if r["ops"] else ["AI가 설계에 더할 것을 찾지 못해, 설계 그대로 만들었습니다."])
+            if r.get("failed"):                              # 일부 차례만 실패 — 된 것은 살렸다
+                plan["notes"].append(f"{r['rounds']}차례 가운데 {len(r['failed'])}차례는 채우지 못했습니다(나머지는 반영됨) — [AI로 래더 만들기]를 다시 누르면 지금 설계에서 이어서 채웁니다:\n" + "\n".join("· " + x[:300] for x in r["failed"]))
             return plan
         except (ValueError, LLMError) as e:                  # AI가 못 채웠다 → 설계 그대로(돌아가는 것이 먼저다)
             plan = from_spec(api, scene_path, spec)
