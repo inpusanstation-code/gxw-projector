@@ -4,7 +4,7 @@ import os
 import sys
 import time
 
-sys.path.insert(0, r"C:\Users\incho\Documents\claude code\gxw-projector")
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent))
 import fiorefresh  # noqa: E402
 from gxw_ladder import fioview  # noqa: E402
 
