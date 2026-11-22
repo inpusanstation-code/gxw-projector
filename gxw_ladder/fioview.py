@@ -116,6 +116,27 @@ def find_window(pid: int | None = None) -> dict | None:
     return max(found, key=lambda f: f["w"] * f["h"]) if found else None
 
 
+def unminimize(win: dict, pid: int | None = None) -> dict:
+    """최소화된 Factory IO 창을 앞으로 가져오지 않고 되살린다(SW_SHOWNOACTIVATE) → 다시 찾은 창. 안 되면 ViewError.
+    사용자가 내리지 않아도 최소화된다: **Factory IO가 전체 화면 모드면 다른 창으로 가는 순간(Alt+Tab, 앱이 B 키를 누르고 돌아올 때) 스스로 최소화한다**
+    (사용자: "alt tab으로 바꿨는데 왜 내린 판정이 나냐" — 이 PC에서 확인: 창 크기 1920×1080, 포커스를 잃으면 IsIconic).
+    되살린 창은 맨 뒤로 보낸다(전체 화면 창이 사용자가 보던 창을 덮지 않게) — 가려져 있어도 화면은 찍힌다."""
+    import time
+    ctypes, _wt, u, _g = _api()
+    h = ctypes.c_void_p(win["hwnd"])
+    try:
+        u.ShowWindow(h, 4)                                    # SW_SHOWNOACTIVATE
+        u.SetWindowPos(h, ctypes.c_void_p(1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)   # HWND_BOTTOM, 크기·자리 그대로, 활성화 안 함
+    except AttributeError:
+        pass
+    for _ in range(10):
+        time.sleep(0.1)
+        w2 = find_window(pid) or (find_window(None) if pid else None)
+        if w2 and not w2["min"] and w2["w"] > 0:
+            return w2
+    raise ViewError("Factory IO 창이 최소화돼 있고 되살리지 못했습니다 — 작업 표시줄에서 Factory IO를 눌러 주세요")
+
+
 def _grab_bgra(hwnd, max_w: int) -> tuple[bytes, int, int]:
     ctypes, wt, u, g = _api()
     rc = wt.RECT()
@@ -184,7 +205,7 @@ def grab(max_w: int = 960, pid: int | None = None, quality: int = 72) -> dict:
     if not win:
         raise ViewError("Factory IO 창을 찾지 못했습니다 — Factory IO를 켜 두세요")
     if win["min"]:
-        raise ViewError("Factory IO 창이 최소화돼 있습니다 — 창을 복원하세요(다른 창에 가려지는 것은 괜찮습니다)")
+        win = unminimize(win, pid)
     bgra, w, h = _grab_bgra(win["hwnd"], int(max_w))
     data, mime = encode(bgra, w, h, quality)
     return {"data": data, "mime": mime, "w": w, "h": h, "title": win["title"], "cw": win["w"], "ch": win["h"]}   # cw·ch = 창의 진짜 크기(입력 전달 좌표)
@@ -216,8 +237,8 @@ def grab_fast(max_w: int = 960, pid: int | None = None, quality: int = 62) -> di
     if not win:
         raise ViewError("Factory IO 창을 찾지 못했습니다 — Factory IO를 켜 두세요")
     if win["min"]:
-        _WIN["win"] = None                                    # 복원했는지 다음에 다시 본다
-        raise ViewError("Factory IO 창이 최소화돼 있습니다 — 창을 복원하세요(다른 창에 가려지는 것은 괜찮습니다)")
+        _WIN["win"] = None                                    # 다음에 다시 본다
+        win = unminimize(win, pid)
     try:
         bgra, w, h = _grab_bgra(win["hwnd"], 1 << 30)         # 줄이지 않고
     except ViewError:
@@ -271,6 +292,199 @@ def pack_events(events: list, cw: int, ch: int) -> list[tuple[str, int, int, int
             continue
         out.append((e["t"], x, y, max(-1200, min(1200, v)) if e["t"] == "wheel" else v))
     return out
+
+
+def foreground():
+    """지금 앞에 있는 창의 핸들(없거나 Windows가 아니면 None) — 새로 고침이 끝난 뒤 앱으로 돌아오는 데 쓴다"""
+    if not WINDOWS:
+        return None
+    try:
+        ctypes, _wt, u, _g = _api()
+        u.GetForegroundWindow.restype = ctypes.c_void_p
+        return u.GetForegroundWindow() or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def own_window():
+    """이 프로그램(앱)의 창 핸들 — 보이는 맨 위 창 가운데 가장 큰 것(없으면 None). 새로 고침·키 누르기 뒤에 앱으로 돌아올 때 쓴다."""
+    if not WINDOWS:
+        return None
+    try:
+        import os
+        ctypes, wt, u, _g = _api()
+        me, found = os.getpid(), []
+        proto = ctypes.WINFUNCTYPE(wt.BOOL, ctypes.c_void_p, ctypes.c_void_p)
+
+        def each(hwnd, _l):
+            owner = wt.DWORD()
+            u.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if owner.value == me and u.IsWindowVisible(hwnd) and u.GetWindowTextLengthW(hwnd) > 0:
+                rc = wt.RECT()
+                u.GetWindowRect(hwnd, ctypes.byref(rc))
+                found.append(((rc.right - rc.left) * (rc.bottom - rc.top), hwnd))
+            return True
+
+        cb = proto(each)
+        u.EnumWindows.argtypes = [proto, ctypes.c_void_p]
+        u.EnumWindows(cb, None)
+        return max(found)[1] if found else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def hold_focus(hwnd, away_from=None, seconds: float = 10.0, every: float = 0.4) -> None:
+    """그 창을 앞으로 가져오고, seconds 동안 지켜보다가 away_from 창(Factory IO)이 다시 앞으로 나오면 도로 가져온다(스레드).
+    Factory IO는 장면을 다 읽은 뒤·실행을 시작할 때 한 번 더 앞으로 나오는 일이 있어 한 번만 가져와서는 모자랐다
+    (사용자: "새로고침하면 앱으로 다시 화면을 돌려놓으라고"). 사용자가 다른 프로그램으로 간 것은 건드리지 않는다."""
+    import threading
+    import time
+    if not WINDOWS or not hwnd:
+        return
+
+    def run():
+        try:
+            ctypes, _wt, u, _g = _api()
+            u.GetForegroundWindow.restype = ctypes.c_void_p
+            focus(hwnd)
+            end = time.time() + seconds
+            while time.time() < end:
+                time.sleep(every)
+                cur = u.GetForegroundWindow()
+                if cur == hwnd:
+                    continue
+                w = away_from or (find_window() or {}).get("hwnd")
+                if cur == w or not cur:
+                    focus(hwnd)
+        except Exception:  # noqa: BLE001
+            pass
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def focus(hwnd) -> bool:
+    """그 창을 앞으로 가져온다(다른 프로그램이 앞에 있어도 — 입력 스레드를 잠깐 붙인다). Factory IO가 전체 화면이면 뒤로 가며 스스로 최소화하는데, 화면 보기는 그것을 되살려 찍는다."""
+    if not WINDOWS or not hwnd:
+        return False
+    try:
+        ctypes, _wt, u, _g = _api()
+        k32 = ctypes.windll.kernel32
+        u.GetForegroundWindow.restype = ctypes.c_void_p
+        u.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        cur = u.GetForegroundWindow()
+        if cur == hwnd:
+            return True
+        me, other = k32.GetCurrentThreadId(), (u.GetWindowThreadProcessId(ctypes.c_void_p(cur), None) if cur else 0)
+        if other:
+            u.AttachThreadInput(me, other, True)
+        h = ctypes.c_void_p(hwnd)
+        if u.IsIconic(h):
+            u.ShowWindow(h, 9)
+        u.BringWindowToTop(h)
+        u.SetForegroundWindow(h)
+        if other:
+            u.AttachThreadInput(me, other, False)
+        return u.GetForegroundWindow() == hwnd
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def green_runs(im, min_w: int | None = None) -> int:
+    """Factory IO 위쪽 도구 막대(오른쪽 절반)에서 초록으로 켜진 단추의 수 — 실행 중이면 정지(■) 단추가 초록, **배속이 적용돼 있으면 스톱워치 단추도 초록**.
+    이 PC의 화면에서 잰 초록: (121~138, 190~196, 166~170). 단추 안의 흰 그림 때문에 줄 하나로는 끊겨 보일 수 있어 여러 줄에서 가장 많이 센 것을 쓴다."""
+    w, h = im.size
+    min_w = min_w or max(12, w // 96)
+    best = 0
+    px = im.load()
+    for y in (int(h * 0.011), int(h * 0.02), int(h * 0.037)):
+        runs, start = 0, None
+        for x in range(w // 2, w):
+            r, g, b = px[x, y][:3]
+            green = g > 140 and g - r > 40 and g - b > 15
+            if green and start is None:
+                start = x
+            elif not green and start is not None:
+                runs += x - start >= min_w
+                start = None
+        best = max(best, runs)
+    return best
+
+
+def speed_applied(pid: int | None = None):
+    """배속이 지금 적용돼 있는가 — 화면의 도구 막대를 보고: True(초록 단추 둘 이상) · False(하나 = 실행 중이지만 배속은 꺼짐) · None(알 수 없음: 실행 중이 아니거나 막대가 안 보임).
+    Time Scale 태그가 안 이어진 장면에서도 배속을 맞출 수 있게(사용자: "4배속으로 처음 등록은 되는데 적용이 안 되는데")."""
+    try:
+        import io as _io
+        from PIL import Image
+        g = grab(4000, pid, quality=90)
+        n = green_runs(Image.open(_io.BytesIO(g["data"])).convert("RGB"))
+    except Exception:  # noqa: BLE001
+        return None
+    return True if n >= 2 else False if n == 1 else None
+
+
+def send_key(vk: int, hold: float = 0.3, pid: int | None = None) -> None:
+    """Factory IO 창에 키 하나를 누른다(진짜 키보드 입력 SendInput — 창 메시지(PostMessage)로 보낸 키는 Factory IO가 받지 않았다).
+    잠깐 Factory IO 창을 앞으로 가져와 누르고, 앞에 있던 창으로 돌려놓는다. 이 PC에서 확인: B(배속 적용)는 0.06초 누르면 놓치고 0.3초면 먹는다."""
+    import time
+    if not WINDOWS:
+        raise ViewError("Factory IO 조작은 Windows에서만 됩니다")
+    win = find_window(pid) or (find_window(None) if pid else None)
+    if not win:
+        raise ViewError("Factory IO 창을 찾지 못했습니다 — Factory IO를 켜 두세요")
+    ctypes, wt, u, _g = _api()
+    k32 = ctypes.windll.kernel32
+    hwnd = win["hwnd"]
+
+    class KI(ctypes.Structure):
+        _fields_ = [("wVk", wt.WORD), ("wScan", wt.WORD), ("dwFlags", wt.DWORD), ("time", wt.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+    class MI(ctypes.Structure):                              # INPUT의 크기를 맞추는 데만 쓴다
+        _fields_ = [("dx", wt.LONG), ("dy", wt.LONG), ("mouseData", wt.DWORD), ("dwFlags", wt.DWORD), ("time", wt.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+    class UN(ctypes.Union):
+        _fields_ = [("ki", KI), ("mi", MI)]
+
+    class INPUT(ctypes.Structure):
+        _fields_ = [("type", wt.DWORD), ("u", UN)]
+
+    def press(flags):
+        i = INPUT(1, UN(ki=KI(vk, u.MapVirtualKeyW(vk, 0), flags, 0, 0)))
+        u.SendInput(1, ctypes.byref(i), ctypes.sizeof(INPUT))
+
+    u.GetForegroundWindow.restype = ctypes.c_void_p
+    u.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    h = ctypes.c_void_p(hwnd)
+    if win.get("min"):
+        u.ShowWindow(h, 9)                                   # SW_RESTORE
+    prev = u.GetForegroundWindow()
+    me, other = k32.GetCurrentThreadId(), (u.GetWindowThreadProcessId(ctypes.c_void_p(prev), None) if prev else 0)
+    if other:
+        u.AttachThreadInput(me, other, True)
+    u.BringWindowToTop(h)
+    u.SetForegroundWindow(h)
+    if other:
+        u.AttachThreadInput(me, other, False)
+    for _ in range(30):
+        if u.GetForegroundWindow() == hwnd:
+            break
+        time.sleep(0.05)
+    else:
+        raise ViewError("Factory IO 창을 앞으로 가져오지 못해 키를 누르지 않았습니다 — Factory IO 창을 한 번 누른 뒤 다시 하세요")
+    try:
+        time.sleep(0.5)                                      # 창이 앞으로 온 직후의 키는 놓친다
+        press(0)
+        time.sleep(hold)
+        press(2)                                             # KEYEVENTF_KEYUP
+        time.sleep(0.15)
+    finally:
+        back = prev if prev and prev != hwnd else own_window()      # 누르기 전에 Factory IO가 앞이었으면 앱으로 돌아간다
+        if back and back != hwnd:
+            focus(back)
+        time.sleep(0.25)
+        if u.IsIconic(h):                                     # 전체 화면인 Factory IO는 앞 창으로 돌아올 때 스스로 최소화한다 → 되살려 맨 뒤로
+            u.ShowWindow(h, 4)
+            u.SetWindowPos(h, ctypes.c_void_p(1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
 
 
 def send_input(events: list, pid: int | None = None) -> int:

@@ -126,7 +126,7 @@ def test_refresh_closes_reopens_connects_runs_and_checks(tmp_path, monkeypatch):
     assert api._settings.data["fio_exe"] == "C:/FIO/Factory IO.exe" and api._fio_srv is None      # 실행 파일을 기억, 예전에 기억한 서버는 버림
     assert factoryio.read_scene(p)["modbus_server"]                                               # 드라이버도 맞춰 둠
     note = r.view()["steps"][0]["note"]
-    assert "S.factoryio" in note and "auto.cfg" in note and ops.cfg.read_text(encoding="utf-8") == fiorefresh.AUTO_LINE + "\n"
+    assert "S.factoryio" in note and "auto.cfg" in note and ops.cfg.read_text(encoding="utf-8") == fiorefresh.AUTO_LINE + "\nscene.time_scale = 4\naudio.enabled = False\n"   # 자동 연결 + 열 때의 배속
     assert "Run(Coil 1) = 1, Running(Input 0) = 1" in r.view()["steps"][5]["note"] and api._fio_ctl["scene"] == str(p)   # 주소는 이 장면 파일에서
 
 

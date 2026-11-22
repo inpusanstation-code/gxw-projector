@@ -24,7 +24,8 @@ from __future__ import annotations
 OPS = ("=", "<>", ">", ">=", "<", "<=")
 RUN_TAG = "FACTORY I/O (Run)"
 M_RUN, D_STEP, D_COPY, D_DONE, M_OFF, T_BASE = "M0", "D200", "D201", "D210", "M999", 100
-LINE_MAX, STEP_MAX = 12, 60
+M_CONT = "M998"            # 연속 투입: 켜면 start_outs의 설비(Emitter)를 운전 중 늘 켠다 — QA가 '하나씩' → '연속'으로 넘어갈 때 앱이 이 비트만 바꾼다(래더를 다시 만들지 않는다)
+LINE_MAX, STEP_MAX = 12, 90
 
 
 def seq_devs(n: int) -> dict:
@@ -108,6 +109,9 @@ def normalize(spec, scene: dict) -> dict:
            "auto_start": bool(spec.get("auto_start")), "start": sensor("start", "시작 지점"), "end": sensor("end", "끝 지점"),
            "repeat": bool(spec.get("repeat", True)), "always_on": _outs(spec.get("always_on"), dv, "늘 켜 둘 설비"),
            "note": str(spec.get("note") or "")[:3000], "steps": []}
+    # start_outs = 이 줄이 시작 지점을 기다리는 동안(0단계)만 켜는 설비 — Emitter를 여기에 두면 앞선 부품이 줄을 다 지나간 뒤에야 다음 부품이 나온다.
+    # (순서 회로는 줄마다 부품 하나만 따라간다 — Emitter를 늘 켜 두면 입구에 부품이 쌓여 서 있다: 사용자가 본 "잔뜩 멈춰 있는" 것)
+    out["start_outs"] = _outs(spec.get("start_outs"), dv, "시작 지점 대기 중에 켤 설비") if out["start"] else []
     out["rules"] = []
     for j, r in enumerate(spec.get("rules") or [], 1):
         when = _cond(r.get("when"), dv, f"늘 보는 분류 {j}", False)
@@ -135,6 +139,9 @@ def normalize(spec, scene: dict) -> dict:
             return d
         out["lines"].append({"name": str(ln.get("name") or "")[:60], "start": lsensor("start", "시작 지점"), "end": lsensor("end", "끝 지점"),
                              "repeat": bool(ln.get("repeat", True)), "steps": _steps(ln.get("steps"), dv, tag + " ")})
+        out["lines"][-1]["start_outs"] = _outs(ln.get("start_outs"), dv, tag + " 시작 지점 대기 중에 켤 설비") if out["lines"][-1]["start"] else []
+    waiting = {d for q in [out] + out["lines"] for d in q["start_outs"]}
+    out["always_on"] = [d for d in out["always_on"] if d not in waiting]      # 둘 다에 있으면 '늘'이 이겨 버린다
     return out
 
 
@@ -161,7 +168,8 @@ def _steps(steps, dv, tag: str) -> list[dict]:
                 raise SpecError(f"{where}: {d}에 넣을 값을 적으세요") from None
             if not -32768 <= v <= 32767:
                 raise SpecError(f"{where}: {d}의 값은 -32768~32767")
-            st["sets"].append({"dev": d, "value": v})
+            # add_done = 값에 그 줄의 완료 횟수를 더한다 — 스태커 크레인의 칸 번호처럼 한 바퀴마다 하나씩 늘어야 하는 값(1번째 팔레트 → 1번 칸, 2번째 → 2번 칸 …)
+            st["sets"].append({"dev": d, "value": v, **({"add_done": True} if x.get("add_done") else {})})
         st["until"] = _cond(s.get("until"), dv, f"{where} 넘어가는 조건", True)
         if st["until"] is None:
             raise SpecError(f"{where}: 다음 단계로 넘어가는 조건을 정하세요")
@@ -201,13 +209,16 @@ def spec_text(spec: dict, scene: dict) -> str:
                    + (f", 정지 버튼 {nm(spec['stop_btn'])}{'(평소 ON인 B접점)' if spec['stop_nc'] else ''}으로 멈춘다" if spec["stop_btn"] else ""))
     if spec["always_on"]:
         out.append("운전 중 늘 켜 둘 설비: " + ", ".join(nm(d) for d in spec["always_on"]))
+    for q, sq in enumerate([spec] + list(spec.get("lines") or [])):
+        if sq.get("start_outs"):
+            out.append(("본 흐름" if q == 0 else f"병렬 줄 {q}") + "이 시작 지점을 기다리는 동안만 켤 설비(부품을 한 번에 하나씩 내보낸다): " + ", ".join(nm(d) for d in sq["start_outs"]))
     for r in spec.get("rules") or []:
         out.append(f"운전 중 늘 보는 분류: {_cond_text(r['when'], names)} {', '.join(nm(d) for d in r['outs'])}을 켠다(어느 단계에서나)")
     def seq(q, head):
         out.append(head + "시작 지점: " + (f"{nm(q['start'])}에 부품이 오면 한 사이클을 시작한다(그때까지 0단계에서 기다린다)" if q["start"] else "따로 없음 — 운전하면 바로 1단계"))
         for k, st in enumerate(q["steps"], 1):
             line = f"{k}단계" + (f" [{st['name']}]" if st["name"] else "") + ": "
-            acts = [nm(d) for d in st["outs"]] + [f"{nm(x['dev'])} = {x['value']}" for x in st["sets"]]
+            acts = [nm(d) for d in st["outs"]] + [f"{nm(x['dev'])} = {x['value']}{' + 완료 횟수' if x.get('add_done') else ''}" for x in st["sets"]]
             line += ("켜는 것 " + ", ".join(acts) if acts else "아무것도 켜지 않고 기다림")
             line += f" → {_cond_text(st['until'], names)} 다음 단계"
             out.append(line)
@@ -267,6 +278,8 @@ def build_il(spec: dict, scene: dict) -> dict:
         L += [f"LDI {M_RUN}", f"MOV K0 {st_d}"]
         add(f'NOTE "{tag}단계 복사 - 한 스캔에 한 단계만 넘어가게"')
         L += [f"LD {M_OFF}", f"ORI {M_OFF}", f"MOV {st_d} {cp_d}"]
+        for d in sq.get("start_outs") or []:                  # 시작 지점을 기다리는 동안만 켠다(다음 부품 내보내기)
+            plain.setdefault(d, []).append((st_d, 0))
         add(f'NOTE "{tag}0단계: 시작 지점 대기"')
         L += [f"LD {M_RUN}", f"AND= {cp_d} K0"] + ([f"AND {sq['start']}"] if sq["start"] else []) + [f"MOV K1 {st_d}"]
         for k, s in enumerate(sq["steps"], 1):
@@ -283,7 +296,7 @@ def build_il(spec: dict, scene: dict) -> dict:
             for r in s["sort"]:
                 for d in r["outs"]:
                     sorted_terms.setdefault(d, []).append((st_d, k, r["when"], tb))
-            sets_all += [(tag, st_d, k, x) for x in s["sets"]]
+            sets_all += [(tag, st_d, k, {**x, "_done": dvs["done"]}) for x in s["sets"]]
         if sq["end"]:
             add(f'NOTE "{tag}끝 지점: 완료 횟수"')
             L += [f"LDP {sq['end']}", f"AND {M_RUN}", f"INC {dvs['done']}"]
@@ -295,7 +308,7 @@ def build_il(spec: dict, scene: dict) -> dict:
         L += [f"LD {M_OFF}", f"ORI {M_OFF}"] + [f"MOV K0 {d}" for d in set_devs]
         for tag, st_d, k, x in sets_all:
             add(f'NOTE "{tag}{k}단계: {dv["holding_registers"][x["dev"]]} = {x["value"]}"'.replace('""', '"'))
-            L += [f"LD {M_RUN}", f"AND= {st_d} K{k}", f"MOV K{x['value']} {x['dev']}"]
+            L += [f"LD {M_RUN}", f"AND= {st_d} K{k}", (f"+ K{x['value']} {x['_done']} {x['dev']}" if x.get("add_done") else f"MOV K{x['value']} {x['dev']}")]
 
     # 비트 출력: 장치마다 OUT 하나 — 그 장치를 켜는 모든 줄의 단계를 OR
     run_tags = [d for d, nm in dv["outputs"].items() if nm == RUN_TAG]
@@ -303,6 +316,9 @@ def build_il(spec: dict, scene: dict) -> dict:
     for r in spec.get("rules") or []:
         for d in r["outs"]:
             rule_terms.setdefault(d, []).append(r["when"])
+    feed_devs = {d for q in [spec] + list(spec.get("lines") or []) for d in q.get("start_outs") or []}
+    if feed_devs:
+        names[M_CONT] = "연속 투입 (끄면 한 번에 하나씩)"
     for d in dv["outputs"]:                                   # 장면의 주소 순
         nm = dv["outputs"][d].replace('"', "'")
         if d in run_tags:
@@ -320,6 +336,8 @@ def build_il(spec: dict, scene: dict) -> dict:
         for st_d, k in plain.get(d, []):
             add(f"{'LD' if first else 'OR'}= {st_d} K{k}")
             first = False
+        if d in feed_devs:                                    # 연속 투입(M998)이면 단계와 상관없이
+            add(f"OR {M_CONT}")
         for st_d, k, when, tb in sorted_terms.get(d, []):
             L += [f"LD= {st_d} K{k}", _cond_il(when, k, tb)] + ([] if first else ["ORB"])
             first = False

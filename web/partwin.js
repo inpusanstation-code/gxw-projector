@@ -4,7 +4,7 @@
    ① 입출력: 지금 값 · 잠깐 켜기 · ON/OFF 고정 · 풀기 · 래더에서 보기   ② Factory IO 장면 설정(Emitter·센서 감지 거리) → 장면 파일에 저장 + Factory IO 다시 열기
    ③ 설계에서 하는 일: 늘 켜 두기 · 단계의 넘어가는 때 · 분류 조건 → 설계에 적용하고 래더 다시 만들기(AI 없이)   ④ 이어진 센서·설비(누르면 그 설비로, 배치도에 파란 고리)   ⑤ 설명서 */
 const PW = { i: null, info: null, timer: 0, edits: { always: {}, until: {}, rule: {} }, sets: {}, busy: false, auto: true };
-try { PW.auto = localStorage.getItem("gx_part_auto") !== "0"; } catch (e) { /* 기본 켬 */ }
+try { PW.auto = localStorage.getItem("gx_part_auto2") === "1"; } catch (e) { /* 기본 끔 — 설비를 누를 때마다 창이 뜨지 않게(사용자: "별도의 버튼을 둬서 누르면 나오도록"). 배치도 아래 [⚙ 옵션·연결 보기]로 연다 */ }
 const PW_OPEN = (() => { try { return JSON.parse(localStorage.getItem("gx_part_open") || "{}"); } catch (e) { return {}; } })();
 const pwVal = (t) => (t.value == null ? "–" : t.bit ?? !/^D/.test(t.device) ? (t.value ? "ON" : "OFF") : String(t.value));
 const pwValCls = (t) => "pw-val" + (t.value == null ? " na" : (t.bit ?? !/^D/.test(t.device)) && t.value ? " on" : "") + (t.forced ? " forced" : "");
@@ -133,7 +133,7 @@ function pwButtons() {
   dragBy($(".fv-head", win), win);
   $("#pwClose").addEventListener("click", partClose);
   $("#pwAuto").checked = PW.auto;
-  $("#pwAuto").addEventListener("change", (e) => { PW.auto = e.target.checked; try { localStorage.setItem("gx_part_auto", PW.auto ? "1" : "0"); } catch (x) { /* 넘어감 */ } });
+  $("#pwAuto").addEventListener("change", (e) => { PW.auto = e.target.checked; try { localStorage.setItem("gx_part_auto2", PW.auto ? "1" : "0"); } catch (x) { /* 넘어감 */ } });
   const body = $("#pwBody");
   body.addEventListener("toggle", (e) => { const k = e.target.dataset?.pwsec; if (k) { PW_OPEN[k] = e.target.open; try { localStorage.setItem("gx_part_open", JSON.stringify(PW_OPEN)); } catch (x) { /* 넘어감 */ } } }, true);
   body.addEventListener("change", (e) => {

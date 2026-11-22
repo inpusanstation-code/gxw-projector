@@ -148,6 +148,38 @@ def set_auto_connect(cfg: str | Path) -> dict:
     return {"changed": True, "backup": backup}
 
 
+def set_time_scale(cfg: str | Path, scale) -> bool:
+    """auto.cfg에 'scene.time_scale = N' 한 줄(Factory IO가 시작할 때 읽는 콘솔 명령 — 설명서 /manual/console). 다른 줄은 그대로. 바꿨으면 True.
+    **Factory IO가 1보다 큰 값을 여기서 받아 주는지는 확인 전**(설명서의 설명은 'slow motion에 쓰는 time scale', 기본 0.1)."""
+    import re
+    f = Path(cfg)
+    old = f.read_text(encoding="utf-8-sig", errors="replace") if f.exists() else ""
+    line = f"scene.time_scale = {float(scale):g}"
+    lines = [ln for ln in old.splitlines() if not re.match(r"\s*scene\.time_scale\b", ln)]
+    new = "\n".join(lines + [line]) + "\n"
+    if new == old:
+        return False
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(new, encoding="utf-8")
+    return True
+
+
+def set_audio(cfg: str | Path, on: bool) -> bool:
+    """auto.cfg에 'audio.enabled = True|False' 한 줄(Factory IO의 config.cfg에 있는 콘솔 변수 — 이 PC의 config.cfg에서 확인). 다른 줄은 그대로. 바꿨으면 True.
+    Factory IO는 끝낼 때 config.cfg에 지금 값을 쓰지만 auto.cfg를 그 뒤에 읽으므로, 여기 적어 두면 켤 때마다 이 값이 된다
+    (사용자: "audio는 끔 상태를 기본으로 … 새로고침해도 다시 안 켜지게")."""
+    import re
+    f = Path(cfg)
+    old = f.read_text(encoding="utf-8-sig", errors="replace") if f.exists() else ""
+    lines = [ln for ln in old.splitlines() if not re.match(r"\s*audio\.enabled\b", ln)]
+    new = "\n".join(lines + [f"audio.enabled = {bool(on)}"]) + "\n"
+    if new == old:
+        return False
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(new, encoding="utf-8")
+    return True
+
+
 def same_file(a: str, b: str) -> bool:
     return bool(a and b) and os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
@@ -157,6 +189,11 @@ class Refresh(threading.Thread):
         super().__init__(daemon=True)
         cfg = cfg or {}
         self.api, self.ops = api, ops or Ops()
+        try:                                                  # 단추를 누른 그 창(앱) — 끝나면 여기로 돌아온다(사용자: "새로고침 누르면 앱으로 마지막에 돌아와야지 왜 factory io에 머물러 있냐")
+            from gxw_ladder import fioview
+            self.app_hwnd = (fioview.own_window() or fioview.foreground()) if ops is None else None
+        except Exception:  # noqa: BLE001
+            self.app_hwnd = None
         self.path = str(cfg.get("path") or "")
         self.reopen = cfg.get("reopen", True) is not False      # False = Factory IO는 그대로 두고 연결·실행·확인만
         self.wait_window = float(cfg.get("wait_window", 120))
@@ -211,6 +248,12 @@ class Refresh(threading.Thread):
             for s in self.steps:
                 if s["state"] in ("wait", "run"):
                     s["state"] = "skip"
+            if self.app_hwnd:                                 # 끝나면 늘 앱으로(실패해도 — 무엇을 할지는 앱의 진행 카드에 적혀 있다), 10초 동안 Factory IO가 도로 나오면 다시
+                try:
+                    from gxw_ladder import fioview
+                    fioview.hold_focus(self.app_hwnd)
+                except Exception:  # noqa: BLE001
+                    pass
 
     # ---- 차례
     def _main(self) -> None:
@@ -234,6 +277,8 @@ class Refresh(threading.Thread):
             try:
                 if set_auto_connect(ops.auto_cfg())["changed"]:
                     note += " — Factory IO 시작 설정(auto.cfg)에 Modbus 서버 자동 연결을 넣었습니다"
+                set_time_scale(ops.auto_cfg(), api._settings.get().get("fio_speed", 4))   # 열 때의 배속(설정 fio_speed)
+                set_audio(ops.auto_cfg(), bool(api._settings.get().get("fio_audio", False)))   # 소리(설정 fio_audio, 기본 끔)
             except OSError as e:
                 note += f" — auto.cfg는 못 고침({e})"
         self._set("scene", "ok", note)
@@ -336,6 +381,12 @@ class Refresh(threading.Thread):
             self._set("run", "ok", "실행 모드로 켰습니다(run) — FACTORY I/O (Run) 태그가 이어져 있지 않아 앱에서 확인·제어는 못 합니다([앱이 대신 이어 주기])")
         else:
             self._set("run", "fail", "FACTORY I/O (Run) 태그가 이어져 있지 않습니다 — Factory IO에서 ▶를 누르거나 [앱이 대신 이어 주기]")
+
+        try:                                                 # 설정한 배속으로(읽을 수 있을 때만 — B 키)
+            if next(s for s in self.steps if s["key"] == "run")["state"] == "ok":
+                api._speed_auto()
+        except Exception:  # noqa: BLE001
+            pass
 
         # 7. 확인
         self._set("check", "run")

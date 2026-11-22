@@ -2,6 +2,190 @@
 
 공통 지침은 상위 폴더의 `..\CLAUDE.md`(새 앱 인수인계서)에 있다. 이 파일에는 이 앱에만 해당하는 것을 적는다.
 
+## 뼈대 = 단계 막대 (2026-11-22, 사용자: "지금 앱이 너무 복잡해. 과정을 직관적으로 … 갈아 엎어서 다시 구성해봐")
+- 사용자가 정한 흐름: **CSV → gxw 변환 → Factory IO 구현 → AI와 QA** / **GXW(CSV 변환 가능) → Factory IO 구현 → QA** / **.factoryio 읽기 → 흐름·래더 자동 구성 → QA → gxw 완성**
+  + Modbus·OPC 자동 연결·자동 할당 + 완성 뒤 학생용 구현 방법 설명 세션.
+- `web/flow.js` — 화면 위 `#flowBar`: ① 가져오기 → ② 래더 → ③ 공장 연결 → ④ AI와 QA → ⑤ 완성·설명 (`FLOW.step`, 화면은 `FLOW_VIEW`; 지난 단계는 눌러서 돌아감).
+  단계마다 화면 하나 + 안내 한 줄 `#flowHint`(②·④는 래더 화면 위) + 파란 [다음](`[data-flnext]` → `flowNext`). 하던 단계·끝낸 단계는 프로젝트마다 localStorage `gx_flow_<경로>`.
+  시작한 길 `flowRoute()` = gxw(.gxw) · scene(매핑에 scene이 있고 data/projects의 파일) · csv(그 밖) — ②의 안내와 단추(.gxw로 저장 / CSV로 저장 / 공정 설계 다시 보기)만 다르다.
+  app.js의 `show`·`loadedProject`·`qaStart`·`qaEnd`를 flow.js가 감싼다(화면이 바뀌면 단계 막대가 따라감, QA는 어디서 켜도 ④). 단계를 안 바꾸고 화면만 바꿀 때는 `flowShow`.
+- ① 시작 화면 = 길 셋 `.start-cards [data-start]`(csv·gxw·scene → `open_dialog(kind)`가 그 종류를 먼저 보임) + "하던 작업 이어서"(최근 파일).
+- ③ `#view-link` — **[자동으로 연결하기] 하나** = `Api.link_auto(mode modbus|opc|both)`: 자동 세팅의 규칙 안(조사 → I/O 할당) 적용 → Modbus 연결 / OPC UA 서버 → PLC RUN → Factory IO ▶,
+  된 것·안 된 것을 `steps[{what, ok, note}]`로(안 돼도 끝까지), 고른 방식을 `open_autoconnect`에 저장. 안 된 것이 있으면 [Factory IO 다시 열어 연결](`fioRefresh`)·[직접 설정].
+- ⑤ `#view-done` — 저장 단추 + **구현 방법 설명**(`lesson.py`): 절 `SECTIONS`(하는 일 · I/O 표(AI 없이 매핑에서) · 연결 원리 · 래더를 짠 순서 · 설비 원리 · 해 보기·문제),
+  AI 절은 `tutor.context` + `prompts.LESSON_TASKS`·`lesson_system`으로 하나씩(한 절이 실패해도 계속, [↻ 다시]로 그 절만), `data/lessons/`에 저장, [문서로 저장] = HTML 한 장(`to_html`).
+  API `lesson_info`·`lesson_start(only)`·`lesson_poll`·`lesson_stop`·`lesson_export`. tests/test_lesson.py(가짜 AI). 실제 AI(구독 Claude)로는 첫 절 하나만 만들어 봤다.
+- **전문가 모드**(설정 `expert`, 기본 끔 — 단계 막대 오른쪽 단추): 끄면 `body.simple` = 메뉴 막대·도구 모음·내비게이션·문서 탭·F키 도구 모음·워치를 숨기고,
+  RUN·AI 해설·업데이트·사용법·설정 단추만 단계 막대로 옮겨 온다(`FL_MOVE`, 켜면 제자리로). 기능·단축키는 그대로다. 아래에 적힌 GX Works2 모양 화면은 모두 전문가 모드의 것.
+- **장면 파일은 래더로 열지 않는다**: `load_any`가 .factoryio·'<'로 시작하는 글을 거절하고, `open_project`는 .factoryio면 `{scene}`을 돌려 화면이 래더 만들기 창을 연다
+  (사용자가 다른 PC에서 장면만 열었더니 XML 줄이 명령으로 보였다 — "레더 명령어 다 깨져 보인다").
+- 미리보기: `.claude/launch.json`의 gxw-preview(포트 8791 — 8765는 이 PC의 다른 프로그램이 쓴다). **미리보기의 [자동으로 연결하기]는 이 PC의 진짜 Factory IO에 붙어 돌린다.**
+- 이 PC에서 tests의 test_autosetup 1개·test_fioview 1개는 Factory IO(Modbus 502)가 켜져 있으면 실패한다(수정과 무관).
+
+- **③이 제어 태그까지**(사용자: 카메라 태그 안내 알림을 보내며 "이 부분까지 한번에"): `link_auto`가 연결 전에 `scene_wire_controls`(Run·Pause·Reset·Camera·Running·Paused + **Time Scale**)를 부르고,
+  이었으면 `need_reopen` → 화면이 `fioRefresh(true, true, scene)`(다시 열기 → 연결 → 실행)로 잇는다(`linkAfterRefresh`). 장면이 추정뿐이면 파일을 건드리지 않는다.
+- **QA "운전 중이 아닙니다"** = 시작 버튼을 안 누른 것 → 상황판에 원인 + [시작 버튼 눌러 주기](`qa_press_start` — 그 입력을 0.6초 강제), 정지 버튼이 눌린 것으로 읽히면 같이 알림(`qa_state`의 start_btn·stop_block).
+- **재생 배속**(사용자: "기본은 4배속"): 설정 `fio_speed`(기본 4). Factory IO에는 배속을 쓰는 태그가 없다(Time Scale 태그는 읽기만 — 정지 0 · 슬로 0.1 · 보통 1 · 빨리 2/3/4).
+  이 PC에서 확인: **B 키(배속 적용 켜기/끄기)는 진짜 키 입력(SendInput)으로만 먹는다** — 창 메시지(PostMessage)는 안 먹고, 창을 앞으로 가져온 뒤 0.5초 기다려 0.3초 눌러야 한다(`fioview.send_key`, 누른 뒤 앞 창으로 돌려놓음).
+  `Api.fio_speed(value, apply)` = 저장 + auto.cfg에 `scene.time_scale = N`(`fiorefresh.set_time_scale` — **1보다 큰 값을 받아 주는지 확인 전**) + Time Scale 태그가 읽히면 필요할 때만 B를 누른다(못 읽으면 안 누름 — 켜져 있던 것을 끌 수 있다).
+  `fio_speed_toggle` = 그냥 B 한 번. `_speed_auto` = 연결·새로 고침 뒤 조용히 맞추기. 화면: Factory IO 화면 창의 `#fvSpeed`·`#fvSpeedTgl`. 몇 배인지(2/3/4)를 밖에서 바꾸는 길은 못 찾았다(콘솔에 글자를 치는 방법은 시험하다 그만둠).
+- **QA 화면 배치**(사용자: "배치도 factory io 카메라를 화면 왼쪽에 나눠서, 래더 보기 버튼은 위에 따로, 오른쪽에는 입력"): `qaDock(on)`(flow.js) — `body.qa-dock`가 떠 있는 `#fioView`를 래더 화면 자리(`#view-ladder`의 네모 → CSS 변수 `--qd-*`, ResizeObserver)에 붙인다.
+  QA를 켜면 기본으로 붙고, 안내 줄의 [래더 보기] ↔ [공장 화면 보기]로 바꾼다. 붙어 있는 동안 창 자리는 저장하지 않는다(`fvSave`).
+- **QA의 AI가 "여긴 정상"으로 끝내지 못하게**(사용자: 컨베이어가 멈춰 있는데 "고칠 것이 없습니다 … 포탑 쪽을 QA할 때 확인해 주세요"라는 답 — "'난 할 일 다 했다'는 식의 액션은 취하지 않도록", "래더를 고치고 설비 옵션을 고치고 위치가 멀다·높낮이가 안 맞는다는 피드백을"):
+  `DESIGN_FIX_SYSTEM` = 목표는 흐름 전체(시작 → 끝) · 사용자가 본 것은 사실 · 고른 범위는 '본 곳'이지 한계가 아님 · 순서 ① 래더/설계 ② 장면 설정 ③ 물리 피드백(무엇을 어디로 얼마나) · 멈춘 줄이 있으면 ops가 비면 안 됨.
+  `Api._qa_stalled_text`(15초 넘게 머문 줄 + 그 단계가 켜는 설비의 지금 ON/OFF) → `fix_design(…, stalled)`가 글에 "[지금 멈춘 줄]"로 넣고, 고침 없이 오면 **한 번 되묻는다**. 화면의 범위 지시문도 "이것만 고친다 · 건드리지 말 것"에서 "먼저 여기를 보되 진짜 막힌 곳을 고칠 것"으로.
+  **실제 AI가 이 프롬프트로 멈춘 컨베이어를 고치는지는 확인 전**(가짜 AI 시험만).
+
+- **아이템 추적 QA**(사용자: "아이템의 흐름 자체를 추적 … 특정 아이템을 클릭해서 그 아이템과 관련된 문제를 지적하면 그에 맞춰 래더 + factoryio 설비 설정을 고치게 — 유저가 일일이 설비를 클릭해 봐야 제대로 하지도 못한다"):
+  Factory IO는 아이템 위치를 밖으로 알려 주지 않는다(태그·화면 그림뿐) → **센서가 바뀐 순간으로 추정**. `itemtrack.py`: `checkpoints(norm)` = 줄마다 지나가는 센서의 순서(시작 지점 + 단계의 until on/off — 시간 단계는 건너뜀),
+  `Tracker.feed(값)` = 첫 센서가 반응하면 새 아이템 · i번째가 반응하면 바로 뒤의 가장 앞선 아이템이 i로 · 마지막이면 끝(4초 뒤 사라짐), 구간마다 걸린 시간의 가운데값(`typical`)으로 자리(`frac`)와 멈춤(15초 그리고 보통의 2.5배 넘게)을 어림.
+  `Api._track`(qa_state가 부른다 — QA를 켠 뒤에만, 설계가 바뀌면 새로, 40 ms마다 PLC에서 읽는 스레드) → `qa_state`의 `items`. `qa_restart`가 추적도 비운다.
+  `Api.qa_item(id)` = AI에게 줄 글(`item_text`: 지나온 센서 · 멈춘 구간 · 그 구간을 맡는 단계 · **줄의 순서 회로가 다른 단계에 있으면 그 사실** · 두 센서 사이 1.6 m 안 설비 출력의 지금 ON/OFF) + 배치도에 표시할 설비.
+  `Api.qa_click(u, v, cam, aspect)` = Factory IO 화면에서 누른 자리 → 저장된 카메라의 자리·보는 점(`read_layout` cameras의 `cy`·`py` 추가)으로 바닥의 자리 → 3 m 안의 가장 가까운 아이템, 없으면 가장 가까운 설비.
+  **화각 60°는 어림이고 PC에서 맞는지 확인 전** — 지금 화면이 저장된 카메라 구도일 때만 맞는다(모르면 배치도에서 고르라고 알림). 누른 자리 주변을 자른 그림(`_fio_shot_crop`)도 AI에게 간다(`design_fix_start`의 `click`).
+  화면(`web/items.js`): 배치도의 주황 점(멈춘 것은 빨강 — `LayoutMap.setItems`·`cb.onItem`, 설비보다 먼저 눌린다) · Factory IO 그림을 끌지 않고 누르면 `qaVideoClick` · '지금 할 일'의 아이템 카드(`qaItemCard` — 짚은 아이템이 먼저, 없으면 멈춘 아이템 목록)
+  · [이 아이템의 문제를 AI에게 고치게]·입력칸 Enter = `qaItemSend`(→ `qaFixAsk`, 설계 고치기와 같은 수정안 → 적용). 설비·구역을 골라서 하는 방식은 그대로 남아 있다.
+  tests/test_itemtrack.py(추적·멈춤·글). **실제 Factory IO에서 추정이 얼마나 맞는지, 화면 클릭이 맞는 아이템을 짚는지는 확인 전**(미리보기는 가짜 아이템으로 점·카드가 뜨는 것만 봄).
+
+- **Factory IO가 전체 화면이면 다른 창으로 가는 순간 스스로 최소화한다**(사용자: "alt tab으로 바꿨는데 왜 내린 판정이 나냐" — 이 PC에서 확인: 창 1920×1080, Alt+Tab·앱이 B 키를 누르고 돌아올 때 IsIconic).
+  예전엔 "창이 최소화돼 있습니다 — 복원하세요"만 띄웠다 → `fioview.unminimize`가 **앞으로 가져오지 않고 되살려(SW_SHOWNOACTIVATE) 맨 뒤로 보낸 뒤(HWND_BOTTOM)** 계속 찍는다(`grab`·`grab_fast`·`fio_view_info`, `send_key` 뒤에도).
+  이 PC에서 확인: 최소화 상태에서 찍기 성공, Factory IO가 앞으로 나오지 않음. 되살린 전체 화면 창이 사용자 화면을 가리지 않는지는 사용자 눈으로 확인 전.
+- **카메라 태그 알림 대신 바로 해 주기**(사용자: "앱에서 화면 이동하려면 아직도 이런다"): `scene_camera`의 그 오류에 `need_wire` → 화면 `camWireOffer`(한 번 물어보고 `scene_wire_controls` → `fioRefresh`), 상태 줄에 [앱이 이어 주고 Factory IO 다시 열기].
+  `qa_start`도 제어 태그가 안 이어져 있으면 이어 주고 `need_reopen` → QA를 바로 켜도 새로 고침으로 이어진다(③을 안 거친 경우).
+
+- **배속 '적용' 여부를 화면에서 읽는다**(사용자: "4배속으로 처음 등록은 되는데 적용이 안 되는데" — auto.cfg의 `scene.time_scale = 4`는 먹지만 B 키로 '적용'해야 빨라지고, Time Scale 태그가 안 이어져 있어 앱이 누르지 않았다):
+  `fioview.speed_applied()` = 도구 막대(오른쪽 절반, 위쪽 세 줄)의 초록 단추 수(`green_runs`) — 실행 중이면 정지(■) 단추, 배속 적용 중이면 스톱워치 단추도 초록 → 2개 이상 True · 1개 False · 0개 None.
+  이 PC의 화면에서 확인(4x 적용 중 → 2). `fio_speed`는 태그로 못 읽으면 이것으로 판단해 B를 누르고 다시 확인한다. 색·자리는 Factory IO 2.5.10 화면 기준 — 판이 바뀌면 다시 잴 것.
+- **설비를 누르면 바로 위에서**(사용자: "설비를 누르면 설비 상단에서 보는 구도로 곧바로, 카메라가 없으면 해당 위치에 카메라 만들어서"): 열려 있는 장면에는 카메라를 못 만든다(파일에 넣고 다시 열어야) →
+  `factoryio.add_top_cameras(path, radius 1.2)` = 설비(1.2 m 안은 묶음)마다 `TOP NNN - 이름`(보는 점 위 7 m, `TOP_VIEW`)을 한 번에 넣는다(사용자 장면 사본에서 35대, 다시 해도 겹치지 않음). API `scene_top_cameras`(제어 태그도 같이 잇는다).
+  화면: `camGoPart(map, p)` — 2.5 m 안의 TOP 카메라가 있으면 그것으로(`camTopOf`), 없으면 예전처럼 가장 가까운 저장 카메라 + 처음 한 번 "만들까요?"(`camTopMake` → 새로 고침). TOP 카메라는 목록·배치도에 안 그린다(`camIsTop` → `camIsVar`).
+  **아이템 따라가기**(`qaFollowCam`, 아이템 카드의 체크 `gx_item_follow`)도 TOP → 구역의 't' → 가장 가까운 카메라 순으로, 구역이 바뀔 때 넘어간다(1.5초에 한 번).
+  **Factory IO가 TOP 카메라 수십 대가 든 장면을 잘 열고 구도가 맞는지는 PC에서 확인 전.**
+
+- **QA 화면 다듬기(2026-11-22 뒤쪽)**: QA 중에는 `body.qa-run` = 내비게이션·워치를 접는다(전문가 모드에서도, 끝내면 돌아옴). 배치도 오른쪽에 **아이템 목록** `#fvItems`(items.js가 `#fvMap`을 `.fv-maprow`로 감싼다 —
+  멈춘 것 먼저, 누르면 그 아이템; 사용자: "배치도에서 겹쳐 있을 때 누르기가 힘들다"). 위 카메라(TOP)가 있으면 따라가기·설비 누르기는 **거리 제한 없이 늘 가장 가까운 TOP**(사용자가 TOP 구도 화면을 보내며 "이 정도 구도로 따라가게").
+  **Time Scale 레지스터는 100배로 온다**(사용자 화면: 4배속일 때 '400배속'으로 보였다) → `_fio_time_scale`과 화면이 100으로 나눈다.
+- **멈추면 AI가 스스로 고친다 + 끝까지 간 것은 완료**(사용자: "아이템이 멈추면 AI가 자동으로 문제점을 파악하게 만들어서 수정하도록 해. 공정의 마지막으로 와서 멈춘 거면 완료됐다고 표기"):
+  `qaItemAuto`(items.js, 목록 위 체크 `gx_item_auto` 기본 켬) — 멈춘 아이템이 생기고 QA가 한가하면(수정 중 아님 · 방금 적용한 지 20초 지남) 가장 오래 멈춘 것을 짚어 `qaItemSend("", auto)` →
+  수정안이 오면 [자동 적용]과 상관없이 바로 적용하고 처음부터 다시(`QA.itemAuto`). 같은 구간(`qaItemKey` = 줄 + 다음 센서)은 `QA_ITEM_MAX` 3번까지, 지난 시도(`QA.itemTries` — `qaItemTried`가 적용·'적용할 것 없음' 모두 적는다)를 다음 질문에 붙인다.
+  3번 뒤에도 안 풀리면 알림만 하고 그 구간은 더 묻지 않는다. 적용할 수정이 없는 답이 오면 그 카드가 남아 있는 동안 자동은 쉰다.
+  완료: `Tracker.note_done(줄마다 완료 횟수)` — 순서 회로의 완료 수(D210…)가 늘면 그 줄의 가장 앞선 아이템을 완료로(마지막 단계가 시간 대기라 마지막 센서 뒤에 남아 '멈춤'으로 보이던 것), 완료한 아이템은 30초(`DONE_KEEP`) 동안 초록 ✓로 보인다.
+  **실제 AI·실제 Factory IO로 자동 고리가 도는 것은 확인 전**(미리보기는 가짜 아이템으로 목록·카드만 봄).
+
+- **"잔뜩 멈춰 있는 게 뻔히 보이는데"의 진짜 원인 = 순서 회로는 줄마다 아이템 하나만 따라가는데 Emitter는 늘 켜져 있었다**(사용자 화면: 입구 센서 앞에 아이템 6·8·10이 50초째 '멈춤', AI는 "멈춘 줄 없음 — 정상"):
+  flowgen 설계에 **`start_outs`**(본 흐름은 맨 위, 병렬 줄은 `lines[i].start_outs`) = 그 줄이 시작 지점을 기다리는 0단계에서만 켜는 설비 → Emitter를 여기에 두면 앞선 아이템이 줄을 다 지나간 뒤 다음 것이 나온다
+  (`LD= D200 K0 / OR M998 / AND M0 / OUT`). 시작 지점 센서가 없는 줄은 쓰지 않는다. always_on과 겹치면 always_on에서 뺀다. `flowauto.suggest`는 줄의 Emitter를 처음부터 start_outs에.
+  **M998 = 연속 투입**(`flowgen.M_CONT`): 켜면 start_outs의 설비를 늘 켠다 — 래더를 다시 만들지 않고 이 비트만 바꾼다(`Api.qa_feed(cont)`). 예전 설계는 `Api.qa_feed_setup`(AI 없이: 늘 켜 두던 Emitter를 가장 가까운 줄의 시작 지점으로)로 옮긴다
+  — 사용자 설계로 계산해 봄: Y31(차체 원자재) → 본 흐름, Y38(포탑 원자재) → 병렬 줄 1. `DESIGN_FIX_SYSTEM`에도 "ONE ITEM PER LINE"·start_outs·쌓임은 진짜 결함.
+- **QA 세 단계**(사용자: "하나씩 보내면서 성공하는지 확인 > 연속으로 보내서 성공 및 잘못되는 것 QA > 최종 래더 및 공장 설비 확정", "하나씩 보내는 시험 중이라는 걸 알 수 있게"):
+  상황판 위의 띠 `#qaPhase`(items.js `qaPhasePaint`, `qa_state`의 `feed {can, cont, always}`) — ① 하나씩(QA를 켜면 여기서 시작 `qa_start` → `qa_feed(False)`; 본 흐름이 `QA_PHASE_OK` 2번 끝까지 가고 멈춘 것이 없으면 스스로 ②)
+  → ② 연속(M998 = 1; `QA_PHASE_OK2` 3번 넘게 끝까지 가고 멈춘 것이 없으면 확정 단추가 파랗게) → ③ [래더 · 설비 확정](QA 끝 → ⑤ 완성·설명). 고치면 그 단계의 횟수를 다시 센다. 설계가 예전 것이면 [하나씩 보내는 시험으로 바꾸기].
+- **아이템 추적의 헛것 줄이기**(같은 화면 — AI: "유도형 센서가 리셋되며 켜진 것이지 팔레트가 지나간 것이 아니다"): 아이템은 **줄의 첫 센서에서만 생긴다**(뒤쪽 센서가 혼자 켜지면 무시), 뒤쪽 센서는 두 칸 안에 있던 아이템만 넘긴다(`SKIP_MAX`),
+  같은 센서의 0.6초 안 재도착은 같은 아이템(`DEBOUNCE`), `qa_restart` 뒤 6초는 세지 않는다(`reset(quiet)`). 입구에서 차례를 기다리는 아이템은 `item_text`가 그 사실과 start_outs로 고칠 것을 적는다.
+- **삐뚤게 고정 · 짝이 안 맞음**(사용자: "아이템이 삐뚤하게 고정되거나 서로 짝을 못 맞추는 경우도 파악해서 고칠 수 있도록"): 앱은 아이템의 방향을 모른다 → **그림으로 AI가 본다**. `DESIGN_FIX_SYSTEM`의 "ALIGNMENT AND PAIRING"
+  (고정 전에 잠깐 기다리기·컨베이어 세우기 → 그 자리의 위치 결정기·멈춤 날 → Emitter의 RandomPartOrientation/Position 끄기 → 직접 옮길 것 / 두 부품이 모두 왔을 때만 집기·조립, 양쪽 줄을 하나씩 내보내 맞추기).
+  위 카메라가 아이템을 따라가는 중이면 화면 가운데를 자른 그림을 같이 보낸다. ② 단계의 [화면 보고 점검] = 멈춘 것이 없어도 지금 화면에서 그런 것을 찾게 한다(없으면 '이상 없음').
+  **실제 AI가 그림에서 이런 결함을 알아보고 맞게 고치는지는 확인 전.**
+
+- `timing.py` — **층 구분 + 헛도는 설비 탐지**(사용자: "아이템 bottom/middle/top 부분을 구분해서 맞추도록 하는 것을 기본으로 하고, clamper, movingz, pallete 배출 타이밍이 안 맞아서 헛돌거나 멈추는 경우도 AI가 탐지해서 고칠 수 있도록"):
+  `layers(장면 설정, 배치)` = 아이템의 층 글 — Emitter가 내는 부품·태그 이름에서 어림(위: lid·뚜껑·포탑 / 아래: pallet·팔레트 / 가운데: base·차체·원자재; 팔레트가 없으면 몸통이 아래), 층마다 그 층을 다루는 태그, **그 층을 내는 Emitter가 없으면 그 사실**,
+  기본 규칙 넷(아래가 고정된 뒤 위 · 층마다 하나씩 · 층마다 제 설비 · 풀고 내보내기). `fill_design`의 head와 설계 고치기(`Api._layers_text`)에 붙고, 두 프롬프트에 "LAYERS — … DEFAULT".
+  사용자 장면: 가운데 = 차체, 위 = 포탑, 아래 = 팔레트(적재 로봇은 있는데 **팔레트 Emitter가 없다**).
+  `analyze(기록, 배치, 지금, 120초, 끝까지 간 수)` = 옮기는 설비(`ACTORS`: 집게·고정/위치 결정기·푸셔·멈춤 날·분류기…)의 출력이 켜진 순간마다 — empty(앞뒤 4초에 그 설비·곁 1.6 m 센서가 하나도 안 바뀜; 집게는 '집힌 것 있음'이 안 켜짐)
+  · nofeedback(같은 묶음(`role`)의 되돌림 신호가 5초 안에 안 바뀜) · churn(6번 넘게 움직였는데 끝까지 간 것이 0). 두 번 이상이고 절반 넘게 그럴 때만. 센서의 극성을 몰라도 되게 '바뀌었는가'만 본다.
+  `Api._timing`(3초마다, `_rec.events`) → `qa_state`의 `timing` → ① `_qa_stalled_text`에 "[타이밍 점검 …]"으로 붙어 AI가 고침 없이 못 끝낸다 ② 화면: 단계 띠에 "헛도는 설비 N개", 멈춘 아이템이 없으면 `qaItemAuto`가 이것으로 스스로 묻는다(구간 열쇠 `timing:장치`, 3번까지), 있으면 ③ 확정 단추가 파랗지 않다.
+  `DESIGN_FIX_SYSTEM`의 "TIMING FAULTS"(집기 순서: 내려감 → Moving Z 멈춤 → Grab → 집힌 것 있음 → 올라감 / 고정은 그 자리 센서로 들어온 단계에서 / 팔레트는 제품이 준비됐을 때). tests/test_timing.py.
+  **실제 기록에서 헛동작을 맞게 잡는지(잘못 잡는 것은 없는지)는 PC에서 확인 전.**
+
+- **팔레트 Emitter를 앱이 장면에 만들어 넣는다**(사용자: "pallete emitter가 없어서 진행을 못하면 ai가 직접 적절한 곳에 생성해서 작동하게 할 수 없나?" → "만들어") — 장면에 **설비를 새로 넣는 첫 기능**:
+  `factoryio.add_emitter(path, x, z, name, base, parts, out, every)` = 장면에 있는 Emitter의 `<Object>`를 **복제**해 Proxy Key·태그 Key(새 GUID) · `ComponentIO Index`(파일의 가장 큰 번호 + 1) · 태그 `Address`(BinaryOutput의 가장 큰 번호 + 1)
+  · Position(1/8 m, 높이는 본뜬 Emitter가 제 컨베이어 위에 떠 있던 만큼) · `<Bases Pallet="True"/>` · `<Parts None="True"/>` · 간격 12초·UpTo 0으로 바꿔 본뜬 것 바로 뒤에 넣고, 그 태그를 Modbus 서버의 코일에 잇는다(`_wire_key`).
+  다시 읽어 예전 태그·설비가 그대로이고 새 태그가 이어졌는지 확인(어긋나면 저장 안 함), 원본은 백업. `out=`을 주면 원본을 건드리지 않고 그 파일에만 쓴다. `pallet_spot(layout)` = 이름에 팔레트가 든 컨베이어의 들어오는 끝.
+  사용자 장면의 사본에서 해 봄: '팔레트 적재 롤러' 입구 (44.9, 15.1)에 넣고 코일 74 = Y6A — 바뀐 줄은 새 Object 21줄 + 개수 한 줄 + 새 코일 한 줄.
+  `Api.scene_add_emitter({x, z, name, base, test})`: test = `<이름> (emitter test).factoryio` 사본에만 / 아니면 장면에 넣고 → `project_set_scene(…, remap)`로 I/O에 새 장치 → 설계의 always_on에 넣어 래더 다시(되돌리기에 쌓음).
+  `qa_state`의 `need_emitter`(`timing.missing_bottom` — 팔레트를 다루는 설비는 있는데 팔레트 Emitter가 없음) → QA 단계 띠에 [사본 장면에 넣어 시험]·[팔레트 Emitter 만들기](`qaAddEmitter`), 프로젝트 배치도 우클릭 [여기에 팔레트 Emitter 넣기].
+  **확인 전(가장 중요)**: Factory IO가 복제해 넣은 설비를 받아 주는지 · 받침 이름 'Pallet'(다른 장면의 Remover에서 본 이름)과 `Parts None`이 팔레트만 내게 하는지 · 놓은 자리·높이가 맞는지. 그래서 사본 시험을 먼저 권한다. tests/test_factoryio.py(복제·잇기·사본).
+- **WASD 카메라**(사용자: "카메라를 wasd로 컨트롤이 되는 것 같은데 그걸 기본으로 어디서나"): Factory IO의 WASD(자유 비행)는 그 창이 앞에 있을 때만 먹고, 밖에서 키를 보내려면 창을 앞으로 가져와야 한다(전체 화면이면 앱을 덮는다) →
+  앱에서는 **저장된 카메라 사이를 옮긴다**(items.js `camKeyMove`): W·S·A·D = 화면의 위·아래·왼쪽·오른쪽 60° 안의 가장 가까운 카메라(위 카메라 TOP이 있으면 그것들끼리), Q·E = 돌려 보기.
+  Factory IO 화면이 보일 때만, 글을 치는 중·창(dialog)이 열려 있을 때·래더 쓰기 모드에서는 가로채지 않는다. 좌우가 화면과 맞는지는 PC에서 확인 전.
+
+- `combos.py` + `factoryio.add_parts` — **설비 세트 추론 → 빠진 것을 알아서 설치**(사용자: "상식적으로 pallette roller가 있으면 pallette emitter가 어딘가에 있어야 하고 … 흐름상 어디에 있어야 하는지 추론할 수 있는 거 아니냐",
+  "컨베이어 벨트가 있으면 센서로 거르는 형식이 태반이고 서로 combination으로 잘 엮이는 설비 세트가 있잖아. 그 정도 추론하고 필요한 부분에 알아서 설치하게"):
+  `factoryio.pallet_spot(layout)`은 **이름이 아니라 구조로**: 롤러 컨베이어·엘리베이터·로딩 컨베이어 = 팔레트가 타는 줄(맨 부품은 롤러 사이로 빠진다) → 그 줄의 맨 앞(뒤쪽에 다른 팔레트 설비가 없는 롤러) 위가 Emitter 자리,
+  곁 3 m 안의 집게·팔레타이저 = 싣는 곳. `why`(추론한 이유)를 같이 준다. 사용자 장면: 팔레트 적재 롤러 → 엘리베이터A → 2층 → 엘리베이터B → 창고 … / 싣는 곳 = 팔레트 적재 로봇.
+  `combos.suggest(layout, settings)` = 빠진 것으로 보이는 설비: ① 움직이는 설비(`ACTOR`: 푸셔·멈춤·분류기·집게·가공기·엘리베이터…)가 컨베이어 끝 1.8 m 안에 있는데 그 끝쪽에도, 그 설비 곁 1.5 m에도 센서가 없으면 끝에서 0.35 m 앞에 센서
+  ② 4 m 이상인데 센서가 하나도 없는 컨베이어의 끝에 센서 ③ 팔레트 줄 맨 앞의 Emitter ④ 끝난 뒤 아무 설비도 없는 컨베이어에 Remover(큰 설비 `BIG`는 4 m까지 '뒤'로 본다). 저마다 `why`.
+  센서는 `sensor_template`(컨베이어 옆에 놓인 센서 하나가 제 컨베이어에서 옆으로 얼마·얼마 위·어느 쪽을 보는지)을 그대로 옮긴다(컨베이어 방향만큼 돌려서).
+  `factoryio.add_parts(path, items, out)` = 종류(prefab)마다 **장면에 있는 것을 복제**: Proxy Key·태그 Key 새로 · ComponentIO Index·태그 Address는 가장 큰 번호 다음 · Position · `turn`이면 Rotation(쿼터니언 `_yaw`)과 Forward·Right도 돌림
+  · 2진 태그는 드라이버의 빈 칸(없으면 개수 +1)에 잇기(`_wire_key`) · 다시 읽어 확인 · 백업(또는 `out=` 사본). `add_emitter`는 먼저 만든 Emitter 전용 판(같은 방식).
+  사용자 장면 사본: 팔레트 Emitter 1 + 센서 2(분류 배출 컨베이어 끝 · 창고 제품 컨베이어 끝)를 찾고, 넣은 뒤 다시 보면 0개. Remover의 `<Bases Pallet … SquarePallet … StackableBox …>`에서 받침 이름 'Pallet'을 확인.
+  `Api._missing`(→ `qa_state`의 `missing`) · `Api.scene_combo_apply({ids, test})`(test = '(설비 추가 시험)' 사본 / 아니면 넣고 → `project_set_scene(remap)` → 새 Emitter·Remover는 always_on에 넣어 래더 다시).
+  화면: QA 단계 띠 "빠진 것으로 보이는 설비 N개"([무엇을 왜] 접힘 · [배치도에서 자리 보기] · [사본 장면에 넣어 시험] · [빠진 설비 N개 설치] → Factory IO 새로 고침).
+  `combos.sets_text(layout)` = **설비 세트 글**(옮기는 설비마다 곁의 센서 · 곁의 컨베이어·슈트·Remover) → fill·fix 두 프롬프트의 "SORTING AND EQUIPMENT SETS — decide, do not ask"와 같이:
+  (사용자: "pusher가 있으면 당연히 분류하는 게 목적 … AI가 임의로 정해서 분류하게 하고, 일단은 아이템이 목적지까지 다 도달하게 만든 다음에 유저가 디테일을 잡아 주면 되잖아") 기준이 없으면 흔한 것으로 정하고 summary에 "임의로 정한 기준:" 한 줄씩.
+  **확인 전(가장 중요)**: Factory IO가 본떠 넣은 설비(센서·Emitter·Remover)가 든 장면을 여는지, 센서가 컨베이어를 제대로 보는지(본뜬 센서의 높이·방향을 빌린 것). 제안이 실제로 필요한 것인지도 어림이다 → 사본 시험을 먼저 권한다. tests/test_combos.py.
+
+- **설비 넣기가 사용자 장면을 못 열게 만들었다(2026-11-22)** — 사용자: "없는 장비 넣는다면서 설비 다 날려먹고", "파일 자체를 날려먹었네"(Factory IO: Open Failed · 설비가 앞쪽 스무 개쯤만 보임). 백업(`.bak-날짜시각`)으로 되돌렸다.
+  **원인**: Factory IO의 장면 파일은 `<ComponentIO Index>`가 **파일 순서대로 늘어난다**(100, 101, 102 …). 처음 판은 새 설비를 본뜬 설비 바로 뒤에 끼워 넣어 Index 170이 116과 117 사이에 왔고,
+  Factory IO가 그 자리에서 읽기를 멈췄다(`%USERPROFILE%\AppData\LocalLow\Real Games\Factory IO\Player.log`: `Failed to open … NullReferenceException at EditContext.Deserialize` — **열기 실패의 원인은 이 로그에서 본다**).
+  앱의 확인(다시 읽어 태그·설비 수 비교)은 XML로는 멀쩡해서 통과했다 — **Factory IO가 실제로 여는지는 앱의 검사로 알 수 없다.**
+  **고침**: `add_parts`는 새 설비를 **마지막 `<Object>` 뒤에, 넣는 차례대로**(Index = 가장 큰 번호 다음부터) 붙인다. `add_emitter`도 `add_parts`에 맡긴다. tests/test_combos.py가 '새 것은 맨 뒤 · Index가 순서대로'를 본다.
+  **원본 장면에 넣는 것은 막아 두었다**(설정 `scene_install_ok` 기본 False → `INSTALL_BLOCKED`, 화면에는 [사본 장면에 넣어 시험]만). 사본이 Factory IO에서 열리는 것을 확인한 뒤에만 풀 것.
+  순서를 고친 것으로 열리는지, `<Parts None="True" />`가 맞는지는 **아직 Factory IO로 확인 못 함**(이 세션에서 Factory IO를 껐다 켜는 것은 허락되지 않았다).
+  `Api._heal_scene`(qa_start가 부른다) = 장면을 백업으로 되돌린 뒤 매핑에 남은 '장면에 없는 주소'와 설계에 남은 '장면에 없는 장치'를 치우고 래더를 다시 만든다(안 그러면 설계 검사에 걸린다).
+  교훈: 사용자 파일을 고치는 새 기능은 **사본으로 실제 프로그램에서 열리는 것을 본 뒤에** 원본에 쓰게 할 것. '사본 시험' 단추를 만들어 놓고도 원본 단추를 같이 내놓은 것이 잘못이었다.
+
+- **설비 넣기 — Factory IO에서 직접 열어 확인한 것(2026-11-22 밤, 사용자: "확인해 봐" — 사본 장면을 이 PC의 Factory IO 2.5.10으로 껐다 켜며)**:
+  **진짜 원인은 자리 값이 소수였던 것**이다. `<Position X Y Z>`는 1/8 m 칸의 **정수**여야 한다 — 같은 설비를 `Z="122"`로 두면 열리고 `Z="121.8"`이면 Open Failed(NullReferenceException at EditContext.Deserialize).
+  하나씩 빼 보며 좁힌 결과: 드라이버 잇기 · ComponentIO 번호 · 태그 Address · 태그 자체 · 끼워 넣는 자리(맨 끝에 붙여도 소수면 실패)는 원인이 아니었다. 위의 '번호 순서' 추정은 틀렸다(맨 끝에 붙이는 것은 그대로 둔다 — 해가 없다).
+  → `add_parts`는 자리를 `round(m × 8)`로 넣는다. 그렇게 만든 사본(팔레트 Emitter + 센서 2, 하나는 90° 돌린 것)이 오류 없이 열렸고, **새 Emitter의 코일을 켜니 롤러 위에 팔레트가 나왔다** — `<Bases Pallet="True" />` + `<Parts None="True" />`가 맞다.
+  아직 못 본 것: 넣은 센서가 부품을 실제로 감지하는지 · Remover 복제 · 다른 장면.
+  **안전장치**: `Api.scene_open_check(path, backup)` = Factory IO의 Player.log에 'Failed to open <장면>'이 있으면 그 백업으로 되돌리고 `_heal_scene` → 화면 `installAfterRefresh`(설치 뒤 새로 고침이 끝나면 부른다 — `QA.installed`)가 알리고 다시 연다.
+  원본 설치는 다시 풀었다(`scene_install_ok` 기본 True). **장면 파일을 고치는 기능을 새로 만들면 `scratchpad`의 `fioprobe.py`처럼 사본을 Factory IO로 열어 Player.log를 보는 확인을 먼저 할 것**(Factory IO를 껐다 켜는 것은 사용자에게 허락을 받고).
+
+- **아이템을 누르면 그 아이템이 화면에 보여야 한다**(사용자: "아이템 눌렀을 때 카메라 각도가 아이템을 볼 수가 없잖아. 내 취지를 모르겠니?" — 가장 가까운 '설비 위' 카메라로 가서 아이템이 화면 밖에 있었다):
+  **구간 카메라** `TOP S줄-번호 - A→B` = 아이템이 지나는 구간(지난 센서 → 다음 센서)마다 두 센서의 가운데 위에서, 구간이 길면 그만큼 높이(`add_top_cameras(…, segments)` — 높이 배율 = max(1, (길이 + 4) / 9), 4배까지).
+  `Api._item_segments(path)`(설계의 `itemtrack.checkpoints` + 배치)로 만들고, 번호 = 아이템 추적의 `idx` → 화면 `qaFollowCam`이 아이템의 (줄, idx)로 그 카메라를 찾는다(없으면 가장 가까운 설비 위 카메라).
+  아이템을 누르면 곧바로 그 카메라로(`qaFollowCam(item, true)`), 구간 카메라가 없거나 위 카메라가 예전 높이면 한 번 "다시 만들까요?"(`camTopMake(path, true)`). 설비를 누를 때는 구간 카메라를 쓰지 않는다(`camTopOf`).
+  위 카메라의 기본 높이는 10 m(`TOP_VIEW = (0, 10, -0.4)` — 사용자가 보낸 구도: 가로 20 m쯤이 한눈에), 설비 위 카메라는 2 m 안을 묶는다.
+  사용자 장면 사본: 구간 26개(본 흐름 21 · 포탑 줄 5), 가장 긴 구간 11.1 m → 높이 16.8 m. **계산으로 확인**: 구간마다 두 센서가 화면 가운데에서 가장자리까지의 0.44(화각 60°) · 0.69(화각 40°로 좁게 잡아도) 안에 들어온다.
+  **Factory IO 화면으로는 확인 전**(화각을 모른다 — 좁으면 긴 구간에서 끝이 잘릴 수 있다). tests/test_fioview.py(구간 카메라의 자리·높이·다시 만들기).
+- **그 밖의 다듬기(같은 날)**: 병렬 줄의 끝에 닿은 아이템은 '완료'가 아니라 **'본 흐름으로 넘어감'**(`merged`), 끝 지점 센서가 있는 줄은 완료 횟수가 늘어야 완료(`Tracker.counted`) — 사용자: "완료되지도 않았는데 대체 뭐가 완료됐다는 건지".
+  줄이 멈췄는데 추적된 아이템이 없으면 `qaItemAuto`가 그 줄을 스스로 고치게(`line:이름:단계`). Emitter 꺼짐 카드는 켜져야 할 때 꺼져 있을 때만(`emitters[].bad`), 머리 줄은 실제 상태(`qaHealthText`).
+  **피드백 대기** `QA.notes`(AI가 찾는 중·적용 중에 Enter → 입력칸 위 `#qaNotes`에 쌓임 → 다음 `qaFixAsk`에 모두 붙고, AI가 한가해지면 `qaNotesFlush`가 그것으로 묻는다).
+  [실험하고 고치게]와 자동 실험은 뺐다(사용자: "그냥 빼" — 겪는 문제가 순서·타이밍이라 얻는 것이 없었다; `probe.py`·API는 남아 있다). 새로 고침이 끝나면 단추를 누른 창(앱)으로 돌아온다(`fioview.focus`, 실패했을 때는 그대로).
+  새로 넣은 Emitter(팔레트)는 본 흐름의 `start_outs`에(늘 켜 두면 자리가 빌 때마다 또 나온다 — 사용자: "2개 꺼내놓은 건 일부러 그런 거임?"), `qa_start`가 남아 있는 '늘 켜 두는 Emitter'를 옮긴다.
+- tests: 이 PC에서 Factory IO가 **켜져 있으면** test_autosetup·test_fioview·test_fixer·test_tutor 몇 개가, **꺼져 있으면** 상황 글을 모으는 데 시간이 걸려 기다림이 짧은 시험이 실패할 수 있다(test_lesson은 기다림을 늘렸다).
+
+- **공장을 직접 돌려 끝까지 맞춘 날(2026-11-23)** — 사용자: "했다고 끝이 아니라 저걸 흐름대로 마무리를 해야 할 거 아니냐", "지금 니가 하고 있는 걸 앱에서 해 주면 되겠네".
+  앱의 AI(기록·화면 한 장 → 설계 고침)는 시간 값만 바꾸며 헛돌았다. **설비를 하나씩 켜 보고 되돌림 신호·화면을 본 것**으로만 원인이 나왔다. 사용자의 탱크 공장에서 확인한 사실:
+  ① **앱이 넣은 센서가 포지셔너의 클램프를 막았다** — Clamp를 켜도 Clamped가 안 켜지고 제품이 집게 아래로 안 밀렸다(조립 구간의 같은 설비는 2초 안에 Clamped). 센서를 치우자 바로 됐다.
+     위치 결정기(PositioningRightBar)의 **Clamp는 제품을 로봇 쪽으로 밀어 집게 바로 아래에 놓는 것**이다(집게의 X 쉬는 자리는 컨베이어 가운데보다 0.125 m 로봇 쪽). → `combos.suggest`는 포지셔너 1 m 안에 센서를 놓지 않는다.
+     되는 순서: 바에 붙이기(컨베이어) → 컨베이어 정지 → Clamp → Clamped 켜짐 → Z 하강 → Detected 켜짐 → +Grab 0.5초 → Clamp 풀고 Z 올림 → X → Z 내림 → Grab 풂 → 올림 → 복귀.
+  ② **앱이 넣은 팔레트 Emitter가 본뜬 Emitter의 방향 그대로라 팔레트가 가로로 나와 롤러의 옆 틀에 얹혔다**(롤러를 3초 돌려도 그대로) → `add_emitter`·`combos`는 그 자리 컨베이어의 Forward에 맞춰 돌린다
+     (Factory IO의 기본 장면 Automated Warehouse도 Emitter의 Forward가 롤러 축과 나란하다). **간격 0초면 0.3초만 켜도 팔레트가 세 장 겹쳐 나온다** → 간격 기본 60초.
+  ③ **엘리베이터는 층의 (하)·(상) 센서가 둘 다 켜져야 높이가 맞다.** (상)에서 멈추면 조금 높아 나가는 것은 되지만 들어오는 팔레트가 턱에 걸린다 → (상)까지 간 뒤 저속으로 내려 (하)가 켜지게 하는 '높이 맞춤' 단계.
+  ④ **스태커 크레인**(Numerical): Target 55 = 입고 자리 · 1 = 입고 쪽에서 첫 열 맨 아래 칸(열마다 1.125 m). 이 장면에서는 (Left) = 입고 컨베이어 쪽, (Right) = 랙 쪽.
+     입고: Left → Left Limit → Lift 1초 → 포크 접기(Middle Limit) → Target = 칸 → Moving-X·Z 꺼짐 → Right → Right Limit → Lift 끔 1초 → 접기 → Target 55.
+     **기본 장면의 간격**(Automated Warehouse에서 읽음, 1/8 m 단위): 랙은 크레인에서 옆으로 10(1.25 m) · 입고 컨베이어는 반대쪽으로 9(1.125 m) · 랙 세 개의 가운데는 크레인에서 Forward 쪽으로 10 · 컨베이어는 Forward 반대쪽으로 38.
+     사용자의 장면은 이 간격 그대로였다 — 계산으로 랙을 0.125 m 옮겼다가 팔레트가 떨어져 되돌렸다. **설비 간격이 의심되면 계산하지 말고 `C:\Program Files (x86)\Real Games\Factory IO\Scenes\*.factoryio`(기본 장면)의 같은 설비와 비교할 것.**
+  ⑤ 설계에 `sets[].add_done`(값 + 그 줄의 완료 횟수 — 크레인의 칸 번호가 바퀴마다 하나씩) · `STEP_MAX` 90.
+  **직접 붙는 방법**(이 세션에서 쓴 것): 설정 `mcp_level` control + scratchpad의 `serve.py`(창 없이 `app.Api()` + MCP)·`m.py`(도구 부르기 · `force` · `look` = 카메라 맞추고 화면 찍기). PLC를 STOP에 두고 `gxw_force`로 설비를 하나씩 켠다(STOP에서도 강제·연결은 돈다, 출력은 STOP 때 마지막 값에 머무니 강제로 꺼야 한다). 시작 버튼(XA)은 0.6초 강제.
+  앱의 QA(자동 고치기)와 같이 돌리면 서로 공장을 다시 시작해 실험이 깨진다 — 한쪽만. 사용자가 Factory IO 카메라를 움직이는 동안은 찍은 화면이 엉뚱하다(찍기 직전에 Camera Position을 쓴다).
+  MCP 도구 `gxw_fio_refresh`(새로 고침을 끝까지 기다려 차례별 결과) 추가. Factory IO 소리: 설정 `fio_audio`(기본 끔) → 새로 고침 때 auto.cfg에 `audio.enabled = False`(`fiorefresh.set_audio`).
+
+- **AI 자율 QA**(사용자: "앱에서 연결된 AI가 방금 니가 한 작업들을 스스로 하게끔 앱에서 구성을 하고 설정을 니가 만들어 놓으라고") — `qaagent.py` + `agenttools.py`:
+  QA 화면의 **[🤖 AI에게 통째로 맡기기]**(`#qaAgent`, items.js `qaAgentStart`·`qaAgentTick`, 진행 기록 `#qaAgentLog`, [멈추기]) → `Api.qa_agent_start({goal, minutes})`·`qa_agent_poll(since)`·`qa_agent_stop`.
+  `qaagent.Agent`(스레드) = 조작 창구를 잠깐 '조작' 수준으로(`McpServer.override` — 사용자의 설정 `mcp_level`은 그대로, 꺼져 있으면 켰다가 끝나면 끔) → 임시 폴더에 MCP 설정·지침 파일 →
+  `claude -p --output-format stream-json --verbose --mcp-config … --strict-mcp-config --allowedTools mcp__gxw --tools "" --no-session-persistence --system-prompt-file …`(할 일은 표준 입력, 옵션은 `claude --help` 2.1.x에서 확인).
+  AI에게는 앱의 창구 말고 아무 도구도 없다. 나오는 줄(JSON)에서 AI의 말·부른 도구·끝 보고를 `log`에. 지침 `PLAYBOOK` = 일하는 순서(돌려 보기 → 서는 곳에 세우기 → 점검·하나씩 켜 보기·화면 → 손으로 한 번 성공 → 설계에 옮기기 → 처음부터 다시 → 끝까지 간 횟수 2번 + 화면 확인)
+  + 위 '공장을 직접 돌려 맞춘 날'의 확인된 사실. **지침을 고칠 때는 실제 공장에서 확인한 것만 넣을 것.** 도는 동안 화면의 다른 자동 고치기(`qaItemAuto`)는 쉰다(`AGENT.on`).
+  도구(`agenttools.AGENT_TOOLS` — mcp_server.Control이 물려받는다): gxw_flow_state · gxw_design_get · gxw_layout · gxw_cameras · **gxw_screenshot**(그림을 돌려줌 — `call`의 `_image`) · gxw_stock_scene(기본 장면의 설비 자리)
+  · gxw_scene_settings · **gxw_scene_move**(`move_part` — 자리는 1/8 m 정수, 방향은 Rotation·Forward·Right 함께, 백업) · **gxw_design_apply**(ops → 래더 다시 → 편집본·설계 저장, 되돌리기에 쌓음) · gxw_start(리셋 + RUN + 시작 버튼)
+  · gxw_watch(단계가 넘어간 때·장치 변화, `until` + `stop_plc`로 부품을 그 자리에 세움) · gxw_pulse(강제 → 바뀐 센서) · **gxw_selfcheck**(`pairs` = 한 설비의 같은 묶음(role)에 2진 출력 하나·입력 하나 → 켜 보고 4초 안에 안 바뀌면 '막힘') · gxw_fio_refresh.
+  **실제로 돌려 봄**(이 PC, 구독 Claude Code): 이미 맞춰 둔 공장에서 AI가 도구 16번(상태 → 설계 → gxw_start → gxw_watch → 화면 여러 장)으로 '끝까지 간 횟수 0 → 3, 서는 곳 없음'을 확인하고 보고(약 4분).
+  **고장 난 공장을 AI가 스스로 고치는 것은 아직 못 봤다**(고장을 다시 만들어 돌려 보지 않았다). Codex·Gemini CLI는 도구 연결 옵션을 확인하지 못해 막아 두었다. tests/test_agent.py(짝 찾기 · 설비 옮기기 · 줄 읽기 · 도구 등록).
+
 ## 구조 (스타터 키트에서 시작)
 - `app.py` — pywebview 창과 `Api`(화면이 부르는 파이썬). 화면 호출은 `_js()` 줄로만.
 - `llm.py` — AI 연결(Gemini / Ollama / Claude / OpenRouter / OpenAI 호환), 붐빔 재시도, JSON 수리, 스트리밍, 이어 묻기 history.

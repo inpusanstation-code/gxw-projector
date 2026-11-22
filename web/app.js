@@ -890,6 +890,26 @@ class LayoutMap {
     g.innerHTML = mark(this.marks.start, "start", "시작") + mark(this.marks.end, "end", "끝") + foc;
   }
   setFocus(parts, text = "") { this.focus = parts || []; this.focusTx = text; this.setMarks(this.marks); }   // AI의 질문이 말하는 설비들 → 자주색 고리
+  itemXY(it) {                                               // 추적한 아이템의 어림 자리: 지난 센서의 설비 → 다음 센서의 설비 사이
+    const a = this.partOf(it.at.dev) || (it.next && this.partOf(it.next.dev)), b = (it.next && this.partOf(it.next.dev)) || a;
+    if (!a) return null;
+    return this.xy(a.x + (b.x - a.x) * it.frac, a.z + (b.z - a.z) * it.frac);
+  }
+  setItems(items, sel) {                                     // 아이템 = 주황 점(멈춘 것은 빨강, 고른 것은 굵은 테) — 누르면 cb.onItem(id)
+    if (!this.L || !this.svg.firstChild) return;
+    let g = $(".items", this.svg);
+    if (!g) { g = document.createElementNS("http://www.w3.org/2000/svg", "g"); g.setAttribute("class", "items"); this.svg.appendChild(g); }
+    const seen = {};
+    g.innerHTML = (items || []).map((it) => {
+      const p = this.itemXY(it); if (!p) return "";
+      const k = p[0].toFixed(1) + "," + p[1].toFixed(1), n = seen[k] = (seen[k] || 0) + 1;      // 같은 자리에 겹치면 옆으로 조금씩
+      const x = p[0] + (n - 1) * 0.5, y = p[1] - (n - 1) * 0.35;
+      if (it.merged) return "";                               // 병렬 줄의 끝 = 본 흐름으로 넘어감 — 완료 표시를 하지 않는다
+      if (it.done) return `<g class="item done"><circle cx="${x}" cy="${y}" r="0.75"/><text x="${x}" y="${y + 0.25}">✓</text><title>아이템 #${it.id} — 공정의 끝 지점까지 갔습니다(완료)</title></g>`;
+      return `<g class="item${it.stuck ? " stuck" : ""}${it.id === sel ? " sel" : ""}" data-item="${it.id}"><circle cx="${x}" cy="${y}" r="0.75"/><text x="${x}" y="${y + 0.25}">${it.short ?? it.id}</text>`
+        + `<title>아이템 #${it.id} — ${esc(it.line_name)} · ${Math.round(it.secs)}초째${it.stuck ? " (멈춤)" : ""} — 누르면 이 아이템의 문제를 AI에게</title></g>`;
+    }).join("");
+  }
   live(live) {                                               // 켜진 센서·움직이는 설비를 초록으로
     if (!this.L) return;
     $$(".part", this.svg).forEach((el) => {
@@ -925,6 +945,8 @@ class LayoutMap {
     svg.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 || !this.vb) return;
       e.stopPropagation();
+      const itEl = e.target.closest?.(".item[data-item]");    // 아이템 점이 설비보다 먼저(끝난 것은 누르지 않는다)
+      if (itEl && this.cb.onItem) { this.cb.onItem(+itEl.dataset.item, e); return; }
       if (e.target.closest?.(".camview .eye") && this.cb.onCamMove) { eye = { cam: MAPVIEW.cam, moved: false }; svg.setPointerCapture(e.pointerId); svg.classList.add("eyedrag"); return; }
       // 네모로 고르기(cb.onBox가 있을 때): Ctrl(⌘)·Shift를 누르고 끌거나, [끌어서 고르기]를 켜 두고 끌면 화면을 옮기지 않고 네모를 그린다
       // Alt를 누르고 끌거나 boxMode가 "sub"면 **빼는 네모**(빨강) — 네모 안의 것을 고른 데서 뺀다(사용자: "드레그로 해당 부분을 선택 해제 할 수도 있게")
@@ -995,7 +1017,39 @@ class LayoutMap {
    방향 카메라는 목록·배치도에 따로 그리지 않고 [돌려 보기] 단추로 고른다. 고른 방향은 구역마다 기억한다(MAPVIEW.dirs — 그 구역의 설비를 다시 누르면 그 방향으로). */
 const CAMDIRS = [["", "기본", "이 구역에서 높은 설비에 가장 덜 가리는 방향"], ["b", "↻ 90°", "기본에서 90° 돌아서 본다"], ["c", "↻ 180°", "반대쪽에서 본다"], ["d", "↻ 270°", "기본에서 270° 돌아서 본다"], ["t", "위", "거의 바로 위에서 내려다본다"]];
 function camVar(name) { const m = /^((?:GXW|MY) \d+)([a-z]?) - /.exec(name || ""); return m ? { n: m[1], v: m[2] } : null; }   // MY = 배치도에서 우클릭으로 넣은 것
-const camIsVar = (c) => !!camVar(c.name)?.v;
+const camIsTop = (c) => /^TOP /.test(c?.name || "");     // 설비 바로 위 카메라 — 목록·배치도에는 안 그리고 설비를 누를 때만 쓴다
+const camIsVar = (c) => !!camVar(c.name)?.v || camIsTop(c);
+/* 설비를 누르면 그 설비 바로 위에서 보는 구도로(사용자: "설비를 누르면 설비 상단에서 보는 구도로 곧바로, 카메라가 없으면 그 위치에 카메라를 만들어서").
+   열려 있는 장면의 카메라는 밖에서 못 만든다(장면 파일에 넣고 다시 열어야 보인다) → **설비마다 위 카메라를 한 번에 만들어 두고**(scene_top_cameras) 그다음부터는 누르는 즉시 바뀐다. */
+const TOPCAM = { asked: false, busy: false };
+function camTopOf(L, p) {                                    // 그 자리에 가장 가까운 위 카메라(거리 제한 없음 — 위 카메라가 있으면 늘 그 구도로), 없으면 -1
+  let best = -1, bd = Infinity;
+  (L?.cameras || []).forEach((c, i) => { if (!camIsTop(c) || /^TOP S/.test(c.name)) return; /* 구간 카메라(TOP S…)는 아이템용 — 설비를 누를 때는 설비 위 카메라 */ const d =(c.x - p.x) ** 2 + (c.z - p.z) ** 2; if (d < bd) { bd = d; best = i; } });
+  return best;
+}
+function camTopOld(L) {                                      // 장면에 든 위 카메라가 예전 높이인가(기준 높이가 바뀌었다 — 사용자가 원하는 구도에 맞춰 7 m → 10 m)
+  const t = (L?.cameras || []).find(camIsTop);
+  return !!t && L.top_h != null && t.cy != null && Math.abs((t.cy - (t.py ?? 1)) - L.top_h) > 0.4;
+}
+async function camTopMake(scene, redo) {
+  if (TOPCAM.busy) return;
+  if (!confirm(redo ? "위에서 보는 카메라의 높이가 바뀌었습니다(더 높이, 더 넓게 — 컨베이어 여러 대가 한눈에).\n장면의 위 카메라를 새 높이로 다시 만들까요?\n\n· 원본은 백업하고, Factory IO에서 장면을 한 번 다시 엽니다(저장하지 않은 변경은 사라집니다)."
+    : "설비마다 '바로 위에서 보는 카메라'를 장면 파일에 만들어 둘까요?\n\n· 한 번 만들면 그다음부터는 설비를 누르는 즉시 그 설비 위에서 봅니다.\n· 원본은 백업하고, Factory IO에서 장면을 한 번 다시 엽니다(저장하지 않은 변경은 사라집니다).")) return;
+  TOPCAM.busy = true;
+  const r = await api("scene_top_cameras", scene || P.proj?.scene || null);
+  TOPCAM.busy = false;
+  if (!r?.ok) return;
+  toast(`위에서 보는 카메라 ${r.added}대를 만들었습니다 — Factory IO에서 장면을 다시 엽니다`, false, 5000);
+  lsSet("gx_fr_ok", "1");
+  await fioRefresh(true, false, r.path || scene || "");
+}
+function camGoPart(map, p) {                                 // 설비 → 위 카메라가 있으면 그것으로, 없으면 가장 가까운 저장 카메라 + (처음 한 번) 만들지 묻기
+  const L = map.L, top = camTopOf(L, p);
+  if (top >= 0 && camTopOld(L) && !TOPCAM.askedOld) { TOPCAM.askedOld = true; setTimeout(() => camTopMake(L?.path, true), 50); }
+  if (top >= 0) { fioCamera(top, true); return; }
+  fioCamera(map.nearestCam(p), true);
+  if (!TOPCAM.asked && !(L?.cameras || []).some(camIsTop)) { TOPCAM.asked = true; setTimeout(() => camTopMake(L?.path), 50); }
+}
 /* 카메라를 사람이 읽는 이름으로: 'GXW 25 - WH Inbound curve' → 구역 25 · WH Inbound curve, 'MY 01 - 입구' → 내 카메라 1 · 입구. 종류 = orig(장면에 있던 것)·area(구역)·mine(우클릭으로 넣은 것).
    배치도의 짧은 표시(camTag): 구역은 번호만, 내 것은 M1, 원래 것은 C1 … */
 function camKind(c) { return /^GXW \d/.test(c.name) ? "area" : /^MY \d/.test(c.name) ? "mine" : "orig"; }
@@ -1080,6 +1134,7 @@ function camGestures(img) {
   const end = (e) => {
     if (!g) return; const dx = e.clientX - g.x, dy = e.clientY - g.y, was = g; g = null; img.classList.remove("dragging");
     if (!was.rot && Math.hypot(dx, dy) >= 40) camPan(dx, dy);
+    else if (!was.rot && Math.hypot(dx, dy) < 8 && typeof qaVideoClick === "function") qaVideoClick(e, img);   // 그냥 누름 = 그 자리의 아이템 짚기(QA 중)
   };
   img.addEventListener("pointerup", end); img.addEventListener("pointercancel", () => { g = null; img.classList.remove("dragging"); });
   let wheelAt = 0;
@@ -1173,9 +1228,28 @@ async function fioCamera(i, quiet) {                        // Factory IO를 저
     if (r.running === false) { bad = true; msg += ` — <b>Factory IO가 실행 중이 아닙니다.</b> 실행(▶) 중일 때만 카메라가 바뀝니다.` + (r.can_run ? ` <button class="sp-mini" data-camrun>▶ Factory IO 실행</button>` : " Factory IO에서 ▶를 누르세요."); }
     else if (r.running == null) msg += " — Factory IO가 실행(▶) 중이어야 바뀝니다";
 
-  } else { bad = true; msg = esc(r?.error || "카메라를 바꾸지 못했습니다"); if (!quiet) toast(r?.error || "카메라를 바꾸지 못했습니다", true, 7000); }
+  } else {
+    bad = true; msg = esc(r?.error || "카메라를 바꾸지 못했습니다");
+    if (r?.need_wire) { msg += ` <button class="sp-mini" data-camwire>앱이 이어 주고 Factory IO 다시 열기</button>`; if (!quiet) camWireOffer(scene); }   // 알림만 띄우지 않고 바로 해 준다
+    else if (!quiet) toast(r?.error || "카메라를 바꾸지 못했습니다", true, 7000);
+  }
   $$(".sc-camstat").forEach((el) => { el.innerHTML = msg; el.classList.toggle("bad", bad); el.hidden = false; });
 }
+/* 카메라 태그가 안 이어져 있다 → 앱이 장면 파일에 이어 주고 Factory IO를 다시 연다(사용자: "앱에서 화면 이동하려면 아직도 이런다"). 물어보는 것은 한 번만 */
+const CAMWIRE = { asked: false, busy: false };
+async function camWireOffer(scene, force) {
+  if (CAMWIRE.busy || (CAMWIRE.asked && !force)) return;
+  CAMWIRE.asked = true;
+  if (!confirm("Factory IO 화면을 앱에서 옮기려면 카메라 태그가 장면에 이어져 있어야 합니다.\n\n앱이 장면 파일에 이어 주고(원본은 백업) Factory IO에서 장면을 다시 열까요?\n· Factory IO에서 저장하지 않은 변경은 사라집니다.\n· 한 번만 하면 됩니다.")) return;
+  CAMWIRE.busy = true;
+  const r = await api("scene_wire_controls", scene || P.proj?.scene || null);
+  CAMWIRE.busy = false;
+  if (!r?.ok) return;
+  lsSet("gx_fr_ok", "1");                                   // 방금 확인했다 — 새로 고침이 또 묻지 않게
+  await fioRefresh(true, false, r.path || scene || "");
+}
+document.addEventListener("click", (e) => { if (e.target.closest("[data-camwire]")) camWireOffer($("#sceneDlg").open ? SC.path : (FV.layout?.path || ""), true); });
+
 /* Factory IO 새로 고침(파이썬 fiorefresh.py): 닫기 → 장면 다시 열기 → Modbus 서버 → 앱 연결 → 실행 → 확인. 진행은 떠 있는 카드 #fioRefresh에(0.5초마다 fio_refresh_poll).
    끝나면 장면 정보·제어 태그·배치도를 다시 읽는다. reopen false = Factory IO는 그대로 두고 연결·실행·확인만. */
 const FR = { timer: 0 };
@@ -1200,12 +1274,14 @@ async function fioRefreshWatch() {
   fioRefreshPaint(v);
   if (v.state === "running") { FR.timer = setTimeout(fioRefreshWatch, 500); return; }
   MAPVIEW.cam = -1;                                          // 끝났다 — 다시 읽는다
+  if (typeof linkAfterRefresh === "function") linkAfterRefresh(v);
+  if (typeof installAfterRefresh === "function") installAfterRefresh(v);
   if ($("#sceneDlg").open) $("#scCamBar")._afterWire?.();
   if (!$("#fioView").hidden) { $("#fvCamBar")._afterWire?.(); fvTick(); }
   if (v.state === "done") setTimeout(() => { if ($("#fioRefresh .fr-sum.done")) $("#fioRefresh")?.remove(); }, 6000);
 }
-async function fioRefresh(reopen = true, ask = true) {
-  const path = $("#sceneDlg").open ? SC.path : (FV.layout?.path || "");
+async function fioRefresh(reopen = true, ask = true, scenePath = "") {
+  const path = scenePath || ($("#sceneDlg").open ? SC.path : (FV.layout?.path || P.proj?.scene || ""));
   if (reopen && ask && lsGet("gx_fr_ok") !== "1") {
     if (!confirm("Factory IO를 닫고 장면을 다시 엽니다.\n\n· Factory IO에서 저장하지 않은 변경은 사라집니다(장면 파일에 넣은 제어 태그·카메라는 파일에 있으므로 그대로 반영됩니다).\n· 그다음 Modbus 서버가 뜨면 앱 연결 → 실행(▶) → 연동 확인까지 자동으로 합니다.\n· 드라이버가 저절로 연결되지 않으면 DRIVERS의 CONNECT만 한 번 눌러 주면 이어집니다.\n\n계속할까요? (다음부터는 묻지 않습니다)")) return;
     lsSet("gx_fr_ok", "1");
@@ -1272,6 +1348,9 @@ function mapMenu(map, ev, scene, after) {
     toast(`${r.cameras[0]} 을(를) 장면 파일에 넣었습니다 — 다 넣은 뒤 [⟳ Factory IO 새로 고침]을 누르면 Factory IO에 반영됩니다`, false, 9000);
     MAPVIEW.cam = -1; after?.();
   } }];
+  if (map === FVMAP && typeof qaAddEmitter === "function")    // 프로젝트의 배치도: 고른 자리에 팔레트 Emitter를 만들어 넣는다(장면 파일을 고침)
+    items.push({ label: "여기에 팔레트 Emitter 넣기 (장면 파일에 만들어 넣음)", run: () => qaAddEmitter(false, { x: at.x, z: at.z }) },
+               { label: "여기에 팔레트 Emitter 넣기 — 사본 장면에 시험", run: () => qaAddEmitter(true, { x: at.x, z: at.z }) });
   const inLine = (i) => SC.route.parts.includes(i) || [...(SC.route.feeders || []), ...(SC.route.branches || [])].some((x) => (x.parts || []).includes(i));
   if (map === SCMAP && part && SC.route && !inLine(part.i) && (part.kind === "conveyor" || /Sorter|Turntable|Transfer/.test(part.prefab)))
     items.unshift({ label: `여기서 갈라지는 분기로 넣기 — ${(part.tags?.[0]?.name || part.prefab).split(" | ")[0]}`, run: () => scBranchAt(part.i) });
@@ -1348,7 +1427,7 @@ function scSelectPart(i, { center = false, filter = true } = {}) {
     $$("#scTags .io").forEach((el) => (el.hidden = devs.size > 0 && !devs.has(el.dataset.dev)));
     $("#scLiveState").textContent = devs.size ? `${p.group || p.prefab} — ${devs.size}개만 보는 중 (거르기 칸을 비우면 전부)` : `${p.prefab} — 이어진 입출력 없음`;
   }
-  if (camAuto()) fioCamera(SCMAP.nearestCam(p), true);
+  if (camAuto()) camGoPart(SCMAP, p);
 }
 $("#scMapRot").addEventListener("click", () => mapTurn(true, false));
 $("#scMapFlip").addEventListener("click", () => mapTurn(false, true));
@@ -1797,8 +1876,9 @@ $("#scResult").addEventListener("click", async (e) => {
 $("#scOpenQa").addEventListener("click", () => scOpenProject(true));
 async function openPath(path) {
   const r = await api("open_project", path);
+  if (r?.ok && r.scene) { openSceneDlg(r.scene); return; }   // 장면 파일 → 래더 만들기 창
   if (r?.ok) loadedProject(r);
-  else { const s = await api("init"); if (s?.settings) { S.settings = s.settings; renderRecent(); } }
+  else { if (r?.error) toast(r.error, true, 6000); const s = await api("init"); if (s?.settings) { S.settings = s.settings; renderRecent(); } }
 }
 /* 프로젝트 내용이 바뀌었을 때(열기·편집 적용·코드 배우기) 모든 화면을 다시 그린다 — 지금 화면은 그대로 */
 function refreshProject(project) {
@@ -2193,6 +2273,7 @@ async function fioStreamSrc(img, w) {
 function fioStreamStop(img) { if (img.dataset.sw) { delete img.dataset.sw; img.removeAttribute("src"); } }
 function fvSave() {
   const el = $("#fioView"), r = el.getBoundingClientRect();
+  if (document.body.classList.contains("qa-dock")) return;   // QA 화면에 붙어 있는 동안의 자리는 기억하지 않는다
   lsSet("gx_fio_view", JSON.stringify({ open: !el.hidden, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), rate: $("#fvRate").value }));
 }
 async function fvTick() {
@@ -2225,8 +2306,25 @@ function fvPaintCtl(state) {
   $("#fvRun").textContent = running ? "■ 정지" : "▶ 실행"; $("#fvRun").classList.toggle("on", !!running);
   $("#fvPause").textContent = paused ? "▶ 계속" : "⏸ 일시정지"; $("#fvPause").classList.toggle("on", !!paused);
   if (st.camera != null && document.activeElement !== $("#fvCam")) $("#fvCam").value = st.camera;
-  $("#fvState").textContent = !FV.controls?.length ? "" : running == null ? "" : paused ? "일시정지" : running ? "실행 중" : "정지";
+  $("#fvState").textContent = (!FV.controls?.length ? "" : running == null ? "" : paused ? "일시정지" : running ? "실행 중" : "정지")
+    + (st.time_scale != null && running ? ` · ${+(st.time_scale / 100).toFixed(2)}배속` : "");   // 레지스터에는 100배로 온다(4배속 = 400)
+  if (document.activeElement !== $("#fvSpeed")) $("#fvSpeed").value = String(S.settings.fio_speed || 4);
 }
+/* 재생 배속: 고르면 저장 + 지금 Factory IO에 맞춘다(읽을 수 있을 때), [배속 켜기/끄기] = B 키 한 번 */
+$("#fvSpeed").addEventListener("change", async (e) => {
+  const r = await api("fio_speed", +e.target.value);
+  if (!r?.ok) return;
+  S.settings.fio_speed = r.want;
+  toast(r.note || (r.want > 1 ? `배속을 적용했습니다${r.now ? ` (지금 ${r.now}배)` : ""}` : "보통 속도(1배)로 돌렸습니다"), !!r.note, r.note ? 9000 : 3000);
+  fvTick();
+});
+$("#fvSpeedTgl").addEventListener("click", async () => {
+  const b = $("#fvSpeedTgl"); b.disabled = true;
+  const r = await api("fio_speed_toggle");
+  b.disabled = false;
+  if (r?.ok) toast(r.now != null ? `지금 ${r.now}배속` : "배속 적용을 바꿨습니다 (B 키) — Factory IO 위쪽 스톱워치 표시를 확인하세요", false, 4000);
+  fvTick();
+});
 async function fvLoadCtl() {
   $("#fvState").textContent = "제어 태그 조사 중…";
   const r = await api("fio_controls");
@@ -2267,7 +2365,7 @@ function fvSend(ev) {
 }
 /* Factory IO 화면 창의 배치도: 이 프로젝트에 이어진 장면(매핑의 scene)의 설비 위치. 설비를 누르면 그 입출력(이 프로젝트의 PLC 장치)이 나오고,
    장치를 누르면 래더에서 그 장치를 쓰는 자리로, [이 설비로 묻기·고치기]는 AI 해설 패널에 '가리킨 설비'로 넘긴다. Factory IO는 가까운 저장 카메라로. */
-const FVMAP = new LayoutMap($("#fvMap"), { onPart: (i, e) => { fvPart(i); if (typeof qaPickPart === "function") qaPickPart(i, e); }, onBox: (list, e, sub) => qaPickBox(list, e, sub), onCam: (i) => fioCamera(i), onBlank: () => fvPart(null),
+const FVMAP = new LayoutMap($("#fvMap"), { onItem: (id) => { if (typeof qaPickItem === "function") qaPickItem(id); }, onPart: (i, e) => { fvPart(i); if (typeof qaPickPart === "function") qaPickPart(i, e); }, onBox: (list, e, sub) => qaPickBox(list, e, sub), onCam: (i) => fioCamera(i), onBlank: () => fvPart(null),
   onMenu: (ev) => mapMenu(FVMAP, ev, FV.layout?.path || "", $("#fvCamBar")._afterWire),
   onCamMove: (i, x, z) => camMoved(FVMAP, i, x, z, FV.layout?.path || ""), onCamAim: (x, z) => camAim(FVMAP, x, z) });
 const FV_PART_HINT = "설비를 누르면 그 입출력과, 래더에서 쓰이는 자리를 볼 수 있습니다.";
@@ -2294,7 +2392,7 @@ function fvPart(i) {
     + (p.tags.length ? p.tags.map((t) => `<button class="tg ${used(t.device) ? "" : "no"}" data-dev="${esc(t.device)}" data-t="${t.table}" data-addr="${t.addr}" title="${t.device ? (used(t.device) ? "래더에서 이 장치를 쓰는 자리로" : "래더가 이 장치를 쓰지 않습니다") : "이 프로젝트의 I/O 매핑에 없는 주소"}">${esc(t.device || "주소 " + t.addr)} ${esc(t.name.split("|").pop().trim())}</button>`).join("") : `<span class="sp-hint">이어진 입출력 없음</span>`)
     + `<button class="ask" data-fvopts title="이 설비의 입출력 조작 · Factory IO 장면 설정 · 설계에서 하는 일 · 이어진 센서·설비를 한 창에서 본다">⚙ 옵션·연결 보기</button>`
     + `<button class="ask" data-fvask title="AI 해설 패널에서 이 설비에 대해 묻거나 문제를 적어 고친다">이 설비로 묻기·고치기</button>`;
-  if (camAuto()) fioCamera(FVMAP.nearestCam(p), true);
+  if (camAuto()) camGoPart(FVMAP, p);
   if (typeof partOpen === "function") partOpen(i);              // 설비 창(partwin.js): 그 설비의 옵션 전부 + 이어진 센서·설비
 }
 function tutorFocus(f) {                                    // 배치도에서 가리킨 설비 → 다음 질문·문제 고치기에 같이 간다
@@ -2776,8 +2874,9 @@ function qaAutoRetry(r) {
   if (t.passes || t.fixes >= QA_AUTO_MAX || t.autoAt === t.fixes) return;
   const x = qaTargetZone(r); if (!x?.l || !qaStalled(x.l) || !(x.z.from <= x.l.k && x.l.k <= x.z.to)) return;
   t.autoAt = t.fixes;
-  toast(`수정 ${t.fixes}번 뒤에도 멈춤 → 실험해 보고 자동으로 다시 고칩니다 (${t.fixes + 1}/${QA_AUTO_MAX})`, false, 6000);
-  qaProbeFix(true);                                        // 한 번 틀렸으니 이번에는 공장을 직접 건드려 본 결과와 함께
+  toast(`수정 ${t.fixes}번 뒤에도 멈춤 → 지난 시도를 알려 주고 자동으로 다시 고칩니다 (${t.fixes + 1}/${QA_AUTO_MAX})`, false, 6000);
+  // 실험(설비를 하나씩 켰다 꺼 보기)은 뺐다 — 겪는 문제가 대부분 순서·타이밍이라 얻는 것이 없고 공장만 흔들었다(사용자: "그냥 빼")
+  qaFixAsk(qaTargetProblem(x, "") + qaTriesText(), (x.z.part != null ? `설비 ${x.z.name}` : `${x.l.name} · ${x.z.name} 구역`) + " · 다시");
 }
 /* 실험하고 고치게(사용자: "실험 기능도 만들어줘"): AI에게 묻기 전에 앱이 지금 범위의 액추에이터를 하나씩 잠깐 뒤집어 보고(`qa_probe_start` → probe.py) 바뀐 센서를 적어, 그 결과 글을 문제 글에 붙여 묻는다.
    범위 = 고른 설비 / 고른 구역에서 줄이 서 있는 단계 / 고른 것이 없으면 멈춘 첫 줄의 단계. 실패하면(연결 안 됨·출력 없음) 알리고 실험 없이 묻지는 않는다 — auto면 실험 없이 그냥 묻는다. */
@@ -2821,7 +2920,7 @@ function qaTargetProblem(x, note) {                          // AI에게 줄 글
       + (z.unused ? "지금 설계는 이 설비를 전혀 쓰지 않는다 — 이 설비가 제 일을 하도록 설계에 넣어라(흐름이 멈추지 않게).\n" : "")
       + (l ? (inZone ? qaProblem(l) : `지금 ${l.name}은 ${l.k}단계에 있다.`) + "\n" : "")
       + (QA.target.fixes ? `이 설비에는 이미 수정을 ${QA.target.fixes}번 적용했고, 그 뒤 이 설비의 단계를 통과한 횟수는 ${QA.target.passes}번이다.\n` : "") + qaTriesText()
-      + `**이 설비와, 이 설비를 쓰는 단계·분류 규칙·이 설비의 장면 설정만** 고친다. 다른 설비·다른 줄은 건드리지 말 것(사용자가 설비마다 차례로 고친다).`
+      + `**이 설비와, 이 설비를 쓰는 단계·분류 규칙·이 설비의 장면 설정**을 먼저 여기를 본다. 그러나 **목표는 부품이 흐름대로 끝까지 가는 것**이다 — 여기가 정상이면 한 줄로만 말하고, 줄을 실제로 막고 있는 곳(다른 단계·구역·병렬 줄)을 찾아 그곳을 고칠 것. 고침 없이 끝내지 말 것.`
       + (note ? `\n사용자가 본 것: ${note}` : "");
   }
   const { l, z } = x, nx = l.zones[x.zi + 1], inZone = z.from <= l.k && l.k <= z.to;
@@ -2829,18 +2928,18 @@ function qaTargetProblem(x, note) {                          // AI에게 줄 글
     + z.steps.map((st) => `  ${st.k}단계 [${st.name}]: 켜는 것 ${st.outs.join(", ") || "없음"} → ${st.wait} 다음 단계`).join("\n") + "\n"
     + (inZone ? qaProblem(l) : `지금 이 줄은 ${l.k}단계에 있다(${l.k < z.from ? "아직 이 구역에 오지 않음" : "이 구역을 지나감"}).`) + "\n"
     + (QA.target.fixes ? `이 구역에는 이미 수정을 ${QA.target.fixes}번 적용했고, 그 뒤 이 구역을 통과한 횟수는 ${QA.target.passes}번이다.\n` : "") + qaTriesText()
-    + `**이 구역만** 고친다 — 목표는 부품이 이 구역을 지나 다음 구역${nx ? ` [${nx.name}]` : ""}의 첫 센서에 닿는 것. 다른 구역·다른 줄의 단계는 건드리지 말 것(사용자가 구역마다 차례로 고친다).`
+    + `**이 구역**부터 본다 — 목표는 부품이 이 구역을 지나 다음 구역${nx ? ` [${nx.name}]` : ""}의 첫 센서에 닿는 것. 먼저 여기를 본다. 그러나 **목표는 부품이 흐름대로 끝까지 가는 것**이다 — 여기가 정상이면 한 줄로만 말하고, 줄을 실제로 막고 있는 곳(다른 단계·구역·병렬 줄)을 찾아 그곳을 고칠 것. 고침 없이 끝내지 말 것.`
     + (note ? `\n사용자가 본 것: ${note}` : "");
 }
 function qaZone(l) { return (l.zones || []).find((z) => z.from <= l.k && l.k <= z.to) || null; }
 function qaZoneProblem(l) {                                  // 한 번에 한 구역만(사용자: "구역별로 차근차근 풀어나가도록 하자")
   const z = qaZone(l), nx = z && (l.zones || [])[l.zones.indexOf(z) + 1];
-  return qaProblem(l) + (z ? `\n지금은 **이 구역 [${z.name}] (${l.name}의 ${z.from}~${z.to}단계)만** 고친다 — 부품이 이 구역을 지나 다음 구역${nx ? ` [${nx.name}]` : ""}의 첫 센서에 닿게 하는 것이 목표다. 다른 구역·다른 줄의 단계는 건드리지 말 것(차례로 따로 고친다).` : "");
+  return qaProblem(l) + (z ? `\n지금은 **이 구역 [${z.name}] (${l.name}의 ${z.from}~${z.to}단계)**부터 본다 — 부품이 이 구역을 지나 다음 구역${nx ? ` [${nx.name}]` : ""}의 첫 센서에 닿게 하는 것이 목표다. 먼저 여기를 본다. 그러나 **목표는 부품이 흐름대로 끝까지 가는 것**이다 — 여기가 정상이면 한 줄로만 말하고, 줄을 실제로 막고 있는 곳(다른 단계·구역·병렬 줄)을 찾아 그곳을 고칠 것. 고침 없이 끝내지 말 것.` : "");
 }
 function qaStalled(l) { return l.k >= 1 && l.k <= l.n && l.wait?.type !== "time" && l.secs >= QA.stallSec; }
 function qaSet(sel, html) { const el = $(sel, $("#qaBoard")); if (el && QA.html[sel] !== html) { QA.html[sel] = html; el.innerHTML = html; } }
 function qaNowHTML(r) {
-  const f = QA.fix, stalls = (r?.lines || []).filter(qaStalled), off = (r?.emitters || []).filter((e) => !e.on);
+  const f = QA.fix, stalls = (r?.lines || []).filter(qaStalled), off = (r?.emitters || []).filter((e) => (e.bad ?? !e.on));   // 한 번에 하나씩 내는 Emitter는 줄이 바쁜 동안 꺼져 있는 것이 정상
   const box = (cls, icon, title, body) => `<div class="qa2-card ${cls}"><div class="qa2-title"><span class="qa2-ic">${icon}</span><b>${title}</b></div>${body || ""}</div>`;
   if (f.state === "asking") return box("wait", `<span class="spin"></span>`, "AI가 기록을 보고 원인을 찾는 중입니다…", `<div class="qa2-sub">1~2분 걸릴 수 있습니다. 공장은 그대로 돌고 있습니다.</div><div class="qa2-q">${esc(f.shown || "")}</div>`);
   if (f.state === "error") return box("bad", "✖", "AI가 수정안을 내지 못했습니다", `<div class="qa2-sub">${esc(f.error || "")}</div><div class="qa2-acts"><button class="btn small" data-qafixall>다시 시도</button><button class="btn small" data-qafixdrop>닫기</button></div>`);
@@ -2860,6 +2959,13 @@ function qaNowHTML(r) {
   if (!r) return box("wait", `<span class="spin"></span>`, "Factory IO에 붙이는 중…", "");
   if (!r.design) return box("idle", "ⓘ", "이 프로젝트에는 공정 설계가 없어 단계를 보여 줄 수 없습니다", `<div class="qa2-sub">${esc(r.why || "")} Factory IO 화면과 배치도를 보면서 아래 칸에 문제를 적고 [문제 고치기]를 쓰세요.</div>`);
   const applied = f.state === "applied" ? `<div class="qa2-done">✔ 방금 수정을 적용하고 처음부터 다시 돌렸습니다${f.summary ? ` — ${esc(f.summary.split("\n")[0].slice(0, 140))}` : ""} <button class="pane-btn" data-qaundo title="방금 적용한 수정을 되돌린다(래더와 설계)">되돌리기</button></div>` : "";
+  if (r.run && !r.m0 && r.start_btn) {                        // 연결·RUN은 됐는데 운전이 꺼져 있다 = 시작 버튼을 아직 아무도 안 눌렀다(사용자: "이건 왜 이러는거임")
+    const nm = (b) => `${esc((b.name || "").split(" | ").pop() || b.dev)} (${esc(b.dev)})`;
+    return applied + box("todo", "▶", "시작 버튼을 아직 누르지 않았습니다", `<div class="qa2-sub">이 래더는 시작 버튼 ${nm(r.start_btn)}을 눌러야 운전(M0)이 켜집니다. Factory IO에서 그 버튼을 눌러도 되고, 아래 단추로 앱이 대신 눌러 줄 수 있습니다.`
+      + (r.stop_block ? `<br><b>정지 버튼 ${nm(r.stop_block)}이 눌린 것으로 읽힙니다</b> — 풀리지 않으면 운전이 유지되지 않습니다(Factory IO와 연결이 안 됐을 때도 이렇게 보입니다).` : "") + `</div>`
+      + `<div class="qa2-acts"><button class="btn primary" data-qapress>시작 버튼 눌러 주기</button><button class="btn small" data-qarestart>다시 붙이기 (연결 · RUN · ▶)</button></div>`);
+  }
+  if (r.run && r.m0 && typeof qaItemCard === "function") { const h = qaItemCard(r, box); if (h) return applied + h; }   // 아이템을 짚었거나 멈춘 아이템이 있다
   if (!r.run || !r.m0) return applied + box("bad", "!", r.run ? "운전 중이 아닙니다 (M0 꺼짐)" : "PLC가 STOP입니다", `<div class="qa2-acts"><button class="btn primary small" data-qarestart>다시 붙이기 (연결 · RUN · ▶)</button></div>`);
   if (off.length) return applied + box("todo", "①", `Emitter ${off.length}대가 꺼져 있어 부품이 나오지 않습니다`, `<div class="qa2-sub">${off.map((e) => esc((e.name || e.dev).split(" | ")[0])).join(", ")}</div><div class="qa2-acts"><button class="btn primary" data-qaemfix>AI에게 모두 켜게 고치게</button></div>`);
   const x = qaTargetZone(r);
@@ -2911,12 +3017,20 @@ function qaRestore() {
   if (QA.queue.length) { qaQueueGo(Math.min(v.qi || 0, QA.queue.length - 1)); toast(`지난번 QA를 이어 갑니다 — 고른 설비 ${QA.queue.length}개 가운데 ${QA.qi + 1}번째`, false, 6000); }
   else if (v.zone) { const l = QA.st.lines[v.zone.li], zi = (l?.zones || []).findIndex((z, n, a) => z.name === v.zone.name && a.filter((x) => x.name === z.name).indexOf(z) === (v.zone.occ || 0)); if (zi >= 0) { qaSetTarget(v.zone.li, zi, true); toast(`지난번 QA를 이어 갑니다 — ${l.name} · ${v.zone.name} 구역`, false, 6000); } }
 }
+function qaHealthText(r) {                                   // 머리 줄의 상태 — '돌아가는 중'은 정말 돌 때만(사용자: "정지 상태인데 정지 상태인지 인지도 못하고 있고")
+  if (!r.run) return "■ PLC가 STOP입니다";
+  if (r.design && !r.m0) return "■ 운전이 꺼져 있습니다 (시작 버튼)";
+  const stalls = (r.lines || []).filter(qaStalled), stuck = (r.items || []).filter((x) => x.stuck && !x.done).length;
+  if (stalls.length && stalls.length === (r.lines || []).length) return `⏸ 멈춰 있습니다 — 줄 ${stalls.length}개 모두 ${Math.round(Math.max(...stalls.map((l) => l.secs)))}초째`;
+  if (stalls.length || stuck) return `⏸ 일부가 멈춰 있습니다 — 줄 ${stalls.length}개${stuck ? ` · 아이템 ${stuck}개` : ""}`;
+  return "● 연결됨 · 돌아가는 중";
+}
 function qaPaint() {
   const box = $("#qaBoard"), r = QA.st; box.hidden = !QA.on; $("#tutorPane").classList.toggle("qa-on", QA.on);
   if (!QA.on) return;
   if (!$(".qa2-head", box)) { box.innerHTML = `<div class="qa2-head"></div><div class="qa2-now"></div><details class="qa2-all"><summary></summary><div class="qa2-lines"></div></details>`; QA.html = {}; }
   const bad = [...(QA.pre || []).filter((x) => !x.ok).map((x) => `${x.what}: ${x.note}`), ...(r && !r.linked ? ["Factory IO와 연결이 끊겼습니다"] : [])];
-  qaSet(".qa2-head", `<b class="qa2-name">QA 세션</b><span class="qa2-health ${bad.length ? "bad" : "ok"}">${bad.length ? "⚠ 확인 필요" : r ? "● 연결됨 · 돌아가는 중" : "붙이는 중…"}</span><span class="grow"></span>
+  qaSet(".qa2-head", `<b class="qa2-name">QA 세션</b><span class="qa2-health ${bad.length || (r && !qaHealthText(r).startsWith("●")) ? "bad" : "ok"}">${bad.length ? "⚠ 확인 필요" : r ? qaHealthText(r) : "붙이는 중…"}</span><span class="grow"></span>
     <button class="pane-btn" data-qareset title="줄마다 단계를 0으로 돌리고 Factory IO를 껐다 켜서(장면이 처음 상태로) 처음부터 다시 돌린다">처음부터 다시</button><button class="pane-btn" data-qarestart title="연결 · PLC RUN · ▶를 다시 한다">다시 붙이기</button><button class="pane-btn" data-qaend>끝내기</button>
     <details class="qa2-set"><summary title="설정">⚙</summary><label>한 단계에 <input type="number" min="5" max="600" step="5" value="${QA.stallSec}" data-qastall>초 넘게 머물면 '멈춤'</label></details>`
     + (bad.length ? `<div class="qa2-badlist">${bad.map((t) => `<div>${esc(t)}</div>`).join("")}</div>` : ""));
@@ -2957,8 +3071,13 @@ function qaPaint() {
 async function qaTick() {
   clearTimeout(QA.timer); if (!QA.on) return;
   const el = document.activeElement;
-  if (!document.hidden && !(el && el.matches?.("[data-qastall]"))) { try { const r = await window.pywebview.api.qa_state(); if (r?.ok) { QA.st = r; if (!QA.restored && FVMAP.L) { QA.restored = true; qaRestore(); } qaTrack(r); qaAutoRetry(r); qaPaint(); qaSave(); } } catch (e) { /* 다음에 */ } }
+  if (!document.hidden && !(el && el.matches?.("[data-qastall]"))) { try { const r = await window.pywebview.api.qa_state(); if (r?.ok) { QA.st = r; if (!QA.restored && FVMAP.L) { QA.restored = true; qaRestore(); } qaTrack(r); qaAutoRetry(r); if (typeof qaItemsPaint === "function") qaItemsPaint(r); qaPaint(); qaSave(); } } catch (e) { /* 다음에 */ } }
   QA.timer = setTimeout(qaTick, 700);
+}
+async function qaPressStart() {
+  const r = await api("qa_press_start");
+  if (!r?.ok) return;
+  toast(`시작 버튼 ${r.dev}을 눌렀습니다` + (r.stop_block ? " — 정지 버튼이 눌린 것으로 읽혀 운전이 유지되지 않을 수 있습니다" : ""), !!r.stop_block, 5000);
 }
 async function qaStart() {
   if (!P.proj) { toast("먼저 프로젝트를 여세요"); return; }
@@ -2969,6 +3088,7 @@ async function qaStart() {
   const r = await api("qa_start");
   if (!r?.ok) { qaEnd(); return; }
   QA.pre = r.steps; designCheck(); qaTick();
+  if (r.need_reopen) fioRefresh(true, true, r.scene);        // 제어 태그를 방금 이었다 → Factory IO가 장면을 다시 열어야 한다(다시 열기 → 연결 → 실행)
 }
 function qaEnd() { $("#fvSelClear").hidden = true; if (QA.placeholder) $("#tutorInput").placeholder = QA.placeholder; QA.on = false; clearTimeout(QA.timer); $("#qaBtn").classList.remove("on"); $("#qaTb").classList.remove("on"); FVMAP.setFocus([]); qaPaint(); }
 $("#qaBtn").addEventListener("click", () => (QA.on ? qaEnd() : qaStart()));
@@ -3012,15 +3132,21 @@ async function sceneSetAfter(r) {                            // design_fix_apply
 /* 수정안을 상황판의 '지금 할 일'에서 받는다(해설 목록의 카드가 아니라) */
 async function qaFixAsk(problem, shown, probe) {
   if (QA.fix.state === "asking" || Tutor.busy) return;
-  const extra = $("#tutorInput").value.trim(); if (extra) { problem += "\n사용자가 본 것: " + extra; $("#tutorInput").value = ""; syncClear($("#tutorInput")); }
+  let extra = $("#tutorInput").value.trim(); if (extra) { $("#tutorInput").value = ""; syncClear($("#tutorInput")); }
+  const notes = [...(QA.notes || []), extra].filter(Boolean);      // 대기에 올려 둔 피드백 + 지금 칸에 적힌 것 — 이번 수정에 같이 보낸다
+  if (QA.notes?.length) { QA.notes = []; if (typeof qaNotesPaint === "function") qaNotesPaint(); }
+  if (notes.length) problem += "\n[사용자가 적어 둔 피드백 — 눈으로 본 사실이다. 이번 수정에서 반드시 다룰 것]\n" + notes.map((n) => "- " + n).join("\n");
+  extra = notes.join(" / ");
   QA.fix = { state: "asking", shown: shown + (extra ? ` · 본 것: ${extra}` : ""), problem, probe }; qaPaint();
-  const s = await api("design_fix_start", { problem, focus: Tutor.focus?.text, answers: [] });
+  const s = await api("design_fix_start", { problem, focus: Tutor.focus?.text, answers: [], click: QA.click || null });
+  QA.click = null;
   let r = s;
   while (r?.ok && s?.id) { r = await api("design_fix_poll", s.id); if (!r?.ok || r.state !== "working") break; await new Promise((res) => setTimeout(res, 600)); }
   if (!QA.on) return;
   if (!r?.ok || r.state === "error") { QA.fix = { state: "error", error: r?.error || "실패했습니다", problem, shown }; qaPaint(); return; }
   QA.fix = { state: "ready", id: s.id, plan: r.plan, problem, shown, probe }; qaPaint();
-  if ($("#fixAuto").checked && r.plan.can_apply) qaFixApply();          // [자동 적용]: 오는 대로 넣고 처음부터 다시
+  if (($("#fixAuto").checked || QA.itemAuto) && r.plan.can_apply) qaFixApply();   // [자동 적용] 또는 '멈추면 AI가 자동으로': 오는 대로 넣고 처음부터 다시
+  else if (QA.itemAuto && typeof qaItemTried === "function") qaItemTried(r.plan, false);   // 적용할 수정이 없었다 — 한 번의 시도로 센다(되풀이하지 않게)
 }
 async function qaFixApply() {
   const f = QA.fix; if (f.state !== "ready" || !f.plan.can_apply || QA.busy) return;
@@ -3030,16 +3156,21 @@ async function qaFixApply() {
   $("#fixUndo").disabled = false; await fixRefresh();
   if (!(await sceneSetAfter(r))) await qaReset();              // 장면 설정을 넣었으면 Factory IO를 다시 열고(새로 고침이 연결·실행까지), 아니면 그냥 처음부터
   if (QA.target) { QA.target.fixes++; QA.target.passes = 0; QA.target.prevK = 0; (QA.target.tries ||= []).push({ cause: String(f.plan.cause || "").slice(0, 500), summary: String(f.plan.summary || "").slice(0, 500) }); }
+  if (typeof qaItemTried === "function") qaItemTried(f.plan, true);
   QA.fix = { state: "applied", summary: f.plan.summary }; qaPaint();
 }
 function qaSend() {                                          // QA 입력칸에서 Enter·[AI에게 고치게]: 적은 문제를 고른 범위(설비·구역)로, 고른 것이 없으면 범위 없이
   const input = $("#tutorInput"), note = input.value.trim(), x = qaTargetZone(QA.st);
-  if (QA.fix.state === "asking") return;
+  if (QA.fix.state === "asking" || Tutor.busy || QA.busy) {   // AI가 찾는 중·적용하는 중 → 버리지 않고 대기에 올린다(다음 수정 때 같이 본다)
+    if (note && typeof qaNoteAdd === "function") { input.value = ""; syncClear(input); qaNoteAdd(note); }
+    return;
+  }
+  if (typeof qaItemSend === "function" && QA.item != null) { input.value = ""; syncClear(input); qaItemSend(note); return; }   // 아이템을 짚었다 → 그 아이템의 문제로
   if (!note) { toast("Factory IO에서 본 문제를 적으세요 (예: 컨베이어가 멈춰서 부품이 서 있다)", true, 5000); input.focus(); return; }
   input.value = ""; syncClear(input);
   if (x) return qaFixAsk(qaTargetProblem(x, note), (x.z.part != null ? `설비 ${x.z.name}` : `${x.l.name} · ${x.z.name} 구역`) + ` · 본 것: ${note}`);
   const stalls = (QA.st?.lines || []).filter(qaStalled);
-  qaFixAsk(`사용자가 본 문제: ${note}\n(사용자가 범위를 고르지 않았다 — 기록에서 이 문제와 관련된 곳을 찾아 그곳만 고친다.)` + (stalls.length ? "\n지금 멈춰 있는 줄:\n" + stalls.map(qaProblem).join("\n") : ""), `범위 없음 · 본 것: ${note}`);
+  qaFixAsk(`사용자가 본 문제: ${note}\n(사용자가 범위를 고르지 않았다 — 기록에서 줄을 실제로 막고 있는 곳을 찾아 고친다. 목표는 부품이 흐름대로 끝까지 가는 것 — 고침 없이 끝내지 말 것.)` + (stalls.length ? "\n지금 멈춰 있는 줄:\n" + stalls.map(qaProblem).join("\n") : ""), `범위 없음 · 본 것: ${note}`);
 }
 function qaFixAll() {
   const r = QA.st, f = QA.fix; if (!r) return;
@@ -3053,6 +3184,7 @@ function qaBoardAct(e) {
   const go = (d) => { const q = d && FVMAP.partOf(d); if (q) { FVMAP.select(q.i, true); fvPart(q.i); } };
   if (e.target.closest("[data-qareset]")) qaReset();
   else if (e.target.closest("[data-qaend]")) qaEnd();
+  else if (e.target.closest("[data-qapress]")) qaPressStart();
   else if (e.target.closest("[data-qarestart]")) qaStart();
   else if (e.target.closest("[data-qafixone]")) {
     const x = qaTargetZone(QA.st); if (!x) return;

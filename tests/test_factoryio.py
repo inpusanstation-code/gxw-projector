@@ -214,3 +214,48 @@ def test_scene_settings_are_read_cleaned_and_written_without_touching_anything_e
     assert factoryio.read_settings(p)["items"][0]["values"]["UpTo"] == "0" and factoryio.read_scene(p)["tags"] == factoryio.read_scene(Path(w["backup"]))["tags"]
     with pytest.raises(ValueError):
         factoryio.write_settings(p, factoryio.clean_setting_changes(factoryio.read_settings(p), [{"id": "E1", "field": "MinTimeToEmit", "value": 30}]))      # 최소가 최대보다 길다
+
+
+def test_an_emitter_is_cloned_into_the_scene_and_wired_to_a_free_coil(tmp_path):
+    """팔레트 Emitter 만들기: 있는 Emitter를 복제해 자리·열쇠·번호·내는 것만 바꾸고 드라이버의 새 코일에 잇는다 — 예전 태그는 그대로, 사본에만 쓸 수도 있다"""
+    extra = f"""<Object Locked="False"><Proxy PrefabName="Emitter" Key="{K}e1"><Position X="8" Y="9" Z="16" /><Forward X="1" Y="0" Z="0" /></Proxy>
+    <ComponentIO Index="116" CurrentOperatingMode="0" />
+    <OperatingMode Description="$C_Emitter_OM_Default_NAME"><GroupIO Description="Default">
+      <BinaryOutput Name="IN | Emit" Address="41" Key="{K}b1" OpenCircuit="False" />
+    </GroupIO></OperatingMode>
+    <Emitter MinTimeToEmit="8" MaxTimeToEmit="10" UpTo="1" RandomPartPosition="False" RandomPartOrientation="False">
+      <Bases None="True" />
+      <Parts RawMaterialBlue="True" />
+    </Emitter>
+  </Object>
+  <Object><Proxy PrefabName="RollerConveyor2M" Key="{K}e4"><Position X="80" Y="4" Z="40" /><Forward X="1" Y="0" Z="0" /></Proxy><BinaryOutput Name="팔레트 적재 롤러" Address="42" Key="{K}b4" /></Object>
+  <Drivers """
+    p = tmp_path / "S.factoryio"
+    xml = scene_xml().replace("<Drivers ", extra, 1).replace('BitOutputCount="3"', 'BitOutputCount="4"').replace("<NumericInput0", f'<BitOutput3 PointIOKey="{K}b4" /><NumericInput0')
+    p.write_bytes(b"\xef\xbb\xbf" + xml.replace("\n", "\r\n").encode("utf-8"))      # 롤러의 태그는 코일 3에 이어져 있다
+    before = factoryio.read_scene(p)
+    spot = factoryio.pallet_spot(factoryio.read_layout(p))
+    assert spot and spot["name"] == "팔레트 적재 롤러" and (spot["x"], spot["z"]) == (9.6, 5.0)      # 롤러(10, 5) 위, 들어오는 끝에서 0.6 m 안쪽
+    assert "팔레트가 타는 줄" in spot["why"] and spot["chain"] == ["팔레트 적재 롤러"]
+    copy = tmp_path / "S (emitter test).factoryio"
+    orig = p.read_bytes()
+    r = factoryio.add_emitter(p, spot["x"], spot["z"], out=copy)
+    assert p.read_bytes() == orig and not list(tmp_path.glob("*.bak-*"))
+    assert r["device"] == "Y24" and r["addr"] == 4 and r["backup"] == "" and p.read_bytes() != copy.read_bytes()     # 원본은 그대로, 사본에는 백업을 안 만든다
+    sc = factoryio.read_scene(copy)
+    new = [t for t in sc["tags"]["outputs"] if t["name"] == "팔레트 투입 (Emit)"]
+    assert new and new[0]["addr"] == 4 and new[0]["part"] == "Emitter"
+    assert [(t["addr"], t["key"]) for t in sc["tags"]["outputs"] if t["key"] != new[0]["key"]] == [(t["addr"], t["key"]) for t in before["tags"]["outputs"]]
+    text = copy.read_bytes().decode("utf-8-sig")
+    assert text.count('PrefabName="Emitter"') == 2 and 'ComponentIO Index="117"' in text and 'Address="43"' in text and '<Bases Pallet="True" />' in text and '<Parts None="True" />' in text
+    assert 'BitOutputCount="5"' in text and "<BitOutput4 PointIOKey=" in text and "\r\n" in text
+    em = [q for q in factoryio.read_layout(copy)["parts"] if q["prefab"] == "Emitter"]
+    assert len(em) == 2 and (em[1]["x"], em[1]["z"]) == (9.625, 5.0)      # 1/8 m 칸에 맞춘 자리(정수여야 Factory IO가 연다)
+    st = [i for i in factoryio.read_settings(copy)["items"] if i["kind"] == "emitter"]
+    assert st[1]["bases"] == ["Pallet"] and st[0]["bases"] == ["None"] and st[1]["values"]["UpTo"] == "0"
+    with pytest.raises(ValueError):
+        factoryio.add_emitter(copy, 1, 1, base="Nope")
+    plain = tmp_path / "P.factoryio"
+    plain.write_text(scene_xml(), encoding="utf-8")
+    with pytest.raises(ValueError):
+        factoryio.add_emitter(plain, 1, 1)                    # 본뜰 Emitter가 없는 장면

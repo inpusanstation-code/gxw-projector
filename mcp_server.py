@@ -105,7 +105,12 @@ TOOLS = [
      "원본 .gxw는 건드리지 않는다. save=true면 편집본으로 저장(다음에 열 때도 유지). 먼저 gxw_program으로 지금 것을 받을 것.",
      _obj({"il": {"type": "string"}, "save": {"type": "boolean", "default": False}}, ["il"])),
     ("gxw_revert_program", "control", "파일에서 읽은 원래 프로그램으로 되돌린다(저장한 편집본도 지움).", _obj()),
+    ("gxw_fio_refresh", "control", "Factory IO 새로 고침: Factory IO를 닫고(저장 안 함) 이 프로젝트의 장면을 다시 열어 Modbus 연결 → 실행까지(앱의 [Factory IO 새로 고침]과 같다). "
+     "장면 파일을 고친 뒤에 쓴다. 끝날 때까지 기다려 차례마다 된 것·안 된 것을 돌려준다(1~3분).",
+     _obj({"path": {"type": "string", "description": "장면 파일(.factoryio) — 안 주면 이 프로젝트에 이어진 장면"}})),
 ]
+import agenttools      # noqa: E402 — AI가 공장을 직접 붙잡고 고칠 때의 도구(설비 켜 보기 · 점검 · 화면 · 설계 · 장면)
+TOOLS += [(n, lvl, d, _obj(props, req)) for n, lvl, d, props, req in agenttools.AGENT_TOOLS]
 TOOL_LEVEL = {name: lvl for name, lvl, _, _ in TOOLS}
 
 
@@ -121,7 +126,7 @@ def _port_open(host: str, port: int, timeout: float = 0.6) -> bool:
         return False
 
 
-class Control:
+class Control(agenttools.AgentTools):
     """도구 하나하나를 Api 호출로 옮긴다. api = app.Api"""
 
     def __init__(self, api, base: Path):
@@ -336,6 +341,19 @@ class Control:
             self._ok(self.api.save_edit())
         return {"steps": r["project"]["step_total"], "problems": check["errors"], "skipped_instructions": check["unsupported"], "saved": bool(a.get("save"))}
 
+    def gxw_fio_refresh(self, a):
+        req = {"reopen": True}
+        if a.get("path"):
+            req["path"] = a["path"]
+        self._ok(self.api.fio_refresh_start(req), "새로 고침")
+        end = time.time() + 330
+        while time.time() < end:
+            v = (self.api.fio_refresh_poll() or {}).get("refresh") or {}
+            if v.get("state") != "running":
+                return {"state": v.get("state"), "summary": v.get("summary"), "steps": [{k: s.get(k) for k in ("title", "state", "note")} for s in v.get("steps") or []]}
+            time.sleep(1.0)
+        raise ToolError("새로 고침이 5분 안에 끝나지 않았습니다")
+
     def gxw_revert_program(self, a):
         self._need_project()
         r = self._ok(self.api.revert_il())
@@ -372,7 +390,10 @@ class McpServer:
     @property
     def level(self) -> str:
         lvl = self.api._settings.get().get("mcp_level", "off")
-        return lvl if lvl in LEVELS else "off"
+        lvl = lvl if lvl in LEVELS else "off"
+        # 앱이 스스로 띄운 AI(자율 QA)가 도는 동안은 사용자의 설정과 상관없이 그 수준으로 — 끝나면 원래대로(qaagent가 override를 넣고 뺀다)
+        ov = getattr(self, "override", None)
+        return ov if ov in LEVELS and LEVELS.index(ov) > LEVELS.index(lvl) else lvl
 
     def new_token(self):
         self.token = secrets.token_urlsafe(24)
@@ -394,8 +415,11 @@ class McpServer:
                 if body:
                     self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                try:
+                    self.end_headers()
+                    self.wfile.write(body)
+                except OSError:                               # 답을 기다리지 않고 끊은 연결(AI 도구가 시간 초과로 닫음) — 조용히 넘어간다
+                    pass
 
             def do_GET(self):                    # 서버가 먼저 보내는 흐름(SSE)은 없다
                 self._send(405)
@@ -471,6 +495,11 @@ class McpServer:
             entry["ok"] = True
             if need != "read" and self.changed:
                 self.changed()
+            if isinstance(result, dict) and "_image" in result:      # 그림을 돌려주는 도구(gxw_screenshot)
+                import base64
+                data, mime = result["_image"]
+                return {"content": [{"type": "image", "data": base64.b64encode(data).decode(), "mimeType": mime},
+                                    {"type": "text", "text": str(result.get("text") or "")}], "isError": False}
             text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, indent=1)
             return {"content": [{"type": "text", "text": text}], "isError": False}
         except ToolError as e:

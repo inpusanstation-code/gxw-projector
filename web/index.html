@@ -38,6 +38,16 @@
   <button class="tb" id="settingsBtn" title="설정"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></button>
 </div>
 
+<!-- 단계 막대: 가져오기 → 래더 → 공장 연결 → AI와 QA → 완성·설명 (늘 보인다) -->
+<div class="flowbar" id="flowBar">
+  <button class="fl-home" id="flHome" title="처음 화면으로">GXW Ladder</button>
+  <ol class="fl-steps" id="flSteps"></ol>
+  <span class="fl-file" id="flFile" title=""></span>
+  <span class="grow"></span>
+  <span class="fl-right" id="flRight"></span>
+  <button class="fl-expert" id="flExpert" title="GX Works2 모양의 메뉴·도구 모음·내비게이션·워치를 모두 보이거나 숨깁니다">전문가 모드</button>
+</div>
+<div class="flowhint" id="flowHint" hidden><span class="fh-text" id="flHintText"></span><span class="grow"></span><span class="fh-acts" id="flHintActs"></span></div>
 <div class="gx-body">
   <aside class="nav" id="navPane">
     <div class="pane-title"><span>내비게이션</span><button class="pane-x" id="navClose" title="닫기 (보기 메뉴에서 다시)">×</button></div>
@@ -63,18 +73,62 @@
   <section class="view view-scroll" id="view-home">
     <div class="startpage">
       <div class="sp-box">
-        <h1>GXW Ladder</h1>
-        <p>GX Works2 프로젝트(.gxw)를 래더로 보고, 소프트 PLC로 돌리고, Factory IO와 연결합니다.</p>
-        <div class="sp-actions">
-          <button class="btn primary" data-open="file">프로젝트 열기… <kbd>Ctrl+O</kbd></button>
-          <button class="btn" data-ask>회로 질문하기 <kbd>`</kbd></button>
+        <h1>무엇으로 시작할까요?</h1>
+        <p>어느 길로 시작해도 위쪽 단계 막대를 따라 <b>래더 → 공장 연결 → AI와 QA → 완성·설명</b>까지 갑니다.</p>
+        <div class="start-cards">
+          <button class="start-card" data-start="csv"><span class="sc-badge">CSV</span><b>CSV · 명령 목록에서</b><span>GX Works2에서 내보낸 CSV(또는 명령 목록)를 래더로 보고 <i>.gxw로 저장</i>한 뒤 공장에 붙입니다.</span></button>
+          <button class="start-card" data-start="gxw"><span class="sc-badge">GXW</span><b>GX Works2 프로젝트에서</b><span>.gxw를 바로 엽니다. <i>CSV로도 저장</i>할 수 있고, 그대로 공장에 붙입니다.</span></button>
+          <button class="start-card" data-start="scene"><span class="sc-badge">FIO</span><b>Factory IO 장면에서</b><span>.factoryio 장면을 읽어 공장 배치대로 <i>흐름과 래더를 자동으로</i> 짭니다.</span></button>
         </div>
         <div class="cards" id="homeCards" hidden></div>
-        <h2 class="sub">최근 파일</h2>
+        <h2 class="sub">하던 작업 이어서</h2>
         <ul class="recent" id="recent"><li class="empty">아직 연 파일이 없습니다.</li></ul>
         <h2 class="sub" id="projInfoHead" hidden>프로젝트 정보</h2>
         <table class="pinfo" id="projInfo" hidden></table>
       </div>
+    </div>
+  </section>
+
+  <!-- ③ 공장 연결: 단추 하나로 -->
+  <section class="view view-scroll" id="view-link" hidden>
+    <div class="stepage">
+      <h1>공장 연결</h1>
+      <p>Factory IO를 찾아 입출력을 자동으로 잇고, 연결해서 돌리는 것까지 한 번에 합니다. Factory IO에서 장면을 열어 두세요.</p>
+      <div class="lk-modes" id="lkModes" role="radiogroup" aria-label="연결 방식">
+        <label><input type="radio" name="lkMode" value="modbus" checked> <b>Modbus</b> <small>앱이 Factory IO의 Modbus 서버에 붙습니다 (보통 이것)</small></label>
+        <label><input type="radio" name="lkMode" value="opc"> <b>OPC UA</b> <small>앱이 서버가 되고 Factory IO가 붙습니다</small></label>
+        <label><input type="radio" name="lkMode" value="both"> <b>둘 다</b></label>
+      </div>
+      <div class="lk-go"><button class="btn primary big" id="lkGo">자동으로 연결하기</button><span class="note" id="lkBusy"></span></div>
+      <ul class="lk-steps" id="lkSteps"></ul>
+      <div class="lk-more" id="lkMore" hidden>
+        <button class="btn" id="lkRefresh" title="Factory IO를 닫고 이 프로젝트의 장면을 다시 열어 드라이버 연결·실행까지 합니다">Factory IO 다시 열어 연결</button>
+        <button class="btn" id="lkManual" title="주소·포트·매핑을 직접 봅니다">직접 설정 (I/O 화면)</button>
+      </div>
+      <div class="lk-next" id="lkNext" hidden><button class="btn primary" data-flnext>다음: AI와 QA →</button></div>
+    </div>
+  </section>
+
+  <!-- ⑤ 완성 · 학생용 설명 -->
+  <section class="view view-scroll" id="view-done" hidden>
+    <div class="stepage wide">
+      <h1>완성 · 설명</h1>
+      <p>완성한 래더를 저장하고, 학생들이 따라 할 수 있는 <b>구현 방법 설명</b>을 만듭니다.</p>
+      <div class="dn-save">
+        <button class="btn" data-dnsave="gxw">.gxw로 저장</button>
+        <button class="btn" data-dnsave="csv">CSV로 저장 (GX Works2용)</button>
+        <button class="btn" data-dnsave="py">pymodbus 코드 저장</button>
+      </div>
+      <div class="dn-head">
+        <h2>구현 방법 설명 <small id="lsAi"></small></h2>
+        <span class="grow"></span>
+        <span class="note" id="lsBusy"></span>
+        <button class="btn primary" id="lsMake">설명 만들기</button>
+        <button class="btn" id="lsStop" hidden>멈춤</button>
+        <button class="btn" id="lsExport" title="브라우저에서 열어 인쇄할 수 있는 HTML 한 장">문서로 저장</button>
+        <button class="btn" id="lsAsk" title="AI 해설 창에서 이 프로젝트에 대해 바로 묻습니다">질문하기</button>
+      </div>
+      <div class="ls-doc" id="lsDoc"></div>
     </div>
   </section>
 
@@ -276,6 +330,14 @@
       <button class="btn small" id="qaProbe" title="AI에게 묻기 전에 앱이 공장을 직접 건드려 본다: 지금 범위(고른 설비 또는 멈춘 단계)의 액추에이터를 하나씩 2~3초 뒤집어 보고 어느 센서가 바뀌는지 적어, 그 결과와 함께 AI에게 고치게 한다. 실험하는 동안 그 설비들이 잠깐씩 움직인다">🧪 실험하고 고치게</button><button class="btn small" id="qaRerun" title="수정 없이 공장을 처음 상태로 돌려 다시 돌려 본다(단계 0 + Factory IO 껐다 켜기)">↻ 다시 돌려 보기</button>
       <div class="qa-busy" id="qaBusy" hidden></div>
     </div>
+    <div class="qa-agent qa-only" id="qaAgentBox">
+      <div class="qa-agent-head">
+        <button class="btn primary" id="qaAgent" title="연결된 AI(구독 Claude Code)가 앱의 조작 창구를 직접 쥐고, 공장이 시작부터 끝까지 돌 때까지 스스로 설비를 켜 보고 · 화면을 찍어 보고 · 설계와 장면을 고치고 · 다시 돌려 확인합니다. 아래 칸에 적은 글은 '본 것 · 바라는 것'으로 같이 갑니다. 도는 동안 공장이 여러 번 멈추고 다시 시작되며 Factory IO가 다시 열릴 수 있습니다">🤖 AI에게 통째로 맡기기</button>
+        <button class="btn small" id="qaAgentStop" hidden>멈추기</button>
+        <span class="qa-agent-state" id="qaAgentState"></span>
+      </div>
+      <div class="qa-agent-log view-scroll" id="qaAgentLog" hidden></div>
+    </div>
     <div class="tutor-foot"><div class="tutor-focus" id="tutorFocus" hidden></div><textarea id="tutorInput" class="clearable" rows="2" placeholder="무엇이든 바로 물어보기 (Enter) · 앞 대화와 상관없이 새로 묻기 Alt+Enter · Factory IO에서 본 문제를 적고 [문제 고치기]"></textarea>
       <div class="tutor-btns"><button class="btn primary small" id="tutorSend" title="지금 카드에 이어서 묻기 (Enter) — 카드가 없으면 새 질문">보내기</button><button class="btn small" id="tutorNew" title="앞 대화와 상관없이 새로 묻기 (Alt+Enter)">새 질문</button><button class="btn small" id="tutorStop" hidden>멈춤</button><button class="btn small fix" id="fixSend" title="적은 문제를 AI가 기록과 래더에서 찾아 고칠 안을 낸다 (Ctrl+Enter)">문제 고치기</button><button class="btn small fix" id="assumeBtn" hidden title="래더를 만들 때 AI가 임의로 정한 분류 기준·방향·시간을 돌려 본 뒤 정한다 — 바꾼 값으로 설계와 래더를 고친다">분류·설정 정하기</button><button class="btn small fix" id="designSend" hidden title="돌려 본 뒤: 적은 문제를 AI가 기록에서 찾아 공정 설계를 고치고, 고친 설계로 래더를 다시 만든다 — 수정이 설계에 남는다 (Ctrl+Shift+Enter)">설계 고치기</button></div></div>
     <div class="tutor-opts"><label title="켜면 AI의 수정안을 확인 없이 바로 넣고, 몇 초 뒤 고쳐졌는지 보고 안 됐으면 다시 고친다(최대 3번)"><input type="checkbox" id="fixAuto"> 자동 적용</label><button class="pane-btn" id="fixUndo" disabled title="마지막으로 적용한 수정을 되돌린다">되돌리기</button><button class="pane-btn qa" id="qaBtn" title="래더를 Factory IO에 붙여 돌리면서(연결 · PLC RUN · ▶) Factory IO 화면과 배치도, 줄마다 지금 단계·기다리는 센서를 실시간으로 보고, 멈춘 곳을 그 자리에서 AI에게 고치게 한다">QA 세션</button><button class="pane-btn" id="trialBtn" title="래더를 Factory IO에 붙여 돌려 보고, 시작 지점에서 끝 지점까지 가는지 확인해서 안 되면 AI가 고치고 다시 돌린다">자동 시운전…</button><button class="pane-btn" id="fixRecord" title="AI가 보는 기록: 장치가 바뀐 순간">기록 보기</button></div>
@@ -326,6 +388,8 @@
     <button id="fvReset" class="fv-x" data-ctl="reset" title="리셋 (FACTORY I/O (Reset) 태그를 잠깐 켠다)">⟲ 리셋</button>
     <label id="fvCamBox" class="fv-x" title="Factory IO에 저장해 둔 카메라 번호로 전환 (FACTORY I/O (Camera Position) 태그)">카메라 <input type="number" id="fvCam" min="0" max="99" value="0"></label>
     <button class="fio-refresh" data-fiorefresh title="Factory IO를 닫고 이 프로젝트의 장면을 다시 연 뒤, Modbus 서버가 뜨면 앱 연결 → 실행(▶) → 연동 확인까지 한 번에 한다">⟳ 새로 고침</button>
+    <label class="fv-speed" title="Factory IO 재생 배속 — 고르면 저장하고 지금 Factory IO에 맞춥니다(Factory IO 창에 B 키를 눌러 배속 적용을 켜고 끕니다)">배속 <select id="fvSpeed"><option value="1">1×</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option></select></label>
+    <button id="fvSpeedTgl" title="배속 적용 켜기/끄기 — Factory IO 창에 B 키를 한 번 누릅니다(잠깐 Factory IO 창이 앞으로 옵니다)">배속 켜기/끄기</button>
     <span class="fv-state" id="fvState"></span><span class="grow"></span>
     <label class="fv-mouse fv-x" title="이 창에서 한 클릭·끌기·휠을 Factory IO 창에 전달한다(실험). Factory IO가 받아 주지 않으면 아무 일도 안 일어난다 — 그때는 Factory IO 창에서 직접 조작"><input type="checkbox" id="fvMouse"> 마우스 조작(실험)</label>
     <button id="fvVidBtn" class="on" title="Factory IO 화면(영상)을 보이기/숨기기 — 숨기면 배치도만 크게 본다">화면</button><button id="fvMapBtn" title="이 프로젝트에 이어진 장면의 배치도를 같이 본다 — 설비를 눌러 그 자리의 래더로 가거나 AI에게 그 설비에 대해 묻고 고친다">배치도</button>
@@ -689,6 +753,8 @@
 <script src="app.js"></script>
 <script src="ladedit.js"></script>
 <script src="partwin.js"></script>
+<script src="flow.js"></script>
+<script src="items.js"></script>
 
 </body>
 </html>

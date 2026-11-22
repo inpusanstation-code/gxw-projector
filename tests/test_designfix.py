@@ -110,6 +110,8 @@ def test_design_fix_rebuilds_the_ladder_saves_the_design_and_can_be_undone(scene
         api._rt.plc.write("D200", 1)
         assert q["ok"] and q["design"] and len(q["lines"]) == 1 and q["lines"][0]["k"] == 1 and q["lines"][0]["n"] == 2 and q["lines"][0]["step"] == "이송"
         assert q["lines"][0]["wait"]["type"] in ("on", "off", "time", "cmp") and q["lines"][0]["secs"] >= 0 and isinstance(q["emitters"], list)
+        it = [i for i in q["items"] if i["id"] == 900]                                   # 줄이 단계 안에 있으면 추적된 아이템이 없어도 그 줄의 아이템을 보인다
+        assert it and it[0]["line"] == 0 and it[0]["synthetic"] and it[0]["next"]["dev"] == "X2" and it[0]["short"] == "본" and not it[0]["done"]
         zs = q["lines"][0]["zones"]                                                     # 구역: 단계들을 구역 이름으로 묶고, 지금 있는 구역은 now
         assert sum(len(z["steps"]) for z in zs) == 2 and zs[0]["steps"][0]["k"] == 1 and isinstance(zs[0]["devs"], list) and zs[0]["steps"][0]["wait"]
         assert isinstance(zs[0]["steps"][0]["devs"], list) and q["rules"] == [] and isinstance(q["always"], list)      # 설비 → 그 설비를 쓰는 단계를 찾는 데 쓴다
@@ -167,3 +169,34 @@ def test_design_fix_rebuilds_the_ladder_saves_the_design_and_can_be_undone(scene
         assert ui["assumed"][0]["default"] == "25" and ui["assumed"][0]["answered"] and "answered" not in ui["assumed"][1] and ui["hd"] == {}
     finally:
         api.shutdown()
+
+
+def test_no_fix_while_a_line_is_stalled_is_asked_again(scene_path):
+    """줄이 멈춰 있는데 '고칠 것 없음'으로 끝내면 받아들이지 않고 한 번 더 묻는다 — 멈춘 곳을 풀 고침이 오면 그것을 쓴다"""
+    from gxw_ladder import factoryio
+    sc = factoryio.read_scene(scene_path)
+    lay = factoryio.read_layout(scene_path, sc)
+    stalled = "- 본 흐름: 1/2단계 '이송'에서 40초째 — 기다리는 것: X2"
+    ai = FakeLLM([{"cause": "이 컨베이어는 정상입니다", "ops": [], "cannot": "다른 곳을 QA할 때 보세요"},
+                  {"cause": "이송 단계가 컨베이어를 켜지 않는다", "summary": "켰다", "ops": [{"op": "append", "path": "steps.0.outs", "value": "Y21"}]}])
+    r = flowauto.fix_design(ai, sc, lay, SPEC, "컨베이어가 이상하다", "기록", stalled=stalled)
+    assert r["asked_again"] and r["spec"]["steps"][0]["outs"] == ["Y21"]
+    assert len(ai.asked) == 2 and "받아들이지 않았다" in ai.asked[1][0] and stalled in ai.asked[1][0]
+    ai = FakeLLM([{"cause": "정상", "ops": []}])                                          # 멈춘 줄이 없으면 되묻지 않는다
+    assert flowauto.fix_design(ai, sc, lay, SPEC, "x")["ops"] == [] and len(ai.asked) == 1
+    ai = FakeLLM([{"cause": "정상", "ops": []}, {"cause": "그래도 모름", "ops": []}])       # 되물어도 없으면 첫 답을 보여 준다
+    assert flowauto.fix_design(ai, sc, lay, SPEC, "x", stalled=stalled)["cause"] == "정상"
+
+
+def test_start_outs_run_only_while_the_line_waits_for_a_part(scene_path):
+    """start_outs(Emitter를 한 번에 하나씩): 그 줄이 시작 지점을 기다리는 0단계에서만 켜진다 — '늘 켜 둘 설비'에도 있으면 거기서 뺀다"""
+    from gxw_ladder import factoryio
+    sc = factoryio.read_scene(scene_path)
+    spec = {**SPEC, "start": "X2", "always_on": ["Y20", "Y21"], "start_outs": ["Y20"]}
+    norm = flowgen.normalize(spec, sc)
+    assert norm["start_outs"] == ["Y20"] and norm["always_on"] == ["Y21"]
+    il = flowgen.build_il(norm, sc)["il"].splitlines()
+    at = il.index("OUT Y20")
+    assert il[at - 3:at] == ["LD= D200 K0", "OR M998", "AND M0"]                       # 0단계(시작 지점 대기) 또는 연속 투입(M998), 그리고 운전 중
+    assert "기다리는 동안만" in flowgen.spec_text(norm, sc)
+    assert flowgen.normalize({**SPEC, "start": "", "start_outs": ["Y20"]}, sc)["start_outs"] == []   # 시작 지점 센서가 없으면 쓰지 않는다(0단계가 바로 지나간다)

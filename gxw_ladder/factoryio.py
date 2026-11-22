@@ -14,6 +14,7 @@ Modbus로는 태그 이름을 알 수 없지만 장면 파일(XML)에는 다 들
 """
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 import xml.etree.ElementTree as ET
@@ -366,6 +367,7 @@ def read_layout(path: str | Path, scene: dict | None = None) -> dict:
                 pos = c.find("Data/CameraPosition")           # 카메라가 서 있는 자리(배치도에 '어디서 보는지'를 그린다) — 없으면 뺀다
                 if pos is not None:
                     cams[-1].update(cx=float(pos.get("X") or 0), cz=float(pos.get("Z") or 0))
+                    cams[-1].update(cy=float(pos.get("Y") or 0), py=float(piv.get("Y") or 0))    # 높이 — 화면에서 누른 자리를 바닥의 자리로 바꾸는 데 쓴다
             except ValueError:
                 continue
     xs, zs = [q["x"] for q in parts] or [0.0], [q["z"] for q in parts] or [0.0]
@@ -383,9 +385,10 @@ def read_layout(path: str | Path, scene: dict | None = None) -> dict:
 # **Factory IO가 이렇게 고친 파일을 여는지는 사용자 PC에서 확인이 필요하다**(확인되면 여기 적을 것).
 WIRE = {"run": ("RunOutputKey", "BitOutput", "BitOutputCount"), "pause": ("PauseOutputKey", "BitOutput", "BitOutputCount"),
         "reset": ("ResetOutputKey", "BitOutput", "BitOutputCount"), "camera": ("CameraIndexOutputKey", "NumericOutput", "NumericOutputCount"),
-        "running": ("RunInputKey", "BitInput", "BitInputCount"), "paused": ("PauseInputKey", "BitInput", "BitInputCount")}
+        "running": ("RunInputKey", "BitInput", "BitInputCount"), "paused": ("PauseInputKey", "BitInput", "BitInputCount"),
+        "time_scale": ("TimeScaleInputKey", "NumericInput", "NumericInputCount")}   # 지금 배속을 읽는다(앱의 배속 조절이 확인에 쓴다)
 WIRE_KO = {"run": "FACTORY I/O (Run)", "pause": "FACTORY I/O (Pause)", "reset": "FACTORY I/O (Reset)", "camera": "FACTORY I/O (Camera Position)",
-           "running": "FACTORY I/O (Running)", "paused": "FACTORY I/O (Paused)"}
+           "running": "FACTORY I/O (Running)", "paused": "FACTORY I/O (Paused)", "time_scale": "FACTORY I/O (Time Scale)"}
 
 
 def wire_plan(text: str) -> tuple[str, list[dict]]:
@@ -425,7 +428,7 @@ def wire_plan(text: str) -> tuple[str, list[dict]]:
             block = block.replace(count_line, new_count, 1)
             count_line = new_count
             new_lines.append(f'{indent}<{prefix}{slot} PointIOKey="{key}" />{nl}')
-        table = {"BitOutput": "outputs", "NumericOutput": "holding_registers", "BitInput": "inputs"}[prefix]
+        table = {"BitOutput": "outputs", "NumericOutput": "holding_registers", "BitInput": "inputs", "NumericInput": "input_registers"}[prefix]
         added.append({"what": what, "name": WIRE_KO[what], "slot": slot, "table": table})
     if new_lines:
         at = block.rfind(indent + "<Properties")
@@ -661,6 +664,291 @@ def _camera_edit(path: str | Path, change) -> dict:
         if tmp.exists():
             tmp.unlink()
     return {"backup": str(backup), "path": str(p), "before": before_lay["cameras"], "after": after_lay["cameras"]}
+
+
+# ---------------------------------------------------------------- 설비를 장면에 넣기: Emitter (사용자: "pallete emitter가 없어서 진행을 못하면 ai가 직접 적절한 곳에 생성해서")
+# 장면 파일의 Emitter 한 대(사용자 장면에서 확인):
+#   <Object Locked GroupKey><Proxy PrefabName="Emitter" Key=GUID><Position X Y Z/>(1/8 m)<Rotation/>…</Proxy><ComponentIO Index="116" …/>(파일에서 겹치지 않는 번호)
+#   <OperatingMode …><GroupIO …><BinaryOutput Name Address="41"(겹치지 않는 번호) Key=GUID …/></GroupIO></OperatingMode>
+#   <Emitter MinTimeToEmit MaxTimeToEmit UpTo RandomPartPosition RandomPartOrientation><Bases None="True"/><Parts RawMaterialMetal="True"/></Emitter></Object>
+# 새로 짓지 않고 **있는 Emitter를 복제**해 열쇠·번호·자리·내는 것만 바꾼다. 그리고 그 태그를 Modbus 서버의 빈 코일에 잇는다.
+# **확인 전**: 받침의 이름(Pallet · SquarePallet · StackableBox — 부품 이름이 RawMaterialMetal 꼴이라 그렇게 어림) · 부품 없음(Parts None) · Factory IO가 복제한 설비를 받아 주는지.
+#   → 먼저 사본 장면(out=)에 넣어 Factory IO에서 열어 보게 한다.
+BASES = ("Pallet", "SquarePallet", "StackableBox", "None")
+
+
+def _wire_key(text: str, prefix: str, count_attr: str, key: str) -> tuple[str, int]:
+    """<ModbusTCPServer> 칸에 열쇠 하나를 잇는다(빈 칸 → 없으면 개수를 늘려 새 칸) → (고친 글, 칸 번호)"""
+    import re
+    a, b = text.find("<ModbusTCPServer>"), text.find("</ModbusTCPServer>")
+    if a < 0 or b < 0:
+        raise ValueError("이 장면 파일에는 Modbus TCP/IP Server 드라이버 칸이 없습니다 — Factory IO에서 드라이버를 한 번 고르고 저장한 뒤 다시 하세요")
+    block = text[a:b]
+    nl = "\r\n" if "\r\n" in block else "\n"
+    free = re.search(rf'<{prefix}(\d+) PointIOKey="{NO_KEY}" />', block)
+    if free:
+        slot = int(free.group(1))
+        block = block.replace(free.group(0), f'<{prefix}{slot} PointIOKey="{key}" />', 1)
+    else:
+        cnt = re.search(r"<PointIOCount\b[^>]*/>", block)
+        cm = cnt and re.search(rf'{count_attr}="(\d+)"', cnt.group(0))
+        ind = re.search(r"([ \t]*)<Properties", block)
+        if not cm or not ind:
+            raise ValueError("이 장면 파일의 드라이버 칸이 예상한 모양이 아니라 고치지 않았습니다")
+        slot = int(cm.group(1))
+        if re.search(rf"<{prefix}{slot} ", block):
+            raise ValueError(f"{prefix}{slot} 칸이 개수와 맞지 않아 고치지 않았습니다")
+        block = block.replace(cnt.group(0), cnt.group(0).replace(cm.group(0), f'{count_attr}="{slot + 1}"', 1), 1)
+        at = block.rfind(ind.group(1) + "<Properties")
+        block = block[:at] + f'{ind.group(1)}<{prefix}{slot} PointIOKey="{key}" />{nl}' + block[at:]
+    return text[:a] + block + text[b:], slot
+
+
+def pallet_spot(layout: dict) -> dict | None:
+    """팔레트 Emitter가 있어야 할 자리를 **구조로 추론**한다 → {x, z, part, name, chain[이름], loader, why} 또는 None(팔레트 줄이 없다).
+    (사용자: "상식적으로 pallette roller가 있으면 pallette emitter가 어딘가에 있어야 하고, 그 pallete는 아이템을 적재해야 하고 흐름상 어디에 있어야 하는지 추론할 수 있는 거 아니냐")
+    · 롤러 컨베이어 · 엘리베이터 · 로딩 컨베이어 = **팔레트가 타는 줄**(맨 부품은 롤러 사이로 빠진다 — 실제로 확인한 것). 벨트 컨베이어 = 맨 아이템의 줄.
+    · 팔레트 줄의 **맨 앞**(자기 뒤쪽 = Forward 반대쪽에 다른 팔레트 설비가 없는 롤러) = 팔레트가 들어오는 곳 → 그 롤러 위(들어오는 끝에서 0.6 m 안쪽)가 Emitter 자리.
+    · 그 곁의 집게·팔레타이저 = 아이템을 팔레트에 싣는 곳 — 팔레트는 아이템보다 먼저 거기 와 있어야 한다.
+    이름에 '팔레트'가 없어도 된다(있으면 같은 길이의 줄 가운데서 고르는 데만 쓴다)."""
+    import math
+    import re
+    parts = layout.get("parts") or []
+    carry = [p for p in parts if re.search(r"Roller|Loading|Elevator", p.get("prefab") or "") and not re.search(r"RollerStop", p.get("prefab") or "")]
+    rollers = [p for p in carry if p.get("kind") == "conveyor" and (p.get("len") or 0) > 0]
+    if not rollers:
+        return None
+    named = re.compile(r"pallet|팔레트", re.I)
+
+    def ahead(p, q):                                          # q가 p의 앞쪽(Forward 쪽)에 이어져 있는가
+        dx, dz = q["x"] - p["x"], q["z"] - p["z"]
+        along = dx * p["fx"] + dz * p["fz"]
+        return 0.4 < along <= 3.2 and abs(dx * p["fz"] - dz * p["fx"]) <= 1.0
+
+    def chain(p):                                             # p에서 앞으로 이어지는 팔레트 설비들
+        out, cur, seen = [p], p, {p["i"]}
+        while True:
+            nxt = [q for q in carry if q["i"] not in seen and ahead({**cur, "fx": p["fx"], "fz": p["fz"]} if not cur.get("len") else cur, q)]
+            if not nxt:
+                return out
+            cur = min(nxt, key=lambda q: math.hypot(q["x"] - cur["x"], q["z"] - cur["z"]))
+            seen.add(cur["i"])
+            out.append(cur)
+
+    heads = [p for p in rollers if not any(q is not p and ahead(q if q.get("len") else {**q, "fx": p["fx"], "fz": p["fz"]}, p) for q in carry)]
+    if not heads:
+        heads = rollers
+    loaders = [p for p in parts if re.search(r"PickNPlace|Palletizer", p.get("prefab") or "")]
+    near_loader = lambda p: min((math.hypot(q["x"] - p["x"], q["z"] - p["z"]) for q in loaders), default=99)      # noqa: E731
+    head = max(heads, key=lambda p: (len(chain(p)), any(named.search(t.get("name") or "") for t in p["tags"]), -near_loader(p)))
+    ch = chain(head)
+    back = max(0.0, head["len"] / 2 - 0.6)
+    nm = lambda p: (p["tags"][0]["name"] if p["tags"] else p["prefab"])      # noqa: E731
+    loader = min(loaders, key=lambda q: math.hypot(q["x"] - head["x"], q["z"] - head["z"])) if loaders and near_loader(head) <= 3.0 else None
+    why = (f"롤러 컨베이어·엘리베이터는 팔레트가 타는 줄입니다(맨 부품은 롤러 사이로 빠집니다). 이 줄({' → '.join(nm(p) for p in ch[:6])}{' …' if len(ch) > 6 else ''})의 맨 앞은 "
+           f"'{nm(head)}'이고 그 뒤쪽에는 팔레트를 보내 주는 설비가 없으므로, 팔레트는 여기서 나와야 합니다."
+           + (f" 곁의 '{nm(loader)}'이 아이템을 팔레트에 싣는 곳이라, 팔레트가 아이템보다 먼저 와 있어야 합니다." if loader else ""))
+    return {"x": round(head["x"] - head["fx"] * back, 3), "z": round(head["z"] - head["fz"] * back, 3), "part": head["i"], "name": nm(head),
+            "chain": [nm(p) for p in ch], "loader": nm(loader) if loader else "", "why": why}
+
+
+def add_emitter(path: str | Path, x: float, z: float, name: str = "팔레트 투입 (Emit)", base: str = "Pallet", parts: list | None = None,
+                out: str | Path | None = None, every: float = 60.0) -> dict:
+    """(x, z)(미터)에 Emitter를 넣는다 — 장면에 있는 Emitter를 복제해 → {name, addr, device, x, z, base, backup, path}.
+    out을 주면 원본은 그대로 두고 그 파일에 쓴다(사본으로 먼저 시험). 고친 뒤 다시 읽어 예전 태그·설비가 그대로이고 새 태그가 이어졌는지 확인(어긋나면 ValueError, 파일은 그대로)."""
+    if base not in BASES:
+        raise ValueError(f"받침은 {', '.join(BASES)} 가운데 하나")
+    lay0 = read_layout(path)
+    em0 = next((q for q in lay0["parts"] if q["prefab"] == "Emitter"), None)
+    if not em0:
+        raise ValueError("이 장면에는 본뜰 Emitter가 하나도 없어 만들지 못했습니다 — Factory IO에서 Emitter를 하나 놓고 저장한 뒤 다시 하세요")
+    cs0 = [q for q in lay0["parts"] if q["kind"] == "conveyor"]
+    g0 = lambda px, pz: min(cs0, key=lambda q: (q["x"] - px) ** 2 + (q["z"] - pz) ** 2)["y"] if cs0 else 0.0      # noqa: E731
+    # 팔레트는 그 자리 컨베이어(롤러)의 방향으로 길게 나와야 한다 — 본뜬 Emitter의 방향 그대로 두면 옆으로 나와 롤러의 옆 틀에 걸려 움직이지 않는다
+    # (이 PC에서 확인: 롤러를 3초 돌려도 팔레트가 그대로였다). 가장 가까운 컨베이어의 Forward에 맞춰 돌린다.
+    c0 = min(cs0, key=lambda q: (q["x"] - float(x)) ** 2 + (q["z"] - float(z)) ** 2) if cs0 else None
+    turn = math.degrees(math.atan2(c0["fx"], c0["fz"]) - math.atan2(em0["fx"], em0["fz"])) if c0 else 0.0
+    r0 = add_parts(path, [{"prefab": "Emitter", "x": float(x), "z": float(z), "y": em0["y"] + (g0(float(x), float(z)) - g0(em0["x"], em0["z"])), "name": name, "turn": round(turn, 2),
+                           "emitter": {"base": base, "parts": parts or ["None"], "every": every}}], out=out)
+    t0 = r0["added"][0]["tags"][0]
+    return {"name": name, "addr": t0["addr"], "device": t0["device"], "x": float(x), "z": float(z), "base": base, "backup": r0["backup"], "path": r0["path"]}
+
+
+def _yaw(q, deg):
+    """쿼터니언 q(x, y, z, w)를 세로축(Y)으로 deg° 더 돌린 것 — Factory IO(Unity)의 좌표: Forward (0,0,1)을 Y로 θ 돌리면 (sin θ, 0, cos θ)"""
+    import math
+    h = math.radians(deg) / 2
+    ax, ay, az, aw = 0.0, math.sin(h), 0.0, math.cos(h)
+    bx, by, bz, bw = q
+    return (aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz)
+
+
+def add_parts(path: str | Path, items: list, out: str | Path | None = None) -> dict:
+    """설비 여러 대를 한 번에 장면에 넣는다 — 저마다 **장면에 있는 같은 종류(prefab)의 설비를 복제**해 자리·방향·열쇠·번호·이름만 바꾼다 → {added[{prefab, names, tags[{table, addr, device, name}], x, z}], backup, path}.
+    items = [{prefab, x, z(미터), y(높이 m — 없으면 본뜬 것 그대로), turn(본뜬 것에서 세로축으로 더 돌릴 각도°), name(첫 태그 이름), like(본뜰 설비의 Proxy Key — 없으면 그 종류의 첫 것),
+              emitter{base, parts, every}(Emitter일 때)}].
+    2진 태그(BinaryInput·BinaryOutput)는 Modbus 서버의 빈 코일·입력에 잇는다. 다시 읽어 예전 태그가 그대로이고 설비 수가 맞는지 확인(어긋나면 ValueError, 파일은 그대로). out을 주면 원본은 그대로 두고 그 파일에 쓴다."""
+    import math
+    import re
+    import time as _t
+    import uuid
+    from xml.sax.saxutils import quoteattr
+    p = Path(path)
+    raw = p.read_bytes()
+    bom = raw[:3] == b"\xef\xbb\xbf"
+    text = raw[3:].decode("utf-8") if bom else raw.decode("utf-8")
+    nl = "\r\n" if "\r\n" in text else "\n"
+    before_scene, before_lay = read_scene(p), read_layout(p)
+    blocks = list(re.finditer(r"[ \t]*<Object\b[^>]*>.*?</Object>(\r?\n)?", text, flags=re.S))
+    fmt = lambda v: f"{v:.4f}".rstrip("0").rstrip(".")  # noqa: E731
+    nxt = {"idx": max([int(v) for v in re.findall(r'<ComponentIO Index="(\d+)"', text)] or [99])}
+    for kind in ("BinaryInput", "BinaryOutput", "IntInput", "IntOutput", "FloatInput", "FloatOutput"):
+        nxt[kind] = max([int(v) for v in re.findall(rf'<{kind}\b[^>]*\bAddress="(\d+)"', text)] or [-1])
+    new_blocks, wires, added = [], [], []
+    for it in items:
+        prefab = str(it.get("prefab") or "")
+        cands = [m for m in blocks if f'PrefabName="{prefab}"' in m.group(0)]
+        if it.get("like"):
+            cands = [m for m in cands if f'Key="{it["like"]}"' in m.group(0)] or cands
+        if not cands:
+            raise ValueError(f"이 장면에는 본뜰 {prefab}가 하나도 없어 만들지 못했습니다 — Factory IO에서 하나 놓고 저장한 뒤 다시 하세요")
+        new = cands[0].group(0)
+        if not new.endswith("\n"):
+            new += nl
+        pos = re.search(r'<Position X="([^"]+)" Y="([^"]+)" Z="([^"]+)" />', new)
+        if not pos:
+            raise ValueError(f"이 장면의 {prefab}가 예상한 모양이 아니라 만들지 않았습니다")
+        # **자리는 정수여야 한다**(1/8 m 칸): 소수(Z="121.8")가 든 장면은 Factory IO가 못 연다 — Open Failed · NullReferenceException at EditContext.Deserialize
+        # (이 PC의 Factory IO 2.5.10에서 확인: 같은 설비를 Z="122"로 두면 열리고 Z="121.8"이면 실패. 드라이버 잇기·ComponentIO 번호·태그 Address·끼워 넣는 자리는 원인이 아니었다.)
+        y8 = round(float(it["y"]) * 8) if it.get("y") is not None else round(float(pos.group(2)))
+        new = new.replace(pos.group(0), f'<Position X="{round(float(it["x"]) * 8)}" Y="{y8}" Z="{round(float(it["z"]) * 8)}" />', 1)
+        new = re.sub(rf'(<Proxy PrefabName="{re.escape(prefab)}" Key=")[^"]+(")', rf"\g<1>{uuid.uuid4()}\g<2>", new, count=1)
+        turn = float(it.get("turn") or 0)
+        if abs(turn) > 0.01:                                  # 방향: 쿼터니언과 Forward·Right를 같이 돌린다
+            rot = re.search(r'<Rotation X="([^"]+)" Y="([^"]+)" Z="([^"]+)" W="([^"]+)" />', new)
+            if rot:
+                q = _yaw(tuple(float(v) for v in rot.groups()), turn)
+                new = new.replace(rot.group(0), '<Rotation X="{}" Y="{}" Z="{}" W="{}" />'.format(*[fmt(round(v, 7)) for v in q]), 1)
+            c, sn = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+            for tag in ("Forward", "Right", "Up"):
+                v = re.search(rf'<{tag} X="([^"]+)" Y="([^"]+)" Z="([^"]+)" />', new)
+                if v:
+                    vx, vy, vz = (float(g) for g in v.groups())
+                    new = new.replace(v.group(0), f'<{tag} X="{fmt(round(vx * c + vz * sn, 6))}" Y="{fmt(vy)}" Z="{fmt(round(-vx * sn + vz * c, 6))}" />', 1)
+        if re.search(r'<ComponentIO Index="\d+"', new):
+            nxt["idx"] += 1
+            new = re.sub(r'(<ComponentIO Index=")\d+(")', rf"\g<1>{nxt['idx']}\g<2>", new, count=1)
+        tags, n = [], 0
+
+        def retag(m):
+            nonlocal n
+            kind, attrs = m.group(1), m.group(2)
+            key = str(uuid.uuid4())
+            nm = re.search(r'Name="([^"]*)"', attrs)
+            name = (str(it.get("name")) if n == 0 and it.get("name") else ((it.get("name") + " · " if it.get("name") else "") + (nm.group(1) if nm else kind)))[:60]
+            n += 1
+            attrs = re.sub(r'Name="[^"]*"', lambda _m: "Name=" + quoteattr(name), attrs, count=1)
+            attrs = re.sub(r'Key="[^"]+"', f'Key="{key}"', attrs, count=1)
+            if re.search(r'\bAddress="\d+"', attrs):
+                nxt[kind] = nxt.get(kind, -1) + 1
+                attrs = re.sub(r'\bAddress="\d+"', f'Address="{nxt[kind]}"', attrs, count=1)
+            tags.append((kind, key, name))
+            return f"<{kind}{attrs}"
+
+        new = re.sub(r"<((?:Binary|Int|Float)(?:Input|Output))(\s[^>]*\bKey=\"[^\"]+\"[^>]*)", retag, new)
+        em = it.get("emitter")
+        if em and prefab == "Emitter":
+            base = str(em.get("base") or "Pallet")
+            if base not in BASES:
+                raise ValueError(f"받침은 {', '.join(BASES)} 가운데 하나")
+            every = fmt(float(em.get("every") or 60))
+            new = re.sub(r'(<Emitter) MinTimeToEmit="[^"]*" MaxTimeToEmit="[^"]*" UpTo="[^"]*"', rf'\g<1> MinTimeToEmit="{every}" MaxTimeToEmit="{every}" UpTo="0"', new, count=1)
+            new = re.sub(r"<Bases\b[^>]*/>", f'<Bases {base}="True" />', new, count=1)
+            new = re.sub(r"<Parts\b[^>]*/>", "<Parts " + " ".join(f'{q}="True"' for q in (em.get("parts") or ["None"])) + " />", new, count=1)
+        new_blocks.append((blocks[-1].end(), new))            # 마지막 설비 뒤에 — ComponentIO Index가 파일 순서대로 늘어나야 Factory IO가 읽는다(아래 주석)
+        wires.append(tags)
+        added.append({"prefab": prefab, "x": float(it["x"]), "z": float(it["z"]), "tags": [], "names": [t[2] for t in tags]})
+    # **새 설비는 맨 끝에, 넣는 차례대로**: Factory IO의 장면 파일은 ComponentIO Index가 파일 순서대로 늘어난다(100, 101, 102 …).
+    # 처음 판은 본뜬 설비 바로 뒤에 끼워 넣어 Index 170이 116과 117 사이에 왔고, Factory IO가 그 자리에서 읽기를 멈췄다
+    # (Open Failed · EditContext.Deserialize의 NullReferenceException — 사용자 장면이 그 설비까지만 열렸다. 백업으로 되돌림).
+    at = blocks[-1].end()
+    head = text[:at]
+    text2 = head + ("" if head.endswith("\n") else nl) + "".join(new for _at, new in new_blocks) + text[at:]
+    new_keys = {}
+    for k, tags in enumerate(wires):
+        for kind, key, name in tags:
+            if kind not in ("BinaryInput", "BinaryOutput"):
+                continue                                      # 숫자 태그는 잇지 않는다(필요하면 Factory IO에서)
+            prefix, table = ("BitInput", "inputs") if kind == "BinaryInput" else ("BitOutput", "outputs")
+            text2, slot = _wire_key(text2, prefix, prefix + "Count", key)
+            new_keys[key] = (table, slot)
+            added[k]["tags"].append({"table": table, "addr": slot, "device": suggest_device(table, slot), "name": name})
+    target = Path(out) if out else p
+    tmp = target.with_name(target.name + ".addtmp")
+    tmp.write_bytes((b"\xef\xbb\xbf" if bom else b"") + text2.encode("utf-8"))
+    backup = ""
+    try:
+        after_scene, after_lay = read_scene(tmp), read_layout(tmp)
+        strip = lambda sc: {t: [(q["addr"], q["key"]) for q in sc["tags"][t] if q["key"] not in new_keys] for t in TABLES}  # noqa: E731
+        if strip(after_scene) != strip(before_scene):
+            raise ValueError("고친 파일에서 예전 태그가 달라져 저장하지 않았습니다 (원본은 그대로입니다)")
+        got = {q["key"]: (t, q["addr"]) for t in TABLES for q in after_scene["tags"][t]}
+        if any(got.get(k) != v for k, v in new_keys.items()) or len(after_lay["parts"]) != len(before_lay["parts"]) + len(items):
+            raise ValueError("고친 파일에서 새 태그·설비가 예상과 달라 저장하지 않았습니다 (원본은 그대로입니다)")
+        if not out:
+            b = p.with_name(p.name + ".bak-" + _t.strftime("%Y%m%d-%H%M%S"))
+            b.write_bytes(raw)
+            backup = str(b)
+        tmp.replace(target)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return {"added": added, "backup": backup, "path": str(target)}
+
+
+TOP_PREFIX = "TOP "                    # 설비 바로 위에서 내려다보는 카메라(설비를 누르면 곧바로 그 구도로) — 목록·배치도에는 안 그린다
+# 보는 점에서 카메라까지: 거의 바로 위(살짝 비껴야 위·아래가 정해진다). 처음엔 7 m였다 — 사용자가 원하는 구도의 화면을 보냈다
+# ("아이템 누르면 이 정도 높이 각에서 따라가게": 가로로 20 m쯤, 컨베이어 다섯 대와 곁의 설비가 한눈에 들어오는 정면 위) → 10 m.
+TOP_VIEW = (0.0, 10.0, -0.4)
+
+
+def add_top_cameras(path: str | Path, radius: float = 2.0, height: float = 1.0, segments: list | None = None) -> dict:
+    """설비(태그가 있는 것·컨베이어)마다 바로 위에서 내려다보는 카메라를 넣는다 → {added, cameras, backup, path}.
+    segments = [{name, x, z, span}] — **아이템이 지나는 구간**(지난 센서 → 다음 센서)마다 그 구간 전체가 화면에 들어오는 카메라(`TOP S줄-번호 - …`):
+    가운데 = 두 센서의 가운데, 높이 = 구간 길이에 맞춰(짧으면 기본 높이). 아이템을 누르면 그 아이템이 있는 구간의 카메라로 간다 — 아이템이 화면 밖에 있지 않게
+    (사용자: "아이템 눌렀을 때 카메라 각도가 아이템을 볼 수가 없잖아").
+    radius(m) 안의 설비는 한 카메라로 묶는다(카메라 수를 줄이려고). 전에 넣은 'TOP ' 카메라는 지우고 다시 만든다. Factory IO는 장면을 다시 열어야 본다."""
+    import re
+    lay = read_layout(path)
+    clusters = area_clusters(lay, max(0.5, min(4.0, float(radius))))
+    if not clusters:
+        raise ValueError("배치를 알 수 있는 설비가 없어 카메라를 만들지 못했습니다")
+    fmt = lambda v: f"{v:.2f}".rstrip("0").rstrip(".")  # noqa: E731
+    h = max(0.4, min(3.0, float(height)))
+    names = [f"{TOP_PREFIX}{k:03d} - {c['name'].split(' - ', 1)[-1]}"[:60] for k, c in enumerate(clusters, 1)]
+    clusters = [{**c, "h": h} for c in clusters]
+    for sg in segments or []:                                 # 구간 카메라: 구간이 길면 그만큼 높이(세로로 9 m쯤 보이는 것이 기본 높이)
+        nm = f"{TOP_PREFIX}{sg['name']}"[:60].replace('"', "'").replace("<", "(").replace(">", ")").replace("&", "+")
+        if nm in names:
+            continue
+        names.append(nm)
+        clusters.append({"x": float(sg["x"]), "z": float(sg["z"]), "h": max(h, min(4.0, (float(sg.get("span") or 0) + 4.0) / 9.0))})
+
+    def change(block, nl, ind):
+        block = re.sub(rf'[ \t]*<CameraPosition Name="{re.escape(TOP_PREFIX)}[^"]*" Type="[^"]*">.*?</CameraPosition>{nl}', "", block, flags=re.S)
+        new = "".join(
+            f'{ind}<CameraPosition Name="{name}" Type="OrbitCamera">{nl}{ind}  <Data>{nl}'
+            f'{ind}    <CameraPosition X="{fmt(c["x"] + TOP_VIEW[0] * c["h"])}" Y="{fmt(1 + TOP_VIEW[1] * c["h"])}" Z="{fmt(c["z"] + TOP_VIEW[2] * c["h"])}" />{nl}'
+            f'{ind}    <PivotPosition X="{fmt(c["x"])}" Y="1" Z="{fmt(c["z"])}" />{nl}{ind}  </Data>{nl}{ind}</CameraPosition>{nl}' for name, c in zip(names, clusters))
+        cur = re.search(r'[ \t]*<CameraPosition Name="Current"', block)
+        at = cur.start() if cur else len(block.rstrip(" \t"))
+        return block[:at] + new + block[at:]
+
+    r = _camera_edit(path, change)
+    got = [c["name"] for c in r["after"] if c["name"].startswith(TOP_PREFIX)]
+    if got != names:
+        raise ValueError("고친 파일의 카메라 목록이 예상과 다릅니다 — 백업 파일로 되돌리세요: " + r["backup"])
+    return {"added": len(names), "cameras": names, "backup": r["backup"], "path": r["path"]}
 
 
 def add_camera(path: str | Path, x: float, z: float, label: str = "", dist: float = 1.0, views=False) -> dict:

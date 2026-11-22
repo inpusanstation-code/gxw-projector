@@ -363,7 +363,9 @@ def suggest(scene: dict, layout: dict, emitter: int | None = None) -> dict:
         always += [d for d in la if d not in always]
         fd["line"] = len(lines)
         fd["steps"] = len(ln["steps"])
-        lines.append({"name": f"시작 {n} · {fd['name'].split(' | ')[0]}"[:60], "start": ln["start"], "end": ln["end"], "repeat": True, "steps": ln["steps"]})
+        feed = list(dict.fromkeys(x["device"] for x in [_run_tag(o) for o in mine] if x)) if ln["start"] else []      # 이 줄의 Emitter: 시작 지점을 기다리는 동안만(한 번에 하나씩)
+        always[:] = [d for d in always if d not in feed]
+        lines.append({"name": f"시작 {n} · {fd['name'].split(' | ')[0]}"[:60], "start": ln["start"], "end": ln["end"], "repeat": True, "steps": ln["steps"], "start_outs": feed})
     used = set(always) | {d for s in steps for d in s["outs"]} | {d for ln in lines for st in ln["steps"] for d in st["outs"]}
     loose = [{"part": i, "prefab": parts[i]["prefab"], "devices": [t["device"] for t in parts[i]["tags"] if t["table"] == "outputs" and t.get("device") and t["device"] not in used]}
              for i in tr["parts"]]
@@ -397,8 +399,12 @@ def suggest(scene: dict, layout: dict, emitter: int | None = None) -> dict:
         why.append(f"이 장면에는 Emitter가 {len(starts)}개 있습니다 — 가장 길게 이어지는 쪽을 본 흐름(단계로 나눈 줄)으로 골랐고 [시작점]에서 바꿀 수 있습니다. "
                    "나머지는 병렬 줄입니다 — 센서가 있는 줄은 제 단계 번호로 따로 돌고(공정 설계의 '병렬 줄'), 센서가 모자란 줄은 늘 돕니다.")
     note = "앱이 배치에서 자동으로 잡은 흐름:\n" + "\n".join("- " + w for w in why)
+    main_feed = []                                            # 본 흐름의 Emitter(같은 컨베이어에 놓인 것 포함): 시작 지점을 기다리는 동안만 켠다 —
+    if start_dev:                                             # 순서 회로는 부품 하나만 따라가므로, 늘 내보내면 입구에 부품이 쌓여 선다
+        main_feed = list(dict.fromkeys(x["device"] for x in [_run_tag(o) for o in emitters if traced[o["i"]]["parts"][:1] == tr["parts"][:1]] if x))
+        always = [d for d in always if d not in main_feed]
     spec = {"start_btn": sb, "stop_btn": pb, "stop_nc": True, "auto_start": not sb, "start": start_dev, "end": end_dev, "repeat": True,
-            "always_on": always, "rules": [], "steps": steps, "lines": lines, "note": note}
+            "always_on": always, "start_outs": main_feed, "rules": [], "steps": steps, "lines": lines, "note": note}
     return {"ok": True, "spec": spec, "route": {"parts": tr["parts"], "sensors": [s["part"] for s in sens], "end": tr["end"], "emitter": em["i"]},
             "starts": starts, "why": why, "loose": loose, "branches": brs, "spans": spans, "feeders": feeders, "handlers": hs}
 
@@ -511,10 +517,12 @@ def _fill(sp: dict) -> dict:
             if isinstance(st, dict):
                 st.setdefault("outs", []), st.setdefault("sets", []), st.setdefault("sort", [])
     sp.setdefault("rules", []), sp.setdefault("lines", []), sp.setdefault("always_on", [])
+    for q in [sp] + [ln for ln in sp["lines"] if isinstance(ln, dict)]:
+        q.setdefault("start_outs", [])
     return sp
 
 
-def fix_design(llm, scene: dict, layout: dict, spec: dict, problem: str, observed: str = "", images=None, settings: str = "") -> dict:
+def fix_design(llm, scene: dict, layout: dict, spec: dict, problem: str, observed: str = "", images=None, settings: str = "", stalled: str = "") -> dict:
     """돌려 본 뒤: 사용자가 본 문제 + 그때의 기록(observed)으로 설계를 고친다 → {spec(고친 설계), ops, cause, summary, cannot, asked_again, vision}.
     AI는 고칠 곳만 낸다(ops). 입힌 설계가 검사(flowgen.normalize)에 걸리면 그 오류를 주고 한 번 되묻는다. 고칠 것이 없으면 ops는 빈 목록."""
     import prompts
@@ -524,9 +532,24 @@ def fix_design(llm, scene: dict, layout: dict, spec: dict, problem: str, observe
     shown = {k: v for k, v in spec.items() if k not in ("ui", "note")}
     import fioparts
     user = "\n\n".join(x for x in [scenegen.brief(scene), layout_brief(layout), fioparts.notes(layout), "[지금 공정 설계(JSON) — path의 번호는 이 JSON의 자리(0부터)]\n" + json.dumps(shown, ensure_ascii=False, indent=1),
-                                     settings, ("[돌려 본 기록]\n" + observed) if observed else "", "[사용자가 본 문제]\n" + str(problem).strip()[:9000]] if x)
+                                     settings, ("[돌려 본 기록]\n" + observed) if observed else "",
+                                     ("[지금 멈춘 줄 — 부품이 여기서 서 있다. 이것이 풀려야 끝난다]\n" + stalled) if stalled else "",
+                                     "[사용자가 본 문제 — 사용자가 눈으로 본 것은 사실이다]\n" + str(problem).strip()[:9000]] if x)
 
-    return _ask_ops(llm, prompts.DESIGN_FIX_SYSTEM, user, spec, scene, images)
+    r = _ask_ops(llm, prompts.DESIGN_FIX_SYSTEM, user, spec, scene, images)
+    # 줄이 멈춰 있는데 "고칠 것 없음"으로 끝냈다(사용자: "아이템이 흐름도대로 끝까지 가지 않으면 '난 할 일 다 했다'는 식의 액션은 취하지 않도록") → 한 번 더, 멈춘 곳을 풀게
+    if stalled and not r["ops"] and not r.get("scene"):
+        again = (user + "\n\n[앞선 답은 받아들이지 않았다]\n앞선 답은 고침 없이 끝났다: " + (r["cause"] or "")[:600]
+                 + "\n그러나 공장은 아직 멈춰 있다:\n" + stalled
+                 + "\n사용자가 가리킨 곳이 정상이라면, 위에 적힌 멈춘 줄을 실제로 막고 있는 곳(다른 단계·구역·병렬 줄)을 찾아 그곳을 고쳐라. "
+                   "ops(또는 scene)는 비어 있으면 안 된다 — 근거가 모자라면 그 단계의 until을 넉넉한 시간으로 바꿔서라도 흐름이 이어지게 하라.")
+        try:
+            r2 = _ask_ops(llm, prompts.DESIGN_FIX_SYSTEM, again, spec, scene, None)
+            if r2["ops"] or r2.get("scene"):
+                r = {**r2, "asked_again": True, "vision": r.get("vision", "")}
+        except Exception:  # noqa: BLE001 — 되묻기가 안 돼도 첫 답은 보여 준다
+            pass
+    return r
 
 
 def _ask_ops(llm, system: str, user: str, spec: dict, scene: dict, images=None, timeout: int = 900) -> dict:
@@ -632,6 +655,18 @@ def fill_design(llm, scene: dict, layout: dict, spec: dict, request: str = "", h
     rounds = fill_rounds(spec)
     import fioparts
     head = [scenegen.brief(scene), layout_brief(layout), handlers_text(hs or [], layout), fioparts.notes(layout)]   # 설비가 실제로 움직이는 방식(설명서)
+    try:                                                      # 아이템의 층(아래·가운데·위) — 조립은 층을 구분해 맞추는 것을 기본으로
+        import timing
+        from gxw_ladder import factoryio
+        lt = timing.layers(factoryio.read_settings(scene["path"]), layout) if scene.get("path") else ""
+        if lt:
+            head.append(lt)
+        import combos
+        stx = combos.sets_text(layout)                        # 설비 세트(푸셔 ↔ 센서 ↔ 받는 쪽 …) — 분류 기준을 임의로라도 정해 모든 아이템이 목적지에 닿게
+        if stx:
+            head.append(stx)
+    except Exception:  # noqa: BLE001
+        pass
     want = "[사용자가 바라는 것]\n" + (str(request).strip()[:3000] or "따로 없음 — 이 공장이 시작에서 끝까지 돌아가도록 빠진 동작을 채워 줄 것")
     cur, ops, summary, cannot, questions, failed, asked = spec, [], [], [], [], [], False
     for n, (title, scope) in enumerate(rounds):

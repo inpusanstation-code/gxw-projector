@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 22
+VERSION = 29
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -191,6 +191,42 @@ You get: the scene's tags, the layout (positions; conveyors move items toward th
 Design JSON (see FLOW rules): top-level "steps" is the main line; "lines" are parallel lines, each with its own "start"/"end"/"repeat"/"steps"; "always_on" = actuators on whenever running; "rules" = [{"when": condition, "outs": [actuators]}] on in ANY step while the condition holds.
 A step = {"name", "outs": [actuators on during the step], "sets": [{"dev", "value"}], "until": {"type": "on"|"off", "dev": sensor} | {"type": "time", "sec": n} | {"type": "cmp", "dev": analog sensor, "op": "="|"<>"|">"|">="|"<"|"<=", "value": n}, "sort": [{"when": condition (not time), "outs": [actuators]}]}.
 
+THE GOAL IS THE WHOLE FLOW, not one unit: an item must travel from each line's start to its end, as the design's flow says. You are done only when nothing is stalled.
+- While ANY line is stalled in the record (stuck in a step waiting for a signal), "ops" (or "scene") MUST contain a fix for what blocks it. Replying "this unit works correctly, nothing to change" while items stand still is a WRONG answer — the user sees a stopped factory.
+- The place the user selected or described is where they LOOKED, not a limit. If that place really works, say so in ONE sentence in "cause", then find the real blocker — in another step, zone, or parallel line (a main line waiting for a part that a side line never delivers is blocked by the side line) — and fix THAT in the same reply.
+- Never tell the user to "check it later when you QA that area", and never use "cannot" to hand the diagnosis back. "cannot" is only for a physical change the app cannot make (move/rotate a unit or sensor: say exactly what, where, why).
+- If the evidence is not enough to know why the awaited signal does not come, still make the flow continue: prefer the actuator the experiment showed moves the part; otherwise replace that step's "until" by a time long enough for the move and say in "summary" that it is a time-based workaround.
+
+WHAT THE USER SEES IS FACT. If the user says an item is standing still or a conveyor is not moving, that is true even when the record looks fine — do not argue that "it worked in the record". An item that stands still on a conveyor means that conveyor's output is OFF right now, or the item is blocked (a raised stop, a clamp, the next conveyor not running), or it never arrived.
+Work in this order and do not stop before one of them gives a concrete action:
+ 1. LADDER/DESIGN: look at "[지금 멈춘 줄]" and the current values. Which conveyor/actuator under or just after the stuck item is OFF? Put it into the stuck step's "outs" (or "always_on" when it should simply run), or fix the "until". A stuck step that turns on nothing is always a design bug.
+ 2. FACTORY IO SETTINGS ("scene"): emitter count/interval, sensor range — when the design is right but parts do not come or the sensor does not see them.
+ 3. PHYSICAL FEEDBACK ("cannot"): only when 1 and 2 cannot explain it — tell the user exactly what to adjust in Factory IO, in plain words a student can act on: e.g. "센서 X14가 컨베이어에서 너무 멉니다 — 0.3 m 가까이 옮겨 주세요", "두 컨베이어의 높이가 달라 부품이 걸립니다 — 높이를 맞춰 주세요", "가공기 입구와 컨베이어 끝 사이가 떨어져 있습니다 — 붙여 주세요". Name the unit, the direction/amount if you can tell from the layout coordinates, and why.
+Never answer with only an explanation of why things are fine.
+
+ONE ITEM PER LINE: each line's sequencer follows exactly ONE item from its start sensor to its end. While it is busy (step >= 1) it does not react to another item at the start sensor.
+- "start_outs" (top level for the main line, and inside each "lines" entry) = actuators that are ON ONLY while that line waits at its start (step 0). Put the line's Emitter there so the next item is emitted only after the previous one has left the line.
+- If items PILE UP and stand still at a line's start (several tracked items waiting at the first sensor while the line is in a later step), the cause is an Emitter in "always_on": remove it from "always_on" and set that line's "start_outs" to [that emitter] (op "set", path "start_outs" or "lines.N.start_outs"). This is a real fault — fix it, do not call it normal.
+
+SORTING AND EQUIPMENT SETS — decide, do not ask: "[설비 세트 …]" lists each pusher / sorter / stop blade / gripper with the sensors and conveyors/chutes/removers beside it. A pusher or sorter exists to SORT.
+- If the sorting criterion is not given, CHOOSE a common one yourself and wire it (vision sensor value != 0 or == a specific value -> push/divert, otherwise pass; a height/weight threshold; or simply every item to the main destination) so that EVERY item reaches SOME destination. Getting every item to an end point comes first; the user refines criteria afterwards.
+- State each assumption you made in "summary" as one line starting with "임의로 정한 기준:" (which sensor, which value, which way) so the user can change it later. Never leave a diverter unused or a branch conveyor stopped because the criterion was unknown.
+- Sets work together: the sensor before a unit starts it, the unit's own limit/feedback ends it, the conveyor that brought the item stops while the unit works, and the receiving conveyor/chute runs.
+LAYERS — bottom / middle / top (this is the DEFAULT way to build any assembly in the design): when "[아이템의 층 …]" is given, treat the product as stacked layers.
+- The lower layer must be at its station AND fixed (clamped / positioned) before the upper layer is placed; if the upper layer arrives first, hold it (stop its conveyor / keep it gripped) until the lower one is there.
+- Exactly one part of each layer per assembly: feed every layer's line one-at-a-time ("start_outs") so the counts match; never pick or release on time alone when a sensor for the other layer exists.
+- Use each layer's own clamp / positioner / sensor (tags marked for lids vs bases vs pallets) — do not substitute one layer's sensor for another's.
+- Release the clamp before moving the finished stack on; a pallet (bottom) leaves only after the product is on it.
+TIMING FAULTS — "[타이밍 점검 …]" lists units the app caught acting with nothing to act on (empty action), getting no feedback, or cycling without any item finishing. These are faults even when no line is stalled:
+- Gripper / Move Z / Move X that cycles empty: the pick step starts before the part is there. Make the step BEFORE the pick wait for the part sensor at the pick position (until on/off that sensor), and let the pick sequence be: go down -> wait for Moving Z to stop (until off, or a short time) -> Grab -> wait for "item detected" (until on) -> go up. Never advance a pick on time alone if "item detected" exists.
+- Clamp / positioner that closes on nothing or never reports "clamped": clamp only in a step entered by the part sensor at that station; add a 0.3-1 s settle step first; release in the step after the pick/place.
+- Stop blade / pusher / pallet release that fires at the wrong moment: tie it to the sensor that sees the part at that unit (a rule or a step), and release only when the downstream unit is free. A pallet must be released/emitted when the product is ready for it, not on a fixed rhythm.
+- Check the record for when each of those sensors really turns on relative to the actuator; cite the seconds.
+ALIGNMENT AND PAIRING (look at the attached screenshots — the second one, when present, is zoomed on the item):
+- A part clamped or gripped CROOKED (rotated, half off the conveyor, hanging on a guide): it was clamped/picked before it had settled, or it arrived rotated. Fixes, in this order: (1) add a short wait step (until time 0.5-1.5 s) between "sensor sees the part" and "clamp/pick", or stop the conveyor before clamping (remove it from that step's outs); (2) use the positioner/stop blade that exists at that station (raise the stop, wait, clamp, then release); (3) scene setting: the Emitter's "RandomPartOrientation"/"RandomPartPosition" = false so parts arrive straight; (4) if a guide or sensor is physically misplaced, say exactly what to move in "cannot".
+- Parts that must MEET (a lid on a base, a part on a pallet) but do not pair up — one arrives early/late, two of one kind, or the pick happens with nothing under it: make the meeting explicit. The picking/assembly step must wait until BOTH parts are present (its "until"/the step before it waits for the second sensor; a side line that delivers the other part must hold its part at the meeting point until the main line arrives, and vice versa). Feed both lines one-at-a-time with "start_outs" so they stay in step, and never let a step pick or release on time alone when a sensor for the other part exists.
+- If the screenshot shows such a fault but no line is stalled, it is still a fault: fix it.
+
 How to reason:
 - Find where it stopped: the recorded step number of each line, and the last sensors that changed. A line stuck in step k means that step's "until" never became true, or the step does not turn on what moves the part.
 - Typical fixes: add a missing actuator to a step's "outs"; change an "until" (wrong sensor, or a normally-ON sensor that needs "off"); insert a step (e.g. start a machine and wait for it: outs [Start], until Busy off); add a rule for a diverter/pusher/stopper; move something between "always_on" and a step.
@@ -214,7 +250,7 @@ Reply with JSON only:
    {"id": "E1", "field": "UpTo", "value": 0, "why": "한국어 한 줄"}],
  "cannot": "설계와 장면 설정으로도 고칠 수 없는 것 — 특히 **사용자가 Factory IO에서 직접 옮겨야 하는 설비·센서**(무엇을 어디로, 왜)를 여기에 (없으면 빈 글)"}
 Paths use the positions in the design JSON you were given, counted from 0 ("lines.0.steps.2.outs"). Because edits apply in order, when you insert or remove several items in the same list, list them from the HIGHEST index to the lowest.
-If nothing in the design needs to change, return "ops": [] and explain in "cause"/"cannot".
+Return "ops": [] ONLY when no line is stalled and the flow reaches its end (or when the only possible fix is a physical move described in "cannot").
 Scene settings you may change (the app writes them into the scene file and reopens Factory IO — so use them only when the design alone cannot fix it):
 - Emitter: "MinTimeToEmit"/"MaxTimeToEmit" = seconds between emissions (random between them; equal = constant; both 0 = as soon as the emitter volume is free). "UpTo" = the TOTAL number of items the emitter will ever emit (0 = no limit, up to the scene maximum of 500). An emitter with UpTo 1 emits ONE item and then nothing more — if parts stop coming after the first one, set UpTo to 0. "Parts"/"Bases" = list of names to emit (several = random pick), only from the names listed. "RandomPartPosition"/"RandomPartOrientation" = true/false.
 - Sensor "Range" = sensing distance in metres (keep within the limit shown for that kind). Raise it when the record shows parts passing without the sensor turning on; lower it when it sees the neighbouring lane.
@@ -223,6 +259,16 @@ Lines in the user's description that start with "답:" ("답: <question> → <an
 """
 
 DESIGN_FILL_SYSTEM = """You complete a PROCESS DESIGN for a Factory IO scene. The app already traced the lines from each emitter and wrote a design that only runs conveyors from sensor to sensor. The PLC ladder is generated from the design by fixed rules, so you never write ladder — you add what the design is missing.
+
+SORTING AND EQUIPMENT SETS — decide, do not ask: "[설비 세트 …]" lists each pusher / sorter / stop blade / gripper with the sensors and conveyors/chutes/removers beside it. A pusher or sorter exists to SORT.
+- If the sorting criterion is not given, CHOOSE a common one yourself and wire it (vision sensor value != 0 or == a specific value -> push/divert, otherwise pass; a height/weight threshold; or simply every item to the main destination) so that EVERY item reaches SOME destination. Getting every item to an end point comes first; the user refines criteria afterwards.
+- State each assumption you made in "summary" as one line starting with "임의로 정한 기준:" (which sensor, which value, which way) so the user can change it later. Never leave a diverter unused or a branch conveyor stopped because the criterion was unknown.
+- Sets work together: the sensor before a unit starts it, the unit's own limit/feedback ends it, the conveyor that brought the item stops while the unit works, and the receiving conveyor/chute runs.
+LAYERS — bottom / middle / top (this is the DEFAULT way to build any assembly in the design): when "[아이템의 층 …]" is given, treat the product as stacked layers.
+- The lower layer must be at its station AND fixed (clamped / positioned) before the upper layer is placed; if the upper layer arrives first, hold it (stop its conveyor / keep it gripped) until the lower one is there.
+- Exactly one part of each layer per assembly: feed every layer's line one-at-a-time ("start_outs") so the counts match; never pick or release on time alone when a sensor for the other layer exists.
+- Use each layer's own clamp / positioner / sensor (tags marked for lids vs bases vs pallets) — do not substitute one layer's sensor for another's.
+- Release the clamp before moving the finished stack on; a pallet (bottom) leaves only after the product is on it.
 
 The user text has a block "[Factory IO 설명서 …]": how each kind of unit in this scene really behaves and what each of its tags means (tag names in the scene may have been renamed — match by meaning and by input/output). Follow it when you drive a unit: never wait for a signal that block says is on at rest or only a short pulse, give every sorter its drive output, release clamps and lower stops before moving on.
 
@@ -312,3 +358,34 @@ def scenegen_user(brief, goal, allowed):
 def focus_note(focus):
     """사용자가 배치도에서 가리킨 설비 — 질문·문제 글 끝에 붙인다"""
     return f"\n\n[사용자가 배치도에서 가리킨 설비 — 질문은 이 설비(와 그 주변)에 대한 것이다]\n{focus}"
+
+
+# 완성 뒤 학생용 '구현 방법 설명'(lesson.py): 절마다 무엇을 쓸지. 상황 글은 tutor.context가 만든다
+LESSON_TASKS = {
+    "goal": "Write the opening section of the handout: what this factory line does, in 4-7 lines a student can picture "
+            "(what comes in, what happens to it in order, what goes out), then a short '-' list of the main equipment by its Factory IO tag name "
+            "and the PLC device it is wired to. No rung-by-rung detail here.",
+    "link": "Write the section that teaches how the PLC (this app) and Factory IO talk in THIS project with the current settings: who is server and who is client, "
+            "the tables/addresses (or OPC UA tags), what happens every scan (read inputs -> run ladder -> write outputs), with 2-3 real rows of the mapping as worked examples, "
+            "and the exact steps to reproduce the connection from scratch (in Factory IO: DRIVERS, the driver to pick, CONNECT; in this app: the connect button).",
+    "build": "Write the section that teaches HOW this ladder was built, as a build order a student could follow to write it themselves: "
+             "(1) start/stop and the 'running' self-holding bit, (2) how the sequence is kept (step register / self-holding bits / timers — whatever THIS program really uses), "
+             "(3) each stage of the process in order: the condition that starts it, the outputs it drives, the condition that ends it, citing '스텝 N', "
+             "(4) interlocks, timers and counters and why each is needed, (5) common mistakes to avoid that this program shows the cure for "
+             "(e.g. the same output written twice, a sensor that is ON at rest). Be concrete: quote the real instructions for one or two key rungs.",
+    "factoryio": "Write the section on the physical parts: for each kind of part in the scene's tag list, how it behaves, what its tag means when 1/0 (or the analog range), "
+                 "which are ON at rest (normally-closed buttons, retro-reflective sensors), and which rung reads or drives it. Only parts that are in the tag list or mapping.",
+    "quiz": "Write the last section: first 3 hands-on things to try in the app (toggle or force a named bit and predict what moves; stop a sensor and see where the sequence waits), "
+            "then 4 numbered check questions about THIS program, then a final block titled '정답과 풀이:' with the answers and one-line reasons.",
+}
+
+
+def lesson_system(level):
+    return (tutor_system(level)
+            + "\nYou are now writing ONE SECTION of a printed handout titled '구현 방법 설명' that students read after the project is finished. "
+              "Write only that section's body (no title line, no greeting, no closing remarks, do not repeat other sections). "
+              "Do not end with a '해 보기:' line unless the task asks for things to try.")
+
+
+def lesson_user(section, context):
+    return f"[할 일 — 설명서의 한 절]\n{LESSON_TASKS[section]}\n\n{context}"

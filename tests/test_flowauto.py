@@ -44,7 +44,7 @@ def test_route_follows_conveyor_directions_from_the_emitter_to_the_remover():
     assert r["ok"] and r["route"] == {"parts": [1, 2, 3, 4, 5], "sensors": [9, 10, 11], "end": 6, "emitter": 0}
     sp = r["spec"]
     assert (sp["start"], sp["end"], sp["start_btn"], sp["auto_start"]) == ("X0", "X2", "X4", False)      # 첫 센서 = 시작, 마지막 = 끝, 하나뿐인 시작 버튼
-    assert sp["always_on"] == ["Y20", "Y28", "Y21"]                              # Emitter · Remover · 시작 센서 앞의 컨베이어
+    assert sp["always_on"] == ["Y28", "Y21"] and sp["start_outs"] == ["Y20"]     # Remover · 시작 센서 앞의 컨베이어는 늘, Emitter는 시작 지점을 기다리는 동안만(한 번에 하나씩)
     assert [(s["outs"], s["until"]) for s in sp["steps"]] == [(["Y23", "Y24"], {"type": "on", "dev": "X1"}), (["Y24", "Y26", "Y27"], {"type": "on", "dev": "X2"})]
     assert "Y25" not in str(sp["steps"]) and "Y22" not in str(sp["steps"])       # Reverse·분류 방향은 고르지 않는다
     assert {d for x in r["loose"] for d in x["devices"]} == {"Y22", "Y25"} and any("Y22" in w for w in r["why"])
@@ -217,7 +217,8 @@ def test_a_parallel_line_with_sensors_gets_its_own_steps():
     ln = sp["lines"][0]
     assert ln["name"].startswith("시작 2") and (ln["start"], ln["end"]) == ("X10", "X12")
     assert [(st["outs"], st["until"]["dev"]) for st in ln["steps"]] == [(["Y42"], "X11"), (["Y42", "Y43"], "X12")]
-    assert {"Y40", "Y44", "Y41"} <= set(sp["always_on"]) and not {"Y42", "Y43"} & set(sp["always_on"])      # Emitter·Remover·첫 센서 앞은 늘, 단계가 맡는 것은 빼고
+    assert {"Y44", "Y41"} <= set(sp["always_on"]) and not {"Y40", "Y42", "Y43"} & set(sp["always_on"])      # Remover·첫 센서 앞은 늘, 단계가 맡는 것은 빼고
+    assert sp["lines"][0]["start_outs"] == ["Y40"]                                                          # 그 줄의 Emitter는 그 줄이 시작 지점을 기다릴 때만
     assert any("따로 도는 단계 2개" in w for w in r["why"])
     il = flowgen.build_il(flowgen.normalize(sp, scene), scene)["il"]
     assert "D220" in il and "OUT Y43" in il

@@ -1065,3 +1065,154 @@ img.cam-drag { cursor: grab; touch-action: none; user-select: none; } img.cam-dr
 .pw-why { color: #55606E; font-size: 0.78rem; margin: 1px 0 2px; }
 .pw-man { white-space: pre-wrap; font: inherit; font-size: 0.8rem; color: #3A4350; margin: 2px 0; }
 .sc-map .part.lk .conv, .sc-map .part.lk .io, .sc-map .part.lk .sens { stroke: #1A5FB4; stroke-width: 0.12; stroke-dasharray: 0.22 0.12; }
+
+/* ================= 단계 막대 (flow.js) — 가져오기 → 래더 → 공장 연결 → AI와 QA → 완성·설명 ================= */
+.flowbar { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 10px; background: var(--surface); border-bottom: 1px solid var(--line); flex: none; }
+.fl-home { border: 0; background: none; font: 700 1.05rem var(--sans); color: #1F3B66; cursor: pointer; padding: 4px 6px; border-radius: 4px; white-space: nowrap; }
+.fl-home:hover { background: var(--accent-soft); }
+.fl-steps { display: flex; align-items: center; gap: 0; list-style: none; margin: 0; padding: 0; }
+.fl-steps li { display: flex; align-items: center; }
+.fl-steps li + li::before { content: ""; width: 22px; height: 2px; background: var(--line); }
+.fl-step { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 5px; border: 1px solid var(--line); border-radius: 15px; background: var(--surface); color: var(--muted); font: inherit; cursor: pointer; white-space: nowrap; }
+.fl-step:hover:not(:disabled) { border-color: var(--accent); color: var(--ink); }
+.fl-step:disabled { opacity: 0.5; cursor: default; }
+.fl-step .fl-n { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--chrome-2); color: var(--muted); font-size: 0.82rem; font-weight: 700; }
+.fl-step.done { color: var(--ink); border-color: var(--ok); }
+.fl-step.done .fl-n { background: var(--ok-soft); color: var(--ok); }
+.fl-step.now { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 700; }
+.fl-step.now .fl-n { background: var(--surface); color: var(--accent); }
+.fl-file { color: var(--muted); font-size: 0.9rem; max-width: 22em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-right { display: inline-flex; align-items: center; gap: 2px; }
+.fl-expert { border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 4px; height: 26px; padding: 0 9px; font: inherit; font-size: 0.86rem; cursor: pointer; white-space: nowrap; }
+.fl-expert:hover { border-color: var(--accent); color: var(--ink); }
+.fl-expert.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.flowhint { display: flex; align-items: center; gap: 12px; min-height: 38px; padding: 4px 12px; background: var(--accent-soft); border-bottom: 1px solid var(--line); flex: none; }
+.flowhint .fh-text { color: var(--ink); }
+.flowhint .fh-acts { display: inline-flex; gap: 6px; flex: none; }
+/* 단순 모드: GX Works2 모양의 틀을 접는다 (전문가 모드에서 모두 보인다) */
+body.simple #menubar, body.simple .toolbar, body.simple #navPane, body.simple #navSplit, body.simple .doctabs, body.simple #ldTools, body.simple #devPanel, body.simple #watchSplit { display: none !important; }
+body.simple main { border-top: 1px solid var(--line); margin-top: 4px; }
+/* 시작 화면: 길 셋 */
+.startpage .sp-box { max-width: 980px; margin: 0 auto; }
+.start-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 18px 0 26px; }
+.start-card { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; text-align: left; padding: 18px 18px 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; min-height: 150px; }
+.start-card:hover { border-color: var(--accent); box-shadow: var(--shadow); }
+.start-card b { font-size: 1.12rem; }
+.start-card > span:last-child { color: var(--muted); line-height: 1.55; }
+.start-card i { font-style: normal; color: var(--accent); font-weight: 600; }
+.start-card .sc-badge { font: 700 0.8rem var(--mono); color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 2px 8px; letter-spacing: 0.5px; }
+@media (max-width: 860px) { .start-cards { grid-template-columns: 1fr; } }
+/* 단계 화면 공통 (공장 연결 · 완성) */
+.stepage { max-width: 760px; margin: 0 auto; padding: 30px 32px 48px; }
+.stepage.wide { max-width: 980px; }
+.stepage h1 { margin: 0 0 6px; font-size: 1.5rem; color: #1F3B66; }
+.stepage > p { margin: 0 0 18px; color: var(--muted); }
+.btn.big { padding: 0.7rem 1.6rem; font-size: 1.08rem; font-weight: 700; }
+.lk-modes { display: grid; gap: 6px; margin-bottom: 18px; }
+.lk-modes label { display: flex; align-items: baseline; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); cursor: pointer; }
+.lk-modes label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.lk-modes small { color: var(--muted); }
+.lk-go { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.lk-steps { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 6px; }
+.lk-steps li { display: grid; grid-template-columns: 26px 1fr; column-gap: 6px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.lk-steps li small { grid-column: 2; color: var(--muted); }
+.lk-steps .lk-ic { font-weight: 700; }
+.lk-steps li.ok { border-left: 4px solid var(--ok); } .lk-steps li.ok .lk-ic { color: var(--ok); }
+.lk-steps li.bad { border-left: 4px solid var(--bad); background: var(--bad-soft); } .lk-steps li.bad .lk-ic { color: var(--bad); }
+.lk-more, .lk-next, .dn-save { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.dn-head { display: flex; align-items: center; gap: 8px; margin: 22px 0 10px; padding-bottom: 8px; border-bottom: 2px solid var(--line); }
+.dn-head h2 { margin: 0; font-size: 1.15rem; color: #1F3B66; }
+.dn-head h2 small { font-weight: 400; color: var(--muted); font-size: 0.85rem; }
+.ls-sec { margin: 0 0 20px; }
+.ls-sec h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 1.02rem; color: #1F3B66; }
+.ls-text { white-space: pre-wrap; line-height: 1.7; padding: 10px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); user-select: text; }
+.ls-io { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+.ls-io th, .ls-io td { border: 1px solid var(--line); padding: 3px 8px; text-align: left; }
+.ls-io th { background: var(--surface-2); color: var(--muted); font-weight: 600; }
+.ls-io code { font-family: var(--mono); color: var(--accent); }
+.ls-tablewrap { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 4px; }
+.ls-tablewrap .ls-io th { position: sticky; top: 0; }
+/* Factory IO 화면 창: 배치도 칸이 좁으면 그 안에서 아래로 내려 본다(카메라 줄이 영상에 가려 안 보였다) */
+.fv-mapbox { overflow-y: auto; }
+.fv-mapbox > * { flex-shrink: 0; }
+.fv-mapbox .sc-map { flex: 1 0 170px; }
+.fv-bar select { font: inherit; height: 22px; width: auto; padding: 0 2px; }
+/* QA 화면: Factory IO 화면 창(배치도 + 영상)을 래더 자리에 붙인다 (flow.js qaDock) */
+body.qa-dock #fioView { left: var(--qd-l) !important; top: var(--qd-t) !important; width: var(--qd-w) !important; height: var(--qd-h) !important; right: auto !important; bottom: auto !important;
+  max-width: none; max-height: none; min-width: 0; resize: none; box-shadow: none; border: 0; border-right: 1px solid var(--line); }
+body.qa-dock #fioView .fv-head { cursor: default; }
+body.qa-dock #fvClose { display: none; }
+body.qa-dock #tutorPane { width: var(--tutor-w, 460px); }
+/* 아이템 추적 (items.js): 배치도의 아이템 점 · 아이템 카드 */
+.sc-map .item { cursor: pointer; }
+.sc-map .item circle { fill: #F08A24; stroke: #fff; stroke-width: 0.1; }
+.sc-map .item text { font: 700 0.7px var(--sans); fill: #fff; text-anchor: middle; pointer-events: none; }
+.sc-map .item.stuck circle { fill: #D93025; }
+.sc-map .item.sel circle { stroke: #1A1A1A; stroke-width: 0.2; }
+.sc-map .item:hover circle { stroke: #1A1A1A; }
+.it-hist { display: flex; flex-wrap: wrap; gap: 3px 4px; align-items: center; margin: 6px 0; font-size: 0.86rem; }
+.it-h { border: 1px solid var(--line); border-radius: 10px; padding: 0 8px; background: var(--surface); white-space: nowrap; }
+.it-h i { font-style: normal; color: var(--muted); font-size: 0.8rem; }
+.it-arrow { color: var(--muted); }
+.it-list { display: grid; gap: 4px; margin-top: 6px; }
+.it-pick { text-align: left; font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); cursor: pointer; }
+.it-pick:hover { border-color: var(--accent); }
+.it-click { position: fixed; width: 26px; height: 26px; margin: -13px 0 0 -13px; border: 3px solid #F08A24; border-radius: 50%; pointer-events: none; z-index: 99; animation: itclick 0.9s ease-out forwards; }
+@keyframes itclick { from { transform: scale(0.4); opacity: 1; } to { transform: scale(1.8); opacity: 0; } }
+.it-follow { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 4px 0; font-size: 0.9rem; cursor: pointer; }
+/* QA 중: 내비게이션·워치를 접어 공장 화면과 입력에 자리를 준다 (끝내면 돌아온다) */
+body.qa-run #navPane, body.qa-run #navSplit, body.qa-run #devPanel, body.qa-run #watchSplit { display: none !important; }
+/* 배치도 오른쪽의 아이템 목록 (items.js) */
+.fv-maprow { flex: 1 0 170px; display: flex; min-height: 0; }
+.fv-maprow .sc-map { flex: 1 1 0; min-width: 0; height: auto; }
+.fv-items { flex: none; width: 200px; overflow-y: auto; border-left: 1px solid var(--line); padding: 4px; display: grid; gap: 3px; align-content: start; background: var(--surface-2); font-size: 0.82rem; }
+.fv-items[hidden] { display: none; }
+.fi-head { color: var(--muted); padding: 1px 2px 3px; } .fi-head b { color: var(--bad); }
+.fi { display: flex; align-items: center; gap: 6px; text-align: left; font: inherit; padding: 3px 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); cursor: pointer; min-width: 0; }
+.fi:hover { border-color: var(--accent); }
+.fi.sel { border-color: var(--accent); background: var(--accent-soft); }
+.fi-n { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; border-radius: 50%; background: #F08A24; color: #fff; font-weight: 700; font-size: 0.78rem; }
+.fi.stuck .fi-n { background: #D93025; }
+.fi-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.25; }
+.fi-t small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.sc-map .item.done { cursor: default; } .sc-map .item.done circle { fill: #1B8A36; }
+.fi.done { cursor: default; opacity: 0.85; } .fi.done .fi-n { background: #1B8A36; }
+.fi-ok { color: var(--ok); font-weight: 700; }
+.fi-auto { display: flex; align-items: center; gap: 4px; padding: 2px; color: var(--ink); cursor: pointer; }
+/* QA의 세 단계 띠 (items.js qaPhasePaint): ① 하나씩 › ② 연속 › ③ 확정 */
+.qa-phase { flex: none; margin: 6px 8px 0; padding: 7px 10px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent-soft); display: grid; gap: 5px; font-size: 0.9rem; }
+.qa-phase[hidden] { display: none; }
+.ph-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.ph { display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px 1px 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--muted); white-space: nowrap; }
+.ph b { font-weight: 700; }
+.ph.now { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 700; }
+.ph.done { border-color: var(--ok); color: var(--ok); }
+.ph-arrow { color: var(--muted); }
+.ph-msg { line-height: 1.5; }
+.ph-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.ph-miss { margin-top: 4px; } .ph-miss > summary { cursor: pointer; color: var(--accent); }
+.ph-m { display: grid; gap: 1px; padding: 4px 6px; margin-top: 3px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); cursor: pointer; }
+.ph-m:hover { border-color: var(--accent); } .ph-m span { color: var(--muted); font-size: 0.85rem; }
+/* QA: 대기 중인 피드백 (items.js qaNotesPaint) */
+.qa-notes { flex: none; margin: 4px 8px 0; padding: 5px 8px; border: 1px dashed var(--accent); border-radius: 5px; background: var(--surface); display: grid; gap: 3px; font-size: 0.86rem; max-height: 9em; overflow-y: auto; }
+.qa-notes[hidden] { display: none; }
+.qn-head { color: var(--accent); font-weight: 600; }
+.qn { display: flex; align-items: flex-start; gap: 6px; } .qn span { flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-word; }
+.qn button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 1rem; line-height: 1; padding: 0 3px; } .qn button:hover { color: var(--bad); }
+.fi.merged { cursor: default; opacity: 0.7; } .fi.merged .fi-n { background: var(--muted); }
+#qaProbe { display: none !important; }      /* [실험하고 고치게]는 뺐다 */
+
+/* AI 자율 QA — AI가 조작 창구를 직접 쥐고 도는 동안의 진행 기록 */
+.qa-agent { border-top: 1px solid var(--line); padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.qa-agent-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.qa-agent-state { font-size: 12px; color: var(--muted); }
+.qa-agent-log { max-height: 34vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); font-size: 12px; line-height: 1.45; }
+.qa-agent-log .al { display: flex; gap: 6px; padding: 3px 8px; border-bottom: 1px solid var(--line); }
+.qa-agent-log .al-t { color: var(--faint); flex: 0 0 34px; font-variant-numeric: tabular-nums; }
+.qa-agent-log .al-k { flex: 0 0 30px; font-weight: 600; color: var(--muted); }
+.qa-agent-log .al-x { flex: 1; white-space: pre-wrap; word-break: break-word; }
+.qa-agent-log .al-tool .al-x { font-family: var(--mono); color: var(--muted); }
+.qa-agent-log .al-say .al-k { color: var(--accent); }
+.qa-agent-log .al-result { background: var(--ok-soft); }
+.qa-agent-log .al-result .al-k { color: var(--ok); }
+.qa-agent-log .al-error .al-x, .qa-agent-log .al-error .al-k { color: var(--bad); }

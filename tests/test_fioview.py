@@ -763,3 +763,22 @@ def test_eight_directions_are_saved_45_degrees_apart_for_live_switching(tmp_path
     cams = [c for c in factoryio.read_layout(p)["cameras"] if c["name"].startswith("GXW ")]
     assert len({(c["cx"], c["cz"]) for c in cams}) == 9 and len({(c["x"], c["z"]) for c in cams}) == 1    # 보는 점은 하나, 서 있는 자리는 아홉
     assert factoryio.add_camera(p, 1, 1, "x", views=8)["added"] == 9
+
+
+def test_top_cameras_and_segment_cameras_frame_the_stretch_an_item_is_in(tmp_path):
+    """위 카메라: 설비마다 하나 + 아이템이 지나는 구간(지난 센서 → 다음 센서)마다 하나 — 구간이 길면 더 높이. 다시 만들어도 겹치지 않고, 원래 카메라는 그대로"""
+    from gxw_ladder import factoryio
+    p = tmp_path / "L.factoryio"
+    p.write_bytes(b"\xef\xbb\xbf" + LAYOUT_XML.encode("utf-8"))
+    old = [c["name"] for c in factoryio.read_layout(p)["cameras"]]
+    segs = [{"name": "S0-00 - A→B", "x": 11.0, "z": 23.75, "span": 2.0}, {"name": "S0-01 - B→C", "x": 30.0, "z": 23.0, "span": 20.0}]
+    r = factoryio.add_top_cameras(p, segments=segs)
+    cams = factoryio.read_layout(p)["cameras"]
+    assert [c["name"] for c in cams[:len(old)]] == old and r["added"] == len(cams) - len(old)
+    short = next(c for c in cams if c["name"].startswith("TOP S0-00 "))
+    long_ = next(c for c in cams if c["name"].startswith("TOP S0-01 "))
+    assert (short["x"], short["z"]) == (11.0, 23.75) and round(short["cy"] - short["py"], 1) == factoryio.TOP_VIEW[1]      # 짧은 구간: 기본 높이, 구간 가운데를 본다
+    assert long_["cy"] - long_["py"] > 2 * factoryio.TOP_VIEW[1] and abs(long_["cx"] - 30.0) < 0.01                       # 긴 구간: 그만큼 높이 올라가 양 끝이 다 들어온다
+    assert any(c["name"].startswith("TOP 001") for c in cams)                                                            # 설비 위 카메라도 같이
+    again = factoryio.add_top_cameras(p, segments=segs)
+    assert again["added"] == r["added"] and len(factoryio.read_layout(p)["cameras"]) == len(cams)
