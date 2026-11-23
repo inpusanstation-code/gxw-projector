@@ -76,7 +76,8 @@ AGENT_TOOLS = [
      "태그 있는 설비(센서·위치 결정기 …)는 tagged=true로 — Modbus 칸 연결을 비우고 프로젝트 매핑에서도 장치를 지운다. **설계가 그 장치를 쓰고 있으면 빼지 않는다**(먼저 gxw_design_apply로 단계에서 뺄 것). 뺀 뒤 gxw_fio_refresh.",
      {"part": {"type": "integer"}, "tagged": {"type": "boolean", "default": False}}, ("part",)),
     ("gxw_design_apply", "control", "공정 설계를 고치고 래더를 다시 만들어 바로 넣는다(편집본·설계 저장, 앱에서 되돌리기 가능). ops[{op: set|insert|append|remove, path, index?, value}] — path는 gxw_design_get의 자리. "
-     "단계 = {name, outs[장치], sets[{dev, value, add_done?}], until{type: on|off|time|cmp, dev, sec, op, value}}. 검사에 걸리면 넣지 않고 오류를 돌려준다.",
+     "단계 = {name, outs[장치], sets[{dev, value, add_done?}], until{type: on|off|time|cmp|all, dev, sec, op, value, conds}}. 검사에 걸리면 넣지 않고 오류를 돌려준다. "
+     "설계 맨 위 열쇠: feed_cont(true = 연속 투입을 래더가 늘 켬 — 기본으로 켤 것) · cont_outs(연속 투입 때 늘 돌릴 컨베이어) · always_on · rules. 병렬 줄: start · start_when(조건으로 시작) · idle_outs(기다리는 동안만 켤 컨베이어).",
      {"ops": {"type": "array", "items": {"type": "object"}}, "note": {"type": "string"}}, ("ops",)),
     ("gxw_split_line", "control", "연속 투입용: 긴 줄 하나(line 0 = 본 흐름, n = 병렬 줄 n)를 구간으로 나눠 구간마다 따로 도는 순서 회로로 바꾸고 래더를 다시 만든다. "
      "순서 회로는 줄마다 부품 하나만 따라가서, 줄이 길면 그 앞의 롤러·컨베이어가 첫 부품만 보내고 한 바퀴 내내 선다 — 나누면 구간이 끝나는 대로 다음 부품을 받는다. "
@@ -86,7 +87,7 @@ AGENT_TOOLS = [
     ("gxw_takt", "setup", "연속 투입의 속도 맞추기: seconds 동안 줄(구간)마다 한 바퀴(0단계를 떠나 다시 0단계)에 걸린 실제 시간을 재고, 다음 구간이 비기를 기다린 시간은 빼서 "
      "'일하는 시간'을 낸다 → 가장 느린 구간(병목) × Time Scale × margin = Emitter 간격(장면 초). apply=true면 원료 Emitter(부품을 내는 것, UpTo 0)의 간격을 그 값으로 장면에 넣고 Factory IO를 다시 연다. "
      "부품이 쌓여 떨어지면 Emitter가 공정보다 빠른 것 — 이것으로 맞출 것. 바퀴가 하나도 안 잡히면 seconds를 늘린다.",
-     {"seconds": {"type": "number", "default": 180}, "margin": {"type": "number", "default": 1.2}, "apply": {"type": "boolean", "default": False},
+     {"seconds": {"type": "number", "default": 180}, "margin": {"type": "number", "default": 1.1}, "apply": {"type": "boolean", "default": False},
       "lines": {"type": "array", "items": {"type": "string"}, "description": "병목을 볼 줄 이름(일부만 맞아도 됨) — 없으면 Emitter가 먹이는 흐름 전부"},
       "emitters": {"type": "array", "items": {"type": "string"}, "description": "바꿀 Emitter id(E1 …) — 없으면 원료 Emitter 전부"}}, ()),
     ("gxw_start", "control", "공장을 처음 상태로 되돌리고(Factory IO 장면 리셋 · 단계 0) PLC RUN + 시작 버튼을 눌러 처음부터 돌린다. from_beginning=false면 리셋 없이 RUN과 시작 버튼만.",
@@ -704,9 +705,11 @@ class AgentTools:
         pick = [r for r in rows if r["work_s"] and (any(w in r["line"].lower() for w in want) if want else not any(x in r["line"] for x in ("Purchase", "Feed merge")))]
         if not pick:
             return {"lines": rows, "note": "한 바퀴를 다 돈 구간이 없습니다 — seconds를 늘리거나 공장이 도는지(gxw_flow_state) 볼 것"}
-        neck = max(pick, key=lambda r: r["work_s"])
+        # 한 바퀴만 잡힌 구간은 부품을 기다린 시간까지 들어가 부풀기 쉽다(Twin-Cell: 166초 — 같은 구간이 다른 셀에서는 17초) → 두 바퀴 넘게 잡힌 구간이 있으면 그것들로 병목을 정한다
+        sure = [r for r in pick if r["cycles"] >= 2]
+        neck = max(sure or pick, key=lambda r: r["work_s"])
         ts = api._fio_time_scale() or float(api._settings.get().get("fio_speed") or 1)
-        margin = max(1.0, float(a.get("margin") or 1.2))
+        margin = max(1.0, float(a.get("margin") or 1.1))
         interval = int(math.ceil(neck["work_s"] * ts * margin))
         out = {"lines": rows, "bottleneck": neck["line"], "bottleneck_work_s": neck["work_s"], "time_scale": ts,
                "emitter_interval_scene_s": interval, "real_s": round(interval / ts, 1)}

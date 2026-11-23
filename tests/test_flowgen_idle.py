@@ -19,6 +19,14 @@ def test_idle_outs_not_forced_by_continuous():
     assert "OR M998" not in blk and "LD= D200 K0" in blk and "OR= D200 K1" in blk
 
 
+def test_feed_cont_sets_m998_every_scan():
+    spec = {"auto_start": True, "start": "X1", "end": "X2", "start_outs": ["Y20"], "feed_cont": True,
+            "steps": [{"name": "a", "outs": ["Y21"], "until": {"type": "on", "dev": "X2"}}]}
+    il = flowgen.build_il(flowgen.normalize(spec, SCENE), SCENE)["il"].splitlines()
+    i = il.index("SET M998")
+    assert il[i - 2:i] == ["LD M999", "ORI M999"]
+
+
 def test_line_start_when_condition():
     sc = {"tags": dict(SCENE["tags"], input_registers=[{"device": "D28", "name": "vision"}])}
     spec = {"auto_start": True, "steps": [{"name": "a", "outs": ["Y20"], "until": {"type": "time", "sec": 1}}],

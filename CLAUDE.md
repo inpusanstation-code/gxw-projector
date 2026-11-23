@@ -2,6 +2,8 @@
 
 공통 지침은 상위 폴더의 `..\CLAUDE.md`(새 앱 인수인계서)에 있다. 이 파일에는 이 앱에만 해당하는 것을 적는다.
 
+**이어서 할 일은 `HANDOFF.md`**(Twin-Cell-ASRS 연속 운전 — 지금 구성 · 막힌 곳 · 남은 일 · 일하는 법).
+
 ## 뼈대 = 단계 막대 (2026-11-22, 사용자: "지금 앱이 너무 복잡해. 과정을 직관적으로 … 갈아 엎어서 다시 구성해봐")
 - 사용자가 정한 흐름: **CSV → gxw 변환 → Factory IO 구현 → AI와 QA** / **GXW(CSV 변환 가능) → Factory IO 구현 → QA** / **.factoryio 읽기 → 흐름·래더 자동 구성 → QA → gxw 완성**
   + Modbus·OPC 자동 연결·자동 할당 + 완성 뒤 학생용 구현 방법 설명 세션.
@@ -254,6 +256,10 @@
      · Emitter 간격: 원료 600(장면 초 = 실제 150초, 크레인 한 바퀴에 맞춤) · 빈 팔레트 60(0.1이면 0.5초 펄스에 여러 장).
      · 앱 QA가 새로 고침 뒤 다시 켜지며 `qa_feed(False)`로 연속 투입을 꺼 공장이 섰다 → `_agent_hold` 중에는 투입 방식을 그대로.
      · 넣은 것: Feed merge 재작업 줄을 1/8 m 당겨 틈을 메움 · IN Feed 북쪽 가장자리 일자 가이드 · Base CNC 입구 깔때기 → 일자 가이드 · Base CNC 입구 벨트 22.625.
+  ⑫ **연속 투입·속도 맞추기를 기본 절차로**(사용자: "다른 factoryio 파일을 불러와도 AI더러 공장 돌려보라고 하면 emitter 간격·병목 안 생기는 타이밍을 고려해 할당하는 것을 기본으로, 다른 AI 모델을 붙여도 동일하게"):
+     qaagent.PLAYBOOK의 5-2(구독 CLI·API 키 AI 모두 이 지침) = feed_cont 켜기 → 긴 줄 gxw_split_line → gxw_takt로 구간 시간(두 바퀴 넘게) → 원료 Emitter = 병목 × Time Scale × 1.1(공유 길은 번갈아 쓰는 구간을 더함) → 10분 지켜보기.
+     gxw_takt는 두 바퀴 넘게 잡힌 구간으로만 병목을 고른다(한 바퀴짜리는 부품 기다린 시간까지 들어가 부풂), margin 기본 1.1. 설계 `feed_cont`(래더가 M998 SET).
+     Twin-Cell 실측: Base CNC 구간 17초 · 조립 13~24초 · 팔레트 11초 · 크레인 1 48초 · 크레인 2 75초 → 공유 길 때문에 셀마다 123초 → Emitter 333(장면 초, Time Scale 2.46).
   ⑥ **앱 QA 자동 고치기가 밖의 AI와 싸웠다**(합류 문 조건을 'XA7 꺼짐 + 0.5초'로 바꿔 두 줄이 한 길로, IN Feed를 start_outs로 옮겨 멈춤) → MCP 조작 도구를 쓰면 `Api._agent_hold` 10분:
      `design_fix_start` 거절, `qa_state.agent_hold` → 화면의 `qaItemAuto`·`qaAutoRetry`·①→② 자동 넘김이 쉰다.
 - **다른 AI도 같은 일을**(사용자: "지금 니가 여기서 하는 일들을 앱에 다른 AI 연결해도 그대로 할 수 있게") — `apiagent.py`: API 키로 연결한 AI(Claude API · OpenAI 호환 · Gemini · OpenRouter · Ollama /v1)에게
@@ -633,6 +639,8 @@
   (앱의 PLC 엔진 + pymodbus 클라이언트, 센서가 바뀔 때마다 이름으로 한 줄, 끝나면 센서별 횟수) → `--register 이름`으로 앱에 올린다. pymodbus는 앱 의존성이 아니다(도구만).
   `data/gen/tank7_ladder.py`·`tank8_ladder.py`가 이 방법으로 만든 예(탱크 공장: 식 → LD/AND/OR/ANB/ORB 생성기, 구역별 스텝 D120~D126을 스캔 처음에 D140~로 복사해 한 스캔에 한 번만 넘어가게).
   **맨 부품은 롤러 컨베이어·엘리베이터에 못 올린다**(롤러 사이로 빠짐 — 7단계에서 확인) → 8단계는 팔레트에 실은 뒤에만 엘리베이터를 탄다.
+- **API로 올린 직후 앱을 다시 켜면 그 판으로 덮어쓴다**(2026-11-23: git이 없는 PC에서 GitHub API로 올린 뒤 앱을 다시 켜자, data/update.json의 sha가 예전 것이라 앱이 새 커밋을 받아 그 뒤에 고친 flowgen.py를 지웠다) —
+  올린 다음 더 고칠 것이면 앱을 다시 켜기 전에 update.json의 sha를 새 커밋으로 맞추거나, 고친 뒤 다시 올릴 것. 설계의 **`feed_cont`**(래더가 M998을 스캔마다 SET — 연속 투입이 앱 재시작·QA에 꺼지지 않게)도 이때 지워져 다시 넣었다.
 - **업데이트가 고친 파일을 덮어쓴다**: 이 폴더가 git 클론이 아니면 앱의 [지금 업데이트]가 추적 파일을 통째로 GitHub 판으로 바꾼다(2026-11-18에 올리지 않은 수정이 사라져 다시 적용했다). 고친 뒤에는 바로 올릴 것.
 - `webview2.py` — WebView2 확인·자동 설치(main 첫 줄).
 - `mcp_server.py` — **AI 조작 창구**(사용자: "너나 다른 AI가 직접 로컬 상황에 맞춰 세팅"): 127.0.0.1에만 열리는 MCP 서버(POST /mcp, JSON-RPC, 답은 JSON — 의존성 없음).

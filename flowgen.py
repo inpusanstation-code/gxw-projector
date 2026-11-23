@@ -119,7 +119,9 @@ def normalize(spec, scene: dict) -> dict:
     out = {"start_btn": sensor("start_btn", "시작 버튼"), "stop_btn": sensor("stop_btn", "정지 버튼"), "stop_nc": bool(spec.get("stop_nc", True)),
            "auto_start": bool(spec.get("auto_start")), "start": sensor("start", "시작 지점"), "end": sensor("end", "끝 지점"),
            "repeat": bool(spec.get("repeat", True)), "always_on": _outs(spec.get("always_on"), dv, "늘 켜 둘 설비"),
-           "note": str(spec.get("note") or "")[:3000], "steps": []}
+           "note": str(spec.get("note") or "")[:3000], "steps": [],
+           # feed_cont = 연속 투입을 래더가 늘 켠다(M998을 스캔마다 SET) — 앱이 다시 켜지거나 QA가 '하나씩'으로 돌려도 공장이 끊기지 않게(사용자: "연속으로 계속 끊임없이")
+           "feed_cont": bool(spec.get("feed_cont"))}
     # start_outs = 이 줄이 시작 지점을 기다리는 동안(0단계)만 켜는 설비 — Emitter를 여기에 두면 앞선 부품이 줄을 다 지나간 뒤에야 다음 부품이 나온다.
     # (순서 회로는 줄마다 부품 하나만 따라간다 — Emitter를 늘 켜 두면 입구에 부품이 쌓여 서 있다: 사용자가 본 "잔뜩 멈춰 있는" 것)
     out["start_outs"] = _outs(spec.get("start_outs"), dv, "시작 지점 대기 중에 켤 설비") if out["start"] else []
@@ -386,6 +388,9 @@ def build_il(spec: dict, scene: dict) -> dict:
             plain[d] = []                                     # 단계에서 안 쓰는 것도 연속 투입이면 돈다
     if feed_devs:
         names[M_CONT] = "연속 투입 (끄면 한 번에 하나씩)"
+        if spec.get("feed_cont"):
+            add('NOTE "연속 투입을 늘 켠다"')
+            L += [f"LD {M_OFF}", f"ORI {M_OFF}", f"SET {M_CONT}"]
     for d in dv["outputs"]:                                   # 장면의 주소 순
         nm = dv["outputs"][d].replace('"', "'")
         if d in run_tags:
