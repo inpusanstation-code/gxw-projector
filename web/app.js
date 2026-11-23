@@ -2870,7 +2870,7 @@ function qaTriesText() {
 /* [자동 적용]이 켜져 있으면: 적용하고 다시 돌렸는데 고른 범위가 또 멈추면 스스로 다시 묻는다(많아야 QA_AUTO_MAX번 — 지난 시도를 같이 준다) */
 const QA_AUTO_MAX = 3;
 function qaAutoRetry(r) {
-  const t = QA.target; if (!t || QA.fix.state !== "applied" || QA.busy || Tutor.busy || !$("#fixAuto").checked) return;
+  const t = QA.target; if (!t || QA.fix.state !== "applied" || QA.busy || Tutor.busy || !$("#fixAuto").checked || r?.agent_hold) return;
   if (t.passes || t.fixes >= QA_AUTO_MAX || t.autoAt === t.fixes) return;
   const x = qaTargetZone(r); if (!x?.l || !qaStalled(x.l) || !(x.z.from <= x.l.k && x.l.k <= x.z.to)) return;
   t.autoAt = t.fixes;

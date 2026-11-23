@@ -836,8 +836,14 @@ def add_parts(path: str | Path, items: list, out: str | Path | None = None) -> d
                     vx, vy, vz = (float(g) for g in v.groups())
                     new = new.replace(v.group(0), f'<{tag} X="{fmt(round(vx * c + vz * sn, 6))}" Y="{fmt(vy)}" Z="{fmt(round(-vx * sn + vz * c, 6))}" />', 1)
         if re.search(r'<ComponentIO Index="\d+"', new):
-            nxt["idx"] += 1
-            new = re.sub(r'(<ComponentIO Index=")\d+(")', rf"\g<1>{nxt['idx']}\g<2>", new, count=1)
+            # ComponentIO Index는 **설비 종류(prefab)마다 따로** 1, 2, 3 … (Twin-Cell 장면: StopBlade 2·4, Emitter 1~9, 태그 없는 Aligner는 -1).
+            # 파일 전체의 가장 큰 번호 다음(77)을 준 멈춤 날은 Factory IO에서 출력 신호를 따르지 않았다(늘 올라와 막음) → 같은 종류의 가장 큰 번호 다음.
+            key = "idx:" + prefab
+            if key not in nxt:
+                same = [int(v) for v in re.findall(rf'<Proxy PrefabName="{re.escape(prefab)}".*?</Proxy>\s*<ComponentIO Index="(-?\d+)"', text, flags=re.S)]
+                nxt[key] = max([v for v in same if v >= 0] or [0])
+            nxt[key] += 1
+            new = re.sub(r'(<ComponentIO Index=")\d+(")', rf"\g<1>{nxt[key]}\g<2>", new, count=1)
         tags, n = [], 0
 
         def retag(m):

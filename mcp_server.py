@@ -491,6 +491,10 @@ class McpServer:
             if LEVELS.index(self.level) < LEVELS.index(need):
                 raise ToolError(f"사용자가 이 작업을 허락하지 않았습니다 (지금 허용: {LEVEL_KO.get(self.level, '꺼짐')}, 필요: {LEVEL_KO[need]}). "
                                 f"사용자에게 앱의 설정 → AI 조작에서 허용 수준을 '{LEVEL_KO[need]}'(으)로 올려 달라고 하세요.")
+            if need == "control":
+                # 밖의 AI가 공장을 직접 맞추는 동안(조작 도구를 쓴 뒤 10분) 앱 QA의 자동 고치기·자동 다시 시작은 쉰다 —
+                # 둘이 같이 고치면 서로 설계를 덮어쓰고 공장을 다시 시작해 실험이 깨진다(2026-11-23: QA가 합류 순서 단계를 바꿔 두 줄이 한 길에 같이 들어감)
+                self.api._agent_hold = time.time() + 600
             result = getattr(self.control, name)(args)
             entry["ok"] = True
             if need != "read" and self.changed:

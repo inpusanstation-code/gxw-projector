@@ -39,7 +39,7 @@ def test_move_part_edits_only_that_part_with_integer_grid(tmp_path):
     f.write_bytes(SCENE.encode("utf-8"))
     r = agenttools.move_part(f, "aaaa1111-0000-0000-0000-000000000001", x=46.5, z=14.0, forward=[-1, 0])
     s = f.read_text(encoding="utf-8")
-    assert r["changed"] and r["old"] == {"x": 45.5, "z": 15.5} and r["new"] == {"x": 46.5, "z": 14.0}
+    assert r["changed"] and r["old"] == {"x": 45.5, "y": 9 / 8, "z": 15.5} and r["new"] == {"x": 46.5, "y": 9 / 8, "z": 14.0}
     assert '<Position X="372" Y="9" Z="112" />' in s and '<Forward X="-1" Y="0" Z="0" />' in s and '<Right X="0" Y="0" Z="1" />' in s
     assert (tmp_path / r["backup"].split("\\")[-1].split("/")[-1]).exists()
     assert agenttools.move_part(f, "aaaa1111-0000-0000-0000-000000000001", x=46.5)["changed"] is False      # 같은 자리면 고치지 않는다

@@ -30,7 +30,8 @@ def checkpoints(norm: dict) -> list[list[dict]]:
         if sq.get("start"):
             cps.append({"dev": sq["start"], "edge": "on", "k": 0})
         for k, st in enumerate(sq.get("steps") or [], 1):
-            u = st.get("until") or {}
+            import flowgen
+            u = flowgen.main_cond(st.get("until")) or {}
             if u.get("type") in ("on", "off") and u.get("dev"):
                 if cps and cps[-1]["dev"] == u["dev"] and cps[-1]["edge"] == u["type"]:
                     continue                                  # 같은 센서를 잇달아 기다리는 단계 — 한 지점

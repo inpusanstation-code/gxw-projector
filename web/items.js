@@ -169,7 +169,7 @@ function qaPhasePaint(r) {
   const ph = !f.can ? 0 : f.cont ? 2 : 1;
   if (QA.phaseNow !== ph || QA.phaseBase == null || done < QA.phaseBase) { QA.phaseNow = ph; QA.phaseBase = done; }
   const ok = done - QA.phaseBase;
-  if (ph === 1 && ok >= QA_PHASE_OK && !stuck && !QA.phaseBusy && r.run && r.m0) {       // 하나씩이 됐다 → 스스로 연속으로
+  if (ph === 1 && ok >= QA_PHASE_OK && !stuck && !QA.phaseBusy && r.run && r.m0 && !r.agent_hold) {       // 하나씩이 됐다 → 스스로 연속으로
     QA.phaseBusy = true;
     api("qa_feed", true).then(() => { QA.phaseBusy = false; QA.phaseBase = null; toast(`하나씩 보내는 시험 통과(${ok}번 끝까지 감) — 이제 연속으로 보내며 시험합니다`, false, 7000); });
   }
@@ -339,7 +339,7 @@ function qaItemsPaint(r) {                                   // 0.7초마다: �
   qaNotesFlush(r);
   qaPhasePaint(r);
   qaItemListPaint(items);
-  if (r?.run && r?.m0) qaItemAuto(items);
+  if (r?.run && r?.m0 && !r.agent_hold) qaItemAuto(items);     // 밖의 AI가 조작 중이면 자동 고치기는 쉰다
   const cur = QA.item != null && items.find((it) => it.id === QA.item && !it.done);
   if (cur) qaFollowCam(cur);
   if (QA.item != null && !items.some((it) => it.id === QA.item && !it.done)) { if (!QA.itemGone && QA.item < 900) { QA.itemGone = true; toast(`아이템 #${QA.item}이 끝 지점에 닿았습니다`, false, 4000); }   /* 900번대 = 순서 회로에서 만든 표시 — 추적된 아이템이 생기면 조용히 바뀐다 */ QA.item = null; FVMAP.setFocus([]); }

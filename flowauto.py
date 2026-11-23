@@ -460,6 +460,60 @@ def revise(llm, scene: dict, layout: dict, spec: dict, feedback: str, route: dic
 # 사용자: "AI로 흐름 고치기는 래더를 다 만들고 작동을 하고 나서 QA하는 느낌으로 하는 부분 아닌가?" → 돌려 본 뒤에 **설계**를 고치는 길.
 # 래더를 직접 고치면([문제 고치기]) 설계에서 다시 만들 때 사라지고, AI가 래더를 통째로 다시 쓰면 틀린다(OUT 중복). 그래서 AI는 설계의 **고칠 곳만**(ops) 내고,
 # 앱이 그것을 설계에 입혀 검사한 뒤 규칙으로 래더를 다시 만든다. 큰 설계(단계 30개 + 병렬 줄)를 통째로 다시 쓰게 하지 않으니 답이 짧고 잘리지 않는다.
+def split_line(spec: dict, line: int, starts: list[int], names: list[str] | None = None) -> tuple[dict, list[str]]:
+    """한 줄(0 = 본 흐름, n = 병렬 줄 n)을 구간으로 나눠 구간마다 따로 도는 순서 회로로 — 연속 투입용.
+    (순서 회로는 줄마다 부품 하나만 따라간다 — 줄이 길면 그 줄 앞의 롤러·컨베이어가 첫 부품만 보내고 한 바퀴 내내 서 있다. 사용자: "첫 번째 것만 하고 멈춰 버린다")
+    starts = 새 구간이 시작하는 단계 번호(1부터, 오름차순). 새 구간의 시작 지점 = 바로 앞 단계가 기다리던 센서(켜짐), 앞 구간은 부품을 넘기는 그 단계 앞에서
+    '다음 구간이 빌 때까지'(다음 구간 단계 = 0) 기다린다. 끝 지점(완료 세기)과 add_done 값은 마지막 구간으로. 새 구간은 병렬 줄 맨 뒤에 붙는다.
+    돌려주는 것: (새 설계, 알림 — 이 줄의 단계 레지스터를 비교하던 조건처럼 사람이 다시 봐야 할 것)"""
+    import copy
+    out = copy.deepcopy(spec)
+    lines = out.setdefault("lines", [])
+    seq = out if line == 0 else lines[line - 1]
+    steps = seq.get("steps") or []
+    starts = sorted({int(b) for b in starts})
+    if not starts or starts[0] < 2 or starts[-1] > len(steps):
+        raise flowgen.SpecError(f"나눌 자리는 2~{len(steps)}단계 사이여야 합니다")
+    if len(lines) + len(starts) > flowgen.LINE_MAX:
+        raise flowgen.SpecError(f"병렬 줄은 {flowgen.LINE_MAX}개까지입니다")
+    cuts = [1] + starts + [len(steps) + 1]
+    segs = [steps[cuts[i] - 1:cuts[i + 1] - 1] for i in range(len(cuts) - 1)]
+    sens = []
+    for b in starts:
+        u = steps[b - 2].get("until") or {}
+        u = flowgen.main_cond(u) or {}
+        if u.get("type") != "on" or not u.get("dev"):
+            raise flowgen.SpecError(f"{b}단계 앞({b - 1}단계)이 센서가 켜지기를 기다리지 않습니다 — 그 센서가 다음 구간의 시작 지점이 됩니다")
+        sens.append(u["dev"])
+    base = len(lines) + 1                                   # 새 구간의 줄 번호(병렬 줄 n → seq_devs(n))
+    own = flowgen.seq_devs(line)["step"]
+    title = seq.get("name") or ("본 흐름" if line == 0 else f"병렬 줄 {line}")
+    new_lines = []
+    for i, seg in enumerate(segs):
+        seg = copy.deepcopy(seg)
+        if i < len(segs) - 1:                               # 넘기는 단계(마지막) 앞에서 다음 구간이 빌 때까지
+            nxt = flowgen.seq_devs(base + i)["step"]
+            nm = (names[i + 1] if names and i + 1 < len(names) else f"{title} 구간 {i + 2}")
+            seg.insert(len(seg) - 1, {"name": f"다음 구간({nm})이 빌 때까지 기다리기", "outs": [], "sets": [],
+                                      "until": {"type": "cmp", "dev": nxt, "op": "<", "value": 1}})
+        if i == 0:
+            seq["steps"] = seg
+            continue
+        nm = names[i] if names and i < len(names) else f"{title} 구간 {i + 1}"
+        new_lines.append({"name": nm[:60], "start": sens[i - 1], "end": "", "repeat": True, "steps": seg})
+    if new_lines:
+        new_lines[-1]["end"] = seq.get("end") or ""
+        seq["end"] = ""
+    lines += new_lines
+    notes = []
+    import json as _j
+    for q, sq in enumerate([out] + lines):
+        for k, st in enumerate(sq.get("steps") or [], 1):
+            if own in _j.dumps(st.get("until") or {}):
+                notes.append(f"{'본 흐름' if q == 0 else sq.get('name')} {k}단계 '{st.get('name')}'이 {own}(나누기 전 단계 번호)를 비교합니다 — 다시 맞출 것")
+    return out, notes
+
+
 def apply_ops(spec: dict, ops) -> dict:
     """고침 목록을 설계에 차례로 입힌 새 설계 → 잘못된 고침이면 flowgen.SpecError.
     op: set(path, value) · insert(path = 목록, index, value) · append(path = 목록, value) · remove(path = 목록의 한 칸).  path = "steps.3.until" · "lines.0.steps.2.outs" · "always_on" …(번호는 0부터)"""

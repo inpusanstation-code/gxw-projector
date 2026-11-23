@@ -9,6 +9,7 @@ mcp_server.Control이 이 클래스를 물려받는다. 도구 표는 AGENT_TOOL
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 import time
@@ -20,27 +21,80 @@ NO_PULSE = re.compile(r"FACTORY I/O")
 AGENT_TOOLS = [
     ("gxw_flow_state", "read", "공정의 지금 상태: 운전 중인가, 줄마다 몇 단계(k/n)·단계 이름·무엇을 기다리는가·그 단계에 머문 초·끝까지 간 횟수. 공장이 끝까지 도는지는 '끝까지 간 횟수'가 느는 것으로 본다.", {}, ()),
     ("gxw_design_get", "read", "이 프로젝트의 공정 설계: 글(text)과 단계 목록(path = 고칠 때 쓰는 자리 'steps.23' · 'lines.0.steps.2', name, outs, sets, until). 래더는 이 설계에서 규칙으로 만들어진다 — 래더를 직접 고치지 말고 설계를 고칠 것.", {}, ()),
-    ("gxw_layout", "read", "설비 배치: 설비마다 번호·종류(prefab)·자리(x, z 미터)·높이·향하는 쪽(fx, fz)·동작 방식·태그(장치·이름·원래 뜻 role). near(장치 이름)와 radius(미터)를 주면 그 곁의 것만.",
-     {"near": {"type": "string"}, "radius": {"type": "number", "default": 3}}, ()),
-    ("gxw_cameras", "read", "Factory IO에 저장된 카메라 목록(번호·이름·보는 자리 x, z) — gxw_screenshot의 camera에 번호를 준다. 'TOP …'은 위에서 내려다보는 카메라.", {}, ()),
+    ("gxw_layout", "read", "설비 배치: 설비마다 번호·종류(prefab)·자리(x, z 미터)·높이·향하는 쪽(fx, fz)·동작 방식·태그(장치·이름·원래 뜻 role). near(장치 이름) 또는 at([x, z] 미터)와 radius(미터)를 주면 그 곁의 것만 — "
+     "그때는 태그 없는 설비(가이드 Aligner·틀·FreeRoller …)도 나온다(부품이 비뚤어지거나 떨어지는 곳을 볼 때).",
+     {"near": {"type": "string"}, "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "radius": {"type": "number", "default": 3}}, ()),
+    ("gxw_cameras", "read", "Factory IO에 저장된 카메라 목록(번호·이름·보는 자리 x, z) — gxw_screenshot의 camera에 번호를 준다. 'TOP …'은 위에서 내려다보는 카메라, "
+     "'GXW NN'·'GXW NNb/c/d'는 같은 곳을 비스듬히 네 방향에서 보는 카메라. near(장치) 또는 at([x, z])를 주면 그 곁의 카메라를 가까운 순으로(limit개) — "
+     "위에서는 안 보이는 것(입구 칸 안·틀에 걸린 것·높이)은 비스듬한 카메라 여러 개로 찍어 볼 것.",
+     {"near": {"type": "string"}, "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "limit": {"type": "integer", "default": 12}}, ()),
     ("gxw_screenshot", "read", "Factory IO 화면을 한 장 찍어 그림으로 돌려준다. camera(저장된 카메라 번호)를 주면 그 카메라로 바꾼 뒤 찍는다. near(장치 이름)를 주면 그 설비에 가장 가까운 위 카메라로. "
-     "설비가 실제로 어디에 있고 부품이 어디에 서 있는지는 이것으로 확인할 것(짐작 금지).",
-     {"camera": {"type": "integer"}, "near": {"type": "string"}, "width": {"type": "integer", "default": 1280}}, ()),
+     "crop([x0, y0, x1, y1] 0~1)을 주면 화면의 그 부분만 크게(작은 것 — 부품이 돌아갔는지·가이드 끝과 입구 틀 — 을 볼 때). "
+     "설비가 실제로 어디에 있고 부품이 어디에 서 있는지는 이것으로 확인할 것(짐작 금지). 다른 것(앱의 따라가기·사용자)이 카메라를 바꿀 수 있으니 찍을 때마다 camera를 줄 것.",
+     {"camera": {"type": "integer"}, "near": {"type": "string"}, "width": {"type": "integer", "default": 1280},
+      "crop": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}}, ()),
+    ("gxw_try", "control", "손으로 해 보기: PLC를 STOP에 두고 steps[{device, value, seconds}]를 **차례로 켜 둔 채**(앞 것을 풀지 않고) 진행하며, 차례마다 바뀐 센서(되돌림 신호·Detected·Clamped …)를 돌려준다. "
+     "집게·클램프·크레인처럼 여러 출력을 순서대로 맞춰야 하는 설비의 올바른 순서를 찾을 때 — 한 차례에서 기대한 신호가 안 오면 그 차례에서 멈추고 무엇이 안 왔는지 알려 준다(expect). "
+     "camera를 주면 끝난 뒤 그 카메라로 한 장 찍어 같이 돌려준다. 끝나면 이 도구가 켠 출력을 모두 꺼 둔다(release=false면 그대로 — gxw_force on=false 또는 gxw_start가 푼다). "
+     "성공한 순서만 설계(gxw_design_apply)에 옮길 것.",
+     {"steps": {"type": "array", "items": {"type": "object"}, "description": "[{device, value(기본 true), seconds(기본 1), expect(이 차례에서 켜지거나 바뀌어야 할 센서 — 없으면 안 봄)}]"},
+      "camera": {"type": "integer"}, "release": {"type": "boolean", "default": True}}, ("steps",)),
+    ("gxw_burst", "read", "부품이 움직이는 순간을 연속으로 찍어 한 장(번호·초가 적힌 바둑판)으로 돌려준다 — 한 장으로는 안 보이는 것(어디서 비뚤어지는지·떨어지는지·집게가 언제 잡는지)을 볼 때. "
+     "camera(번호) 또는 near(장치)로 구도를 정하고 — 찍는 내내 그 카메라로 다시 맞춘다(다른 곳이 카메라를 바꿔도). until{device, value}를 주면 그 값이 될 때까지(많아야 wait초) 기다렸다가 찍기 시작. "
+     "frames(많아야 12) · every(초, 찍는 데 0.3초쯤 걸린다) · crop([x0, y0, x1, y1] 0~1 — 화면의 그 부분만 크게).",
+     {"camera": {"type": "integer"}, "near": {"type": "string"}, "until": {"type": "object"}, "wait": {"type": "number", "default": 60},
+      "frames": {"type": "integer", "default": 9}, "every": {"type": "number", "default": 0.5},
+      "crop": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}}, ()),
     ("gxw_stock_scene", "read", "Factory IO에 들어 있는 기본 장면에서 설비의 자리를 읽는다(설비 간격이 맞는지 비교할 때 — 계산으로 짐작하지 말 것). name을 안 주면 장면 이름 목록, "
      "주면 그 장면의 설비(prefab · x, y, z 미터 · 향하는 쪽) — prefabs(종류 이름 목록)로 거를 수 있다.",
      {"name": {"type": "string"}, "prefabs": {"type": "array", "items": {"type": "string"}}}, ()),
     ("gxw_scene_settings", "setup", "Factory IO 장면 파일의 설정(Emitter의 간격·총 개수·부품·받침, 센서의 감지 거리)을 읽는다. changes[{id, field, value}]를 주면 장면 파일에 넣는다(백업). "
      "넣은 뒤에는 gxw_fio_refresh로 Factory IO를 다시 열어야 먹는다.",
      {"changes": {"type": "array", "items": {"type": "object"}}}, ()),
-    ("gxw_scene_move", "setup", "장면 파일에서 설비 하나의 자리·방향을 고친다(백업). device(그 설비의 태그 장치) 또는 part(gxw_layout의 번호)로 고르고, x·z(미터, 1/8 m 칸으로 맞춰짐)와 forward([fx, fz] — 0·±1)를 준다. "
-     "넣은 뒤 gxw_fio_refresh. 사용자가 놓은 설비를 옮기는 일이니 화면과 기본 장면으로 확인한 근거가 있을 때만, 한 번에 하나씩.",
-     {"device": {"type": "string"}, "part": {"type": "integer"}, "x": {"type": "number"}, "z": {"type": "number"},
+    ("gxw_scene_move", "setup", "장면 파일에서 설비 하나의 자리·높이·방향을 고친다(백업). device(그 설비의 태그 장치) 또는 part(gxw_layout의 번호)로 고르고, x·z(미터, 1/8 m 칸으로 맞춰짐) · y(높이 미터, 1/8 m 칸)와 forward([fx, fz] — 0·±1)를 준다. "
+     "높이·자리가 맞는지는 gxw_views로 여러 각도에서 잘 되는 같은 설비와 견줘 볼 것. 넣은 뒤 gxw_fio_refresh. 사용자가 놓은 설비를 옮기는 일이니 화면과 기본 장면으로 확인한 근거가 있을 때만, 한 번에 하나씩.",
+     {"device": {"type": "string"}, "part": {"type": "integer"}, "x": {"type": "number"}, "z": {"type": "number"}, "y": {"type": "number"},
+      "fine": {"type": "number", "description": "1/8 m 칸 사이 미세 위치(미터, 장면 파일의 FinePosition — 어느 방향인지는 gxw_views로 확인)"},
       "forward": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}}, ()),
+    ("gxw_align_entry", "setup", "가공기 입구(받침) 줄에 맞춰 가이드 두 개를 대칭으로 놓는다: entry = 입구 센서 장치(예: 'At entry' 반사형 센서 — 맞은편 반사판과의 가운데를 입구 줄로 잡는다), "
+     "guides = [가이드 번호, 가이드 번호](gxw_layout의 번호, 컨베이어 양쪽), width = 두 가이드 곧은 부분 사이 통로 폭(미터, 원료 폭 + 조금 — 입구 받침 안쪽 폭보다 좁게). "
+     "1/8 m 칸과 미세 위치(FinePosition)를 같이 써서 맞추고, 바뀐 자리를 돌려준다. 가이드의 곧은 줄이 자리 값에서 안쪽으로 얼마나 들어와 있는지는 inset(기본 0.03 m — Aligner3에서 잼). "
+     "놓은 뒤 gxw_fio_refresh → gxw_screenshot(위 카메라 crop)으로 통로 가운데가 입구 받침 가운데와 같은 줄인지 볼 것.",
+     {"entry": {"type": "string"}, "guides": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+      "width": {"type": "number", "default": 0.44}, "inset": {"type": "number", "default": 0.03}}, ("entry", "guides")),
+    ("gxw_views", "read", "한 설비를 **여러 각도에서** 한 번에 본다: near(장치) 또는 at([x, z]) 곁의 카메라(비스듬한 GXW NN·b·c·d와 위 TOP) 가운데 가까운 것 n개(기본 4)로 찍어 한 장(2×2)에 붙여 돌려준다. "
+     "높낮이·자리가 맞는지(설비가 컨베이어 위·옆 어디에 떠 있는지, 받침과 틈이 있는지)는 위에서 한 장으로는 안 보인다 — 잘 되는 같은 종류의 설비도 같은 방법으로 찍어 견줄 것. crop([x0,y0,x1,y1])으로 화면 가운데만 크게.",
+     {"near": {"type": "string"}, "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "n": {"type": "integer", "default": 4},
+      "crop": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}}, ()),
+    ("gxw_scene_add", "setup", "장면 파일에 설비를 하나 넣는다 — 장면에 이미 있는 설비(like = gxw_layout의 번호)를 **방향·높이까지 그대로 복제**해 x·z(미터, 1/8 m 칸)에 놓는다(백업). "
+     "부품이 비뚤어지거나 바닥에 떨어지는 곳에 가이드(Aligner)·틀을 더할 때 — 같은 일을 잘 하고 있는 곳의 가이드를 본뜨고, 그 가이드가 제 컨베이어에서 놓인 자리만큼 옮겨 놓을 것. "
+     "turn(°)을 주면 세로축으로 더 돌린다(본뜬 설비가 놓인 컨베이어 방향 → 새 컨베이어 방향만큼). 태그가 있는 설비(멈춤 날·센서 …)면 빈 Modbus 칸에 잇고 **이 프로젝트의 매핑에도 장치로 잇는다**(name = 새 태그 이름). "
+     "넣은 뒤 gxw_fio_refresh(열리지 않으면 앱이 백업으로 되돌린다). **태그 있는 설비를 복제했으면 gxw_try로 켬/끔에 따라 실제로 움직이는지 꼭 확인** — "
+     "Twin-Cell에서 복제한 멈춤 날(StopBlade)은 신호를 안 따르고 늘 막았다(그럴 땐 백업으로 되돌리고 사용자에게 Factory IO에서 직접 놓아 달라고 할 것).",
+     {"like": {"type": "integer"}, "x": {"type": "number"}, "z": {"type": "number"}, "y": {"type": "number"}, "turn": {"type": "number"}, "name": {"type": "string"}}, ("like", "x", "z")),
+    ("gxw_scene_remove", "setup", "장면 파일에서 설비 하나를 뺀다(백업). part = gxw_layout의 번호. 태그 없는 설비(가이드 Aligner·틀·장식)는 그냥, "
+     "태그 있는 설비(센서·위치 결정기 …)는 tagged=true로 — Modbus 칸 연결을 비우고 프로젝트 매핑에서도 장치를 지운다. **설계가 그 장치를 쓰고 있으면 빼지 않는다**(먼저 gxw_design_apply로 단계에서 뺄 것). 뺀 뒤 gxw_fio_refresh.",
+     {"part": {"type": "integer"}, "tagged": {"type": "boolean", "default": False}}, ("part",)),
     ("gxw_design_apply", "control", "공정 설계를 고치고 래더를 다시 만들어 바로 넣는다(편집본·설계 저장, 앱에서 되돌리기 가능). ops[{op: set|insert|append|remove, path, index?, value}] — path는 gxw_design_get의 자리. "
      "단계 = {name, outs[장치], sets[{dev, value, add_done?}], until{type: on|off|time|cmp, dev, sec, op, value}}. 검사에 걸리면 넣지 않고 오류를 돌려준다.",
      {"ops": {"type": "array", "items": {"type": "object"}}, "note": {"type": "string"}}, ("ops",)),
+    ("gxw_split_line", "control", "연속 투입용: 긴 줄 하나(line 0 = 본 흐름, n = 병렬 줄 n)를 구간으로 나눠 구간마다 따로 도는 순서 회로로 바꾸고 래더를 다시 만든다. "
+     "순서 회로는 줄마다 부품 하나만 따라가서, 줄이 길면 그 앞의 롤러·컨베이어가 첫 부품만 보내고 한 바퀴 내내 선다 — 나누면 구간이 끝나는 대로 다음 부품을 받는다. "
+     "at = 새 구간이 시작하는 단계 번호들(1부터; 그 앞 단계가 센서 켜짐을 기다려야 한다 — 그 센서가 새 구간의 시작 지점). 앞 구간은 부품을 넘기기 전에 다음 구간이 빌 때까지 기다린다. "
+     "names = 구간 이름들(첫 구간 포함). 이 줄의 단계 레지스터를 비교하던 조건(다른 줄과의 순서 맞추기)은 notes로 알려 준다 — gxw_design_apply로 다시 맞출 것.",
+     {"line": {"type": "integer", "default": 0}, "at": {"type": "array", "items": {"type": "integer"}}, "names": {"type": "array", "items": {"type": "string"}}}, ("at",)),
+    ("gxw_takt", "setup", "연속 투입의 속도 맞추기: seconds 동안 줄(구간)마다 한 바퀴(0단계를 떠나 다시 0단계)에 걸린 실제 시간을 재고, 다음 구간이 비기를 기다린 시간은 빼서 "
+     "'일하는 시간'을 낸다 → 가장 느린 구간(병목) × Time Scale × margin = Emitter 간격(장면 초). apply=true면 원료 Emitter(부품을 내는 것, UpTo 0)의 간격을 그 값으로 장면에 넣고 Factory IO를 다시 연다. "
+     "부품이 쌓여 떨어지면 Emitter가 공정보다 빠른 것 — 이것으로 맞출 것. 바퀴가 하나도 안 잡히면 seconds를 늘린다.",
+     {"seconds": {"type": "number", "default": 180}, "margin": {"type": "number", "default": 1.2}, "apply": {"type": "boolean", "default": False},
+      "lines": {"type": "array", "items": {"type": "string"}, "description": "병목을 볼 줄 이름(일부만 맞아도 됨) — 없으면 Emitter가 먹이는 흐름 전부"},
+      "emitters": {"type": "array", "items": {"type": "string"}, "description": "바꿀 Emitter id(E1 …) — 없으면 원료 Emitter 전부"}}, ()),
     ("gxw_start", "control", "공장을 처음 상태로 되돌리고(Factory IO 장면 리셋 · 단계 0) PLC RUN + 시작 버튼을 눌러 처음부터 돌린다. from_beginning=false면 리셋 없이 RUN과 시작 버튼만.",
      {"from_beginning": {"type": "boolean", "default": True}}, ()),
+    ("gxw_repeat", "control", "같은 시험을 여러 번: runs번(많아야 6) 공장을 처음부터 돌리고(gxw_start) 저마다 until{device, value}가 wait초(많아야 180) 안에 오는지 본다 → 성공 횟수·걸린 초. "
+     "한 번 된 것으로 '고쳤다'고 하지 말고 이것으로 몇 번 중 몇 번 되는지 볼 것(부품이 돌아 오는 정도처럼 실행마다 달라지는 것이 많다). shots=true면 실행마다 camera로 한 장씩 찍어 바둑판으로 돌려준다.",
+     {"until": {"type": "object"}, "runs": {"type": "integer", "default": 3}, "wait": {"type": "number", "default": 120},
+      "camera": {"type": "integer"}, "shots": {"type": "boolean", "default": False}}, ("until",)),
     ("gxw_watch", "control", "seconds(많아야 90) 동안 지켜보며 바뀐 순간을 적어 돌려준다: 줄의 단계가 넘어간 때, 끝까지 간 횟수, devices에 적은 장치의 변화. "
      "until{device, value}를 주면 그 값이 되는 즉시, stop_plc=true면 그때 PLC를 STOP에 두고 컨베이어 출력을 끈 뒤 돌아온다(제품을 그 자리에 세워 두고 손으로 실험할 때).",
      {"seconds": {"type": "number", "default": 30}, "devices": {"type": "array", "items": {"type": "string"}},
@@ -72,8 +126,8 @@ def pairs(layout: dict) -> list[dict]:
     return out
 
 
-def move_part(path, key: str, x=None, z=None, forward=None) -> dict:
-    """장면 파일에서 Proxy Key가 key인 설비의 자리·방향을 고친다(그 줄들만, 백업) → {backup, old, new}. 자리는 1/8 m 칸의 정수(소수면 Factory IO가 못 연다)."""
+def move_part(path, key: str, x=None, z=None, forward=None, y=None, fine=None) -> dict:
+    """장면 파일에서 Proxy Key가 key인 설비의 자리·높이·방향을 고친다(그 줄들만, 백업) → {backup, old, new}. 자리는 1/8 m 칸의 정수(소수면 Factory IO가 못 연다)."""
     import shutil
     p = Path(path)
     b = p.read_bytes()
@@ -88,7 +142,10 @@ def move_part(path, key: str, x=None, z=None, forward=None) -> dict:
     px, py, pz = (int(v) for v in m.groups())
     nx = round(float(x) * 8) if x is not None else px
     nz = round(float(z) * 8) if z is not None else pz
-    seg = seg.replace(m.group(0), b'<Position X="%d" Y="%d" Z="%d" />' % (nx, py, nz))
+    ny = round(float(y) * 8) if y is not None else py
+    seg = seg.replace(m.group(0), b'<Position X="%d" Y="%d" Z="%d" />' % (nx, ny, nz))
+    if fine is not None:                         # 1/8 m 칸 사이 미세 위치(미터) — 기본 장면도 0.025·0.05·-0.0625를 쓴다
+        seg = re.sub(rb"<FinePosition>[^<]*</FinePosition>", ("<FinePosition>%s</FinePosition>" % (("%.4f" % float(fine)).rstrip("0").rstrip(".") or "0")).encode(), seg, count=1)
     if forward:
         fx, fz = (int(round(float(v))) for v in forward)
         if (abs(fx), abs(fz)) not in ((1, 0), (0, 1)):
@@ -103,7 +160,54 @@ def move_part(path, key: str, x=None, z=None, forward=None) -> dict:
     bak = str(p) + ".bak-" + time.strftime("%Y%m%d-%H%M%S")
     shutil.copy2(p, bak)
     p.write_bytes(b[:i] + seg + b[j:])
-    return {"changed": True, "backup": bak, "old": {"x": px / 8, "z": pz / 8}, "new": {"x": nx / 8, "z": nz / 8}}
+    return {"changed": True, "backup": bak, "old": {"x": px / 8, "y": py / 8, "z": pz / 8}, "new": {"x": nx / 8, "y": ny / 8, "z": nz / 8}}
+
+
+def remove_part(path, key: str, tagged: bool = False) -> dict:
+    """장면 파일에서 Proxy Key가 key인 설비(<Object> 한 덩어리)를 뺀다(백업). 태그(드라이버에 이어진 입출력)가 있는 설비는 tagged=True일 때만 —
+    그 태그가 이어진 Modbus 서버 칸(PointIOKey)을 빈 칸(0 GUID)으로 비운다 → {removed, backup, tag_keys}."""
+    import shutil
+    p = Path(path)
+    raw = p.read_bytes()
+    bom = raw[:3] == b"\xef\xbb\xbf"
+    text = raw[3:].decode("utf-8") if bom else raw.decode("utf-8")
+    m = None
+    for b in re.finditer(r"[ \t]*<Object\b[^>]*>.*?</Object>(\r?\n)?", text, flags=re.S):
+        if f'Key="{key}"' in b.group(0).split("</Proxy>")[0]:
+            m = b
+            break
+    if not m:
+        raise ValueError("그 설비를 장면 파일에서 찾지 못했습니다")
+    tag_keys = re.findall(r"<(?:Binary|Int|Float)(?:Input|Output)\b[^>]*\bKey=\"([^\"]+)\"", m.group(0))
+    if tag_keys and not tagged:
+        raise ValueError("입출력 태그가 있는 설비는 tagged=true로만 뺀다(드라이버 칸도 비운다) — 아니면 자리를 옮길 것(gxw_scene_move)")
+    bak = str(p) + ".bak-" + time.strftime("%Y%m%d-%H%M%S")
+    shutil.copy2(p, bak)
+    out = text[:m.start()] + text[m.end():]
+    for k in tag_keys:                            # Modbus 서버 칸의 연결을 비운다(빈 칸 = 0 GUID)
+        out = out.replace(f'PointIOKey="{k}"', 'PointIOKey="00000000-0000-0000-0000-000000000000"')
+    p.write_bytes((b"\xef\xbb\xbf" if bom else b"") + out.encode("utf-8"))
+    return {"removed": True, "backup": bak, "tag_keys": tag_keys}
+
+
+def squash(changes: list[dict]) -> list[str]:
+    """바뀐 순간 목록 → 글 줄. 워드(D…)가 잇달아 바뀐 것은 '처음→끝 (몇 초 동안)' 한 줄로(리프트 위치처럼 매 스캔 바뀌는 값)."""
+    out, open_w = [], {}
+    for c in changes:
+        d = c["dev"]
+        if d[:1] == "D":
+            w = open_w.get(d)
+            if w:
+                w["b"], w["t1"] = c["b"], c["t"]
+                continue
+            w = open_w[d] = {"t0": c["t"], "t1": c["t"], "a": c["a"], "b": c["b"], "name": c["name"], "at": len(out)}
+            out.append(None)
+            continue
+        out.append(f"{c['t']}s {d} {c['name']} {c['a']}→{c['b']}")
+    for d, w in open_w.items():
+        span = f" ({w['t0']}~{w['t1']}s)" if w["t1"] != w["t0"] else ""
+        out[w["at"]] = f"{w['t0']}s {d} {w['name']} {w['a']}→{w['b']}{span}"
+    return out
 
 
 def stock_scenes() -> list[Path]:
@@ -205,11 +309,16 @@ class AgentTools:
     def gxw_layout(self, a):
         self._need_project()
         lay = self._lay()
-        idx = self._near(lay, a.get("near"), a.get("radius"))
+        at = a.get("at")
+        if at:
+            ax, az, r = float(at[0]), float(at[1]), float(a.get("radius") or 3)
+            idx = [i for i, p in enumerate(lay["parts"]) if math.hypot(p["x"] - ax, p["z"] - az) <= r]
+        else:
+            idx = self._near(lay, a.get("near"), a.get("radius"))
         rows = []
         for i in idx:
             p = lay["parts"][i]
-            if not a.get("near") and not p["tags"] and p.get("kind") == "scenery":
+            if not (a.get("near") or at) and not p["tags"] and p.get("kind") == "scenery":
                 continue
             rows.append({"part": i, "prefab": p["prefab"], "x": p["x"], "z": p["z"], "y": p.get("y"), "forward": [p.get("fx"), p.get("fz")], "len": p.get("len") or None,
                          "mode": p.get("mode") or None, "tags": [{"dev": t.get("device"), "name": t["name"], "role": t.get("role") or None, "io": t["table"]} for t in p["tags"]]})
@@ -218,28 +327,199 @@ class AgentTools:
     def gxw_cameras(self, a):
         self._need_project()
         lay = self._lay()
-        return {"cameras": [{"camera": i, "name": c["name"], "x": c.get("x"), "z": c.get("z")} for i, c in enumerate(lay.get("cameras") or [])]}
+        cams = [{"camera": i, "name": c["name"], "x": c.get("x"), "z": c.get("z")} for i, c in enumerate(lay.get("cameras") or [])]
+        at = a.get("at")
+        if a.get("near") and not at:
+            me = lay["parts"][self._near(lay, a["near"], 0.01)[0]]
+            at = [me["x"], me["z"]]
+        if at:
+            ax, az = float(at[0]), float(at[1])
+            cams = [dict(c, dist=round(math.hypot(c["x"] - ax, c["z"] - az), 2)) for c in cams if c.get("x") is not None]
+            cams.sort(key=lambda c: c["dist"])
+            cams = cams[:max(1, min(60, int(a.get("limit") or 12)))]
+        return {"cameras": cams}
 
     def gxw_screenshot(self, a):
+        import io
+        from PIL import Image
         from gxw_ladder import fioview
         from mcp_server import ToolError
         self._need_project()
-        cam, note = a.get("camera"), ""
-        if cam is None and a.get("near"):
-            lay = self._lay()
-            me = lay["parts"][self._near(lay, a["near"], 0.01)[0]]
-            tops = [(i, c) for i, c in enumerate(lay.get("cameras") or []) if c["name"].startswith("TOP ")]
-            if tops:
-                cam = min(tops, key=lambda ic: math.hypot(ic[1]["x"] - me["x"], ic[1]["z"] - me["z"]))[0]
+        cam, note = self._cam_for(a), ""
         if cam is not None:
             r = self.api.scene_camera(int(cam), self._scene())
             note = f"카메라 {cam}" + ("" if r.get("ok") else f" (전환 실패: {r.get('error')})")
             time.sleep(1.0)
+        crop = a.get("crop")
         try:
-            g = fioview.grab(max(480, min(1920, int(a.get("width") or 1280))), self.api._fio_pid(), quality=80)
+            g = fioview.grab(1920 if crop else max(480, min(1920, int(a.get("width") or 1280))), self.api._fio_pid(), quality=85 if crop else 80)
         except Exception as e:  # noqa: BLE001
             raise ToolError(f"화면을 찍지 못했습니다: {e}") from None
-        return {"_image": (g["data"], g["mime"]), "text": f"Factory IO 화면 {g['w']}×{g['h']} {note} — 사용자가 Factory IO에서 카메라를 움직이면 다른 곳이 찍힐 수 있다."}
+        data, mime, w, h = g["data"], g["mime"], g["w"], g["h"]
+        if crop:
+            c = [max(0.0, min(1.0, float(v))) for v in crop]
+            if c[2] <= c[0] or c[3] <= c[1]:
+                raise ToolError("crop은 [x0, y0, x1, y1] (x0 < x1, y0 < y1, 0~1)")
+            im = Image.open(io.BytesIO(data)).convert("RGB")
+            W, H = im.size
+            im = im.crop((int(W * c[0]), int(H * c[1]), int(W * c[2]), int(H * c[3])))
+            s = min(3.0, 1400 / max(1, im.size[0]))
+            im = im.resize((max(1, int(im.size[0] * s)), max(1, int(im.size[1] * s))))
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=88)
+            data, mime, (w, h) = buf.getvalue(), "image/jpeg", im.size
+            note += f" · 부분 {c}"
+        return {"_image": (data, mime), "text": f"Factory IO 화면 {w}×{h} {note} — 사용자가 Factory IO에서 카메라를 움직이면 다른 곳이 찍힐 수 있다."}
+
+    def _cam_for(self, a):
+        """camera 번호, 아니면 near 장치에 가장 가까운 위 카메라 → 번호(없으면 None)"""
+        cam = a.get("camera")
+        if cam is None and a.get("near"):
+            lay = self._lay()
+            me = lay["parts"][self._near(lay, a["near"], 0.01)[0]]
+            tops = [(i, c) for i, c in enumerate(lay.get("cameras") or []) if c["name"].startswith("TOP ")] or list(enumerate(lay.get("cameras") or []))
+            if tops:
+                cam = min(tops, key=lambda ic: math.hypot(ic[1]["x"] - me["x"], ic[1]["z"] - me["z"]))[0]
+        return cam
+
+    def gxw_burst(self, a):
+        import base64
+        import io
+        from PIL import Image, ImageDraw
+        from gxw_ladder import fioview
+        from mcp_server import ToolError
+        self._need_project()
+        api, scene = self.api, self._scene()
+        cam = self._cam_for(a)
+        n = max(2, min(12, int(a.get("frames") or 9)))
+        every = max(0.0, min(5.0, float(a.get("every") if a.get("every") is not None else 0.5)))
+        crop = [max(0.0, min(1.0, float(v))) for v in (a.get("crop") or [0, 0, 1, 1])]
+        if crop[2] <= crop[0] or crop[3] <= crop[1]:
+            raise ToolError("crop은 [x0, y0, x1, y1] (x0 < x1, y0 < y1, 0~1)")
+        if cam is not None:
+            api.scene_camera(int(cam), scene)
+            time.sleep(0.8)
+        waited = None
+        if isinstance(a.get("until"), dict) and a["until"].get("device"):
+            dev, val = str(a["until"]["device"]).upper(), int(a["until"].get("value", 1))
+            t0, end = time.time(), time.time() + max(1.0, min(180.0, float(a.get("wait") or 60)))
+            while time.time() < end and self._read([dev]).get(dev) != val:
+                time.sleep(0.03)
+            waited = {"device": dev, "value": val, "reached": self._read([dev]).get(dev) == val, "after": round(time.time() - t0, 1)}
+        shots, t0 = [], time.time()
+        for k in range(n):
+            if cam is not None and k and k % 3 == 0:
+                api.scene_camera(int(cam), scene)                # 앱의 따라가기 등이 바꿔 놓았을 수 있다
+            try:
+                g = fioview.grab(1280, api._fio_pid(), quality=85)
+            except Exception as e:  # noqa: BLE001
+                raise ToolError(f"화면을 찍지 못했습니다: {e}") from None
+            raw = g["data"] if isinstance(g["data"], (bytes, bytearray)) else base64.b64decode(g["data"])
+            im = Image.open(io.BytesIO(raw)).convert("RGB")
+            W, H = im.size
+            shots.append((time.time() - t0, im.crop((int(W * crop[0]), int(H * crop[1]), int(W * crop[2]), int(H * crop[3])))))
+            time.sleep(every)
+        cw, ch = shots[0][1].size
+        cols = 3 if n > 4 else 2
+        s = min(1.0, 1800 / (cw * cols))
+        tw, th = max(1, int(cw * s)), max(1, int(ch * s))
+        sheet = Image.new("RGB", (tw * cols, th * ((n + cols - 1) // cols)), "white")
+        for k, (t, im) in enumerate(shots):
+            im = im.resize((tw, th))
+            d = ImageDraw.Draw(im)
+            d.rectangle((0, 0, 92, 18), fill=(0, 0, 0))
+            d.text((4, 3), f"{k}  +{t:.1f}s", fill=(255, 255, 0))
+            sheet.paste(im, ((k % cols) * tw, (k // cols) * th))
+        buf = io.BytesIO()
+        sheet.save(buf, "JPEG", quality=82)
+        return {"_image": (buf.getvalue(), "image/jpeg"),
+                "text": f"{n}장 연속 (카메라 {cam if cam is not None else '지금 화면'}) · 찍은 때 {[round(t, 1) for t, _ in shots]}초" + (f" · 기다림 {waited}" if waited else "")}
+
+    def gxw_align_entry(self, a):
+        from mcp_server import ToolError
+        self._need_project()
+        scene, lay = self._scene(), self._lay()
+        parts = lay["parts"]
+        sen = parts[self._near(lay, a["entry"], 0.01)[0]]
+        mirrors = [p for p in parts if p["prefab"] == "RetroreflectiveMirror"]
+        if not mirrors:
+            raise ToolError("반사판을 찾지 못했습니다")
+        mir = min(mirrors, key=lambda p: math.hypot(p["x"] - sen["x"], p["z"] - sen["z"]))
+        gs = [parts[int(i)] for i in a["guides"]]
+        # 컨베이어가 흐르는 축: 센서와 반사판을 잇는 방향의 수직 — 센서·반사판이 z로 떨어져 있으면 흐름은 x, 옆 방향은 z
+        lateral = "z" if abs(mir["z"] - sen["z"]) >= abs(mir["x"] - sen["x"]) else "x"
+        center = (sen[lateral] + mir[lateral]) / 2
+        # 기본 0.44 + inset 0.03 → 입구 줄 ±0.25 m: 사용자가 Factory IO에서 직접 맞춰 저장한 Aligner3 자리(Twin-Cell 두 Lid 셀 — 가공기가 4번 중 4번 받음)
+        half = float(a.get("width") or 0.44) / 2 + float(a.get("inset") if a.get("inset") is not None else 0.03)
+        gs.sort(key=lambda p: p[lateral])
+        targets = [center - half, center + half]
+        out = []
+        for g, tgt in zip(gs, targets):
+            grid = round(tgt * 8) / 8
+            rest = round(tgt - grid, 4)               # ±0.0625 안 — 미세 위치로
+            # 미세 위치의 방향: Twin-Cell에서 잼 — 컨베이어 +z 쪽 레일(Forward -x)은 +값이 -z로, -z 쪽 레일(Forward +x)은 +값이 +z로 → 둘 다 '안쪽'이 +
+            inward = 1 if g[lateral] > center else -1   # 이 가이드에서 안쪽이 lateral의 +인지 -인지(위쪽 가이드는 -)
+            fine = round(-rest * inward, 4) if inward == 1 else round(rest, 4)
+            kw = {lateral: grid}
+            r = move_part(scene, g["key"], kw.get("x"), kw.get("z"), None, None, fine)
+            out.append({"part": g["i"] if "i" in g else None, "prefab": g["prefab"], "target": round(tgt, 3), "grid": grid, "fine": fine, "changed": r.get("changed")})
+        self.api._part_cache = self.api._qa_cache = None
+        return {"entry_center": round(center, 3), "axis": lateral, "width": a.get("width") or 0.5, "guides": out,
+                "next": "gxw_fio_refresh 뒤 위 카메라로 통로 가운데·폭을 확인(미세 위치의 방향은 한 장면에서만 잰 것)"}
+
+    def gxw_views(self, a):
+        import io
+        from PIL import Image, ImageDraw
+        from gxw_ladder import fioview
+        from mcp_server import ToolError
+        self._need_project()
+        api, scene, lay = self.api, self._scene(), self._lay()
+        at = a.get("at")
+        if not at:
+            if not a.get("near"):
+                raise ToolError("near(장치) 또는 at([x, z])를 줄 것")
+            me = lay["parts"][self._near(lay, a["near"], 0.01)[0]]
+            at = [me["x"], me["z"]]
+        ax, az = float(at[0]), float(at[1])
+        cams = [(math.hypot(c["x"] - ax, c["z"] - az), i, c["name"]) for i, c in enumerate(lay.get("cameras") or []) if c.get("x") is not None]
+        cams.sort()
+        n = max(1, min(6, int(a.get("n") or 4)))
+        # 같은 자리를 보는 방향 카메라(GXW NN, NNb, NNc, NNd)를 먼저 — 위 카메라(TOP·…t)는 하나만
+        pick, tops = [], 0
+        for d, i, name in cams:
+            top = name.startswith("TOP") or re.search(r"\d+t\b", name)
+            if top and tops >= 1:
+                continue
+            pick.append((i, name))
+            tops += 1 if top else 0
+            if len(pick) >= n:
+                break
+        crop = [max(0.0, min(1.0, float(v))) for v in (a.get("crop") or [0, 0, 1, 1])]
+        tiles = []
+        for i, name in pick:
+            api.scene_camera(int(i), scene)
+            time.sleep(1.0)
+            try:
+                g = fioview.grab(1280, api._fio_pid(), quality=85)
+            except Exception as e:  # noqa: BLE001
+                raise ToolError(f"화면을 찍지 못했습니다: {e}") from None
+            im = Image.open(io.BytesIO(g["data"])).convert("RGB")
+            W, H = im.size
+            im = im.crop((int(W * crop[0]), int(H * crop[1]), int(W * crop[2]), int(H * crop[3])))
+            tiles.append((name, im))
+        cols = 2 if len(tiles) > 1 else 1
+        tw = 800
+        th = int(tiles[0][1].size[1] * tw / tiles[0][1].size[0])
+        sheet = Image.new("RGB", (tw * cols, th * ((len(tiles) + cols - 1) // cols)), "white")
+        for k, (name, im) in enumerate(tiles):
+            im = im.resize((tw, th))
+            d = ImageDraw.Draw(im)
+            d.rectangle((0, 0, 8 + 7 * len(name), 18), fill=(0, 0, 0))
+            d.text((4, 3), name, fill=(255, 255, 0))
+            sheet.paste(im, ((k % cols) * tw, (k // cols) * th))
+        buf = io.BytesIO()
+        sheet.save(buf, "JPEG", quality=85)
+        return {"_image": (buf.getvalue(), "image/jpeg"), "text": "여러 각도: " + " · ".join(f"{i} {nm}" for i, nm in pick)}
 
     def gxw_stock_scene(self, a):
         from gxw_ladder import factoryio
@@ -282,15 +562,87 @@ class AgentTools:
                 raise ToolError("그 번호의 설비가 없습니다")
             p = lay["parts"][int(a["part"])]
         else:
-            p = lay["parts"][self._near(lay, a.get("device") or "", 0.01)[0]] if a.get("device") else None
+            # 그 장치가 달린 설비 자체 — 같은 자리에 다른 설비가 겹쳐 있어도(분류기 위 비전 센서) 그것을 옮기지 않게.
+            # (2026-11-23: 예전엔 '그 자리 0.01 m 안의 첫 설비'를 골라 비전 센서 대신 IN Route 분류기를 옮겼다)
+            d = str(a.get("device") or "").upper()
+            p = next((q for q in lay["parts"] if any(t.get("device") == d for t in q["tags"])), None) if d else None
         if not p or not p.get("key"):
             raise ToolError("옮길 설비를 device나 part로 고를 것")
         try:
-            r = move_part(scene, p["key"], a.get("x"), a.get("z"), a.get("forward"))
+            r = move_part(scene, p["key"], a.get("x"), a.get("z"), a.get("forward"), a.get("y"), a.get("fine"))
         except ValueError as e:
             raise ToolError(str(e)) from None
         self.api._part_cache = self.api._qa_cache = None
         return {"part": p["prefab"], **r, "next": "gxw_fio_refresh로 Factory IO를 다시 열 것"}
+
+    def gxw_scene_add(self, a):
+        from gxw_ladder import factoryio
+        from mcp_server import ToolError
+        self._need_project()
+        scene, lay = self._scene(), self._lay()
+        i = int(a["like"])
+        if not 0 <= i < len(lay["parts"]) or not lay["parts"][i].get("key"):
+            raise ToolError("like는 gxw_layout의 설비 번호(본뜰 설비)")
+        p = lay["parts"][i]
+        item = {"prefab": p["prefab"], "like": p["key"], "x": float(a["x"]), "z": float(a["z"])}
+        if a.get("y") is not None:
+            item["y"] = float(a["y"])
+        if a.get("turn"):
+            item["turn"] = float(a["turn"])
+        if a.get("name"):
+            item["name"] = str(a["name"])[:50]
+        try:
+            r = factoryio.add_parts(scene, [item])
+        except ValueError as e:
+            raise ToolError(str(e)) from None
+        # 새 설비에 입출력 태그가 있으면 이 프로젝트의 매핑에도 잇는다(장치 이름 = 장면 주소 규칙 suggest_device) — 그래야 설계·래더가 그 장치를 쓴다
+        wired = []
+        new_tags = [t for ad in r.get("added") or [] for t in ad.get("tags") or []]
+        if new_tags:
+            m = {k: dict(v) if isinstance(v, dict) else v for k, v in self.api._rt.mapping.items() if k in ("inputs", "outputs", "input_registers", "holding_registers", "names", "scene")}
+            for t in new_tags:
+                sect = m.setdefault(t["table"], {})
+                if t["device"] not in sect and t["addr"] not in sect.values():
+                    sect[t["device"]] = t["addr"]
+                    m.setdefault("names", {})[t["device"]] = t["name"]
+                    wired.append(f"{t['device']} = {t['name']} ({t['table']} {t['addr']})")
+            res = self.api.save_mapping(m)
+            if not res.get("ok"):
+                raise ToolError(f"설비는 넣었지만 매핑을 잇지 못했습니다: {res.get('error')}")
+        self.api._part_cache = self.api._qa_cache = None
+        return {"added": r.get("added"), "backup": r.get("backup"), "like": {"part": i, "prefab": p["prefab"], "x": p["x"], "z": p["z"]},
+                "mapped": wired or None, "next": "gxw_fio_refresh로 Factory IO를 다시 열 것" + (" — 새 장치는 gxw_design_apply로 단계에 넣어야 움직인다" if wired else "")}
+
+    def gxw_scene_remove(self, a):
+        from mcp_server import ToolError
+        self._need_project()
+        scene, lay = self._scene(), self._lay()
+        i = int(a["part"])
+        if not 0 <= i < len(lay["parts"]) or not lay["parts"][i].get("key"):
+            raise ToolError("part는 gxw_layout의 설비 번호")
+        p = lay["parts"][i]
+        devs = [t.get("device") for t in p["tags"] if t.get("device")]
+        if p["tags"] and not a.get("tagged"):
+            raise ToolError("입출력 태그가 있는 설비다 — 빼려면 tagged=true(설계가 그 장치를 쓰지 않을 때만)")
+        if devs:
+            d = self.gxw_design_get({})
+            used = json.dumps({k: d.get(k) for k in ("top", "steps", "lines")}, ensure_ascii=False)
+            busy = [x for x in devs if re.search(rf'(?<![0-9A-Z]){re.escape(x)}(?![0-9A-F])', used)]
+            if busy:
+                raise ToolError(f"설계가 이 설비의 장치 {busy}를 쓰고 있다 — 먼저 gxw_design_apply로 그 단계·조건에서 뺄 것")
+        try:
+            r = remove_part(scene, p["key"], tagged=bool(a.get("tagged")))
+        except ValueError as e:
+            raise ToolError(str(e)) from None
+        if devs:                                     # 프로젝트 매핑에서도 지운다
+            m = {k: dict(v) if isinstance(v, dict) else v for k, v in self.api._rt.mapping.items() if k in ("inputs", "outputs", "input_registers", "holding_registers", "names", "scene")}
+            for sect in ("inputs", "outputs", "input_registers", "holding_registers", "names"):
+                for dv in devs:
+                    (m.get(sect) or {}).pop(dv, None)
+            self.api.save_mapping(m)
+        self.api._part_cache = self.api._qa_cache = None
+        return {"part": i, "prefab": p["prefab"], "x": p["x"], "z": p["z"], "unmapped": devs or None, **r,
+                "next": "gxw_fio_refresh로 Factory IO를 다시 열 것 — 번호가 하나씩 당겨지니 gxw_layout을 다시 읽을 것"}
 
     # ---- 조작
     def gxw_design_apply(self, a):
@@ -318,6 +670,77 @@ class AgentTools:
         api._part_cache = api._qa_cache = None
         return {"applied": len(a.get("ops") or []), "steps_in_design": len(new.get("steps") or []), "ladder_steps": api._project_json()["step_total"]}
 
+    def gxw_takt(self, a):
+        import math
+        import statistics
+        from gxw_ladder import factoryio
+        from mcp_server import ToolError
+        self._need_project()
+        api = self.api
+        secs = max(30.0, min(900.0, float(a.get("seconds") or 180)))
+        t_end = time.time() + secs
+        track: dict[str, dict] = {}
+        while time.time() < t_end:
+            st = api.qa_state()
+            now = time.time()
+            for l in st.get("lines") or []:
+                tr = track.setdefault(l["name"], {"k": l["k"], "t0": None, "gate": 0.0, "last": now, "cycles": [], "work": []})
+                dt = now - tr["last"]
+                w = l.get("wait") or {}
+                if tr["t0"] is not None and str(w.get("dev") or "")[:1] == "D" and w.get("type") == "cmp":
+                    tr["gate"] += dt                                # 다음 구간·다른 줄을 기다린 시간 — 일한 시간이 아니다
+                if tr["k"] == 0 and l["k"] >= 1:
+                    tr["t0"], tr["gate"] = now, 0.0
+                elif tr["k"] >= 1 and l["k"] == 0 and tr["t0"] is not None:
+                    c = now - tr["t0"]
+                    tr["cycles"].append(round(c, 1))
+                    tr["work"].append(round(c - tr["gate"], 1))
+                    tr["t0"] = None
+                tr["k"], tr["last"] = l["k"], now
+            time.sleep(0.5)
+        rows = [{"line": n, "cycles": len(t["cycles"]), "cycle_s": statistics.median(t["cycles"]) if t["cycles"] else None,
+                 "work_s": statistics.median(t["work"]) if t["work"] else None, "busy_now": t["t0"] is not None} for n, t in track.items()]
+        want = [s.lower() for s in a.get("lines") or []]
+        pick = [r for r in rows if r["work_s"] and (any(w in r["line"].lower() for w in want) if want else not any(x in r["line"] for x in ("Purchase", "Feed merge")))]
+        if not pick:
+            return {"lines": rows, "note": "한 바퀴를 다 돈 구간이 없습니다 — seconds를 늘리거나 공장이 도는지(gxw_flow_state) 볼 것"}
+        neck = max(pick, key=lambda r: r["work_s"])
+        ts = api._fio_time_scale() or float(api._settings.get().get("fio_speed") or 1)
+        margin = max(1.0, float(a.get("margin") or 1.2))
+        interval = int(math.ceil(neck["work_s"] * ts * margin))
+        out = {"lines": rows, "bottleneck": neck["line"], "bottleneck_work_s": neck["work_s"], "time_scale": ts,
+               "emitter_interval_scene_s": interval, "real_s": round(interval / ts, 1)}
+        if not a.get("apply"):
+            return out
+        scene = self._scene()
+        sets = factoryio.read_settings(scene)
+        ids = set(a.get("emitters") or [])
+        ems = [it for it in sets["items"] if it["kind"] == "emitter" and (it["id"] in ids if ids else (it.get("parts") and str(it["values"].get("UpTo")) == "0"))]
+        if not ems:
+            raise ToolError("바꿀 원료 Emitter가 없습니다")
+        ch = factoryio.clean_setting_changes(sets, [{"id": it["id"], "field": f, "value": interval} for it in ems for f in ("MinTimeToEmit", "MaxTimeToEmit")])
+        if ch:
+            factoryio.write_settings(scene, ch)
+            out["refresh"] = self.gxw_fio_refresh({}).get("state") if hasattr(self, "gxw_fio_refresh") else "gxw_fio_refresh로 다시 열 것"
+        out["emitters"] = [f"{it['id']} {it.get('name')}" for it in ems]
+        out["changed"] = len(ch)
+        return out
+
+    def gxw_split_line(self, a):
+        import flowauto
+        from mcp_server import ToolError
+        self._need_project()
+        scene, spec = self.api._design()
+        if not scene:
+            raise ToolError(spec)
+        try:
+            new, notes = flowauto.split_line(spec, int(a.get("line") or 0), a.get("at") or [], a.get("names"))
+        except ValueError as e:
+            raise ToolError(str(e)) from None
+        r = self.gxw_design_apply({"ops": [{"op": "set", "path": "steps", "value": new["steps"]}, {"op": "set", "path": "end", "value": new.get("end") or ""},
+                                           {"op": "set", "path": "lines", "value": new["lines"]}], "note": "줄을 구간으로 나눔"})
+        return dict(r, lines=[l.get("name") for l in new["lines"]], notes=notes)
+
     def gxw_start(self, a):
         self._need_project()
         api = self.api
@@ -334,6 +757,45 @@ class AgentTools:
         time.sleep(1.0)
         out["state"] = self.gxw_flow_state({})
         return out
+
+    def gxw_repeat(self, a):
+        import io
+        from PIL import Image, ImageDraw
+        from mcp_server import ToolError
+        self._need_project()
+        u = a.get("until") or {}
+        if not u.get("device"):
+            raise ToolError("until{device, value}를 줄 것")
+        dev, val = str(u["device"]).upper(), int(u.get("value", 1))
+        runs = max(1, min(6, int(a.get("runs") or 3)))
+        wait = max(5.0, min(180.0, float(a.get("wait") or 120)))
+        rows, tiles = [], []
+        for k in range(runs):
+            self.gxw_start({})
+            t0, got = time.time(), None
+            while time.time() - t0 < wait:
+                if self._read([dev]).get(dev) == val:
+                    got = round(time.time() - t0, 1)
+                    break
+                time.sleep(0.05)
+            rows.append({"run": k + 1, "ok": got is not None, "sec": got})
+            if a.get("shots") and a.get("camera") is not None:
+                shot = self.gxw_screenshot({"camera": a["camera"]})
+                im = Image.open(io.BytesIO(shot["_image"][0])).convert("RGB")
+                im = im.resize((640, int(im.size[1] * 640 / im.size[0])))
+                ImageDraw.Draw(im).text((6, 6), f"run {k + 1}: {'OK ' + str(got) + 's' if got is not None else 'FAIL'}", fill=(255, 255, 0))
+                tiles.append(im)
+        res = {"device": dev, "value": val, "ok": sum(r["ok"] for r in rows), "runs": runs, "detail": rows}
+        if tiles:
+            cols = 2 if len(tiles) > 1 else 1
+            w, h = tiles[0].size
+            sheet = Image.new("RGB", (w * cols, h * ((len(tiles) + cols - 1) // cols)), "white")
+            for i, im in enumerate(tiles):
+                sheet.paste(im, ((i % cols) * w, (i // cols) * h))
+            buf = io.BytesIO()
+            sheet.save(buf, "JPEG", quality=82)
+            return {"_image": (buf.getvalue(), "image/jpeg"), "text": json.dumps(res, ensure_ascii=False)}
+        return res
 
     def gxw_watch(self, a):
         from mcp_server import ToolError
@@ -396,6 +858,55 @@ class AgentTools:
             ch += self._changes(1.0, last, names, t0)
         return {"device": dev, "name": names.get(dev, ""), "value": val, "held": sec, "kept": bool(a.get("keep")),
                 "sensor_changes": ch[:80] or "바뀐 센서가 없다 — 이 설비가 움직이지 않았거나(막힘·고장), 움직여도 센서가 보는 것이 없다"}
+
+    def gxw_try(self, a):
+        from mcp_server import ToolError
+        self._need_project()
+        api, rt = self.api, self.api._rt
+        if not (rt.link and rt.link.connected):
+            raise ToolError("Factory IO에 연결돼 있지 않습니다 — gxw_connect 먼저")
+        names = dict(rt.mapping.get("names") or {})
+        steps = a.get("steps") or []
+        if not steps or len(steps) > 24:
+            raise ToolError("steps는 1~24개")
+        api.plc_run(False)
+        time.sleep(0.2)
+        touched, out, t0 = [], [], time.time()
+        last = self._read(self._inputs())
+        stopped = None
+        for n, st in enumerate(steps):
+            dev = str(st.get("device") or "").upper()
+            if not dev or NO_PULSE.search(names.get(dev, "")):
+                raise ToolError(f"{n}번째 차례: device가 없거나 FACTORY I/O 제어 태그다")
+            val = st.get("value", True)
+            sec = max(0.1, min(10.0, float(st.get("seconds") or 1)))
+            try:
+                rt.plc.force(dev, val)
+            except Exception as e:  # noqa: BLE001
+                raise ToolError(f"{dev}를 강제하지 못했습니다: {e}") from None
+            if dev not in touched:
+                touched.append(dev)
+            ch = self._changes(sec, last, names, t0)
+            row = {"step": n, "device": dev, "name": names.get(dev, ""), "value": val, "sensors": squash(ch) or "바뀐 센서 없음"}
+            exp = str(st.get("expect") or "").upper()
+            if exp:
+                row["expect"] = exp
+                row["got"] = any(c["dev"] == exp for c in ch)
+            out.append(row)
+            if exp and not row["got"]:
+                stopped = f"{n}번째 차례({dev} {names.get(dev, '')} = {val})에서 기대한 {exp} {names.get(exp, '')}가 바뀌지 않아 멈췄다"
+                break
+        res = {"plc": "STOP", "steps": out, "stopped": stopped, "ok": stopped is None}
+        if a.get("release", True):
+            for d in touched:                                # STOP에서는 출력이 마지막 값에 머문다 — 꺼 둔다
+                v = rt.plc.read(d)
+                rt.plc.force(d, 0 if not isinstance(v, bool) and d[0] == "D" else False)
+            res["released"] = "이 도구가 켠 출력을 꺼 두었다(강제로 꺼진 채 — gxw_start가 모두 푼다)"
+        if a.get("camera") is not None:
+            shot = self.gxw_screenshot({"camera": a["camera"]})
+            res_text = json.dumps(res, ensure_ascii=False, indent=1)
+            return {"_image": shot["_image"], "text": res_text + "\n" + shot["text"]}
+        return res
 
     def gxw_selfcheck(self, a):
         from mcp_server import ToolError

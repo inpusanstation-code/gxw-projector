@@ -995,6 +995,9 @@ class Api:
         req = req or {}
         if not self._loaded or not self._rt:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        hold = getattr(self, "_agent_hold", 0) - time.time()
+        if hold > 0 and not req.get("force"):
+            return {"ok": False, "error": f"밖의 AI가 조작 창구로 공장을 맞추는 중입니다 — {int(hold // 60) + 1}분 동안 설계 자동 고치기를 쉽니다(서로 덮어쓰지 않게)"}
         scene, spec = self._design()
         if not scene:
             return {"ok": False, "error": spec}
@@ -1142,7 +1145,8 @@ class Api:
         steps.append({"what": "Factory IO 실행(▶)", "ok": bool(r.get("ok")), "note": "" if r.get("ok") else (r.get("error") or "") + " — Factory IO에서 ▶를 직접 누르세요"})
         self._qa_seen, self._qa_far = {}, {}
         self._track_on, self._tracker = True, None            # 아이템 추적(itemtrack) — qa_state가 설계에 맞춰 만든다
-        self.qa_feed(False)                                  # QA는 '한 번에 하나씩 보내는 시험'부터 (성공하면 화면이 연속 투입으로 넘긴다)
+        if getattr(self, "_agent_hold", 0) <= time.time():  # 밖의 AI가 조작 중이면 투입 방식(M998)은 그대로 — 새로 고침 뒤 QA가 다시 켜지며 연속 투입을 꺼 공장이 섰다(2026-11-23)
+            self.qa_feed(False)                              # QA는 '한 번에 하나씩 보내는 시험'부터 (성공하면 화면이 연속 투입으로 넘긴다)
         scene, why = self._design()
         return {"ok": True, "steps": steps, "design": bool(scene), "why": "" if scene else why, "need_reopen": need_reopen, "scene": wscene}
 
@@ -1289,8 +1293,11 @@ class Api:
         old = getattr(self, "_agent", None)
         if old and old.state in ("starting", "running"):
             return {"ok": False, "error": "AI가 이미 공장을 붙잡고 있습니다"}
-        if self._settings.get().get("provider") != "cli" or self._settings.get().get("cli_tool", "claude") != "claude":
-            return {"ok": False, "error": "자율 QA는 지금 구독 Claude Code로만 됩니다 — 설정 → AI 연결에서 '구독 플랜 · Claude Code'를 고르세요"}
+        s = self._settings.get()
+        use_cli = s.get("provider") == "cli"
+        if use_cli and s.get("cli_tool", "claude") != "claude":
+            return {"ok": False, "error": "구독 CLI 가운데 자율 QA는 Claude Code로만 됩니다(Codex·Gemini CLI는 도구 연결 옵션을 확인하지 못함) — "
+                                          "API 키로 연결한 AI(Claude API·OpenAI 호환·Gemini·OpenRouter·Ollama)는 앱이 직접 도구를 쥐여 줍니다"}
         scene, why = self._design()
         if not scene:
             return {"ok": False, "error": why}
@@ -1298,7 +1305,11 @@ class Api:
             minutes = max(5.0, min(120.0, float(req.get("minutes") or 40)))
         except (TypeError, ValueError):
             minutes = 40.0
-        self._agent = qaagent.Agent(self, str(req.get("goal") or ""), minutes)
+        if use_cli:
+            self._agent = qaagent.Agent(self, str(req.get("goal") or ""), minutes)
+        else:
+            import apiagent                                  # API 키로 연결한 AI — 앱이 도구 호출 고리를 직접 돌린다
+            self._agent = apiagent.Agent(self, str(req.get("goal") or ""), minutes)
         self._agent.start()
         return {"ok": True, "agent": self._agent.view()}
 
@@ -1441,16 +1452,21 @@ class Api:
             reset = bool(self.fio_control("run", False).get("ok"))
         except Exception:  # noqa: BLE001
             reset = False
-        for q in range(n):
-            sd = flowgen.seq_devs(q)
-            for d in (sd["step"], sd["copy"]):
-                try:
-                    self._rt.plc.write(d, 0)
-                except Exception:  # noqa: BLE001
-                    pass
+        def zero(done):
+            for q in range(n):
+                sd = flowgen.seq_devs(q)
+                for d in (sd["step"], sd["copy"]) + ((sd["done"],) if done else ()):
+                    try:
+                        self._rt.plc.write(d, 0)
+                    except Exception:  # noqa: BLE001
+                        pass
+        zero(True)                                           # 완료 횟수도 0 — 장면이 처음 상태(랙이 빔)라 크레인 칸 번호(add_done)도 1부터
         if reset:
             time.sleep(1.5)                                  # Factory IO가 멈추고 장면을 처음 상태로 되돌릴 시간
             reset = bool(self.fio_control("run", True).get("ok"))
+            # 장면이 처음으로 돌아가는 몇 초 동안 센서가 깜빡여 구간이 부품 없이 시작한다 → 3초 뒤 한 번 더 비운다
+            # (구간으로 나눈 줄에서 그렇게 시작한 뒤 구간이 앞 구간을 기다리고 앞 구간은 그 구간이 비기를 기다려 서로 막혔다 — 2026-11-23)
+            threading.Timer(3.0, zero, (False,)).start()
         self._rt.running = True
         if getattr(self, "_tracker", None):
             self._tracker.reset(quiet=3.0)                   # 장면이 처음 상태로 돌아갔다 — 아이템도 처음부터(리셋되는 몇 초의 센서 변화는 세지 않는다)
@@ -1501,7 +1517,7 @@ class Api:
             if q not in seen or seen[q][0] != k:
                 seen[q] = (k, now)
             st = sq["steps"][k - 1] if 1 <= k <= n else None
-            u = st["until"] if st else ({"type": "on", "dev": sq.get("start")} if k == 0 and sq.get("start") else None)
+            u = flowgen.main_cond(st["until"]) if st else ({"type": "on", "dev": sq.get("start")} if k == 0 and sq.get("start") else None)
             wait = None
             if u:
                 wait = {"type": u["type"], "sec": u.get("sec"), "op": u.get("op"), "value": u.get("value")}
@@ -1517,6 +1533,8 @@ class Api:
             nice = lambda d: names.get(d, d).replace(" | ", " · ")              # noqa: E731
 
             def wait_text(u):
+                if u["type"] == "all":
+                    return " 그리고 ".join(wait_text(x) for x in u.get("conds") or [])
                 if u["type"] == "time":
                     return f"{u['sec']}초 뒤"
                 if u["type"] == "cmp":
@@ -1524,16 +1542,17 @@ class Api:
                 return f"{nice(u['dev'])} {'켜지면' if u['type'] == 'on' else '꺼지면'}"
 
             for j, s2 in enumerate(sq["steps"], 1):
-                d2 = (s2["until"].get("dev") if s2["until"]["type"] != "time" else None) or (s2["outs"][0] if s2["outs"] else None)
+                u2 = flowgen.main_cond(s2["until"]) or {}
+                d2 = (u2.get("dev") if u2.get("type") != "time" else None) or (s2["outs"][0] if s2["outs"] else None)
                 area = names.get(d2, "").split(" | ")[0].strip() if d2 else ""
                 area = area or (zones[-1]["name"] if zones else s2["name"][:24])
                 if not (zones and zones[-1]["name"] == area):
                     zones.append({"name": area, "from": j, "to": j, "dev": d2 or "", "devs": [], "steps": []})
                 z = zones[-1]
                 z["to"] = j
-                z["devs"] += [d for d in s2["outs"] + ([s2["until"]["dev"]] if s2["until"].get("dev") else []) if d not in z["devs"]]
+                z["devs"] += [d for d in s2["outs"] + flowgen.cond_devs(s2["until"]) if d not in z["devs"]]
                 z["steps"].append({"k": j, "name": s2["name"], "outs": [nice(d) for d in s2["outs"]], "wait": wait_text(s2["until"]),
-                                   "devs": s2["outs"] + ([s2["until"]["dev"]] if s2["until"].get("dev") else []) + [x["dev"] for x in s2.get("sets") or []]
+                                   "devs": s2["outs"] + flowgen.cond_devs(s2["until"]) + [x["dev"] for x in s2.get("sets") or []]
                                    + [d for so in s2.get("sort") or [] for d in so["outs"] + ([so["when"]["dev"]] if so["when"].get("dev") else [])]})
             for z in zones:
                 z["state"] = "now" if z["from"] <= k <= z["to"] else ("done" if far[q] > z["to"] else "todo")
@@ -1590,6 +1609,7 @@ class Api:
                                  "secs": l.get("secs", 0), "typical": None, "frac": 0.6, "stuck": bool(b) and not wait_time and l.get("secs", 0) >= 15,
                                  "done": False, "merged": False, "origin": False, "age": l.get("secs", 0), "hist": [], "synthetic": True})
         out["timing"] = self._timing(sum(l.get("done", 0) for l in out["lines"])) if out["run"] and out["m0"] else []
+        out["agent_hold"] = max(0, round(getattr(self, "_agent_hold", 0) - time.time()))   # 밖의 AI가 조작 중 — 화면의 자동 고치기·단계 넘기기가 쉰다
         out["need_emitter"] = self._need_emitter(key, scene)   # 팔레트를 다루는 설비는 있는데 팔레트 Emitter가 없다 → 앱이 만들어 넣을 수 있다
         out["missing"] = self._missing(key, scene)             # 빠진 것으로 보이는 설비(센서·Emitter·Remover — combos.py) → 앱이 본떠 넣을 수 있다
         feed = [d for q2 in [norm] + list(norm.get("lines") or []) for d in q2.get("start_outs") or []]

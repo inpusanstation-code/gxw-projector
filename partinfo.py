@@ -34,7 +34,8 @@ def _seqs(norm: dict):
 
 
 def _cond_devs(c: dict | None) -> list[str]:
-    return [c["dev"]] if c and c.get("dev") else []
+    import flowgen
+    return flowgen.cond_devs(c)
 
 
 def info(api, i: int, layout: dict, norm: dict | None, why: str = "", settings: dict | None = None) -> dict:

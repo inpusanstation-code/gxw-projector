@@ -92,7 +92,12 @@ def test_new_parts_go_after_the_last_object_with_increasing_component_numbers(tm
     old_n = len(re.findall(r"<Object\b[^>]*>.*?</Object>", p.read_bytes().decode("utf-8-sig"), flags=re.S))
     assert all(any(n in o for n in ("끝 감지", "끝 회수", "팔레트 투입")) for o in objs[old_n:]) and len(objs) == old_n + len(found)      # 새 것은 모두 맨 뒤에
     assert not any(n in o for o in objs[:old_n] for n in ("끝 감지", "끝 회수", "팔레트 투입"))
-    new_idx = [int(m.group(1)) for o in objs[old_n:] if (m := re.search(r'<ComponentIO Index="(\d+)"', o))]
-    old_max = max(int(v) for o in objs[:old_n] for v in re.findall(r'<ComponentIO Index="(\d+)"', o))
-    assert new_idx == sorted(new_idx) and new_idx[0] == old_max + 1 and len(set(new_idx)) == len(new_idx)
+    # ComponentIO Index는 설비 종류마다 따로 — 새 것은 같은 종류의 가장 큰 번호 다음부터, 같은 종류 안에서 겹치지 않게
+    pref = lambda o: re.search(r'PrefabName="([^"]+)"', o).group(1)      # noqa: E731
+    idx = lambda o: int(m.group(1)) if (m := re.search(r'<ComponentIO Index="(-?\d+)"', o)) else None      # noqa: E731
+    for o in objs[old_n:]:
+        same_old = [idx(x) for x in objs[:old_n] if pref(x) == pref(o) and (idx(x) or -1) >= 0]
+        same_new = [idx(x) for x in objs[old_n:] if pref(x) == pref(o)]
+        if idx(o) is not None and idx(o) >= 0:
+            assert idx(o) > max(same_old or [0]) and len(set(same_new)) == len(same_new)
     assert not [v for o in objs[old_n:] if (m := re.search(r'<Position X="([^"]+)" Y="([^"]+)" Z="([^"]+)"', o)) for v in m.groups() if "." in v]      # 자리는 정수(1/8 m 칸) — 소수면 Factory IO가 장면을 못 연다

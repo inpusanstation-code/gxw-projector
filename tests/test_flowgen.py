@@ -178,6 +178,6 @@ def test_parallel_lines_run_their_own_step_counters_at_the_same_time(scene):
     assert not rd("M0") and rd("D200") == 0 and rd("D220") == 0 and not rd("Y21")
     for bad, word in (({**spec, "lines": [{"steps": []}]}, "병렬 줄 1"), ({**spec, "lines": [{"start": "X9", "steps": spec["steps"]}]}, "X9"),
                       ({**spec, "lines": [{"steps": [{"outs": ["Y99"], "until": {"type": "on", "dev": "X0"}}]}]}, "병렬 줄 1 1단계"),
-                      ({**spec, "lines": [{"steps": spec["steps"]}] * 13}, "12개")):
+                      ({**spec, "lines": [{"steps": spec["steps"]}] * (flowgen.LINE_MAX + 1)}, f"{flowgen.LINE_MAX}개")):
         with pytest.raises(flowgen.SpecError, match=word):
             flowgen.normalize(bad, scene)
