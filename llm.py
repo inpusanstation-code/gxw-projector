@@ -205,7 +205,8 @@ class LLM:
         if p == "cli":
             t = aicli.TOOLS.get(self.cfg.get("cli_tool") or "claude", aicli.TOOLS["claude"])
             m = (self.cfg.get("cli_model") or "").strip()
-            return f"구독 · {t['name']}{' · ' + m if m else ''}"
+            used = aicli.LAST_MODEL.get(self.cfg.get("cli_tool") or "claude", "")      # 실제로 답한 모델(써 본 뒤에만 안다)
+            return f"구독 · {t['name']}{' · ' + (used or m) if (used or m) else ''}"
         return f"OpenAI 호환 · {self.cfg.get('openai_model')}"
 
     def chat_json(self, system, user, max_tokens=900, temperature=0.4, timeout=90, history=None, images=None):

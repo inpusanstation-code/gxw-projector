@@ -782,3 +782,19 @@ def test_top_cameras_and_segment_cameras_frame_the_stretch_an_item_is_in(tmp_pat
     assert any(c["name"].startswith("TOP 001") for c in cams)                                                            # 설비 위 카메라도 같이
     again = factoryio.add_top_cameras(p, segments=segs)
     assert again["added"] == r["added"] and len(factoryio.read_layout(p)["cameras"]) == len(cams)
+
+
+def test_loading_a_scene_makes_top_cameras_first_without_asking(tmp_path):
+    """장면을 골라 열면(scene_info의 cams) 위 카메라가 없을 때 묻지 않고 먼저 만든다 — 목록에서 보기만 한 장면은 건드리지 않고, 두 번 만들지 않는다."""
+    import app
+    from gxw_ladder import factoryio
+    p = tmp_path / "L.factoryio"
+    p.write_bytes(b"\xef\xbb\xbf" + LAYOUT_XML.encode("utf-8"))
+    api = app.Api()
+    n0 = len(factoryio.read_layout(p)["cameras"])
+    r = api.scene_info(str(p))
+    assert r["ok"] and r["top_made"] == 0 and len(factoryio.read_layout(p)["cameras"]) == n0 and not list(tmp_path.glob("*.bak-*"))
+    r = api.scene_info(str(p), True)
+    tops = [c for c in r["layout"]["cameras"] if c["name"].startswith(factoryio.TOP_PREFIX)]
+    assert r["ok"] and r["top_made"] == len(tops) > 0 and list(tmp_path.glob("*.bak-*"))
+    assert api.scene_info(str(p), True)["top_made"] == 0 and len(factoryio.read_layout(p)["cameras"]) == n0 + len(tops)

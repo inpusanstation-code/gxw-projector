@@ -53,6 +53,13 @@ class Tracker:
         # counted[q] = 그 줄에 끝 지점 센서가 있어 완료를 순서 회로가 센다 → 마지막 센서에 닿은 것만으로는 '완료'가 아니다(끝 지점을 지나야 한다)
         self.counted = list(counted or [])
         self.line_names = line_names or [("본 흐름" if q == 0 else f"병렬 줄 {q}") for q in range(len(cps))]
+        # 줄을 구간으로 나눈 설계(모듈 — 인입 · 조립 · 팔레트 · 창고 …)에서는 **앞 줄의 마지막 센서 = 다음 줄의 첫 센서**다 → 그 센서에서 아이템을 새로 만들지 않고
+        # 같은 아이템을 다음 줄로 넘긴다(사용자: "멈춘 장비를 보여주지 말고 나온 아이템의 상태와 위치를 따라가게" — 예전엔 줄마다 새 번호가 생겨 목록이 줄(설비) 목록처럼 보였다).
+        self.feeds_into = {}                                  # 줄 q → 그 줄의 첫 센서로 끝나는 앞 줄들
+        for q, line in enumerate(cps):
+            if line:
+                self.feeds_into[q] = [p for p, other in enumerate(cps) if p != q and len(other) > 1 and other[-1]["dev"] == line[0]["dev"] and other[-1]["edge"] == line[0]["edge"]]
+        self.has_next = {p for ps in self.feeds_into.values() for p in ps}      # 뒤에 이어지는 줄이 있는 줄 — 그 끝은 '완료'가 아니다
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.reset()
@@ -63,7 +70,9 @@ class Tracker:
             self.items, self.seq, self.prev, self.counts = [], 0, {}, None
             self.seg = {}                                     # (줄, i) → i-1 → i 구간에 걸린 시간들
             self.last = {}                                    # (줄, i) → 그 센서의 마지막 도착 시각(깜빡임 거르기)
+            self.handed = {}                                  # (줄, i) → 그 도착을 다음 줄로 넘긴 시각(같은 센서 사건을 두 번 세지 않게)
             self.quiet_until = time.time() + quiet if quiet else 0.0
+            self.ks = None                                    # 줄마다 지금 단계(feed의 values["_steps"]) — 모르면 None
 
     def devices(self) -> list[str]:
         return sorted({c["dev"] for cps in self.cps for c in cps})
@@ -84,6 +93,30 @@ class Tracker:
                         continue                              # 리셋 직후이거나 같은 센서가 방금 반응했다(한 아이템이 지나가며 깜빡임)
                     self.last[key] = now
                     self._arrive(q, i, now)
+            # 줄의 단계(순서 회로)를 알면: **줄이 한 바퀴를 끝내고 0단계로 돌아갔다 = 그 줄이 맡던 아이템은 그 구간을 떠났다**(밀려 나갔거나 · 다음으로 넘어갔거나)
+            # → 아직 그 줄에 남아 있는 아이템은 끝난 것이다(사용자: 푸셔가 밀어낸 불량품이 목록에 '139초째 서 있음'으로 남았다 — 뒤쪽 센서가 푸셔의 리밋이라 '도착'이 없었다)
+            ks = values.get("_steps")
+            if isinstance(ks, (list, tuple)):
+                prev = self.ks
+                if prev is not None:
+                    for q in range(min(len(ks), len(prev), len(self.cps))):
+                        if prev[q] >= 1 and ks[q] == 0:
+                            for it in self.items:
+                                if it["line"] == q and not it["done"]:
+                                    it["done"], it["left"] = now, True
+                # 시작 센서에 닿았는데 그 줄이 끝내 움직이지 않았다(조건이 안 맞아 그 줄이 받지 않은 부품 — 불량품은 검사 줄이 아니라 배출 줄이 맡는다) → 그 줄의 아이템이 아니다
+                drop = []
+                for it in self.items:
+                    q = it["line"]
+                    if it["done"] or q >= len(ks):
+                        continue
+                    if ks[q] >= 1:
+                        it["act"] = True
+                    elif not it.get("act") and it["idx"] == 0 and not it.get("path") and now - it["t"] > 3.0:
+                        drop.append(it)
+                if drop:
+                    self.items = [it for it in self.items if it not in drop]
+                self.ks = list(ks)
             self.items = [it for it in self.items if not (it["done"] and now - it["done"] > DONE_KEEP)][-MAX_ITEMS:]
 
     def note_done(self, counts: list, now: float | None = None):
@@ -103,8 +136,33 @@ class Tracker:
                         break
                     max(live, key=lambda x: (x["idx"], -x["t"]))["done"] = now
 
+    def _handoff(self, q: int, now: float):
+        """줄 q의 첫 센서에 도착 — 앞 줄(그 센서로 끝나는 줄)에서 여기까지 온 아이템이 있으면 그것을 이 줄로 넘긴다 → 넘긴 아이템 | None"""
+        best = None
+        for p in self.feeds_into.get(q) or []:
+            last = len(self.cps[p]) - 1
+            for it in self.items:
+                if it["line"] != p:
+                    continue
+                arrived = it["idx"] == last and now - it["t"] < 3.0                      # 앞 줄이 먼저 처리돼 방금 끝에 닿았다
+                coming = it["idx"] == last - 1 and not it["done"]                        # 이 줄이 먼저 처리된다 — 같은 사건으로 곧 끝에 닿을 아이템
+                if (arrived or coming) and (best is None or it["t"] < best[0]["t"]):
+                    best = (it, p, last, coming)
+        if not best:
+            return None
+        it, p, last, coming = best
+        if coming:
+            self.seg.setdefault((p, last), []).append(now - it["t"])
+            del self.seg[(p, last)][:-12]
+            self.handed[(p, last)] = now
+        it.setdefault("path", []).append(p)
+        it["line"], it["idx"], it["t"], it["done"] = q, 0, now, 0
+        return it
+
     def _arrive(self, q: int, i: int, now: float):
         cps = self.cps[q]
+        if self.handed.get((q, i)) == now:
+            return                                            # 이 도착은 방금 다음 줄로 넘겼다
         # 아이템은 줄의 첫 센서에서만 생긴다. 뒤쪽 센서는 바로 뒤(두 칸 안)에 있던 아이템만 넘긴다 —
         # 예전엔 뒤에 아무도 없으면 그 자리에 새 아이템을 만들었다: 설비가 움직여 켜지는 센서(엘리베이터의 유도형 센서 등)마다 헛것이 생겨 '멈춤'으로 쌓였다(사용자 화면)
         sees = i < len(self.presence[q]) and self.presence[q][i]      # 부품을 직접 보는 센서
@@ -118,9 +176,13 @@ class Tracker:
             # (사용자: "나와 있는 아이템은 2개인데 누를 수 있는 건 하나뿐" — 리셋 직후 몇 초를 세지 않는 동안 첫 센서를 지난 아이템을 영영 놓쳤다)
             if any(x["line"] == q and not x["done"] and x["idx"] == i and now - x["t"] < 3.0 for x in self.items):
                 return                                        # 방금 이 자리에 온 아이템이 있다 — 같은 것
-            self.seq += 1
-            it = {"id": self.seq, "line": q, "idx": i, "t": now, "born": now, "done": 0, "hist": [], "origin": i == 0}
-            self.items.append(it)
+            it = self._handoff(q, now) if i == 0 else None
+            if it is None and self.ks is not None and q < len(self.ks) and self.ks[q] == 0 and cps[i]["k"] != 0:
+                return                                        # 이 줄은 쉬는 중이다 — 이 센서를 지난 것은 다른 줄의 아이템(같은 센서를 여러 줄이 본다: 검사 줄과 불량 배출 줄)
+            if it is None:
+                self.seq += 1
+                it = {"id": self.seq, "line": q, "idx": i, "t": now, "born": now, "done": 0, "hist": [], "origin": i == 0}
+                self.items.append(it)
         else:
             if it["idx"] == i - 1:
                 self.seg.setdefault((q, i), []).append(now - it["t"])
@@ -128,8 +190,8 @@ class Tracker:
             it["idx"], it["t"] = i, now
         it["hist"].append((cps[i]["dev"], now))
         del it["hist"][:-20]
-        if i == len(cps) - 1 and not (q < len(self.counted) and self.counted[q]):
-            it["done"] = now                                  # 끝 지점 센서가 없는 줄만: 마지막 센서 = 끝
+        if i == len(cps) - 1 and not (q < len(self.counted) and self.counted[q]) and q not in self.has_next:
+            it["done"] = now                                  # 끝 지점 센서가 없는 줄만: 마지막 센서 = 끝(뒤에 이어지는 줄이 있으면 거기로 넘어간다)
 
     def typical(self, q: int, i: int):
         xs = self.seg.get((q, i)) or []
@@ -152,17 +214,24 @@ class Tracker:
                             "next_edge": nxt["edge"] if nxt else None, "secs": round(secs, 1), "typical": typ, "frac": round(frac, 2), "stuck": stuck,
                             "done": bool(it["done"]), "merged": bool(it["done"]) and it["line"] > 0,      # 병렬 줄의 끝은 완료가 아니라 본 흐름으로 넘어간 것(합류)
                             "origin": it["origin"], "age": round(now - it["born"], 1),
+                            # 아이템의 상태: done 끝까지 감 · stopped 서 있음 · waiting 줄의 끝에서 다음 구간을 기다림 · moving 가는 중
+                            "state": "done" if it["done"] else "stopped" if stuck else "waiting" if not nxt else "moving",
+                            "path": [self.line_names[p] if p < len(self.line_names) else "" for p in it.get("path") or []],
+                            "pos": [it["idx"], max(1, len(cps) - 1)],
                             "hist": [{**nm(d), "ago": round(now - t, 1)} for d, t in it["hist"]]})
         return out
 
     # ---- 스레드: PLC에서 센서를 읽어 feed
     def start(self, read, alive=lambda: True, every: float = 0.04):
         devs = self.devices()
+        regs = [f"D{200 + 20 * q}" for q in range(len(self.cps))]      # 줄마다의 단계 레지스터(flowgen.seq_devs)
 
         def run():
             while not self.stop.is_set() and alive():
                 try:
-                    self.feed({d: bool(read(d)) for d in devs})
+                    vals = {d: bool(read(d)) for d in devs}
+                    vals["_steps"] = [int(read(r) or 0) for r in regs]
+                    self.feed(vals)
                 except Exception:  # noqa: BLE001 — 프로그램을 바꾸는 순간 등
                     pass
                 time.sleep(every)

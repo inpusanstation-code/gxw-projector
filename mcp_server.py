@@ -499,19 +499,26 @@ class McpServer:
             entry["ok"] = True
             if need != "read" and self.changed:
                 self.changed()
+            note = self._user_note()                          # AI가 하는 중에 사용자가 보낸 피드백 → 이 답 끝에 붙여 바로 읽힌다
             if isinstance(result, dict) and "_image" in result:      # 그림을 돌려주는 도구(gxw_screenshot)
                 import base64
                 data, mime = result["_image"]
                 return {"content": [{"type": "image", "data": base64.b64encode(data).decode(), "mimeType": mime},
-                                    {"type": "text", "text": str(result.get("text") or "")}], "isError": False}
+                                    {"type": "text", "text": str(result.get("text") or "") + note}], "isError": False}
             text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, indent=1)
-            return {"content": [{"type": "text", "text": text}], "isError": False}
+            return {"content": [{"type": "text", "text": text + note}], "isError": False}
         except ToolError as e:
             entry["error"] = str(e)
-            return {"content": [{"type": "text", "text": str(e)}], "isError": True}
+            return {"content": [{"type": "text", "text": str(e) + self._user_note()}], "isError": True}
         except Exception as e:  # noqa: BLE001 — 도구 오류는 AI에게 그대로 알려 준다
             entry["error"] = f"{type(e).__name__}: {e}"
             return {"content": [{"type": "text", "text": f"오류: {type(e).__name__}: {e}"}], "isError": True}
+
+    def _user_note(self) -> str:
+        try:
+            return self.api.agent_note_text()
+        except Exception:  # noqa: BLE001 — 피드백을 못 붙여도 도구의 답은 간다
+            return ""
 
     def info(self) -> dict:
         return {"level": self.level, "running": bool(self.httpd), "url": self.url if self.httpd else "", "token": self.token if self.httpd else "",

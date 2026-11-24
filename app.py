@@ -407,6 +407,8 @@ class Api:
 
     def save_settings(self, patch):
         s = self._settings.update(**(patch or {}))
+        if patch and ("cli_model" in patch or "cli_tool" in patch):      # 모델·도구를 바꿨다 — 지난번에 답한 모델 이름은 이제 이 연결의 것이 아니다
+            aicli.LAST_MODEL.clear()
         if patch and ("mcp_level" in patch or "mcp_port" in patch):
             self._mcp_apply()
         return {"ok": True, "settings": s, "ai_label": self._llm().label, "ai_local": llm.is_local(s)}
@@ -452,13 +454,79 @@ class Api:
             return {"ok": False, "error": f"창을 열지 못했습니다: {e}"}
 
     def ai_test(self):
-        """지금 고른 공급자로만 짧게 시험한다(다른 공급자의 설정은 보지 않는다)"""
+        """지금 고른 공급자로만 짧게 시험한다(다른 공급자의 설정은 보지 않는다). 결과는 기억해 ai_status가 보여 준다."""
+        sig = self._ai_sig()
         try:
             out = self._llm().chat("Reply with exactly: OK", "ping", max_tokens=20, temperature=0,
                                    timeout=180 if self._settings.get().get("provider") == "cli" else 30)
         except llm.LLMError as e:
-            return {"ok": False, "error": str(e)}
-        return {"ok": True, "reply": out.strip()[:80]}
+            self._ai_tested = {"sig": sig, "ok": False, "at": time.time(), "note": str(e)[:300]}
+            return {"ok": False, "error": str(e), "status": self.ai_status()["status"]}
+        self._ai_tested = {"sig": sig, "ok": True, "at": time.time(), "note": out.strip()[:80]}
+        return {"ok": True, "reply": out.strip()[:80], "status": self.ai_status()["status"], "ai_label": self._llm().label}
+
+    def _ai_sig(self):
+        """지금 고른 연결(공급자 · 도구 · 모델 · 주소) — 바뀌면 지난 시험 결과는 이 연결의 것이 아니다"""
+        s = self._settings.get()
+        p = s.get("provider")
+        return "|".join(str(x) for x in ((p, s.get("cli_tool"), s.get("cli_model")) if p == "cli" else
+                                         (p, s.get(f"{p}_model"), s.get(f"{p}_url", ""))))
+
+    def ai_status(self):
+        """AI 연결이 지금 어떤 상태인가(설정 창 맨 위 · 상태 막대) — AI를 부르지 않고 알 수 있는 것만:
+        방식(구독 플랜 | API 키 | 내 PC) · 공급자·모델 · 준비됐는가(ok 연결됨 | ready 준비됨·시험 전 | no 안 됨) · 무엇이 빠졌는지 · 마지막 연결 시험.
+        (사용자: "구독 플랜인지 api 연결인지 연결됐다는 건지 안 됐다는 건지 알 수가 없으니")"""
+        s = self._settings.get()
+        p = s.get("provider") or ""
+        names = {"cli": "구독 플랜", "gemini": "Gemini", "ollama": "Ollama", "anthropic": "Claude API", "openrouter": "OpenRouter", "openai": "OpenAI API · 호환 서버"}
+        st = {"provider": p, "kind": "sub" if p == "cli" else ("local" if llm.is_local(s) else "api"), "state": "ready", "title": "", "detail": "", "todo": "",
+              "name": names.get(p, p), "model": ""}
+        if p == "cli":
+            tool = s.get("cli_tool") or "claude"
+            t = aicli.status().get(tool) or {}
+            pick = (s.get("cli_model") or "").strip()
+            used = aicli.LAST_MODEL.get(tool, "")
+            st["name"] = t.get("name") or tool
+            st["model_pick"], st["model_used"] = pick, used
+            # 고른 것(별명) + 실제로 답한 모델(도구가 알려 준 정식 이름 — 한 번 써 본 뒤에만 안다)
+            st["model"] = (used + (f" (고른 것: {pick})" if pick and pick != used else " (도구의 기본)" if not pick else "")) if used else \
+                ((pick + " — 정식 이름은 [연결 시험]을 하면 표시") if pick else "도구의 기본 모델 — 이름은 [연결 시험]을 하면 표시")
+            if not t.get("path"):
+                st["state"], st["todo"] = "no", f"{st['name']}이(가) 이 PC에 설치돼 있지 않습니다 — 아래 설치 명령을 실행하고 [다시 확인]"
+            else:
+                lg = aicli.login_state(tool)
+                if lg["known"] and not lg["logged_in"]:
+                    st["state"], st["todo"] = "no", "설치는 됐지만 로그인돼 있지 않습니다 — [로그인 창 열기]로 구독 계정에 로그인하세요"
+                elif lg["known"]:
+                    st["state"] = "ok"
+                    st["detail"] = "로그인됨" + (f" · {lg['plan'].capitalize()} 플랜" if lg["plan"] else "") + (" · API 키로 로그인(구독 아님)" if lg["method"] and lg["method"] != "claude.ai" else "")
+                else:
+                    st["todo"] = "설치됨 — 로그인 여부는 이 도구에서 미리 알 수 없습니다. [연결 시험]으로 확인하세요"
+        elif p == "ollama":
+            st["model"] = s.get("ollama_model") or ""
+            if not st["model"]:
+                st["state"], st["todo"] = "no", "모델을 고르지 않았습니다 — [목록]을 눌러 고르세요"
+        else:
+            key = keystore.status().get(f"{p}_key") or {}
+            st["model"] = s.get(f"{p}_model") or ""
+            local = st["kind"] == "local"
+            if not key.get("set") and not local:
+                st["state"], st["todo"] = "no", "API 키가 없습니다 — 아래 칸에 키를 넣으세요"
+            elif not st["model"]:
+                st["state"], st["todo"] = "no", "모델을 고르지 않았습니다 — [목록]을 눌러 고르세요"
+            else:
+                st["detail"] = "내 PC·내부망 서버" if local else f"API 키 저장됨 {key.get('masked') or ''}".strip()
+        tested = getattr(self, "_ai_tested", None)
+        if tested and tested.get("sig") == self._ai_sig():
+            st["tested"] = {"ok": tested["ok"], "ago": int(time.time() - tested["at"]), "note": tested["note"]}
+            if st["state"] != "no":
+                st["state"] = "ok" if tested["ok"] else "no"
+                if not tested["ok"]:
+                    st["todo"] = "연결 시험 실패: " + tested["note"]
+        how = {"sub": "구독 플랜 (API 키 안 씀 · 플랜 한도에서 빠짐)", "api": "API 키 (쓴 만큼 요금)", "local": "내 PC (요금 없음)"}[st["kind"]]
+        st["how"] = how
+        st["title"] = {"ok": "연결됨", "ready": "준비됨 · 아직 시험 안 함", "no": "연결 안 됨"}[st["state"]]
+        return {"ok": True, "status": st}
 
     def ai_wait(self):
         """서버 붐빔으로 다시 연결을 기다리는 요청들 (화면이 주기적으로 물어 안내를 띄운다)"""
@@ -1123,6 +1191,11 @@ class Api:
         except Exception:  # noqa: BLE001
             pass
         need_reopen, wscene = False, (self._rt.mapping.get("scene") or "")
+        if wscene and Path(wscene).is_file():
+            made = self._ensure_top_cams(wscene)              # 위 카메라가 없는 장면이면 QA를 켜는 김에 만든다(묻지 않는다)
+            if made:
+                need_reopen = True
+                steps.append({"what": "설비 위 카메라 만들기", "ok": True, "note": f"{made}대를 장면 파일에 넣었습니다 — Factory IO가 장면을 다시 엽니다"})
         if wscene and Path(wscene).is_file():                # 제어 태그(실행·카메라·배속)가 안 이어져 있으면 여기서도 이어 준다 — QA를 바로 켜도 카메라가 따라가게
             w = self.scene_wire_controls(wscene)
             if w.get("ok") and w.get("added"):
@@ -1328,6 +1401,7 @@ class Api:
         goal = str(req.get("goal") or "")[:9000]
         if mode == "ask" and not goal.strip():
             return {"ok": False, "error": "무엇을 할지 적으세요"}
+        self._agent_notes = []                                # AI가 하는 중에 사용자가 보낸 피드백(qa_agent_note) — 새 요청마다 비운다
         self._user_imgs = self._decode_images(req.get("images"))      # 입력칸에 붙여 넣은 그림 — AI가 gxw_user_images로 본다(요청마다 새로)
         if self._user_imgs:
             goal += (f"\n\n[사용자가 그림 {len(self._user_imgs)}장을 붙였다 — 다른 일보다 먼저 gxw_user_images(n=1…{len(self._user_imgs)})로 볼 것. "
@@ -1353,7 +1427,40 @@ class Api:
 
     def qa_agent_poll(self, since=0):
         a = getattr(self, "_agent", None)
-        return {"ok": True, "agent": a.view(since) if a else None}
+        return {"ok": True, "agent": a.view(since) if a else None,
+                "notes_read": [n["id"] for n in getattr(self, "_agent_notes", []) if n["read"]]}
+
+    def qa_agent_note(self, text, images=None):
+        """AI가 하는 중에 사용자가 보낸 피드백 — 끊지 않고, **AI가 다음에 부르는 도구의 답 끝에 붙여** 바로 읽게 한다(agent_note_text — mcp_server.call이 붙인다).
+        (사용자: "유저 피드백을 곧바로 읽게" → 하던 일을 끊으면 래더·장면이 어중간하게 남으므로 다음 동작 사이에 끼워 읽힌다.) 지켜보는 도구(gxw_watch·gxw_takt)는 피드백이 오면 바로 돌아온다.
+        → {ok, id} — AI가 하는 중이 아니면 ok False(화면이 예전처럼 대기에 둔다). 읽힌 것은 qa_agent_poll의 notes_read."""
+        a = getattr(self, "_agent", None)
+        text = str(text or "").strip()[:1500]
+        if not a or a.state not in ("starting", "running") or not text:
+            return {"ok": False}
+        imgs = self._decode_images(images)
+        first = len(getattr(self, "_user_imgs", None) or []) + 1
+        if imgs:
+            self._user_imgs = list(getattr(self, "_user_imgs", None) or []) + imgs
+        notes = self.__dict__.setdefault("_agent_notes", [])
+        nid = (notes[-1]["id"] + 1) if notes else 1
+        notes.append({"id": nid, "text": text, "read": False, "imgs": [first, first + len(imgs) - 1] if imgs else None})
+        return {"ok": True, "id": nid}
+
+    def agent_note_text(self) -> str:
+        """아직 안 읽힌 피드백을 AI에게 줄 글로(읽음으로 표시) — 없으면 ''"""
+        a = getattr(self, "_agent", None)
+        new = [n for n in getattr(self, "_agent_notes", []) if not n["read"]]
+        if not new or not a or a.state not in ("starting", "running"):
+            return ""
+        for n in new:
+            n["read"] = True
+        rows = [f"- {n['text']}" + (f" (그림 {n['imgs'][1] - n['imgs'][0] + 1}장 — gxw_user_images n={n['imgs'][0]}…{n['imgs'][1]}로 먼저 볼 것)" if n.get("imgs") else "") for n in new]
+        try:
+            a._add("info", "AI가 방금 보낸 피드백을 읽었습니다 — 다음 동작부터 반영합니다")
+        except Exception:  # noqa: BLE001
+            pass
+        return ("\n\n[사용자가 방금 보낸 피드백 — 이 도구의 결과가 아니라 **지금 일하는 중에 사용자가 직접 한 말**이다. 지침의 [일하는 중에 온 피드백]대로 바로 반영할 것]\n" + "\n".join(rows))
 
     def qa_agent_stop(self):
         a = getattr(self, "_agent", None)
@@ -1653,6 +1760,17 @@ class Api:
                                  "secs": l.get("secs", 0), "typical": None, "frac": 0.6, "stuck": bool(b) and not wait_time and l.get("secs", 0) >= 15,
                                  "done": False, "merged": False, "origin": False, "age": l.get("secs", 0), "hist": [], "synthetic": True})
         out["timing"] = self._timing(sum(l.get("done", 0) for l in out["lines"])) if out["run"] and out["m0"] else []
+        try:                                                     # 투입 속도(pace.py): 줄마다 한 바퀴를 재 두고, 원료가 병목보다 빨리 나오면 알린다
+            if out["run"] and out["m0"]:
+                self._pace_meter().feed(out["lines"])
+            if time.time() - getattr(self, "_pace_at", 0) > 5:
+                self._pace_at, self._pace_last = time.time(), None
+                pi = self.pace_info()
+                if pi.get("ok") and pi.get("interval"):
+                    self._pace_last = {k: pi.get(k) for k in ("source", "neck", "work_s", "interval", "real_s", "now", "now_real_s", "need", "why", "jam")}
+            out["pace"] = getattr(self, "_pace_last", None)
+        except Exception:  # noqa: BLE001
+            out["pace"] = None
         out["agent_hold"] = max(0, round(getattr(self, "_agent_hold", 0) - time.time()))   # 밖의 AI가 조작 중 — 화면의 자동 고치기·단계 넘기기가 쉰다
         out["need_emitter"] = self._need_emitter(key, scene)   # 팔레트를 다루는 설비는 있는데 팔레트 Emitter가 없다 → 앱이 만들어 넣을 수 있다
         out["missing"] = self._missing(key, scene)             # 빠진 것으로 보이는 설비(센서·Emitter·Remover — combos.py) → 앱이 본떠 넣을 수 있다
@@ -1761,9 +1879,23 @@ class Api:
                 if not d:
                     continue
                 opts = saved.get(q["key"]) or d
+                live = False
+                if q["key"] in saved:                         # 설계에 지금 들어 있는 그 줄을 읽는다 — AI·사용자가 줄을 직접 고쳤으면 기억해 둔 옵션과 다르다
+                    ln = next((l for l in spec.get("lines") or [] if isinstance(l, dict) and l.get("name") == saved[q["key"]].get("line")), None)
+                    try:
+                        got = routines.opts_from_line(ln, saved[q["key"]], [s2["dev"] for s2 in routines.sensors(lay, q)]) if ln else None
+                    except Exception:  # noqa: BLE001
+                        got = None
+                    if got:
+                        live = any(got.get(k2) != saved[q["key"]].get(k2) for k2 in ("terms", "delay", "outs", "hold", "back", "rearm")) or bool(got.get("keep"))
+                        opts = got
+                keep_text = []
+                for c in opts.get("keep") or []:
+                    import sortcfg
+                    keep_text.append(sortcfg.nice_text(c, names, spec))
                 io = lambda tb: [{"dev": t["device"], "name": t["name"].split(" | ")[-1], "role": t.get("role") or ""} for t in q["tags"] if t.get("device") and t.get("table") == tb]      # noqa: E731,B023
                 rts.append({"part": q["i"], "key": q["key"], "name": (q["tags"][0]["name"].split(" | ")[0] if q["tags"] else q["prefab"]), "prefab": q["prefab"], "kind": k[0], "kind_ko": k[1], "why": k[2],
-                            "outs": io("outputs"), "ins": io("inputs"), "opts": opts, "saved": q["key"] in saved, "text": routines.describe(opts, names) if q["key"] in saved else "",
+                            "outs": io("outputs"), "ins": io("inputs"), "opts": opts, "saved": q["key"] in saved, "text": routines.describe(opts, names) if q["key"] in saved else "", "edited": live, "keep_text": keep_text,
                             "sens": [{k2: s2[k2] for k2 in ("dev", "name", "kind", "dist", "values") if k2 in s2} for s2 in routines.sensors(lay, q)[:60]]})
             lines = [l.get("name") or f"줄 {n}" for n, l in enumerate(spec.get("lines") or [], 1)]
             sorts = []
@@ -1782,6 +1914,238 @@ class Api:
                     "nums": [{k2: s2[k2] for k2 in ("dev", "name", "values") if k2 in s2} for s2 in nums], "names": names}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    # ---------- 직접 위치 보정: 사용자가 Factory IO에서 설비를 손으로 옮기고, 앱(AI)이 무엇이 바뀌었는지 알아본다 ----------
+    @staticmethod
+    def _layout_snap(lay) -> dict:
+        def nm(p):
+            t = next((t["name"] for t in p.get("tags") or [] if t.get("name")), "")
+            return p.get("group") or (t.split(" | ")[0] if " | " in t else t) or p.get("prefab") or "설비"
+        return {p.get("key") or f"#{p['i']}": {"name": nm(p), "prefab": p.get("prefab"), "x": p["x"], "z": p["z"], "y": p.get("y") or 0,
+                                              "fx": round(p.get("fx") or 0, 2), "fz": round(p.get("fz") or 0, 2), "i": p["i"]} for p in lay.get("parts") or []}
+
+    @staticmethod
+    def layout_diff(before: dict, after: dict) -> list[dict]:
+        """두 배치(_layout_snap) → 바뀐 설비 [{kind moved|turned|added|removed, name, prefab, text, part}]"""
+        compass = lambda fx, fz: "+x" if fx > 0.7 else "-x" if fx < -0.7 else "+z" if fz > 0.7 else "-z" if fz < -0.7 else "비스듬히"  # noqa: E731
+        out = []
+        for k, a in after.items():
+            b = before.get(k)
+            if not b:
+                out.append({"kind": "added", "name": a["name"], "prefab": a["prefab"], "part": a["i"], "text": f"새로 놓음 — 자리 (x {a['x']}, z {a['z']})"})
+                continue
+            dx, dz, dy = round(a["x"] - b["x"], 3), round(a["z"] - b["z"], 3), round(a["y"] - b["y"], 3)
+            turned = abs(a["fx"] - b["fx"]) > 0.3 or abs(a["fz"] - b["fz"]) > 0.3
+            if abs(dx) < 0.05 and abs(dz) < 0.05 and abs(dy) < 0.05 and not turned:
+                continue
+            bits = []
+            if abs(dx) >= 0.05 or abs(dz) >= 0.05:
+                bits.append(f"(x {b['x']}, z {b['z']}) → (x {a['x']}, z {a['z']}) — x {dx:+.2f} m, z {dz:+.2f} m")
+            if abs(dy) >= 0.05:
+                bits.append(f"높이 {dy:+.2f} m")
+            if turned:
+                bits.append(f"방향 {compass(b['fx'], b['fz'])} → {compass(a['fx'], a['fz'])}")
+            out.append({"kind": "turned" if turned and len(bits) == 1 else "moved", "name": a["name"], "prefab": a["prefab"], "part": a["i"], "text": " · ".join(bits)})
+        for k, b in before.items():
+            if k not in after:
+                out.append({"kind": "removed", "name": b["name"], "prefab": b["prefab"], "part": None, "text": f"뺌 — 있던 자리 (x {b['x']}, z {b['z']})"})
+        return out
+
+    def manual_fix_begin(self):
+        """[직접 위치 보정] — Factory IO를 멈추고(편집할 수 있게) 그 창을 앞으로 가져온다. 지금 배치를 기억해 두었다가 manual_fix_end가 견준다.
+        그동안 앱의 자동 고치기·AI는 쉰다(_agent_hold). 사용자는 Factory IO에서 설비를 옮긴 뒤 **Ctrl+S로 저장**하고 앱으로 돌아와 같은 단추를 다시 누른다."""
+        from gxw_ladder import factoryio, fioview
+        scene = (self._rt.mapping.get("scene") or "") if self._loaded and self._rt else ""
+        if not scene or not Path(scene).is_file():
+            return {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다"}
+        a = getattr(self, "_agent", None)
+        if a and a.state in ("starting", "running"):
+            return {"ok": False, "error": "AI가 공장을 붙잡고 있습니다 — [멈추기]를 누르거나 끝난 뒤에 하세요"}
+        try:
+            snap = self._layout_snap(factoryio.read_layout(scene))
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"장면 파일을 읽지 못했습니다 ({type(e).__name__}: {e})"}
+        self._manual = {"scene": scene, "mtime": Path(scene).stat().st_mtime, "snap": snap, "at": time.time()}
+        self._agent_hold = time.time() + 3600
+        stopped = focused = False
+        try:
+            r = self.fio_control("run", False)                # 실행을 멈춘다 = 편집 모드(장면이 처음 상태로 돌아간다)
+            stopped = bool(isinstance(r, dict) and r.get("ok"))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            w = fioview.find_window()
+            focused = bool(w and fioview.focus(w["hwnd"]))
+        except Exception:  # noqa: BLE001
+            pass
+        return {"ok": True, "stopped": stopped, "focused": focused, "scene": Path(scene).name}
+
+    def manual_fix_end(self, force=False):
+        """보정 끝 — 장면 파일을 다시 읽어 바뀐 설비를 알아낸다 → {ok, changes[...], text(AI에게 줄 글)} | {ok False, need_save}(Factory IO에서 저장을 안 했다).
+        Factory IO를 다시 실행시키고 앱의 쉼을 푼다. force = 저장하지 않았어도 끝낸다(바뀐 것 없음으로)."""
+        from gxw_ladder import factoryio
+        m = getattr(self, "_manual", None)
+        if not m:
+            return {"ok": False, "error": "보정을 시작하지 않았습니다"}
+        scene = m["scene"]
+        saved = Path(scene).is_file() and Path(scene).stat().st_mtime != m["mtime"]
+        if not saved and not force:
+            return {"ok": False, "need_save": True,
+                    "error": "장면 파일이 그대로입니다 — Factory IO에서 Ctrl+S로 저장한 뒤 다시 누르세요(저장해야 앱이 바뀐 자리를 읽습니다)"}
+        try:
+            after = self._layout_snap(factoryio.read_layout(scene))
+            changes = self.layout_diff(m["snap"], after)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"장면 파일을 읽지 못했습니다 ({type(e).__name__}: {e})"}
+        self._manual = None
+        self._agent_hold = 0
+        self._part_cache = self._qa_cache = None
+        ran = False
+        try:
+            r = self.fio_control("run", True)
+            ran = bool(isinstance(r, dict) and r.get("ok"))
+        except Exception:  # noqa: BLE001
+            pass
+        text = ""
+        if changes:
+            text = ("사용자가 방금 Factory IO에서 설비를 **직접 손으로 고치고 저장했다**. 앱이 장면 파일을 앞뒤로 견줘 찾은 바뀐 것(좌표는 m):\n"
+                    + "\n".join(f"- {c['name']} ({c['prefab']}): {c['text']}" for c in changes[:30])
+                    + "\n\n할 일: ① 이 변화가 흐름·센서·타이밍에 무엇을 바꾸는지 본다(gxw_layout으로 곁의 설비, 필요하면 gxw_views·gxw_gaps·gxw_align) "
+                      "② 설계가 그대로 맞는지 처음부터 돌려 확인한다(센서를 옮겼으면 그 센서를 기다리는 단계, 설비를 옮겼으면 그 설비의 시간 값) "
+                      "③ 맞춰야 할 것만 고친다. **사용자가 옮긴 자리는 되돌리지 않는다** — 문제가 보이면 고치지 말고 왜 그런지와 어디로 얼마나 옮기면 좋은지를 보고에 적어 사용자와 의논한다. "
+                      "보고에는 사용자의 보정이 무엇을 낫게 했는지·아직 걸리는 것이 무엇인지를 적는다.")
+        return {"ok": True, "changes": changes, "text": text, "ran": ran, "saved": saved}
+
+    def manual_fix_state(self):
+        m = getattr(self, "_manual", None)
+        return {"ok": True, "on": bool(m), "secs": round(time.time() - m["at"]) if m else 0}
+
+    # ---------- 움직이는 조건(triggers.py) · 투입 속도 맞추기(pace.py) ----------
+    def trigger_info(self):
+        """설비마다 무엇이 켜고 무엇이 끄는가(설계에서) + 고를 수 있는 센서 + 지금 값"""
+        import routines
+        import triggers
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        ctx = self._part_ctx()
+        if not ctx:
+            return {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다 — Factory IO 화면 창의 [장면 파일 잇기]로 이어 주세요"}
+        lay = ctx["layout"]
+        rows = triggers.table(ctx.get("norm"), lay)
+        for r in rows:
+            p = lay["parts"][r["part"]]
+            try:
+                r["near"] = [{"dev": s["dev"], "name": s["name"].split(" | ")[-1], "kind": s.get("kind", "bit")} for s in routines.sensors(lay, p) if s.get("kind", "bit") == "bit"][:14]
+            except Exception:  # noqa: BLE001
+                r["near"] = []
+        devs = sorted({d for r in rows for o in r["outs"] for d in [o["dev"]] + [x for w in o["ways"] for sd in ("on", "off") if w.get(sd) for x in w[sd]["devs"]]})
+        vals = {}
+        for d in devs:
+            try:
+                vals[d] = self._rt.plc.read(d)
+            except Exception:  # noqa: BLE001
+                pass
+        return {"ok": True, "rows": rows, "values": vals, "has_design": bool(ctx.get("norm")), "why": ctx.get("why") or "",
+                "unused": sum(1 for r in rows if r["unused"])}
+
+    def trigger_set(self, path, simple):
+        """한 조건(단계의 넘어가는 때 · 줄의 시작 · 분류 규칙)을 사용자가 고른 것으로 바꾸고 래더를 다시 만든다 — simple{type on|off|time, dev, sec}"""
+        import triggers
+        scene, spec = self._design() if self._loaded and self._rt else (None, "먼저 프로젝트를 여세요")
+        if not scene:
+            return {"ok": False, "error": spec}
+        try:
+            cond = triggers.cond_from(simple or {})
+            ops = triggers.edit_ops(str(path or ""), cond)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return self._design_commit(scene, spec, ops, f"움직이는 조건 바꿈: {path}")
+
+    def trigger_auto(self, parts=None):
+        """설계가 안 쓰는 설비에 기본 루틴(곁의 센서 → 출력)을 잡아 넣는다(routines.defaults) — 종류를 아는 설비만. 못 잡은 것은 ask(AI에게 줄 글)로."""
+        import flowauto
+        import routines
+        import triggers
+        scene, spec = self._design() if self._loaded and self._rt else (None, "먼저 프로젝트를 여세요")
+        if not scene:
+            return {"ok": False, "error": spec}
+        ctx = self._part_ctx()
+        lay = ctx["layout"]
+        rows = [r for r in triggers.table(ctx.get("norm"), lay) if r["unused"] and (not parts or r["part"] in parts)]
+        cur, done, skip = spec, [], []
+        for r in rows:
+            p = lay["parts"][r["part"]]
+            try:
+                opts = routines.defaults(p, lay) if r["can_auto"] else None
+                if not opts or not opts.get("terms") or not opts.get("outs"):
+                    raise ValueError("곁에 기준으로 삼을 센서가 없음")
+                cur = flowauto.apply_ops(cur, routines.ops(cur, p["key"], r["name"], {**opts, "on": True}))
+                done.append(r["name"])
+            except (ValueError, KeyError, TypeError) as e:
+                skip.append({"part": r["part"], "name": r["name"], "why": str(e)})
+        ask = ""
+        if skip:
+            ask = ("설계가 쓰지 않는 설비가 있다. 저마다 곁의 센서·스위치 가운데 무엇으로 움직일지 정해 설계에 넣고(gxw_routine 또는 gxw_design_apply), 처음부터 돌려 확인할 것. "
+                   "쓸 곳이 정말 없으면 그 이유를 보고할 것:\n" + "\n".join(f"- {s['name']} (설비 {s['part']})" for s in skip))
+        if not done:
+            return {"ok": True, "done": [], "skip": skip, "ask": ask}
+        r = self._design_commit(scene, spec, [{"op": "set", "path": k, "value": cur[k]} for k in cur if cur[k] != spec.get(k)], "안 쓰는 설비에 기본 조건: " + ", ".join(done))
+        return {**r, "done": done, "skip": skip, "ask": ask} if r.get("ok") else r
+
+    def _pace_meter(self):
+        import pace
+        m = getattr(self, "_pace", None)
+        if m is None:
+            m = self._pace = pace.Meter()
+        return m
+
+    def pace_info(self):
+        """투입 속도: 줄마다 잰 한 바퀴·일한 시간·기다린 비율, 병목, 원료 Emitter의 지금 간격과 맞는 간격(pace.plan)"""
+        import pace
+        from gxw_ladder import factoryio
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        ctx = self._part_ctx()
+        if not ctx:
+            return {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다"}
+        ts = self._fio_time_scale() or float(self._settings.get().get("fio_speed") or 1)
+        try:
+            est = pace.estimate(ctx["norm"], ctx["layout"], ts) if ctx.get("norm") else []
+            st = factoryio.read_settings(ctx["scene"])
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        return pace.plan(self._pace_meter().rows(), est, st, ts)
+
+    def pace_apply(self, interval=None):
+        """원료 Emitter의 간격을 병목에 맞춰(또는 준 값으로) 장면 파일에 넣는다 — Factory IO는 다시 열어야 먹는다(화면이 새로 고침)"""
+        import pace
+        from gxw_ladder import factoryio
+        p = self.pace_info()
+        if not p.get("ok"):
+            return p
+        ctx = self._part_ctx()
+        st = factoryio.read_settings(ctx["scene"])
+        if interval:
+            v = int(max(1, min(3600, float(interval))))
+            ch = [{"id": e["id"], "field": f, "value": v, "why": "투입 간격(사용자)"} for e in pace.raw_emitters(st) for f in ("MinTimeToEmit", "MaxTimeToEmit")]
+        else:
+            ch = p.get("changes") or []
+        try:
+            clean = factoryio.clean_setting_changes(st, ch)
+            if not clean:
+                return {"ok": False, "error": "바꿀 것이 없습니다 — 지금 간격이 이미 맞습니다", "plan": p}
+            w = factoryio.write_settings(ctx["scene"], clean)
+        except (OSError, ValueError) as e:
+            return {"ok": False, "error": str(e)}
+        # 간격으로 맞추는 Emitter는 늘 켜 두어야 한다: 줄이 기다리는 동안만 켜면(start_outs) 줄마다 켜져 있는 시간이 달라 한쪽 원료만 쌓인다
+        # (탱크 공장: 포탑 줄은 금방 0단계로 돌아와 28초마다 냈고, 차체 줄은 0단계가 짧아 덜 냈다 → 포탑이 쌓임) → 연속 투입을 래더가 늘 켜게(feed_cont)
+        spec = ctx.get("spec") or {}
+        if spec and not spec.get("feed_cont") and any(q.get("start_outs") for q in [spec] + list(spec.get("lines") or [])):
+            self._design_commit(ctx["scene"], spec, [{"op": "set", "path": "feed_cont", "value": True}], "연속 투입을 늘 켜기(투입 간격으로 맞춤)")
+        self._part_cache = self._qa_cache = None
+        self._pace_meter().reset()
+        self._pace_done = time.time()
+        return {"ok": True, "interval": clean[0]["value"], "plan": p, "scene": {"changed": w["changed"], "backup": w["backup"], "path": w["path"]}}
 
     def equip_routine_set(self, key, opts):
         """설비 루틴(조건 → 출력 켜기)을 설계에 넣고 래더를 다시 만든다 — opts{terms, delay, outs, hold, back, rearm, on}"""
@@ -1922,7 +2286,11 @@ class Api:
             cond = sortcfg.cond_of(simple if isinstance(simple, dict) else {}, pt["sensors"])
         except ValueError as e:
             return {"ok": False, "error": str(e)}
-        text = flowgen._cond_text(cond, names)
+        import routines
+        extras = [c for c in pt.get("extra_conds") or [] if isinstance(c, dict)]
+        if extras and cond != routines.NEVER:                 # 함께 걸려 있던 조건(AI가 넣은 것 등)은 그대로 두고 센서 기준만 바꾼다
+            cond = {"type": "all", "conds": [cond] + extras}
+        text = "움직이지 않음(고른 값 없음)" if cond == routines.NEVER else flowgen._cond_text(cond, names)
         scene, spec = self._design()
         fix = sortcfg.ops(pt, cond) if scene else None
         if not fix:
@@ -2384,11 +2752,38 @@ class Api:
             return {"ok": False, "error": f"파일 창을 열지 못했습니다: {e}"}
         if not r:
             return {"ok": True, "cancel": True}
-        return self.scene_info(r[0] if isinstance(r, (list, tuple)) else r)
+        return self.scene_info(r[0] if isinstance(r, (list, tuple)) else r, True)
 
-    def scene_info(self, path):
-        """장면 파일의 태그(센서·액추에이터와 래더에서 쓸 장치 이름) — 만들기 전에 보여 준다"""
+    def _ensure_top_cams(self, path) -> int:
+        """장면 파일에 '설비 위 카메라'(TOP …)가 하나도 없으면 묻지 않고 만들어 넣는다(제어 태그도 같이 잇는다) → 넣은 수(있었거나 못 넣었으면 0).
+        (사용자: "factoryio 파일 로드할 때 설비 위에 카메라부터 생성하고 시작해 그냥") 백업은 add_top_cameras가 남긴다. 같은 파일을 한 세션에 두 번 시도하지 않는다.
+        Factory IO가 이미 그 장면을 열어 두었으면 다시 열어야 보인다(부르는 쪽이 알림·새로 고침)."""
         from gxw_ladder import factoryio
+        p = str(path or "")
+        tried = self.__dict__.setdefault("_top_tried", set())
+        if not p or not p.lower().endswith(".factoryio") or not Path(p).is_file() or p in tried:
+            return 0
+        tried.add(p)
+        try:
+            cams = [str(c.get("name") or "") for c in factoryio.read_layout(p).get("cameras") or []]
+            if any(n.startswith(factoryio.TOP_PREFIX) for n in cams):            # 이미 있다(촘촘한 흐름 카메라 TOP F…는 배치도 줄의 [카메라 촘촘히]로 — 묻지 않고 다시 만들지는 않는다)
+                return 0
+            try:
+                factoryio.wire_controls(p)                    # 카메라 태그가 안 이어져 있으면 같이(카메라를 바꾸려면 이 태그가 있어야 한다)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                seg = self._item_segments(p)                  # 설계가 이미 있으면 아이템이 지나는 구간 카메라도
+            except Exception:  # noqa: BLE001
+                seg = None
+            return int(factoryio.add_top_cameras(p, segments=seg).get("added") or 0)
+        except Exception:  # noqa: BLE001 — 못 넣어도 장면을 여는 일은 계속한다
+            return 0
+
+    def scene_info(self, path, cams=False):
+        """장면 파일의 태그(센서·액추에이터와 래더에서 쓸 장치 이름) — 만들기 전에 보여 준다. cams = 사용자가 이 파일을 골라 열었다 → 위 카메라가 없으면 먼저 만든다."""
+        from gxw_ladder import factoryio
+        top_made = self._ensure_top_cams(path) if cams else 0
         try:
             sc = factoryio.read_scene(path)
         except Exception as e:  # noqa: BLE001
@@ -2403,7 +2798,7 @@ class Api:
         return {"ok": True, "scene": {**factoryio.scene_summary(sc), "tags": sc["tags"], "notes": sc["notes"]}, "spec": self._spec_load(path), "layout": layout,
                 "cam_base": int(self._settings.get().get("fio_cam_first", 0)), "cam_tag": "camera" in factoryio.controls(sc),
                 "ai_label": self._llm().label, "template": str(scenegen.DEFAULT_TEMPLATE) if scenegen.DEFAULT_TEMPLATE.exists() else "",
-                "project": self._scene_project(path)}
+                "project": self._scene_project(path), "top_made": top_made}
 
     def scene_spec_suggest(self, path, emitter=None):
         """공정 설계의 첫 안: Emitter가 있는 쪽을 시작으로, 컨베이어 방향을 따라 흐름을 잡는다(flowauto.suggest — AI 없이, 장면 파일의 배치만으로)"""
@@ -3773,9 +4168,36 @@ def _detach_console():
     k32.FreeConsole()
 
 
+def _single_instance():
+    """앱은 하나만 돈다 — 먼저 켜져 있던 것이 남아 있으면(창을 닫았는데 프로세스가 안 끝났거나, 닫지 않고 또 켰거나) 그것을 끝내고 시작한다.
+    (2026-11-24, 사용자: "카메라 미친듯이 움직이고 … 컨베이어 멈췄다가 갔다가" — 앱 둘이 같은 Factory IO에 붙어 PLC 둘이 출력을 쓰고 카메라를 서로 바꿨다.)
+    data/app.pid에 적힌 번호가 살아 있고 python(w)이면 끝낸다(taskkill /T). 못 끝내도 앱은 켠다."""
+    import subprocess
+    f = DATA / "app.pid"
+    try:
+        old = int(f.read_text(encoding="ascii").strip())
+    except (OSError, ValueError):
+        old = 0
+    if old and old != os.getpid() and os.name == "nt":
+        try:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            out = subprocess.run(["tasklist", "/FI", f"PID eq {old}", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=8, creationflags=flags).stdout.lower()
+            if "python" in out:
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(old)], capture_output=True, timeout=8, creationflags=flags)
+                time.sleep(0.8)                               # Factory IO와의 연결·조작 창구 포트가 풀릴 때까지
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        DATA.mkdir(parents=True, exist_ok=True)
+        f.write_text(str(os.getpid()), encoding="ascii")
+    except OSError:
+        pass
+
+
 def main():
     _detach_console()
     require_webview2(APP_NAME)
+    _single_instance()
     api = Api()
     win = webview.create_window(APP_NAME, str(BASE / "web" / "index.html"), js_api=api,
                                 width=1280, height=860, min_size=(900, 600), text_select=True)
@@ -3789,6 +4211,15 @@ def main():
         if Path(last).exists() and not last.lower().endswith(".factoryio"):
             api.open_project(last)
     webview.start()
+    try:                                                      # 창이 닫혔다 — 남은 스레드(스캔·영상·조작 창구)가 프로세스를 붙잡아 Factory IO에 계속 붙어 있지 않게 확실히 끝낸다
+        api.shutdown()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        (DATA / "app.pid").unlink()
+    except OSError:
+        pass
+    os._exit(0)
 
 
 if __name__ == "__main__":

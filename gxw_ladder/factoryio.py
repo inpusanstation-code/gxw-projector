@@ -1005,6 +1005,9 @@ TOP_PREFIX = "TOP "                    # 설비 바로 위에서 내려다보는
 # 보는 점에서 카메라까지: 거의 바로 위(살짝 비껴야 위·아래가 정해진다). 처음엔 7 m였다 — 사용자가 원하는 구도의 화면을 보냈다
 # ("아이템 누르면 이 정도 높이 각에서 따라가게": 가로로 20 m쯤, 컨베이어 다섯 대와 곁의 설비가 한눈에 들어오는 정면 위) → 10 m.
 TOP_VIEW = (0.0, 10.0, -0.4)
+FLOW_STEP = 2.0                        # 흐름 카메라의 간격(m)
+FLOW_NEAR = 1.6                        # 설비에서 이만큼 안의 격자점에만
+TOP_MAX = 110                          # 설비 위 + 흐름 카메라는 이만큼까지(Factory IO가 카메라 수백 대를 받아 주는지 모른다)
 
 
 def add_top_cameras(path: str | Path, radius: float = 2.0, height: float = 1.0, segments: list | None = None) -> dict:
@@ -1022,6 +1025,27 @@ def add_top_cameras(path: str | Path, radius: float = 2.0, height: float = 1.0, 
     h = max(0.4, min(3.0, float(height)))
     names = [f"{TOP_PREFIX}{k:03d} - {c['name'].split(' - ', 1)[-1]}"[:60] for k, c in enumerate(clusters, 1)]
     clusters = [{**c, "h": h} for c in clusters]
+    # 흐름 카메라(TOP F…): 컨베이어를 따라 FLOW_STEP m마다 하나 — 화면을 끌거나 WASD로 옮길 때 한 칸이 화면의 1/10쯤이라 이어서 움직이는 것처럼 보인다
+    # (사용자: "카메라 좀 설비랑 흐름 맞춰서 좀 더 많이 깔아라 … 마우스로 더 자연스럽게"). 이미 카메라가 있는 자리(FLOW_STEP의 0.7배 안)는 건너뛰고 TOP_MAX대까지.
+    import math
+    pts = [(c["x"], c["z"]) for c in clusters]
+    k = 0
+    eq = [(p["x"], p["z"]) for p in lay.get("parts") or [] if p.get("tags") or p.get("kind") == "conveyor"]
+    if eq:                                                    # 설비 둘레 FLOW_NEAR m 안을 FLOW_STEP 격자로 채운다(컨베이어만 따라가면 몇 대 안 늘었다)
+        x0, x1 = min(a for a, _ in eq), max(a for a, _ in eq)
+        z0, z1 = min(b for _, b in eq), max(b for _, b in eq)
+        nx, nz = int((x1 - x0) / FLOW_STEP) + 1, int((z1 - z0) / FLOW_STEP) + 1
+        for ix in range(nx + 1):
+            for iz in range(nz + 1):
+                x, z = x0 + ix * FLOW_STEP, z0 + iz * FLOW_STEP
+                if len(clusters) >= TOP_MAX or not any(math.hypot(x - a, z - b) <= FLOW_NEAR for a, b in eq):
+                    continue
+                if any(math.hypot(x - a, z - b) < FLOW_STEP * 0.6 for a, b in pts):
+                    continue
+                k += 1
+                pts.append((x, z))
+                names.append(f"{TOP_PREFIX}F{k:03d}")
+                clusters.append({"x": round(x, 2), "z": round(z, 2), "h": h})
     for sg in segments or []:                                 # 구간 카메라: 구간이 길면 그만큼 높이(세로로 9 m쯤 보이는 것이 기본 높이)
         nm = f"{TOP_PREFIX}{sg['name']}"[:60].replace('"', "'").replace("<", "(").replace(">", ")").replace("&", "+")
         if nm in names:

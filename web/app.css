@@ -1196,6 +1196,7 @@ body.qa-run #navPane, body.qa-run #navSplit, body.qa-run #devPanel, body.qa-run 
 /* QA: 대기 중인 피드백 (items.js qaNotesPaint) */
 .qa-notes { flex: none; margin: 4px 8px 0; padding: 5px 8px; border: 1px dashed var(--accent); border-radius: 5px; background: var(--surface); display: grid; gap: 3px; font-size: 0.86rem; max-height: 9em; overflow-y: auto; }
 .qa-notes[hidden] { display: none; }
+.qa-notes .qn img { height: 34px; max-width: 72px; object-fit: cover; border: 1px solid var(--line); border-radius: 4px; flex: none; }
 .qn-head { color: var(--accent); font-weight: 600; }
 .qn { display: flex; align-items: flex-start; gap: 6px; } .qn span { flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-word; }
 .qn button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 1rem; line-height: 1; padding: 0 3px; } .qn button:hover { color: var(--bad); }
@@ -1355,3 +1356,173 @@ dialog.wh-sort::backdrop { background: rgba(10, 14, 22, .35); }
 .tutor-shots.sent .shot img { height: 72px; max-width: 160px; }
 .tutor-shots .shot button { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border: 0; border-radius: 50%; background: var(--surface); color: var(--ink); font-size: 10px; line-height: 18px; padding: 0; cursor: pointer; box-shadow: var(--shadow); }
 .tutor-shots small { color: var(--muted); font-size: .8rem; }
+
+/* AI 연결 상태 — 설정 창 맨 위: 연결됐는지 · 구독 플랜인지 API 키인지 · 무엇이 빠졌는지 */
+.ai-status { border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 6px; background: var(--surface-2); padding: 10px 12px; margin: 0 0 10px; display: grid; gap: 8px; }
+.ai-status[data-state="ok"] { border-left-color: var(--ok); background: var(--ok-soft); }
+.ai-status[data-state="no"] { border-left-color: var(--bad); background: var(--bad-soft); }
+.ais-main { display: flex; align-items: center; gap: 10px; }
+.ais-mark { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: var(--surface); background: var(--warn); }
+.ai-status[data-state="ok"] .ais-mark { background: var(--ok); }
+.ai-status[data-state="no"] .ais-mark { background: var(--bad); }
+.ais-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.ais-text b { font-size: 1.12em; }
+.ais-text span { color: var(--ink); }
+.ais-rows { display: grid; gap: 3px; font-size: 0.94em; }
+.ais-rows > div { display: grid; grid-template-columns: 5.2em 1fr; gap: 8px; }
+.ais-rows span { color: var(--muted); }
+.ais-rows b { font-weight: 600; }
+.ais-todo { margin: 0; color: var(--bad); font-weight: 600; }
+.ai-status[data-state="ready"] .ais-todo { color: var(--ink); font-weight: 400; }
+.ais-test { margin: 0; font-size: 0.9em; color: var(--muted); }
+.ais-test:empty { display: none; }
+.dot.bad { background: var(--bad); }
+
+.qa-agent-log .al-did { background: var(--accent-soft); }
+.qa-agent-log .al-did .al-k { color: var(--accent); }
+.qa-agent-detail { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 3px; cursor: pointer; white-space: nowrap; }
+.qa-agent-log .al-k { flex-basis: 40px; white-space: nowrap; }
+
+/* QA 중에는 위 상황판을 납작하게 — 기록·피드백 창이 화면을 쓰게(사용자: "윗부분에 노는 공간이 너무 많잖아. qa 피드백창 위로 최대한 올려서") */
+#tutorPane.qa-on .qa-board { max-height: 20vh; padding: 3px 8px 4px; font-size: 0.86em; }
+#tutorPane.qa-on .qa2-head { gap: 2px 6px; }
+#tutorPane.qa-on .qa2-head .btn { padding: 1px 8px; }
+#tutorPane.qa-on .qa2-now { margin: 3px 0; }
+#tutorPane.qa-on .qa2-card { border-width: 1px; border-radius: 6px; padding: 3px 8px 4px; }
+#tutorPane.qa-on .qa2-title { font-size: 1em; gap: 6px; }
+#tutorPane.qa-on .qa2-ic { min-width: 16px; height: 16px; font-size: 0.8em; }
+#tutorPane.qa-on .qa2-sub { display: none; }                  /* 긴 안내 글은 뺀다(카드에 마우스를 올리면 title로) */
+#tutorPane.qa-on .qa2-acts { margin-top: 4px; gap: 4px 8px; }
+#tutorPane.qa-on .it-list { gap: 2px; margin-top: 3px; }
+#tutorPane.qa-on .it-pick { padding: 1px 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#tutorPane.qa-on .qa2-all { margin-top: 3px; padding-top: 2px; }
+#tutorPane.qa-on .qa-agent { padding: 4px 8px; gap: 4px; }
+.qa-agent-head { gap: 4px 6px; }
+.qa-agent-head .btn { padding: 3px 9px; }
+.qa2-hint { font-weight: 400; color: var(--muted); font-size: 0.92em; }
+#tutorPane:not(.qa-on) .qa2-hint { display: none; }
+.qa-agent-model { color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; margin-left: 4px; font-family: var(--mono); font-size: 11px; white-space: nowrap; }
+
+/* 아이템 목록: 아이템마다 상태(가는 중 · 서 있음 · 기다림) + 지금 자리 + 그 구간에서 얼마나 왔는지 */
+.fi .fi-st { display: block; font-weight: 600; }
+.fi.fi-stopped { border-color: var(--bad); background: var(--bad-soft); }
+.fi.fi-stopped .fi-n { background: var(--bad); }
+.fi.fi-stopped .fi-st { color: var(--bad); }
+.fi.fi-waiting .fi-n { background: var(--muted); }
+.fi .fi-line { color: var(--faint); }
+.fi .fi-bar { display: block; height: 3px; margin-top: 2px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.fi .fi-bar > i { display: block; height: 100%; background: var(--accent); }
+.fi.fi-stopped .fi-bar > i { background: var(--bad); }
+
+/* 배치도에서 언급한 설비 — 입력칸 위의 칩 · 기록의 링크 */
+.tutor-mentions { width: 100%; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding: 3px 0; }
+.tutor-mentions[hidden] { display: none; }
+.tutor-mentions small { color: var(--muted); font-size: .8rem; }
+.mchip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 4px 1px 8px; border: 1px solid var(--accent); border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: .86rem; cursor: pointer; max-width: 100%; }
+.mchip::before { content: "@"; opacity: .7; }
+.mchip button { border: 0; background: none; color: inherit; cursor: pointer; font-size: .8rem; line-height: 1; padding: 2px 3px; border-radius: 50%; }
+.mchip button:hover { background: var(--surface); }
+a.mention { color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 0 4px; cursor: pointer; text-decoration: none; font-weight: 600; white-space: nowrap; }
+a.mention:hover { text-decoration: underline; }
+
+/* 설비 설정 창 '움직이는 조건' 탭(trig.js) — 출력마다 켜는 조건 → 끄는 조건 · 투입 속도 카드 */
+.tg-bar { padding: 0 0 8px; gap: 10px; align-items: center; }
+.tg-q { width: 200px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; }
+.tg-chk { display: inline-flex; align-items: center; gap: 5px; font-size: .86rem; color: var(--muted); cursor: pointer; }
+.tg-card { gap: 6px; }
+.tg-card.tg-unused { border-style: dashed; }
+.tg-out { border-top: 1px solid var(--line); padding-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+.tg-oh { display: flex; align-items: center; gap: 7px; font-size: .9rem; }
+.tg-oh small { color: var(--muted); font-family: var(--mono); }
+.tg-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line); flex: none; }
+.tg-dot.on { background: var(--live); }
+.tg-way { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding-left: 16px; font-size: .88rem; line-height: 1.5; }
+.tg-k { font-size: .76rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--surface-2, var(--surface)); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.tg-k.tg-run, .tg-k.tg-rule { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.tg-io { display: inline-flex; align-items: baseline; gap: 5px; }
+.tg-io em { font-style: normal; font-size: .74rem; font-weight: 700; color: var(--muted); }
+.tg-io em.on { color: var(--live); }
+.tg-cond { display: inline-flex; align-items: baseline; gap: 5px; flex-wrap: wrap; }
+.tg-dev { font-family: var(--mono); font-size: .76rem; font-weight: 600; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); }
+.tg-dev i { font-style: normal; }
+.tg-dev:has(i.on) { border-color: var(--live); color: var(--live); }
+.tg-none { color: var(--muted); font-size: .86rem; }
+.tg-ed { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 3px; font-size: .86rem; border-radius: 4px; }
+.tg-ed:hover { color: var(--accent); background: var(--accent-soft); }
+.tg-edit { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 2px 0 4px 16px; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-soft); }
+.tg-edit select, .tg-edit input, .tg-num { padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; }
+.tg-edit input, .tg-num { width: 80px; }
+.tg-edit [hidden] { display: none; }
+.tg-pace { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 6px; }
+.tg-pace.need { border-color: var(--warn, var(--accent)); }
+.tg-pace-h { display: flex; align-items: baseline; gap: 10px; }
+.tg-pace-h small { color: var(--muted); }
+.tg-pace p { margin: 0; font-size: .9rem; line-height: 1.5; }
+.tg-pace-d summary { cursor: pointer; color: var(--muted); font-size: .86rem; }
+.tg-pace-d tr.neck td { font-weight: 700; }
+.tg-pace-d small.bad { color: var(--danger, var(--muted)); }
+
+/* 분류 카드: 바꾼 카드 표시(적용 단추는 창 아래에 하나) */
+.so-card.so-dirty { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.sc-map.items-off .item { display: none; }
+.so-card .so-applied { font-size: .88rem; font-weight: 600; color: var(--live); background: var(--live-soft, var(--surface-2)); border-radius: 6px; padding: 5px 10px; }
+
+/* 지금 AI가 하는 일 — 기록 창 위의 띠 */
+.qa-agent-now { border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 8px; padding: 8px 12px; margin-bottom: 6px; display: flex; flex-direction: column; gap: 4px; }
+.qa-agent-now[hidden] { display: none; }
+.qa-agent-now .an-top { display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--ink); }
+.qa-agent-now .an-top small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.qa-agent-now .an-ph { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.qa-agent-now .an-ph i { font-style: normal; opacity: .6; }
+.qa-agent-now .an-ph span.cur { color: var(--accent); font-weight: 700; border-bottom: 2px solid var(--accent); }
+.qa-agent-now .an-ph span.done { color: var(--live); }
+.qa-agent-now .an-goal { font-size: 12px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qa-agent-now .an-tip { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+
+/* Emitter: 가공기(CNC)가 받는 부품 표시 */
+.eq-chips label { position: relative; }
+.cnc-tag { font-style: normal; font-size: .62rem; font-weight: 800; letter-spacing: .02em; margin-left: 5px; color: var(--live); vertical-align: super; }
+.qa-notes .qn-sent { font-style: normal; font-size: .74rem; font-weight: 700; color: var(--accent); }
+
+/* AI의 보고 — 결론 먼저, 머리말 표지 + 내용 */
+.qa-agent-log .al-x.rp { white-space: normal; display: flex; flex-direction: column; gap: 3px; }
+.qa-agent-log .rp-top { font-weight: 700; font-size: 1.06em; }
+.qa-agent-log .rp-row { display: flex; gap: 8px; align-items: baseline; }
+.qa-agent-log .rp-row.rp-top .rp-b { font-weight: 700; }
+.qa-agent-log .rp-h { flex: none; min-width: 5.2em; font-size: .86em; font-weight: 700; color: var(--accent); }
+.qa-agent-log .rp-b { flex: 1; }
+.qa-agent-log .rp-li { padding-left: calc(5.2em + 8px); position: relative; }
+.qa-agent-log .rp-li::before { content: "·"; position: absolute; left: 5.2em; margin-left: -2px; color: var(--muted); }
+.qa-agent-log .al-result { padding-top: 7px; padding-bottom: 7px; }
+
+/* 기록의 붙인 그림(작게) · 크게 보기 */
+.qa-agent-log .al-imgs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.qa-agent-log .al-imgs img { height: 64px; max-width: 150px; object-fit: cover; border: 1px solid var(--line); border-radius: 5px; cursor: zoom-in; background: var(--surface); }
+.qa-agent-log .al-imgs img:hover { border-color: var(--accent); }
+.qa-notes .qn img, #tutorShots .shot img { cursor: zoom-in; }
+dialog.shot-view { border: 0; padding: 10px; border-radius: 10px; background: var(--surface); max-width: 94vw; max-height: 94vh; display: none; flex-direction: column; align-items: center; gap: 6px; cursor: zoom-out; }
+dialog.shot-view[open] { display: flex; }
+dialog.shot-view img { max-width: 90vw; max-height: 86vh; object-fit: contain; border-radius: 6px; }
+dialog.shot-view small { color: var(--muted); }
+dialog.shot-view::backdrop { background: rgba(0, 0, 0, 0.6); }
+
+/* 기록: 피드백마다 한 묶음(왼쪽 색 띠) · 답 위의 "↳ …에 대한 답" */
+.qa-agent-log .al.th-a { box-shadow: inset 3px 0 0 var(--accent); }
+.qa-agent-log .al.th-b { box-shadow: inset 3px 0 0 var(--live); }
+.qa-agent-log .al.th-start { margin-top: 10px; border-top: 1px solid var(--line); }
+.qa-agent-log .al.th-start:first-child { margin-top: 0; }
+.qa-agent-log .al-re { display: block; font-size: .82em; color: var(--muted); margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qa-agent-log .al-re q { color: var(--ink); font-weight: 600; quotes: "'" "'"; }
+
+/* 직접 위치 보정 중 안내 */
+.manual-bar { border: 1px solid var(--warn); background: var(--warn-soft); color: var(--ink); border-radius: 8px; padding: 8px 12px; margin-bottom: 6px; font-size: 13px; line-height: 1.5; }
+.manual-bar[hidden] { display: none; }
+.manual-bar .btn { margin-left: 8px; }
+/* 피드백에 대한 답(AI의 말) — 옅은 초록 바탕('나'는 파랑, 답·보고는 초록 계열 — 보고가 더 진하다) */
+.qa-agent-log .al-say.al-reply { background: color-mix(in srgb, var(--ok-soft) 55%, transparent); }
+.qa-agent-log .al-say.al-reply .al-k, .qa-agent-log .al-say.al-reply .al-re { color: var(--ok); }
+
+/* 설비 설정: 함께 걸린 조건(AI가 넣은 것 등 — 화면에서 못 고르지만 유지) · 다른 곳에서 고친 표시 */
+.eq-keep { font-size: .84rem; color: var(--muted); margin-top: 4px; }
+.eq-keep b { color: var(--ink); font-weight: 600; }
+.eq-edited { font-size: .8rem; font-weight: 600; color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 1px 6px; margin-left: 4px; }

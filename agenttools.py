@@ -128,6 +128,15 @@ AGENT_TOOLS = [
      "at = 새 구간이 시작하는 단계 번호들(1부터; 그 앞 단계가 센서 켜짐을 기다려야 한다 — 그 센서가 새 구간의 시작 지점). 앞 구간은 부품을 넘기기 전에 다음 구간이 빌 때까지 기다린다. "
      "names = 구간 이름들(첫 구간 포함). 이 줄의 단계 레지스터를 비교하던 조건(다른 줄과의 순서 맞추기)은 notes로 알려 준다 — gxw_design_apply로 다시 맞출 것.",
      {"line": {"type": "integer", "default": 0}, "at": {"type": "array", "items": {"type": "integer"}}, "names": {"type": "array", "items": {"type": "string"}}}, ("at",)),
+    ("gxw_triggers", "control", "설비마다 무엇이 켜고 무엇이 끄는가(설계에서): 인자 없이 = 목록(설비 · 출력 · 켜는 조건 · 끄는 조건 · 그 조건의 자리 path · unused = 설계가 안 쓰는 설비). "
+     "only_unused=true면 안 쓰는 설비만, part로 한 설비만. path + type(on|off|time) + dev | sec = 그 조건 하나를 바꾸고 래더 다시. auto=true = 안 쓰는 설비에 곁의 센서로 기본 조건을 넣음"
+     "(못 잡은 것은 skip으로 — 그것은 gxw_routine·gxw_design_apply로 직접 정할 것). 모든 설비는 센서·스위치·단계 가운데 무엇으로 움직이는지가 있어야 한다.",
+     {"part": {"type": "integer"}, "only_unused": {"type": "boolean"}, "path": {"type": "string"}, "type": {"type": "string"}, "dev": {"type": "string"}, "sec": {"type": "number"},
+      "auto": {"type": "boolean"}}, []),
+    ("gxw_pace", "setup", "투입 속도(아이템이 컨베이어 위에서 뭉치지 않게): 앱이 QA 내내 재 둔 구간별 '하나에 걸린 시간'·'다음 구간을 기다린 시간'(gate가 크면 그 줄 위에 아이템이 서 있다 = 뭉침), "
+     "병목, 원료 Emitter의 지금 간격과 맞는 간격을 바로 준다(잰 것이 없으면 거리 ÷ 컨베이어 속도·단계 시간의 어림 — source). gxw_takt처럼 기다리지 않는다. "
+     "apply=true면 그 간격(또는 interval — 장면 초)을 원료 Emitter에 넣고 Factory IO를 다시 연다. 컨베이어가 '다음 구간이 빌 때까지' 자주 서 있으면 먼저 이것.",
+     {"apply": {"type": "boolean", "default": False}, "interval": {"type": "number"}}, []),
     ("gxw_takt", "setup", "연속 투입의 속도 맞추기: seconds 동안 줄(구간)마다 한 바퀴(0단계를 떠나 다시 0단계)에 걸린 실제 시간을 재고, 다음 구간이 비기를 기다린 시간은 빼서 "
      "'일하는 시간'을 낸다 → 가장 느린 구간(병목) × Time Scale × margin = Emitter 간격(장면 초). apply=true면 원료 Emitter(부품을 내는 것, UpTo 0)의 간격을 그 값으로 장면에 넣고 Factory IO를 다시 연다. "
      "부품이 쌓여 떨어지면 Emitter가 공정보다 빠른 것 — 이것으로 맞출 것. 바퀴가 하나도 안 잡히면 seconds를 늘린다.",
@@ -944,6 +953,41 @@ class AgentTools:
         api._part_cache = api._qa_cache = None
         return {"applied": len(a.get("ops") or []), "steps_in_design": len(new.get("steps") or []), "ladder_steps": api._project_json()["step_total"]}
 
+    def _note_waiting(self) -> bool:
+        return any(not n["read"] for n in getattr(self.api, "_agent_notes", None) or [])
+
+    def gxw_triggers(self, a):
+        from mcp_server import ToolError
+        self._need_project()
+        api = self.api
+        if a.get("path"):
+            api._agent_hold = time.time() + 600
+            return self._ok2(api.trigger_set(a["path"], {"type": a.get("type"), "dev": a.get("dev"), "sec": a.get("sec")}))
+        if a.get("auto"):
+            api._agent_hold = time.time() + 600
+            r = self._ok2(api.trigger_auto([int(a["part"])] if a.get("part") is not None else None))
+            return {"done": r["done"], "skip": r["skip"]}
+        r = api.trigger_info()
+        if not r.get("ok"):
+            raise ToolError(r.get("error") or "읽지 못했습니다")
+        rows = [x for x in r["rows"] if (a.get("part") is None or x["part"] == int(a["part"])) and (not a.get("only_unused") or x["unused"])]
+        side = lambda c: None if not c else ({"text": c["text"], "path": c["path"]} if c.get("path") else c["text"])      # noqa: E731
+        return {"unused": r["unused"], "parts": [{"part": x["part"], "name": x["name"], "kind": x["kind"] or x["prefab"], "unused": x["unused"],
+                                                  "outs": [{"dev": o["dev"], "name": o["name"], "ways": [{"kind": w["kind"], "line": w["line"], "on": side(w["on"]), "off": side(w.get("off"))}
+                                                                                                    for w in o["ways"]]} for o in x["outs"]],
+                                                  **({"near_sensors": [f"{s['dev']} {s['name']}" for s in x.get("near") or []]} if x["unused"] or a.get("part") is not None else {})} for x in rows]}
+
+    def gxw_pace(self, a):
+        self._need_project()
+        api = self.api
+        if not a.get("apply"):
+            return self._ok2(api.pace_info())
+        api._agent_hold = time.time() + 600
+        r = self._ok2(api.pace_apply(a.get("interval")))
+        out = {"interval": r["interval"], "backup": r["scene"]["backup"]}
+        out["refresh"] = self.gxw_fio_refresh({}).get("state") if hasattr(self, "gxw_fio_refresh") else "gxw_fio_refresh로 다시 열 것"
+        return out
+
     def gxw_takt(self, a):
         import math
         import statistics
@@ -955,6 +999,8 @@ class AgentTools:
         t_end = time.time() + secs
         track: dict[str, dict] = {}
         while time.time() < t_end:
+            if self._note_waiting():                          # 사용자의 새 피드백 — 재던 데까지로 돌아간다
+                break
             st = api.qa_state()
             now = time.time()
             for l in st.get("lines") or []:
@@ -1018,7 +1064,7 @@ class AgentTools:
         from mcp_server import ToolError
         imgs = getattr(self.api, "_user_imgs", None) or []
         if not imgs:
-            raise ToolError("사용자가 붙인 그림이 없습니다")
+            return "이번 요청에 사용자가 붙인 그림은 없다 — 그림 없이 진행할 것(공장 화면은 gxw_screenshot)."      # 오류가 아니다(예전엔 빨간 '도구가 거절'로 떴다)
         n = max(1, min(len(imgs), int(a.get("n") or 1)))
         return {"_image": imgs[n - 1], "text": f"사용자가 붙인 그림 {n}/{len(imgs)}"}
 
@@ -1201,7 +1247,11 @@ class AgentTools:
             log += self._changes(0.25, last, names, t0, until)
             if until and last.get(until[0]) == until[1]:
                 break
+            if self._note_waiting():                          # 사용자가 방금 피드백을 보냈다 — 더 기다리지 않고 돌아가 읽게 한다
+                break
         out = {"seconds": round(time.time() - t0, 1), "events": log[-160:], "reached": bool(until and last.get(until[0]) == until[1]) if until else None}
+        if self._note_waiting():
+            out["cut_short"] = "사용자의 새 피드백이 와서 일찍 돌아왔다(아래) — 읽고 나서 필요하면 다시 지켜볼 것"
         if a.get("stop_plc") and (not until or out["reached"]):
             api.plc_run(False)
             lay = self._lay()

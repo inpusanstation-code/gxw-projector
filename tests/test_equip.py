@@ -86,3 +86,19 @@ def test_gap_moves_the_free_side_as_a_group():
     assert [it["id"] for it in found] == ["gap:0:1"] and found[0]["fixable"]
     mv = {m["part"]: m for m in align.moves_of(found)}
     assert mv[0]["x"] == 1.5 and mv[2]["x"] == 2.0 and 1 not in mv       # 앞 묶음(컨베이어 + 붙은 센서)이 0.5 m 앞으로
+
+
+def test_what_the_ai_put_in_the_design_shows_up_in_the_settings_window():
+    """AI가 루틴 줄의 조건을 직접 고쳤으면(센서 기준 + 다른 구간의 단계) 화면 옵션은 설계에서 읽은 것 — 곁의 센서가 아닌 조건은 keep으로 지킨다"""
+    import sortcfg
+    saved = {"terms": [{"dev": "X1", "test": "on"}], "delay": 0, "outs": ["Y21"], "hold": {"type": "time", "sec": 1.5}, "back": None, "rearm": False, "line": "루틴 · 분류기"}
+    ln = {"name": "루틴 · 분류기", "start_when": {"type": "all", "conds": [{"type": "cmp", "dev": "D10", "op": "=", "value": 2}, {"type": "cmp", "dev": "D240", "op": "=", "value": 3}]},
+          "steps": [{"name": "자리까지 기다림", "outs": [], "until": {"type": "time", "sec": 3}}, {"name": "움직임", "outs": ["Y21"], "until": {"type": "time", "sec": 1.5}}]}
+    got = routines.opts_from_line(ln, saved, ["X1", "D10"])
+    assert got["terms"] == [{"dev": "D10", "test": "=", "value": 2}] and got["keep"] == [{"type": "cmp", "dev": "D240", "op": "=", "value": 3}]
+    assert got["delay"] == 3 and got["outs"] == ["Y21"] and got["hold"] == {"type": "time", "sec": 1.5}
+    again = routines.line("루틴 · 분류기", got)                # 다시 넣어도 AI가 넣은 조건이 남는다
+    assert again["start_when"] == ln["start_when"] and [s["name"] for s in again["steps"]] == ["자리까지 기다림", "움직임"]
+    simple, extras = sortcfg.split_cond(ln["start_when"], {"D10", "X1"})          # 간단한 칸: 비전 값 2에 체크 · 나머지는 '함께 걸린 조건'
+    assert simple == {"dev": "D10", "op": "=", "values": [2]} and extras == [{"type": "cmp", "dev": "D240", "op": "=", "value": 3}]
+    assert routines.opts_from_line({"start_when": dict(routines.NEVER), "steps": []}, saved, ["X1"]) is None

@@ -145,6 +145,55 @@ def defaults(part: dict, layout: dict) -> dict | None:
             "back": ({"type": "on", "dev": back} if back else {"type": "time", "sec": 1.0}) if kind == "pusher" else None, "rearm": kind == "pusher"}
 
 
+def opts_from_line(ln: dict, saved: dict | None, sens_devs) -> dict | None:
+    """설계에 **지금 들어 있는** 루틴 줄 → 화면의 옵션(terms · delay · outs · hold · back · rearm · keep).
+    AI나 사용자가 그 줄을 직접 고쳤으면 기억해 둔 옵션(ui.routines)과 다르다 — 화면은 늘 설계에 있는 것을 보여야 한다
+    (사용자: "AI가 파란색이 위에 오는 아이템은 이걸로 분류하게 해 놨는데 여기에는 아무것도 마킹이 안 돼 있다 … AI가 설정한 것도 그대로 여기에 같이 뜨게").
+    조건 가운데 화면에서 고를 수 없는 것(곁의 센서가 아닌 장치 — 다른 구간의 단계 레지스터 등 · 묶인 조건)은 keep에 그대로 두고 다시 넣을 때 같이 넣는다.
+    줄이 꺼 둔 루틴(NEVER)이거나 읽을 수 없으면 None."""
+    sw = ln.get("start_when")
+    if not isinstance(sw, dict) or sw == NEVER:
+        return None
+    sens_devs = {str(d).upper() for d in sens_devs or []}
+    flat = list(sw.get("conds") or []) if sw.get("type") == "all" else [sw]
+    terms, keep = [], []
+    for c in flat:
+        if not isinstance(c, dict):
+            continue
+        dev, t = str(c.get("dev") or "").upper(), c.get("type")
+        if t in ("on", "off") and dev in sens_devs:
+            terms.append({"dev": dev, "test": t})
+        elif t == "cmp" and dev in sens_devs and c.get("op") in TESTS_NUM and "ref" not in c:
+            terms.append({"dev": dev, "test": c["op"], "value": c.get("value")})
+        elif t == "bit" and dev in sens_devs and c.get("bit") == 0:
+            terms.append({"dev": dev, "test": "odd" if c.get("value") else "even"})
+        elif t == "any" and dev == "" and all(isinstance(x, dict) and x.get("type") == "cmp" and x.get("op") == "=" and str(x.get("dev") or "").upper() in sens_devs
+                                              and x.get("dev") == c["conds"][0].get("dev") for x in c.get("conds") or []) and len(c.get("conds") or []) == 1:
+            x = c["conds"][0]
+            terms.append({"dev": str(x["dev"]).upper(), "test": "=", "value": x.get("value")})
+        else:
+            keep.append(c)
+    out = dict(saved or {})
+    out["terms"], out["keep"] = terms, keep
+    steps = [s for s in ln.get("steps") or [] if isinstance(s, dict)]
+    act = next((i for i, s in enumerate(steps) if s.get("outs")), None)
+    if act is not None:
+        pre = [s for s in steps[:act] if (s.get("until") or {}).get("type") == "time"]
+        out["delay"] = round(sum(float(s["until"].get("sec") or 0) for s in pre), 1) if pre else 0
+        out["outs"] = [str(d).upper() for d in steps[act].get("outs") or []]
+        u = steps[act].get("until") or {}
+        if u.get("type") == "time" or (u.get("type") in ("on", "off") and u.get("dev")):
+            out["hold"] = {k: u[k] for k in ("type", "sec", "dev") if k in u}
+        rest = steps[act + 1:]
+        rearm = bool(rest) and rest[-1].get("name") == "부품이 떠날 때까지"
+        back = next((s for s in (rest[:-1] if rearm else rest) if not s.get("outs")), None)
+        ub = (back or {}).get("until") or {}
+        out["back"] = {k: ub[k] for k in ("type", "sec", "dev") if k in ub} if ub.get("type") in ("time", "on", "off") else None
+        out["rearm"] = rearm
+    out["on"] = True
+    return out
+
+
 def _wait(c, what: str) -> dict:
     if not isinstance(c, dict):
         raise ValueError(f"{what}: 시간이나 센서를 정하세요")
@@ -162,7 +211,7 @@ def line(name: str, opts: dict, alts: dict | None = None) -> dict:
     """루틴 하나 → 병렬 줄(모듈). opts{terms, delay, outs, hold{time|on|off}, back, rearm, on(False면 끔)}"""
     if opts.get("on") is False:
         return {"name": name, "start": "", "end": "", "repeat": True, "start_when": dict(NEVER), "steps": [{"name": "꺼 둠", "outs": [], "until": {"type": "time", "sec": 1}}]}
-    cs = conds(opts.get("terms"), alts)
+    cs = conds(opts.get("terms"), alts) + [c for c in opts.get("keep") or [] if isinstance(c, dict)]      # keep = 화면에서 못 고르는 조건(AI가 넣은 것 등) — 그대로 다시 넣는다
     if not cs:
         raise ValueError("언제 움직일지 조건을 하나 이상 정하세요")
     outs = [str(d).upper() for d in opts.get("outs") or [] if d]
@@ -191,7 +240,7 @@ def ops(spec: dict, key: str, name: str, opts: dict) -> list[dict]:
     at = next((i for i, l in enumerate(lines) if l.get("name") == lname), None)
     if at is None and len(lines) >= flowgen.LINE_MAX:
         raise ValueError(f"병렬 줄이 이미 {flowgen.LINE_MAX}개라 루틴을 더 넣을 수 없습니다")
-    rts[key] = {**{k: opts.get(k) for k in ("kind", "terms", "delay", "outs", "hold", "back", "rearm")}, "on": opts.get("on") is not False, "line": lname, "name": name}
+    rts[key] = {**{k: opts.get(k) for k in ("kind", "terms", "delay", "outs", "hold", "back", "rearm", "keep")}, "on": opts.get("on") is not False, "line": lname, "name": name}
     ui["routines"] = rts
     put = ({"op": "set", "path": f"lines.{at}", "value": ln} if at is not None else
            {"op": "append", "path": "lines", "value": ln} if isinstance(spec.get("lines"), list) else {"op": "set", "path": "lines", "value": [ln]})

@@ -449,9 +449,37 @@ async function aiChanged() {
   toast("AI가 설정을 바꿨습니다 — 설정 → AI 조작에서 한 일을 볼 수 있습니다", false, 3500);
 }
 function openSettings(section) {
-  mcpPaint(); fillSettings(); darkPickPaint(); $("#aiTestOut").textContent = ""; $("#settingsDlg").showModal();
+  mcpPaint(); fillSettings(); darkPickPaint(); $("#aiTestOut").textContent = ""; aiStatusPaint(); $("#settingsDlg").showModal();
   if (section) $("#" + section)?.scrollIntoView({ block: "start" });
 }
+/* AI 연결 상태(설정 창 맨 위 · 상태 막대의 점) — 구독 플랜인지 API 키인지 · 연결됐는지 · 무엇이 빠졌는지 한눈에
+   (사용자: "구독 플랜인지 api 연결인지 연결됐다는 건지 안 됐다는 건지 알 수가 없으니") */
+const AIS_MARK = { ok: "✔", ready: "?", no: "✕" };
+function aiStatusShow(st) {
+  if (!st) return;
+  const box = $("#aiStatus");
+  box.dataset.state = st.state;
+  $("#aisMark").textContent = AIS_MARK[st.state] || "?";
+  $("#aisTitle").textContent = st.title;
+  $("#aisWhat").textContent = st.name;
+  $("#aisHow").textContent = st.how;
+  $("#aisModel").textContent = st.model || "고르지 않음";
+  $("#aisDetailRow").hidden = !st.detail; $("#aisDetail").textContent = st.detail || "";
+  $("#aisTodo").hidden = !st.todo; $("#aisTodo").textContent = st.todo ? `할 일: ${st.todo}` : "";
+  if (st.tested) {
+    const m = Math.floor(st.tested.ago / 60);
+    $("#aiTestOut").textContent = st.tested.ok ? `연결 시험 통과 (${m ? `${m}분 전` : "방금"}) — 답: ${st.tested.note}` : "";
+  } else if (st.state !== "no") $("#aiTestOut").textContent = st.state === "ready" ? "[연결 시험]을 누르면 실제로 답이 오는지 확인합니다." : "";
+  else $("#aiTestOut").textContent = "";
+  const dot = $("#aiDot");
+  dot.className = "dot" + (st.state === "ok" ? " on" : st.state === "ready" ? " warn" : " bad");
+  $("#aiChip").title = `AI 연결: ${st.title} — ${st.name} · ${st.how}\n모델: ${st.model || "고르지 않음"}` + (st.todo ? `\n${st.todo}` : "") + "\n(누르면 설정)";
+}
+async function aiStatusPaint() {
+  const r = await api("ai_status");
+  if (r?.ok) aiStatusShow(r.status);
+}
+
 /* 구독 플랜(CLI): 고른 도구가 이 PC에 있는지 · 설치 명령 · 로그인 창 */
 let CLI = null;
 async function cliPaint(recheck = false) {
@@ -460,18 +488,33 @@ async function cliPaint(recheck = false) {
   const t = CLI[S.settings.cli_tool || "claude"];
   if (!t) return;
   $("#cliState").innerHTML = t.path
-    ? `<span class="dot on"></span> ${esc(t.name)} 설치됨 <small>${esc(t.path)}</small><br>로그인한 적이 없으면 [로그인 창 열기] → ${esc(t.plan)} 계정으로 로그인 → [연결 시험]`
+    ? `<span class="dot on"></span> ${esc(t.name)} 설치됨 <small>${esc(t.path)}</small><br>로그인이 안 돼 있을 때만: [로그인 창 열기] → ${esc(t.plan)} 계정으로 로그인 → [다시 확인]`
     : `<span class="dot warn"></span> ${esc(t.name)}이(가) 이 PC에 없습니다 — Node.js(nodejs.org)를 설치한 뒤 명령 프롬프트에서 아래 명령을 실행하고 [다시 확인]`;
+  cliModelPaint(t);
   $("#cliInstall").hidden = !!t.path;
   $("#cliInstallCmd").textContent = t.install;
   $("#cliLogin").disabled = !t.path;
 }
-$("#cliRecheck").addEventListener("click", () => cliPaint(true));
+/* 구독 도구의 모델 고르기(사용자: "유저가 어떤 모델로 돌릴 건지도 선택하게"): 도구의 도움말에서 확인한 이름 + 직접 입력 */
+function cliModelPaint(t) {
+  const sel = $("#cliModelSel"), cur = (S.settings.cli_model || "").trim(), list = t.models || [];
+  const known = list.some((m) => m.id === cur);
+  sel.innerHTML = list.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join("") + `<option value="__custom">직접 입력…</option>`;
+  sel.value = known ? cur : "__custom";
+  $("#cliModelText").hidden = known; $("#cliModelText").value = cur;
+}
+$("#cliModelSel").addEventListener("change", async (e) => {
+  const v = e.target.value;
+  if (v === "__custom") { $("#cliModelText").hidden = false; $("#cliModelText").focus(); return; }
+  $("#cliModelText").hidden = true; $("#cliModelText").value = v;
+  await saveSettings({ cli_model: v }); aiStatusPaint();
+});
+$("#cliRecheck").addEventListener("click", async () => { await cliPaint(true); aiStatusPaint(); });
 $("#cliLogin").addEventListener("click", async () => {
   const r = await api("cli_login", S.settings.cli_tool || "claude");
   if (r?.ok) toast(r.note, false, 9000); else toast(r?.error || "로그인 창을 열지 못했습니다", true, 7000);
 });
-$("#sProvider").addEventListener("change", async (e) => { await saveSettings({ provider: e.target.value }); fillSettings(); });
+$("#sProvider").addEventListener("change", async (e) => { await saveSettings({ provider: e.target.value }); fillSettings(); aiStatusPaint(); });
 $("#settingsDlg").addEventListener("change", async (e) => {
   const el = e.target;
   if (el.dataset.set) {
@@ -479,11 +522,12 @@ $("#settingsDlg").addEventListener("change", async (e) => {
     await saveSettings({ [el.dataset.set]: v });
     if (el.dataset.set === "theme") { applyTheme(v); darkPickPaint(); }
     if (el.dataset.set === "cli_tool") cliPaint();
+    if (/^(cli_|ollama_|openai_)/.test(el.dataset.set)) aiStatusPaint();
   } else if (el.dataset.model) {
-    await saveSettings({ [el.dataset.model]: el.value });
+    await saveSettings({ [el.dataset.model]: el.value }); aiStatusPaint();
   } else if (el.dataset.keyin) {
     const r = await api("set_key", el.dataset.keyin, el.value);
-    if (r?.ok) { KEYS = r.keys; el.value = ""; fillSettings(); toast("키를 저장했습니다"); }
+    if (r?.ok) { KEYS = r.keys; el.value = ""; fillSettings(); toast("키를 저장했습니다"); aiStatusPaint(); }
   }
 });
 $("#settingsDlg").addEventListener("click", async (e) => {
@@ -504,7 +548,10 @@ $("#aiTest").addEventListener("click", async () => {
   AI_PENDING++;
   const r = await api("ai_test");
   AI_PENDING--;
-  out.textContent = r?.ok ? `연결됨 — 답: ${r.reply}` : `실패: ${r?.error || "알 수 없음"}`;
+  out.textContent = "";
+  if (r?.status) aiStatusShow(r.status); else aiStatusPaint();
+  if (r?.ai_label) { renderTop(r); const ta = $("#tutorAi"); if (ta) ta.textContent = `— ${r.ai_label}`; }      // 실제로 답한 모델 이름을 상태 막대·해설 패널 머리에도
+  toast(r?.ok ? "AI 연결 시험 통과" : `AI 연결 시험 실패: ${r?.error || "알 수 없음"}`, !r?.ok, r?.ok ? 2600 : 8000);
 });
 
 /* ================================================================ 프로젝트 ================================================================ */
@@ -540,6 +587,7 @@ function scShowScene(r) {
   SC.spec.always_on ||= []; SC.spec.rules ||= [];
   if (typeof SC.spec.note === "string" && !$("#scGoal").value) $("#scGoal").value = SC.spec.note;
   scRenderSpec();
+  if (r.top_made) toast(`설비 위 카메라 ${r.top_made}대를 장면 파일에 넣었습니다(원본은 백업) — Factory IO는 이 장면을 다시 열 때부터 씁니다`, false, 7000);
   SC.layout = r.layout; SC.camBase = r.cam_base || 0; SC.camTag = r.cam_tag !== false; MAPVIEW.cam = -1; MAPVIEW.camWarned = false;
   scRenderMap();
   scMarkPicks(); scLiveTick();
@@ -765,7 +813,7 @@ async function openSceneDlg(path) {
   const l = await api("scene_scenes"), list = $("#scList");
   list.innerHTML = (l?.scenes || []).map((x) => `<option value="${esc(x.path)}">${esc(x.name)}</option>`).join("");
   const first = path || list.value;
-  if (first) scShowScene(await api("scene_info", first));
+  if (first) scShowScene(await api("scene_info", first, !!path));      // 사용자가 그 파일을 골라 열었으면(path) 위 카메라부터 만든다
   else { $("#scTags").innerHTML = `<div>이 PC에서 장면 파일을 찾지 못했습니다 — [다른 파일…]로 고르세요.</div>`; $("#scAi").textContent = ""; }
 }
 /* ---- 실물로 알아보기(오른쪽 칸): Factory IO 화면 + 입출력 목록. 센서는 지금 켜짐/꺼짐이 보이고(상자를 센서 앞에 가져가면 불이 들어온다),
@@ -794,6 +842,14 @@ function mapCamShow(next) {
   $$("[data-mapcams]").forEach((b) => { b.textContent = CAMSHOW[MAPVIEW.camShow]; b.classList.toggle("on", MAPVIEW.camShow !== "dim"); });
 }
 document.addEventListener("click", (e) => { if (e.target.closest("[data-mapcams]")) mapCamShow(true); });
+/* 아이템 점 숨기기(사용자: "아이템을 안 보이게 껐다 켜는 버튼 — 장비를 선택을 못 하잖아"): 점만 숨긴다(목록·추적은 그대로) */
+function mapItemsShow(toggle) {
+  if (toggle) lsSet("gx_map_items", lsGet("gx_map_items") === "0" ? "1" : "0");
+  const off = lsGet("gx_map_items") === "0";
+  MAPVIEW.maps.forEach((m) => m.svg.classList.toggle("items-off", off));
+  $$("[data-mapitems]").forEach((b) => { b.textContent = off ? "아이템 보이기" : "아이템 숨기기"; b.classList.toggle("on", off); });
+}
+document.addEventListener("click", (e) => { if (e.target.closest("[data-mapitems]")) mapItemsShow(true); });
 try { const v = JSON.parse(lsGet("gx_map_view") || "[0,false]"); MAPVIEW.rot = v[0] | 0; MAPVIEW.flip = !!v[1]; } catch (e) { /* 처음 */ }
 function mapTurn(rot, flip) {
   if (rot) MAPVIEW.rot = (MAPVIEW.rot + 1) % 4;
@@ -828,7 +884,7 @@ class LayoutMap {
     const idx = L.parts.map((p, k) => k).sort((x, y) => order[L.parts[x].kind] - order[L.parts[y].kind]);
     const cams = (L.cameras || []).map((c, i) => { if (camIsVar(c)) return ""; const [x, y] = this.xy(c.x, c.z); return `<g class="cam ${camKind(c)}${camMain(L, MAPVIEW.cam) === i ? " cur" : ""}" data-cam="${i}"><title>${esc(camNice(c))} — 눌러서 Factory IO 화면을 이 카메라로 (우클릭: 메뉴)</title><circle cx="${x}" cy="${y}" r="0.62"/><text x="${x}" y="${y + 0.27}">${camTag(L, i)}</text></g>`; }).join("");
     this.svg.innerHTML = idx.map((k) => shape(L.parts[k], k)).join("") + `<g class="route"></g><g class="camview"></g>` + cams + `<g class="marks"></g>`;
-    this.view(); this.setMarks(this.marks); this.camView(); this.setRoute(this.route); mapCamShow(false);
+    this.view(); this.setMarks(this.marks); this.camView(); this.setRoute(this.route); mapCamShow(false); mapItemsShow(false);
   }
   camView() {                                                // 지금 카메라가 어디에 서서 어디를 보는지: 카메라 자리(작은 점)에서 보는 점까지 굵은 선
     const g = this.svg.querySelector(".camview"), c = this.L?.cameras?.[MAPVIEW.cam];
@@ -1034,7 +1090,7 @@ function camTopOld(L) {                                      // 장면에 든 �
 }
 async function camTopMake(scene, redo) {
   if (TOPCAM.busy) return;
-  if (!confirm(redo ? "위에서 보는 카메라의 높이가 바뀌었습니다(더 높이, 더 넓게 — 컨베이어 여러 대가 한눈에).\n장면의 위 카메라를 새 높이로 다시 만들까요?\n\n· 원본은 백업하고, Factory IO에서 장면을 한 번 다시 엽니다(저장하지 않은 변경은 사라집니다)."
+  if (redo && !confirm(redo ? "위에서 보는 카메라의 높이가 바뀌었습니다(더 높이, 더 넓게 — 컨베이어 여러 대가 한눈에).\n장면의 위 카메라를 새 높이로 다시 만들까요?\n\n· 원본은 백업하고, Factory IO에서 장면을 한 번 다시 엽니다(저장하지 않은 변경은 사라집니다)."
     : "설비마다 '바로 위에서 보는 카메라'를 장면 파일에 만들어 둘까요?\n\n· 한 번 만들면 그다음부터는 설비를 누르는 즉시 그 설비 위에서 봅니다.\n· 원본은 백업하고, Factory IO에서 장면을 한 번 다시 엽니다(저장하지 않은 변경은 사라집니다).")) return;
   TOPCAM.busy = true;
   const r = await api("scene_top_cameras", scene || P.proj?.scene || null);
@@ -1044,6 +1100,17 @@ async function camTopMake(scene, redo) {
   lsSet("gx_fr_ok", "1");
   await fioRefresh(true, false, r.path || scene || "");
 }
+document.addEventListener("click", async (e) => {            // [카메라 촘촘히] — 위 카메라를 격자로 다시 깐다(묻지 않는다). 다시 연 뒤 Factory IO가 못 열었으면 백업으로(installAfterRefresh)
+  if (!e.target.closest("#fvCamDense") || TOPCAM.busy) return;
+  TOPCAM.busy = true;
+  const r = await api("scene_top_cameras", FVMAP.L?.path || P.proj?.scene || null);
+  TOPCAM.busy = false;
+  if (!r?.ok) { toast(r?.error || "카메라를 만들지 못했습니다", true, 7000); return; }
+  toast(`위 카메라 ${r.added}대를 깔았습니다(원본 백업) — Factory IO가 장면을 다시 엽니다`, false, 7000);
+  lsSet("gx_fr_ok", "1");
+  if (typeof QA !== "undefined") QA.installed = { path: r.path, backup: r.backup };
+  await fioRefresh(true, false, r.path);
+});
 function camGoPart(map, p) {                                 // 설비 → 위 카메라가 있으면 그것으로, 없으면 가장 가까운 저장 카메라 + (처음 한 번) 만들지 묻기
   const L = map.L, top = camTopOf(L, p);
   if (top >= 0 && camTopOld(L) && !TOPCAM.askedOld) { TOPCAM.askedOld = true; setTimeout(() => camTopMake(L?.path, true), 50); }
@@ -1128,12 +1195,22 @@ function camGestures(img) {
   let g = null;
   img.addEventListener("pointerdown", (e) => { if (fvMouseOn()) return; e.preventDefault(); img.setPointerCapture(e.pointerId); g = { x: e.clientX, y: e.clientY, ax: e.clientX, rot: e.button === 2 || e.shiftKey, turned: 0 }; img.classList.add("dragging"); });
   img.addEventListener("pointermove", (e) => {
+    if (g && !e.buttons) { g = null; img.classList.remove("dragging"); return; }      // 단추를 뗀 것을 놓쳤다(창 밖에서 뗌) — 끌기가 남아 마우스만 움직여도 카메라가 넘어가지 않게
+    if (g && !g.rot) {                                     // 끄는 동안 이어서 옮긴다(위 카메라가 촘촘히 깔려 있으면 60px마다 그쪽 이웃 카메라로 — 놓을 때까지 기다리지 않는다)
+      const L = camLayout(), dx = e.clientX - (g.px ?? g.x), dy = e.clientY - (g.py ?? g.y), d = Math.hypot(dx, dy);
+      if (d >= 60 && Date.now() - (g.at || 0) > 180 && L?.cameras?.some(camIsTop) && typeof camKeyMove === "function") {
+        g.px = e.clientX; g.py = e.clientY; g.at = Date.now(); g.moved = true;
+        camKeyMove(-dx / d, dy / d);                           // 그림을 오른쪽으로 끌면 왼쪽을 본다 · 아래로 끌면 위쪽(앞)을 본다
+      }
+      return;
+    }
     if (!g || !g.rot) return;
     const d = e.clientX - g.ax;
     if (Math.abs(d) >= 70) { g.ax = e.clientX; g.turned++; if (camEnsure()) camRot(d > 0 ? -1 : 1); }
   });
   const end = (e) => {
     if (!g) return; const dx = e.clientX - g.x, dy = e.clientY - g.y, was = g; g = null; img.classList.remove("dragging");
+    if (was.moved) return;                                    // 끄는 동안 이미 옮겼다
     if (!was.rot && Math.hypot(dx, dy) >= 40) camPan(dx, dy);
     else if (!was.rot && Math.hypot(dx, dy) < 8 && typeof qaVideoClick === "function") qaVideoClick(e, img);   // 그냥 누름 = 그 자리의 아이템 짚기(QA 중)
   };
@@ -1352,6 +1429,11 @@ function mapMenu(map, ev, scene, after) {
   if (map === FVMAP && typeof qaAddEmitter === "function")    // 프로젝트의 배치도: 고른 자리에 팔레트 Emitter를 만들어 넣는다(장면 파일을 고침)
     items.push({ label: "여기에 팔레트 Emitter 넣기 (장면 파일에 만들어 넣음)", run: () => qaAddEmitter(false, { x: at.x, z: at.z }) },
                { label: "여기에 팔레트 Emitter 넣기 — 사본 장면에 시험", run: () => qaAddEmitter(true, { x: at.x, z: at.z }) });
+  if (map === FVMAP && typeof mentionAdd === "function") {     // 프로젝트의 배치도: 설비를 QA 채팅에 언급으로(mention.js) — 고른 것이 여럿이면 한 번에
+    const sel = (QA.queue || []).filter((i) => L.parts[i]);
+    if (part) items.unshift({ label: `QA 채팅에 언급 — ${mentionLabel(part)}`, run: () => mentionAdd(part.i) });
+    if (sel.length > 1) items.splice(part ? 1 : 0, 0, { label: `고른 설비 ${sel.length}개를 QA 채팅에 언급`, run: () => mentionAdd(sel) });
+  }
   const inLine = (i) => SC.route.parts.includes(i) || [...(SC.route.feeders || []), ...(SC.route.branches || [])].some((x) => (x.parts || []).includes(i));
   if (map === SCMAP && part && SC.route && !inLine(part.i) && (part.kind === "conveyor" || /Sorter|Turntable|Transfer/.test(part.prefab)))
     items.unshift({ label: `여기서 갈라지는 분기로 넣기 — ${(part.tags?.[0]?.name || part.prefab).split(" | ")[0]}`, run: () => scBranchAt(part.i) });
@@ -1634,7 +1716,7 @@ $("#scSpec").addEventListener("click", (e) => {
   else if (b.dataset.spnew === "set") spStructural(() => (spStepsOf(b.dataset.base || "")[+b.dataset.k].sets ||= []).push({ dev: "", value: 0 }));
 });
 const spFilled = () => !!SC.spec?.steps?.some((s) => (s.outs || []).length || s.until?.dev || s.until?.sec);
-$("#scList").addEventListener("change", async (e) => scShowScene(await api("scene_info", e.target.value)));
+$("#scList").addEventListener("change", async (e) => scShowScene(await api("scene_info", e.target.value, true)));
 $("#scPick").addEventListener("click", async () => scShowScene(await api("scene_pick")));
 /* AI가 묻는 것(파이썬 flowauto._questions): 답 하나로 그 설비를 채울 수 있는 질문들 → 답을 '추가 설명'에 "답: 질문 → 답" 줄로 붙여 다시 채우게 한다.
    사용자: (실제 AI의 '채우지 못한 것'을 보고) "이젠 이런다" — 글로만 나오면 답할 길이 없다. [기본값으로 알아서]는 AI가 권한 값·합리적인 기본값으로 정하게 한다(정한 값은 알려 준다). */
@@ -3146,7 +3228,7 @@ async function qaFixAsk(problem, shown, probe) {
   if (QA.fix.state === "asking" || Tutor.busy) return;
   let extra = $("#tutorInput").value.trim(); if (extra) { $("#tutorInput").value = ""; syncClear($("#tutorInput")); }
   const notes = [...(QA.notes || []), extra].filter(Boolean);      // 대기에 올려 둔 피드백 + 지금 칸에 적힌 것 — 이번 수정에 같이 보낸다
-  if (QA.notes?.length) { QA.notes = []; if (typeof qaNotesPaint === "function") qaNotesPaint(); }
+  if (QA.notes?.length) { QA.notes = []; if (typeof qaNotesTakeImgs === "function") QA.pendingImgs = [...(QA.pendingImgs || []), ...qaNotesTakeImgs()]; if (typeof qaNotesPaint === "function") qaNotesPaint(); }
   if (notes.length) problem += "\n[사용자가 적어 둔 피드백 — 눈으로 본 사실이다. 이번 수정에서 반드시 다룰 것]\n" + notes.map((n) => "- " + n).join("\n");
   extra = notes.join(" / ");
   /* 모든 'AI에게 고치게'는 도구를 쥔 AI(items.js qaAgentAsk)로 간다 — 아래의 예전 길(수정안만 받아 적용: design_fix)은 태그 잇기·실험·장면 고치기를 못 해
@@ -3184,6 +3266,7 @@ function qaSend() {                                          // QA 입력칸에�
     if (note && typeof qaNoteAdd === "function") { input.value = ""; syncClear(input); qaNoteAdd(note); }
     return;
   }
+  QA.typed = !!note;                                         // 사용자가 채팅 칸에 직접 적은 피드백이다 → 그 답·보고 위에 "↳ '…'에 대한 답"을 붙인다(단추로 시킨 일에는 안 붙인다)
   if (typeof qaItemSend === "function" && QA.item != null) { input.value = ""; syncClear(input); qaItemSend(note); return; }   // 아이템을 짚었다 → 그 아이템의 문제로
   if (!note) { toast("무엇을 할지 적으세요 — 본 문제(컨베이어가 멈춰서 부품이 서 있다) · 바꿀 것(초록 베이스는 푸셔 0으로 밀어 내 줘) · 조건 추가", true, 6000); input.focus(); return; }
   input.value = ""; syncClear(input);
@@ -4087,7 +4170,7 @@ onReady(async () => {
   KEYS = r.keys;
   applyTheme(S.settings.theme);
   applyFontScale(S.settings.font_scale);
-  renderTop(r);
+  renderTop(r); aiStatusPaint();
   initClearables();
   renderRecent(); renderMap(); fillFio();
   applyAiVisible(); renderMenubar(); renderNav();

@@ -7,6 +7,7 @@ API 키 없이 사용자의 구독(Claude Pro/Max · ChatGPT Plus/Pro · Google 
 옵션은 각 도구의 도움말·설명서로 확인한 것만 쓴다. 명령줄 인자에는 고정된 짧은 글만 넣고(Windows .cmd 중계 파일의 따옴표 문제),
 질문·지시는 모두 표준 입력으로 보낸다. 창 없는 앱(pythonw)에서 콘솔 창이 번쩍이지 않게 CREATE_NO_WINDOW로 띄운다.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -25,6 +26,15 @@ TOOLS = {
                "install": "npm install -g @google/gemini-cli", "login": [],
                "login_note": "처음 켜면 로그인 방법을 묻습니다 — 'Sign in with Google'을 골라 브라우저에서 로그인한 뒤 창을 닫으세요."},
 }
+# 화면에서 고를 수 있는 모델(사용자: "유저가 어떤 모델로 돌릴 건지도 선택하게") — 도구의 도움말에서 확인한 이름만. "" = 도구가 고르는 기본.
+# Claude Code: `claude --help`의 --model "alias for the latest model (e.g. 'fable', 'opus', or 'sonnet') or a model's full name"(2.1.x).
+# Codex·Gemini CLI는 이 PC에 없어 이름을 확인하지 못했다 — 기본 또는 직접 입력.
+MODELS = {
+    "claude": [("", "기본 — 도구가 고르는 모델"), ("fable", "Fable (최신)"), ("opus", "Opus (최신)"), ("sonnet", "Sonnet (최신)")],
+    "codex": [("", "기본 — 도구가 고르는 모델")],
+    "gemini": [("", "기본 — 도구가 고르는 모델")],
+}
+LAST_MODEL: dict = {}                                        # 도구 → 마지막으로 실제 답한 모델의 정식 이름(도구가 알려 준 것 — 'claude-fable-5-2')
 _SYSTEM_ARG = "You are an assistant inside the GXW Ladder desktop app. Follow the instructions in the user message exactly and reply with text only."
 _NO_WINDOW = 0x08000000 if os.name == "nt" else 0          # CREATE_NO_WINDOW
 _NEW_CONSOLE = 0x00000010 if os.name == "nt" else 0         # CREATE_NEW_CONSOLE
@@ -55,8 +65,27 @@ def find(tool):
 
 def status():
     """화면에 보일 도구별 상태: 설치됐는지·경로·설치 명령·로그인 안내"""
-    return {k: {"name": t["name"], "plan": t["plan"], "path": find(k), "install": t["install"], "login_note": t["login_note"]}
+    return {k: {"name": t["name"], "plan": t["plan"], "path": find(k), "install": t["install"], "login_note": t["login_note"],
+                "models": [{"id": i, "label": lb} for i, lb in MODELS.get(k, [])], "last_model": LAST_MODEL.get(k, "")}
             for k, t in TOOLS.items()}
+
+
+def login_state(tool):
+    """그 도구에 로그인돼 있는가 → {known, logged_in, plan, method}. AI를 부르지 않고 도구의 상태 명령으로만 본다(0.5초쯤).
+    Claude Code는 `claude auth status`(JSON: loggedIn · subscriptionType · authMethod — 2.1.x에서 확인). 계정 이름·메일은 돌려주지 않는다.
+    다른 도구는 상태 명령을 확인하지 못해 known False(연결 시험으로만 알 수 있다)."""
+    out = {"known": False, "logged_in": None, "plan": "", "method": ""}
+    exe = find(tool) if tool in TOOLS else None
+    if not exe or tool != "claude":
+        return out
+    try:
+        r = subprocess.run([exe, "auth", "status"], capture_output=True, timeout=12, creationflags=_NO_WINDOW, cwd=str(Path.home()))
+        d = json.loads(r.stdout.decode("utf-8", "replace") or "{}")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return out
+    if not isinstance(d, dict) or "loggedIn" not in d:
+        return out
+    return {"known": True, "logged_in": bool(d.get("loggedIn")), "plan": str(d.get("subscriptionType") or ""), "method": str(d.get("authMethod") or "")}
 
 
 def _prompt_text(msgs):
@@ -77,7 +106,8 @@ def _prompt_text(msgs):
 
 def _args(tool, exe, model, out_file):
     if tool == "claude":
-        a = [exe, "-p", "--output-format", "text", "--tools", "", "--no-session-persistence", "--system-prompt", _SYSTEM_ARG]
+        # json = 답 글(result)과 **실제로 답한 모델**(modelUsage의 열쇠)을 같이 준다(2.1.x에서 확인) — text로는 어떤 모델이 답했는지 알 수 없다
+        a = [exe, "-p", "--output-format", "json", "--tools", "", "--no-session-persistence", "--system-prompt", _SYSTEM_ARG]
         return a + (["--model", model] if model else [])
     if tool == "codex":
         a = [exe, "exec", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never", "-o", out_file]
@@ -107,6 +137,8 @@ def run(tool, msgs, model="", timeout=180):
         err = r.stderr.decode("utf-8", "replace").strip()
         if tool == "codex" and os.path.exists(out_file):
             out = Path(out_file).read_text(encoding="utf-8", errors="replace").strip()
+        if tool == "claude":
+            out, err = _claude_json(out, err)
     if r.returncode != 0 or not out:
         msg = (err or out)[-400:]
         if any(w in msg.lower() for w in ("login", "log in", "sign in", "authenticat", "unauthorized", "api key", "credential", "oauth")):
@@ -115,6 +147,32 @@ def run(tool, msgs, model="", timeout=180):
             raise CliError(f"{t['name']} 구독 사용 한도에 걸렸습니다. 잠시 뒤 다시 하세요. ({msg[-160:]})")
         raise CliError(f"{t['name']} 오류 (코드 {r.returncode}): {msg or '답이 비어 있습니다'}")
     return out
+
+
+def model_of(usage) -> str:
+    """Claude Code가 알려 준 modelUsage({모델 이름: 쓴 양}) → 답한 모델(여럿이면 출력 토큰이 가장 많은 것)"""
+    if not isinstance(usage, dict) or not usage:
+        return ""
+    # 도구가 곁일(제목 짓기 따위)에 작은 모델을 같이 쓰면 열쇠가 둘이 된다 — 대화를 맡은 모델은 읽은 글(시스템 글 포함)이 가장 많은 쪽이다
+    size = lambda v: sum(int(v.get(k) or 0) for k in ("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")) if isinstance(v, dict) else 0      # noqa: E731
+    return max(usage, key=lambda k: size(usage[k]))
+
+
+def _claude_json(out: str, err: str):
+    """`--output-format json`의 답 → (답 글, 오류 글). 실제 모델은 LAST_MODEL['claude']에. JSON이 아니면 그대로(예전 판·오류 글)."""
+    try:
+        d = json.loads(out)
+    except ValueError:
+        return out, err
+    if isinstance(d, list):                                   # 판에 따라 사건 목록으로 오기도 한다 — 마지막 result
+        d = next((x for x in reversed(d) if isinstance(x, dict) and x.get("type") == "result"), {})
+    if not isinstance(d, dict) or "result" not in d:
+        return out, err
+    m = model_of(d.get("modelUsage"))
+    if m:
+        LAST_MODEL["claude"] = m
+    text = str(d.get("result") or "").strip()
+    return ("", text or err) if d.get("is_error") else (text, err)
 
 
 def open_login(tool):

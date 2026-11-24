@@ -63,3 +63,38 @@ def test_agent_tools_are_registered_with_levels():
         assert names[n] == "control" and hasattr(mcp_server.Control, n)
     assert names["gxw_screenshot"] == "read" and names["gxw_scene_move"] == "setup" and names["gxw_fio_refresh"] == "control"
     assert "Clamped" in qaagent.PLAYBOOK and "gxw_stock_scene" in qaagent.PLAYBOOK
+
+
+def test_feedback_sent_while_working_rides_on_the_next_tool_answer():
+    """하는 중에 온 피드백은 끊지 않고 다음 도구의 답 끝에 붙어 간다(한 번만) — 지켜보는 도구는 그동안 기다리지 않는다"""
+    import types
+    import app
+    import mcp_server
+    api = app.Api.__new__(app.Api)
+    api._agent_notes, api._user_imgs = [], []
+    api._agent = types.SimpleNamespace(state="running", _add=lambda *a: None, view=lambda since=0: {})
+    api._decode_images = lambda imgs: []
+    assert app.Api.qa_agent_note(api, "  ", None) == {"ok": False}
+    r = app.Api.qa_agent_note(api, "그 컨베이어 말고 푸셔를 봐", None)
+    assert r == {"ok": True, "id": 1}
+    srv = mcp_server.McpServer.__new__(mcp_server.McpServer)
+    srv.api = api
+    first = srv._user_note()
+    assert "사용자가 방금 보낸 피드백" in first and "푸셔를 봐" in first
+    assert srv._user_note() == ""                             # 한 번 읽히면 다시 붙지 않는다
+    assert app.Api.qa_agent_poll(api)["notes_read"] == [1]
+    api._agent.state = "done"                                  # 끝난 뒤에는 받지 않는다(화면이 대기에 둔다)
+    assert app.Api.qa_agent_note(api, "늦은 말", None) == {"ok": False}
+
+
+def test_manual_fix_diff_names_what_the_user_moved():
+    import app
+    part = lambda i, key, x, z, fx=1.0, fz=0.0, name="QC | Belt": {"i": i, "key": key, "prefab": "BeltConveyor2M", "x": x, "z": z, "y": 0.0, "fx": fx, "fz": fz,
+                                                                    "tags": [{"name": name}]}  # noqa: E731
+    before = app.Api._layout_snap({"parts": [part(0, "A", 1.0, 2.0), part(1, "B", 5.0, 2.0), part(2, "C", 9.0, 2.0, name="Out | Belt")]})
+    after = app.Api._layout_snap({"parts": [part(0, "A", 1.0, 2.0), part(1, "B", 5.25, 2.0, 0.0, 1.0), part(2, "D", 3.0, 4.0, name="New | Sensor")]})
+    ch = {c["kind"]: c for c in app.Api.layout_diff(before, after)}
+    assert set(ch) == {"moved", "added", "removed"}
+    assert "x +0.25 m" in ch["moved"]["text"] and "방향 +x → +z" in ch["moved"]["text"] and ch["moved"]["name"] == "QC"
+    assert ch["added"]["name"] == "New" and ch["removed"]["name"] == "Out"
+    assert app.Api.layout_diff(before, before) == []

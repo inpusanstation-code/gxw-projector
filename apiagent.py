@@ -185,6 +185,11 @@ class Agent(threading.Thread):
         self.t0, self.calls = time.time(), 0
         self._stop_ev = threading.Event()
         self.wire = wire
+        try:                                                  # 이번에 답하는 모델(설정에서 고른 이름 그대로 — API는 그 이름으로 부른다)
+            cfg = api._settings.get()
+            self.model = str(cfg.get(f"{cfg.get('provider')}_model") or "")
+        except Exception:  # noqa: BLE001
+            self.model = ""
 
     view = qaagent.Agent.view
     _add = qaagent.Agent._add

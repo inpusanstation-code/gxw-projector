@@ -152,3 +152,41 @@ def test_an_item_missed_at_the_start_is_picked_up_at_the_next_sensor_that_sees_p
     t.feed({**v, "X1": True, "X3": False}, 12)                # 사이의 X2를 못 봤어도 부품을 보는 센서면 그 아이템을 넘긴다(새로 만들지 않는다)
     two = sorted(t.view(13), key=lambda i: i["id"])
     assert len(two) == 2 and two[1]["at"]["dev"] == "X3"
+
+
+def test_item_keeps_its_number_across_split_lines():
+    """줄을 구간으로 나눈 설계: 앞 줄의 마지막 센서 = 다음 줄의 첫 센서 → 새 아이템을 만들지 않고 같은 아이템이 넘어간다(줄 처리 순서와 상관없이)."""
+    import itemtrack
+    mk = lambda *d: [{"dev": x, "edge": "on", "k": i} for i, x in enumerate(d)]      # noqa: E731
+    for order in ((("A", mk("S1", "S2", "S3")), ("B", mk("S3", "S4")), ("C", mk("S4", "S5"))),
+                  (("B", mk("S3", "S4")), ("C", mk("S4", "S5")), ("A", mk("S1", "S2", "S3")))):
+        t = itemtrack.Tracker([c for _n, c in order], {}, [n for n, _c in order], counted=[False] * 3, prefabs={})
+        v, now, seen = {f"S{i}": False for i in range(1, 6)}, 100.0, []
+        t.feed(v, now)
+        for s in ("S1", "S2", "S3", "S4", "S5"):
+            now += 2; v[s] = True; t.feed(v, now); now += 0.7; v[s] = False; t.feed(v, now)
+            vw = t.view(now)
+            assert len(vw) == 1 and vw[0]["id"] == 1                 # 끝까지 아이템 하나, 번호 그대로
+            seen.append((vw[0]["line_name"], vw[0]["state"]))
+        assert seen == [("A", "moving"), ("A", "moving"), ("B", "moving"), ("C", "moving"), ("C", "done")]
+        assert vw[0]["path"] == ["A", "B"] and not vw[0]["merged"] or vw[0]["line"] > 0
+
+
+def test_item_pushed_out_is_done_when_its_line_goes_back_to_idle():
+    # 검사 줄(시작 X1)과 불량 배출 줄(조건으로 시작 — X1을 기다렸다가 푸셔 X2·X3)이 같은 센서를 본다
+    cps = [[{"dev": "X1", "edge": "on", "k": 0}, {"dev": "X9", "edge": "on", "k": 1}],
+           [{"dev": "X1", "edge": "on", "k": 1}, {"dev": "X2", "edge": "on", "k": 3}, {"dev": "X3", "edge": "on", "k": 4}]]
+    t = itemtrack.Tracker(cps, prefabs={"X1": "DiffuseSensor Photoelectric", "X9": "Photoelectric"})
+    v = {"X1": False, "X9": False, "X2": False, "X3": False}
+    t.feed({**v, "_steps": [0, 0]}, 100.0)
+    t.feed({**v, "X1": True, "_steps": [1, 0]}, 101.0)        # 좋은 제품: 불량 줄은 쉬는 중 → 그 줄에 헛것을 만들지 않는다
+    assert [(it["line"], it["idx"]) for it in t.items] == [(0, 0)]
+    t.feed({**v, "X9": True, "_steps": [1, 0]}, 103.0)
+    t.feed({**v, "_steps": [0, 0]}, 104.0)
+    t.feed({**v, "_steps": [0, 1]}, 110.0)                    # 불량 판정 → 불량 줄이 X1을 기다린다
+    t.feed({**v, "X1": True, "_steps": [0, 2]}, 111.0)
+    bad = [it for it in t.items if it["line"] == 1]
+    assert len(bad) == 1 and not bad[0]["done"]
+    t.feed({**v, "X2": False, "_steps": [0, 3]}, 112.0)
+    t.feed({**v, "_steps": [0, 0]}, 115.0)                    # 푸셔가 밀고 돌아와 줄이 0단계로 → 그 아이템은 나갔다
+    assert bad[0]["done"] and not any(x["stuck"] for x in t.view(400.0))

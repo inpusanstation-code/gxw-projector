@@ -55,6 +55,42 @@ def simple_of(cond):
     return None
 
 
+def nice_text(c: dict, names: dict, spec: dict | None) -> str:
+    """조건을 사람 말로 — 순서 회로의 안쪽 레지스터(단계 D200+20n · 완료 횟수 D210+20n)는 장치 번호 대신 줄 이름으로("'검사·분류' 구간이 3단계일 때")"""
+    try:
+        d = str(c.get("dev") or "").upper()
+        if c.get("type") == "cmp" and d[:1] == "D" and d[1:].isdigit() and 200 <= int(d[1:]) < 200 + 20 * (flowgen.LINE_MAX + 1) and "ref" not in c:
+            n, r = divmod(int(d[1:]) - 200, 20)
+            lines = (spec or {}).get("lines") or []
+            lname = "본 흐름" if n == 0 else (lines[n - 1].get("name") if n - 1 < len(lines) else "") or f"병렬 줄 {n}"
+            op = {"=": "", "<>": "가 아닐 때", "<": " 앞일 때", "<=": " 이하일 때", ">": " 뒤일 때", ">=": " 이상일 때"}.get(c.get("op"), "")
+            if r == 0:
+                v = c.get("value")
+                if c.get("op") == "=":
+                    return f"'{lname}' 구간이 " + ("쉬는 중일 때" if v == 0 else f"{v}단계일 때")
+                if c.get("op") == "<" and v == 1:
+                    return f"'{lname}' 구간이 쉬는 중일 때"
+                return f"'{lname}' 구간의 단계가 {v}{op}"
+            if r == 10:
+                return f"'{lname}' 구간의 완료 횟수 {c.get('op')} {c.get('value')}"
+        return flowgen._cond_text(c, {k: v.split(" | ")[-1] for k, v in (names or {}).items()})
+    except (KeyError, TypeError, ValueError):
+        return "(다른 조건)"
+
+
+def split_cond(cond, sens_devs):
+    """조건 → (화면의 간단한 칸에 보일 것 simple, 그 밖에 함께 걸린 조건들 extras). '모두' 조건이면 곁의 센서를 보는 첫 조건이 simple, 나머지는 extras —
+    AI가 조건을 여럿으로 묶어 넣어도 그 가운데 센서 기준은 화면에 표시된다(사용자: "AI가 설정한 것도 그대로 여기에 같이 뜨게")."""
+    if isinstance(cond, dict) and cond.get("type") == "all":
+        cs = [c for c in cond.get("conds") or [] if isinstance(c, dict)]
+        for i, c in enumerate(cs):
+            s = simple_of(c)
+            if s and str(s.get("dev") or "").upper() in sens_devs:
+                return s, cs[:i] + cs[i + 1:]
+        return None, cs
+    return simple_of(cond), []
+
+
 def points(layout: dict, spec: dict | None, names: dict | None = None) -> list[dict]:
     names, spec = names or {}, spec or {}
     parts = layout.get("parts") or []
@@ -109,7 +145,13 @@ def points(layout: dict, spec: dict | None, names: dict | None = None) -> list[d
                 me["text"] = flowgen._cond_text(used["cond"], names)
             except (KeyError, TypeError):
                 me["text"] = ""
-            me["simple"] = simple_of(used["cond"])
+            if used["cond"].get("type") == "all":           # 묶인 조건은 하나씩 사람 말로(안쪽 레지스터는 줄 이름으로)
+                me["text"] = " 그리고 ".join(nice_text(c, names, spec) for c in used["cond"].get("conds") or [] if isinstance(c, dict))
+            me["simple"], extras = split_cond(used["cond"], {s["dev"] for s in sens})
+            me["extra_conds"] = extras
+            me["extra"] = []
+            for c in extras:
+                me["extra"].append(nice_text(c, names, spec))
         out.append(me)
     return out
 
@@ -128,7 +170,10 @@ def cond_of(simple: dict, sensors: list[dict]) -> dict:
     except (TypeError, ValueError):
         raise ValueError("값은 숫자로 적으세요") from None
     if not vals:
-        raise ValueError("값을 하나 이상 고르세요")
+        if s.get("values"):                                   # 값 이름을 체크로 고르는 센서에서 모두 해제 = 어느 값에도 움직이지 않는다(사용자: "선택 해제했을 때도 적용되게")
+            import routines
+            return dict(routines.NEVER)
+        raise ValueError("값을 적으세요")
     if op in ("on", "off", ""):
         op = "="
     if op not in flowgen.OPS:

@@ -7,8 +7,8 @@
         scene = Factory IO 장면 설정(Emitter · Remover · 센서 감지 거리 — Api.part_settings_apply → Factory IO 다시 열기)
         align = 자리 맞추기(틈 · 중심 줄 어긋남 · 푸셔 같은 설비의 자리 — Api.align_plan / align_apply → Factory IO 다시 열기)
    색은 CSS 토큰만(app.css .eq-*). */
-const EQ = { tab: "sort", info: null, sets: {}, plan: null, multi: null };
-const EQ_TABS = [["sort", "설비별 분류 · 동작"], ["multi", "여러 곳으로 나누기"], ["scene", "Factory IO 설정"], ["align", "자리 맞추기"]];
+const EQ = { tab: "trig", info: null, sets: {}, plan: null, multi: null };
+const EQ_TABS = [["trig", "움직이는 조건"], ["sort", "설비별 분류 · 동작"], ["multi", "여러 곳으로 나누기"], ["scene", "Factory IO 설정"], ["align", "자리 맞추기"]];
 const PART_KO = { BoxS: "상자 소", BoxM: "상자 중", BoxL: "상자 대", PalletizingBox: "적재 상자", RawMaterialBlue: "원료 파랑", RawMaterialGreen: "원료 초록", RawMaterialMetal: "원료 금속",
   ProductBaseBlue: "베이스 파랑", ProductBaseGreen: "베이스 초록", ProductBaseMetal: "베이스 금속", ProductLidBlue: "뚜껑 파랑", ProductLidGreen: "뚜껑 초록", ProductLidMetal: "뚜껑 금속",
   StackableBox: "쌓는 상자", Pallet: "팔레트", SquarePallet: "정사각 팔레트" };
@@ -18,7 +18,7 @@ const eqShort = (n) => String(n || "").split(" | ").pop();
 function eqTabsHTML() {
   return `<nav class="eq-tabs">` + EQ_TABS.map(([k, t]) => `<button data-eqtab="${k}" class="${k === EQ.tab ? "on" : ""}">${t}</button>`).join("") + `</nav>`;
 }
-function eqPanesHTML() { return EQ_TABS.slice(1).map(([k]) => `<div class="eq-pane" data-eqpane="${k}" hidden></div>`).join(""); }
+function eqPanesHTML() { return EQ_TABS.filter(([k]) => k !== "sort").map(([k]) => `<div class="eq-pane" data-eqpane="${k}" hidden></div>`).join(""); }
 async function eqInfo(force) {
   if (!EQ.info || force) { const r = await api("equip_info"); EQ.info = r?.ok ? r : null; }
   return EQ.info;
@@ -29,6 +29,7 @@ async function eqShow(tab) {
   EQ.tab = tab;
   $$("[data-eqtab]", d).forEach((b) => b.classList.toggle("on", b.dataset.eqtab === tab));
   $$("[data-eqpane]", d).forEach((p) => { p.hidden = p.dataset.eqpane !== tab; });
+  if (tab === "trig") await eqTrigRender();                     // trig.js — 설비마다 무엇이 켜고 끄는가 · 투입 속도
   if (tab === "multi") await eqMultiRender();
   if (tab === "scene") await eqSceneRender();
   if (tab === "align") await eqAlignRender();
@@ -74,16 +75,16 @@ function eqRtHTML(rt, pt) {
   const mine = pt?.used?.where === "line" && String(pt.used.label || "").includes("루틴 · ");
   const warn = pt?.used && !mine ? `<p class="eq-warn">설계가 이미 이 설비를 움직이고 있습니다(${esc(pt.used.label)}). 루틴을 넣으면 그것과 함께 켜집니다`
     + (pt.used.where === "rule" ? ` — <label><input type="checkbox" data-rtreplace="${pt.used.n}" checked> 그 '늘 보는 분류'는 빼고 이 루틴으로 바꾸기</label>` : " — 겹치면 위의 간단한 기준만 쓰거나 AI에게 정리를 시키세요.") + `</p>` : "";
-  return `<p class="eq-sub"><b>${esc(rt.kind_ko)}의 기본 동작</b> — ${esc(rt.why)}. 아래 순서대로 움직입니다.</p>${warn}`
+  return `<p class="eq-sub"><b>${esc(rt.kind_ko)}의 기본 동작</b> — ${esc(rt.why)}. 아래 순서대로 움직입니다.${rt.edited ? ` <span class="eq-edited">AI나 다른 곳에서 고친 내용이 반영돼 있습니다 — 아래가 지금 설계 그대로입니다</span>` : ""}</p>${warn}`
     + `<div class="eq-flow">`
-    + `<div class="eq-step"><b>① 언제</b><div><div class="eq-terms">${terms.map((t, i) => eqTermHTML(t, rt.sens, i > 0)).join("")}</div><button class="pane-btn" data-termadd>＋ 조건 추가 (그리고)</button><small>모두 맞을 때 시작합니다 — 예: 도착 센서 켜짐 + 비전 값 = 초록 원료</small></div></div>`
+    + `<div class="eq-step"><b>① 언제</b><div><div class="eq-terms">${terms.map((t, i) => eqTermHTML(t, rt.sens, i > 0)).join("")}</div><button class="pane-btn" data-termadd>＋ 조건 추가 (그리고)</button>${(rt.keep_text || []).length ? `<div class="eq-keep">함께 걸린 조건(그대로 둡니다): ${rt.keep_text.map((t) => `<b>${esc(t)}</b>`).join(" · ")}</div>` : ""}<small>모두 맞을 때 시작합니다 — 예: 도착 센서 켜짐 + 비전 값 = 초록 원료</small></div></div>`
     + `<div class="eq-step"><b>② 기다림</b><div><input type="number" data-rt="delay" min="0" step="0.1" value="${esc(o.delay ?? 0)}"> 초 <small>센서에서 설비 앞까지 가는 시간(0 = 바로)</small></div></div>`
     + `<div class="eq-step"><b>③ 켤 출력</b><div class="eq-chips">${rt.outs.map((x) => `<label><input type="checkbox" data-rtout value="${esc(x.dev)}" ${(o.outs || []).includes(x.dev) ? "checked" : ""}>${esc(x.name)} <small>${esc(x.dev)}</small></label>`).join("")}</div></div>`
     + `<div class="eq-step"><b>④ 얼마나</b><div>${eqWaitHTML("hold", o.hold || { type: "time", sec: 1 }, rt.ins, false)}<small>푸셔는 '앞 한계 센서가 켜질 때까지'가 가장 확실합니다</small></div></div>`
     + `<div class="eq-step"><b>⑤ 돌아오기</b><div>${eqWaitHTML("back", o.back, rt.ins, true)}<small>출력을 끄고 제자리로 돌아올 때까지</small></div></div>`
     + `<div class="eq-step"><b>⑥ 다음 부품</b><div><label><input type="checkbox" data-rt="rearm" ${o.rearm ? "checked" : ""}> ①의 센서가 풀릴 때까지 기다렸다가 다음 부품을 받기</label><small>같은 부품에 두 번 움직이지 않게</small></div></div>`
     + `</div><div class="eq-acts">${rt.saved ? `<span class="eq-sub">지금: ${esc(rt.text)}</span>` : `<span class="eq-sub">아직 루틴 없음 — 위는 이 설비에 맞춘 첫 값입니다</span>`}<span class="grow"></span>`
-    + (rt.saved ? `<button class="btn small" data-rtoff>루틴 끄기</button>` : "") + `<button class="btn small" data-rtfit title="이 설비가 컨베이어에 맞게 놓였는지 봅니다(허공을 밀면 자리가 틀린 것)">자리 점검</button><button class="btn primary small" data-rtapply>루틴 적용</button></div>`;
+    + (rt.saved ? `<button class="btn small" data-rtoff>루틴 끄기</button>` : "") + `<button class="btn small" data-rtfit title="이 설비가 컨베이어에 맞게 놓였는지 봅니다(허공을 밀면 자리가 틀린 것)">자리 점검</button>${rt.saved ? "" : '<label class="tg-chk eq-rtuse" title="체크하고 창 아래의 [적용]을 누르면 이 동작을 설계에 넣습니다"><input type="checkbox" data-rtuse> 이 동작을 넣기</label>'}</div>`;
 }
 function eqRtRead(box) {
   const hold = eqWaitRead($('[data-wait="hold"]', box)), back = eqWaitRead($('[data-wait="back"]', box));
@@ -95,6 +96,8 @@ async function eqRtToggle(card) {
   if (!box.hidden) { box.hidden = true; return; }
   const info = await eqInfo(), part = +card.dataset.sopart, rt = info?.routines.find((r) => r.part === part), pt = SORT.pts.find((p) => p.part === part);
   box.hidden = false;
+  delete box.dataset.off; delete box.dataset.base;
+  setTimeout(() => { if (rt && !box.hidden) { box.dataset.base = JSON.stringify(eqRtRead(box)); if (typeof sortDirtyPaint === "function") sortDirtyPaint(); } }, 0);
   box.innerHTML = rt ? eqRtHTML(rt, pt) : `<p class="eq-sub">이 설비는 켜고 끄는 출력이 없거나(값으로 움직이는 설비) 아직 이어져 있지 않아 여기서 루틴을 만들 수 없습니다 — 위 기준을 정해 [적용]하면 AI가 넣습니다.</p>`;
 }
 async function eqRtClick(e, card) {
@@ -102,16 +105,24 @@ async function eqRtClick(e, card) {
   if (e.target.closest("[data-termadd]")) { $(".eq-terms", box).insertAdjacentHTML("beforeend", eqTermHTML({ dev: rt.sens.find((s) => s.kind === "num")?.dev || rt.sens[0]?.dev }, rt.sens, true)); return; }
   if (e.target.closest("[data-termdel]")) { e.target.closest(".eq-term").remove(); return; }
   if (e.target.closest("[data-rtfit]")) { EQ.fitPart = part; eqShow("align"); return; }
-  const off = e.target.closest("[data-rtoff]");
-  if (!off && !e.target.closest("[data-rtapply]")) return;
-  const opts = off ? { ...rt.opts, on: false } : { ...eqRtRead(box), kind: rt.kind };
+  const off = e.target.closest("[data-rtoff]");             // 끄기도 바로 넣지 않는다 — 표시만 하고 창 아래의 [적용] 하나로(사용자: "하나만 넣으라고 … 적용 하나만 누르면 되잖아")
+  if (off) { if (box.dataset.off) delete box.dataset.off; else box.dataset.off = "1"; off.textContent = box.dataset.off ? "끄기 취소" : "루틴 끄기"; off.classList.toggle("on", !!box.dataset.off); }
+}
+function eqRtDirty(card) {                                    // 펼쳐 둔 [자세히 설정]에 적용할 것이 있는가
+  const box = $(".eq-rt", card); if (!box || box.hidden || box.dataset.base === undefined) return false;
+  if (box.dataset.off) return true;
+  const use = $("[data-rtuse]", box);
+  return use ? use.checked : JSON.stringify(eqRtRead(box)) !== box.dataset.base;
+}
+async function eqRtApply(card) {                              // → {ok, text} | {error}
+  const box = $(".eq-rt", card), part = +card.dataset.sopart, rt = EQ.info?.routines.find((r) => r.part === part);
+  if (!rt) return { error: "설비를 찾지 못했습니다" };
+  const off = !!box.dataset.off, opts = off ? { ...rt.opts, on: false } : { ...eqRtRead(box), kind: rt.kind, keep: rt.opts?.keep || [] };
   const rep = $("[data-rtreplace]:checked", box);
   if (rep) opts.replace_rule = +rep.dataset.rtreplace;
   const r = await api("equip_routine_set", rt.key, opts);
-  if (!r?.ok) { if (r?.error) alert(r.error); return; }
-  toast(off ? `${rt.name}의 루틴을 껐습니다` : `루틴을 넣고 래더를 다시 만들었습니다 — ${rt.name}: ${r.text}`, false, 7000);
-  await fixRefresh(); if ($("#fixUndo")) $("#fixUndo").disabled = false;
-  sortOpen();
+  if (!r?.ok) return { error: r?.error || "넣지 못했습니다" };
+  return { ok: true, name: rt.name, text: off ? "동작을 껐습니다" : `동작: ${r.text}` };
 }
 
 /* ───────── 여러 곳으로 나누기(분류 규칙) ───────── */
@@ -187,15 +198,19 @@ async function eqMultiClick(e) {
 function eqSetInput(row) {
   const k = `${row.id}.${row.field}`, cur = EQ.sets[k]?.value;
   if (row.type === "bool") return `<input type="checkbox" data-eqset="${k}" ${(cur ?? row.value) ? "checked" : ""}>`;
-  if (row.type === "names") return `<span class="eq-chips" data-eqset="${k}">${row.choices.map((n) => `<label><input type="checkbox" value="${esc(n)}" ${(cur ?? row.value).includes(n) ? "checked" : ""}>${esc(PART_KO[n] || n)}</label>`).join("")}</span>`;
+  if (row.type === "names") {                                 // 원료(가공기가 받는 것)에는 표시를 단다(사용자: "emitter에 cnc에 넣을 수 있는 아이템이 뭔지 표기")
+    const parts = row.field === "Parts";
+    return `<span class="eq-chips" data-eqset="${k}">${row.choices.map((n) => `<label class="${parts && EQ_RAW.test(n) ? "cnc-ok" : ""}" title="${parts ? (EQ_RAW.test(n) ? "가공기(CNC)가 받는 원료입니다" : n === "None" ? "" : "가공기(CNC)는 이것을 받지 않습니다 — 입구에 오면 오류(Has Error)") : ""}"><input type="checkbox" value="${esc(n)}" ${(cur ?? row.value).includes(n) ? "checked" : ""}>${esc(PART_KO[n] || n)}${parts && EQ_RAW.test(n) ? `<i class="cnc-tag">CNC</i>` : ""}</label>`).join("")}</span>`;
+  }
   return `<input type="number" data-eqset="${k}" value="${esc(cur ?? row.value)}" min="${row.min}" max="${row.max}" step="${row.type === "int" ? 1 : 0.05}"><small>${row.min}~${row.max}</small>`;
 }
+const EQ_RAW = /^RawMaterial/;                               // 가공기(Machining Center)가 받는 것은 원료뿐 — 설명서(docs.factoryio.com/manual/parts/stations)
 function eqSetCardHTML(it) {
   return `<section class="so-card"><div class="so-h"><span class="so-kind">${{ emitter: "Emitter", remover: "Remover", sensor: "센서" }[it.kind]}</span><b>${esc(it.name)}</b><span class="grow"></span>`
     + (it.part != null ? `<button class="pane-btn" data-eqgo="${it.part}">위치 보기</button>` : "") + `</div>`
     + (() => {
       const rows = it.rows.map((r) => `<div class="eq-row"><label>${esc(r.label)}${r.hint ? `<small>${esc(r.hint)}</small>` : ""}</label><div>${eqSetInput(r)}</div></div>`).join("");
-      if (it.kind !== "remover") return rows;                   // Remover는 모두 지우는 것이 기본 — 그때는 한 줄로 접어 둔다(사용자: "remover는 모두 remove하는 게 기본 아닌가?")
+      if (it.kind !== "remover") return rows;    // Remover는 모두 지우는 것이 기본 — 그때는 한 줄로 접어 둔다(사용자: "remover는 모두 remove하는 게 기본 아닌가?")
       const all = it.rows.every((r) => r.value.length === r.choices.length) && !it.rows.some((r) => EQ.sets[`${r.id}.${r.field}`]);
       return all ? `<details class="eq-rmall"><summary><b>모든 부품·받침을 지웁니다</b> <small>(기본) — 일부만 지우게 하려면 펼치기</small></summary>${rows}</details>` : rows;
     })() + `</section>`;
