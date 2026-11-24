@@ -199,6 +199,11 @@ function qaPhasePaint(r) {
       + (S.settings.scene_install_ok ? `<button class="btn primary small" data-qacombo="real">빠진 설비 ${r.missing.length}개 설치</button>` : `<span class="qa2-sub">원본 장면에 넣는 것은 사본이 Factory IO에서 열리는 것을 확인할 때까지 막아 두었습니다</span>`);
   }
   if (r.timing?.length) msg += `<br><b class="bad-note">헛도는 설비 ${r.timing.length}개</b> — ${r.timing.slice(0, 3).map((x) => esc((x.name || x.dev).split(" | ").pop()) + `(${x.bad}/${x.acts}번)`).join(", ")}: 부품과 어긋나게 움직입니다${qaItemAutoOn() ? " (AI가 고칩니다)" : ""}.`;
+  if (r.wh_sort) {                                           // 창고 분류 기준(whsort.py): 어느 스태커 크레인으로 보낼지 — 사용자가 바꾼다
+    const w = r.wh_sort, t = w.targets || [];
+    msg += `<br><b>창고 분류</b>: ${esc(w.text)} · 보낸 수 ${t.map((x, i) => `${esc(x.label)} ${w.sent?.[i] ?? 0}`).join(" / ")} · 마지막 RFID 번호 ${w.rfid ?? "-"}`;
+    acts += `<button class="btn small" data-whsort title="팔레트를 어느 크레인으로 보낼지 기준을 바꿉니다(래더를 다시 만듭니다)">창고 분류 기준 바꾸기</button>`;
+  }
   const html = `<div class="ph-bar">${bar}</div><div class="ph-msg">${msg}</div><div class="ph-acts">${acts}</div>`;
   if (QA.phaseHtml !== html) { QA.phaseHtml = html; el.innerHTML = html; }
   el.hidden = false;
@@ -233,7 +238,27 @@ async function installAfterRefresh() {
   alert(`Factory IO가 설비를 넣은 장면을 열지 못했습니다.\n${r.error || ""}\n\n` + (r.restored ? "장면 파일을 넣기 전의 백업으로 되돌렸습니다. Factory IO에서 다시 엽니다." : `백업으로 되돌리지 못했습니다 — 이 파일로 직접 되돌리세요:\n${it.backup}`));
   if (r.restored) { await fixRefresh(); QA.phaseHtml = ""; await fioRefresh(true, false, it.path); }
 }
+/* 창고 분류 기준 창(사용자: "RFID 인식으로 분류 기준을 나누고 stacker 2개에 분배 … 나중에 유저가 그 기준을 변경할 수 있도록") */
+function whSortOpen() {
+  const w = QA.st?.wh_sort; if (!w) return;
+  const t = w.targets || [], lab = (s) => s.replace("{0}", t[0]?.label || "첫째").replace("{1}", t[1]?.label || "둘째").replace("{v}", "N");
+  let d = $("#whSortDlg");
+  if (!d) { d = document.createElement("dialog"); d.id = "whSortDlg"; d.className = "wh-sort"; document.body.append(d); }
+  d.innerHTML = `<h3>창고 분류 기준</h3><p class="qa2-sub">팔레트가 RFID 리더(입고)를 지날 때 읽은 일련번호로 어느 크레인에 쌓을지 정합니다. 바꾸면 래더를 다시 만들어 바로 넣습니다([되돌리기] 가능).</p>`
+    + Object.entries(w.modes || {}).map(([k, s]) => `<label class="wh-opt"><input type="radio" name="whm" value="${k}" ${k === w.mode ? "checked" : ""}> ${esc(lab(s))}</label>`).join("")
+    + `<label class="wh-opt">N = <input type="number" id="whVal" value="${+w.value || (w.rfid || 0)}" style="width:7em"> <span class="qa2-sub">('작으면' 기준일 때 · 지금 읽은 번호 ${w.rfid ?? "-"})</span></label>`
+    + `<div class="ph-acts"><button class="btn primary small" id="whApply">적용</button><button class="btn small" id="whClose">닫기</button></div>`;
+  d.querySelector("#whClose").onclick = () => d.close();
+  d.querySelector("#whApply").onclick = async () => {
+    const m = d.querySelector("input[name=whm]:checked")?.value; if (!m) return;
+    const r = await api("wh_sort_set", m, +d.querySelector("#whVal").value || 0);
+    if (r?.ok) { toast(`창고 분류 기준을 바꿨습니다 — ${r.text}`, false, 6000); d.close(); QA.phaseHtml = ""; await fixRefresh(); $("#fixUndo").disabled = false; }
+    else alert(r?.error || "바꾸지 못했습니다");
+  };
+  d.showModal();
+}
 document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-whsort]")) { whSortOpen(); return; }
   const b = e.target.closest("[data-qacombo]"); if (b) { qaComboApply(b.dataset.qacombo === "test"); return; }
   const ms = QA.st?.missing || [];
   if (e.target.closest("[data-qamissshow]") && ms.length && FVMAP.L) { FVMAP.setFocus(ms.map((o) => o.on), ms.map((o) => `＋${o.id}`)); FVMAP.fit?.(); return; }

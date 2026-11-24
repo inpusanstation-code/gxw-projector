@@ -25,7 +25,7 @@ OPS = ("=", "<>", ">", ">=", "<", "<=")
 RUN_TAG = "FACTORY I/O (Run)"
 M_RUN, D_STEP, D_COPY, D_DONE, M_OFF, T_BASE = "M0", "D200", "D201", "D210", "M999", 100
 M_CONT = "M998"            # 연속 투입: 켜면 start_outs의 설비(Emitter)를 운전 중 늘 켠다 — QA가 '하나씩' → '연속'으로 넘어갈 때 앱이 이 비트만 바꾼다(래더를 다시 만들지 않는다)
-LINE_MAX, STEP_MAX = 16, 90       # 병렬 줄(모듈) 16개 = D200~D520 · T100~T1799
+LINE_MAX, STEP_MAX = 24, 90       # 병렬 줄(모듈) 24개 = D200~D680 · T100~T2599
 
 
 def seq_devs(n: int) -> dict:
@@ -59,6 +59,14 @@ def _cond(c, dv, where: str, allow_time: bool) -> dict | None:
         if any(x["type"] == "all" for x in conds):
             raise SpecError(f"{where}: '모두' 안에 '모두'는 넣지 않는다")
         return {"type": "all", "conds": conds}
+    if t == "any":                       # 하나라도 맞으면(또는) — 안에는 센서·비교·비트·'모두'(시간은 안 됨). RFID 리더 둘 가운데 읽힌 쪽의 번호로 나누기 등
+        conds = [_cond(x, dv, f"{where} (또는 {i})", False) for i, x in enumerate(c.get("conds") or [], 1)]
+        conds = [x for x in conds if x]
+        if len(conds) < 2:
+            raise SpecError(f"{where}: '또는' 조건에는 둘 이상")
+        if any(x["type"] == "any" for x in conds):
+            raise SpecError(f"{where}: '또는' 안에 '또는'은 넣지 않는다")
+        return {"type": "any", "conds": conds}
     if t in ("on", "off"):
         d = str(c.get("dev") or "").upper()
         if d not in dv["inputs"]:
@@ -86,6 +94,17 @@ def _cond(c, dv, where: str, allow_time: bool) -> dict | None:
         if not -32768 <= v <= 32767:
             raise SpecError(f"{where}: 값은 -32768~32767")
         return {"type": "cmp", "dev": d, "op": op, "value": v}
+    if t == "bit":                       # 아날로그 센서 값의 한 비트(D16.0 = 짝수/홀수 — RFID 일련번호로 나누기)
+        d = str(c.get("dev") or "").upper()
+        if d not in dv["input_registers"]:
+            raise SpecError(f"{where}: 아날로그 센서 '{d or '없음'}'는 이 장면에 없습니다")
+        try:
+            b, v = int(c.get("bit") or 0), int(c.get("value") or 0)
+        except (TypeError, ValueError):
+            raise SpecError(f"{where}: 비트 번호(0~15)와 값(0/1)을 적으세요") from None
+        if not 0 <= b <= 15 or v not in (0, 1):
+            raise SpecError(f"{where}: 비트 번호는 0~15, 값은 0 또는 1")
+        return {"type": "bit", "dev": d, "bit": b, "value": v}
     raise SpecError(f"{where}: 조건 종류 '{t}'를 모릅니다")
 
 
@@ -121,7 +140,10 @@ def normalize(spec, scene: dict) -> dict:
            "repeat": bool(spec.get("repeat", True)), "always_on": _outs(spec.get("always_on"), dv, "늘 켜 둘 설비"),
            "note": str(spec.get("note") or "")[:3000], "steps": [],
            # feed_cont = 연속 투입을 래더가 늘 켠다(M998을 스캔마다 SET) — 앱이 다시 켜지거나 QA가 '하나씩'으로 돌려도 공장이 끊기지 않게(사용자: "연속으로 계속 끊임없이")
-           "feed_cont": bool(spec.get("feed_cont"))}
+           "feed_cont": bool(spec.get("feed_cont")),
+           # hold_sets = 아날로그 출력 가운데 '단계가 값을 안 줄 때 0으로 돌리지 않고 마지막 값을 지키는' 장치 — 리프트 Setpoint처럼 0이 '맨 아래로 가기'인 것
+           # (사용자: "엘리베이터가 불필요하게 아래위로 움직인다" — 줄이 0단계로 돌아갈 때마다 0이 들어가 리프트가 내려갔다가 1단계에서 다시 올라갔다)
+           "hold_sets": sorted({str(d).upper() for d in spec.get("hold_sets") or [] if str(d).upper() in dv["holding_registers"]})}
     # start_outs = 이 줄이 시작 지점을 기다리는 동안(0단계)만 켜는 설비 — Emitter를 여기에 두면 앞선 부품이 줄을 다 지나간 뒤에야 다음 부품이 나온다.
     # (순서 회로는 줄마다 부품 하나만 따라간다 — Emitter를 늘 켜 두면 입구에 부품이 쌓여 서 있다: 사용자가 본 "잔뜩 멈춰 있는" 것)
     out["start_outs"] = _outs(spec.get("start_outs"), dv, "시작 지점 대기 중에 켤 설비") if out["start"] else []
@@ -218,6 +240,10 @@ def _cond_text(c: dict, names: dict) -> str:
         return f"{c['sec']:g}초가 지나면"
     if c["type"] == "all":
         return " 그리고 ".join(_cond_text(x, names).removesuffix("이면").removesuffix("면").strip() for x in c["conds"]) + " 이면"
+    if c["type"] == "any":
+        return "(" + " 또는 ".join(_cond_text(x, names).removesuffix("이면").removesuffix("면").strip() for x in c["conds"]) + ") 이면"
+    if c["type"] == "bit":
+        return f"{nm(c['dev'])}의 비트 {c['bit']}가 {c['value']}" + (" (홀수)" if c["bit"] == 0 and c["value"] else " (짝수)" if c["bit"] == 0 else "") + "이면"
     return f"{nm(c['dev'])} {c['op']} {c['value']} 이면"
 
 
@@ -276,7 +302,22 @@ def _cond_il(c: dict, k: int, tb: int = T_BASE) -> str:
         return f"AND T{tb + k}"
     if c["type"] == "all":
         return "\n".join(_cond_il(x, k, tb) for x in c["conds"])
+    if c["type"] == "bit":
+        return f"{'AND' if c['value'] else 'ANI'} {c['dev']}.{c['bit']:X}"
+    if c["type"] == "any":               # 갈래마다 LD로 새 덩이 → ORB로 묶고 → ANB로 앞 조건에 잇는다
+        blocks = [_cond_ld(x, k, tb) for x in c["conds"]]
+        return "\n".join([blocks[0]] + [b + "\nORB" for b in blocks[1:]] + ["ANB"])
     return f"AND{c['op']} {c['dev']} K{c['value']}"
+
+
+def _cond_ld(c: dict, k: int, tb: int = T_BASE) -> str:
+    """조건 하나를 LD로 시작하는 덩이로('또는'의 갈래)"""
+    if c["type"] == "all":
+        first, rest = c["conds"][0], c["conds"][1:]
+        return "\n".join([_cond_ld(first, k, tb)] + [_cond_il(x, k, tb) for x in rest])
+    s = _cond_il(c, k, tb)
+    head, _, tail = s.partition(" ")
+    return {"AND": "LD", "ANI": "LDI"}.get(head, head.replace("AND", "LD", 1)) + " " + tail
 
 
 def _has_time(c: dict) -> float | None:
@@ -306,7 +347,7 @@ def cond_devs(c: dict | None) -> list[str]:
     """조건이 보는 장치들(모두 조건이면 그 안의 것 전부)"""
     if not c:
         return []
-    if c.get("type") == "all":
+    if c.get("type") in ("all", "any"):
         return [d for x in c.get("conds") or [] for d in cond_devs(x)]
     return [c["dev"]] if c.get("dev") else []
 
@@ -368,8 +409,10 @@ def build_il(spec: dict, scene: dict) -> dict:
     # 아날로그 출력: 먼저 0, 그 단계에서 값 (같은 스캔에서는 뒤의 MOV가 이긴다)
     set_devs = sorted({x["dev"] for _t, _d, _k, x in sets_all})
     if set_devs:
-        add('NOTE "아날로그 출력: 기본 0"')
-        L += [f"LD {M_OFF}", f"ORI {M_OFF}"] + [f"MOV K0 {d}" for d in set_devs]
+        zero = [d for d in set_devs if d not in (spec.get("hold_sets") or [])]
+        if zero:
+            add('NOTE "아날로그 출력: 기본 0"')
+            L += [f"LD {M_OFF}", f"ORI {M_OFF}"] + [f"MOV K0 {d}" for d in zero]
         for tag, st_d, k, x in sets_all:
             add(f'NOTE "{tag}{k}단계: {dv["holding_registers"][x["dev"]]} = {x["value"]}"'.replace('""', '"'))
             L += [f"LD {M_RUN}", f"AND= {st_d} K{k}", (f"+ K{x['value']} {x['_done']} {x['dev']}" if x.get("add_done") else f"MOV K{x['value']} {x['dev']}")]

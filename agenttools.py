@@ -66,6 +66,13 @@ AGENT_TOOLS = [
      "높낮이·자리가 맞는지(설비가 컨베이어 위·옆 어디에 떠 있는지, 받침과 틈이 있는지)는 위에서 한 장으로는 안 보인다 — 잘 되는 같은 종류의 설비도 같은 방법으로 찍어 견줄 것. crop([x0,y0,x1,y1])으로 화면 가운데만 크게.",
      {"near": {"type": "string"}, "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "n": {"type": "integer", "default": 4},
       "crop": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}}, ()),
+    ("gxw_lost", "read", "넘어짐·떨어짐·끼임 점검: Factory IO는 아이템이 쓰러지거나 바닥에 떨어져도 알려 주지 않는다 — **부품을 보는 센서를 기다리며 stall초 넘게 서 있는 줄**을 찾아 "
+     "그 구간(앞 센서 → 기다리는 센서)의 자리·그 단계가 켜는 설비·지금 값을 주고, photos면 그 구간을 위(TOP)와 비스듬히(GXW) 찍어 한 장으로 돌려준다(쓰러짐·바닥·비뚤게 걸림은 비스듬한 그림에서 보인다). "
+     "seconds를 주면 그동안 지켜보며 평소보다 3배 넘게 오래 걸린 단계(걸렸다 풀린 곳)와 내내 켜져 있던 부품 센서(비뚤게 걸려 센서를 가린 것)도 적는다. "
+     "떨어진 것이 확인되면: 원인(밀기 시간·회전 시점·틈·가이드)을 고친 뒤 그 줄의 단계 레지스터(reg)를 gxw_write_device로 0으로 — 다음 부품을 받는다(떨어진 부품은 바닥에 남는다, 깨끗이 하려면 gxw_start).",
+     {"seconds": {"type": "number", "default": 0}, "stall": {"type": "number", "default": 20}, "photos": {"type": "boolean", "default": True},
+      "max": {"type": "integer", "default": 3}, "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
+                                                           "description": "멈춘 줄이 없어도 이 자리([x, z])를 찍어 본다(사용자가 쓰러진 것을 본 곳)"}}, ()),
     ("gxw_scene_add", "setup", "장면 파일에 설비를 하나 넣는다 — 장면에 이미 있는 설비(like = gxw_layout의 번호)를 **방향·높이까지 그대로 복제**해 x·z(미터, 1/8 m 칸)에 놓는다(백업). "
      "부품이 비뚤어지거나 바닥에 떨어지는 곳에 가이드(Aligner)·틀을 더할 때 — 같은 일을 잘 하고 있는 곳의 가이드를 본뜨고, 그 가이드가 제 컨베이어에서 놓인 자리만큼 옮겨 놓을 것. "
      "turn(°)을 주면 세로축으로 더 돌린다(본뜬 설비가 놓인 컨베이어 방향 → 새 컨베이어 방향만큼). 태그가 있는 설비(멈춤 날·센서 …)면 빈 Modbus 칸에 잇고 **이 프로젝트의 매핑에도 장치로 잇는다**(name = 새 태그 이름). "
@@ -79,6 +86,13 @@ AGENT_TOOLS = [
      "단계 = {name, outs[장치], sets[{dev, value, add_done?}], until{type: on|off|time|cmp|all, dev, sec, op, value, conds}}. 검사에 걸리면 넣지 않고 오류를 돌려준다. "
      "설계 맨 위 열쇠: feed_cont(true = 연속 투입을 래더가 늘 켬 — 기본으로 켤 것) · cont_outs(연속 투입 때 늘 돌릴 컨베이어) · always_on · rules. 병렬 줄: start · start_when(조건으로 시작) · idle_outs(기다리는 동안만 켤 컨베이어).",
      {"ops": {"type": "array", "items": {"type": "object"}}, "note": {"type": "string"}}, ("ops",)),
+    ("gxw_gaps", "read", "컨베이어·저울·분류기 사이의 틈을 배치에서 찾는다(부품이 아래로 빠지는 곳). 같은 방향으로 이어지는 두 설비의 앞 끝과 뒤 끝 사이가 min(미터, 기본 0.1)보다 넓으면 보고한다 — "
+     "길이: 벨트·롤러는 이름의 NM, ConveyorScale은 뒤 0.625·앞 0.5, PopUpWheelSorter 0.5·0.5(기본 장면 Sorting by Weight에서 잰 값). 그 틈 안에 놓인 FreeRoller·가이드도 같이 적는다. "
+     "사진에서 부품이 걸린 것인지 떨어진 것인지 헷갈리면 이것과 gxw_views(비스듬히)로 본다.",
+     {"min": {"type": "number", "default": 0.1}, "max": {"type": "number", "default": 1.0}}, ()),
+    ("gxw_fio_speed", "setup", "Factory IO 배속: 지금 Time Scale 태그 값(실제로 도는 빠르기 — PC가 못 따라가면 정해 둔 배속보다 낮게 나온다)·설정 fio_speed·화면의 배속 단추가 켜져 있는지(speed_applied)를 읽는다. "
+     "apply=true면 설정대로 맞춘다(필요하면 B 키 — Factory IO 창을 잠깐 앞으로 가져온다), value(1~4)를 주면 설정도 바꾼다. samples초 동안 Time Scale을 여러 번 읽어 평균·최소·최대도 준다.",
+     {"apply": {"type": "boolean", "default": False}, "value": {"type": "integer"}, "samples": {"type": "number", "default": 5}}, ()),
     ("gxw_split_line", "control", "연속 투입용: 긴 줄 하나(line 0 = 본 흐름, n = 병렬 줄 n)를 구간으로 나눠 구간마다 따로 도는 순서 회로로 바꾸고 래더를 다시 만든다. "
      "순서 회로는 줄마다 부품 하나만 따라가서, 줄이 길면 그 앞의 롤러·컨베이어가 첫 부품만 보내고 한 바퀴 내내 선다 — 나누면 구간이 끝나는 대로 다음 부품을 받는다. "
      "at = 새 구간이 시작하는 단계 번호들(1부터; 그 앞 단계가 센서 켜짐을 기다려야 한다 — 그 센서가 새 구간의 시작 지점). 앞 구간은 부품을 넘기기 전에 다음 구간이 빌 때까지 기다린다. "
@@ -522,6 +536,127 @@ class AgentTools:
         sheet.save(buf, "JPEG", quality=85)
         return {"_image": (buf.getvalue(), "image/jpeg"), "text": "여러 각도: " + " · ".join(f"{i} {nm}" for i, nm in pick)}
 
+    def gxw_lost(self, a):
+        import statistics
+        import flowgen
+        import itemtrack
+        from gxw_ladder import factoryio
+        from mcp_server import ToolError
+        self._need_project()
+        api, lay = self.api, self._lay()
+        scene, spec = api._design()
+        if not scene:
+            raise ToolError(spec)
+        norm = flowgen.normalize(spec, factoryio.read_scene(scene))
+        cps = itemtrack.checkpoints(norm)
+        where, prefab = {}, {}
+        for p in lay["parts"]:
+            for t in p.get("tags") or []:
+                if t.get("device"):
+                    where.setdefault(t["device"], (p["x"], p["z"]))
+                    prefab.setdefault(t["device"], p.get("prefab") or "")
+        sees = lambda d: bool(itemtrack.PRESENCE.search(prefab.get(d, "")))      # noqa: E731 — 부품을 직접 보는 센서
+        names = dict(api._rt.mapping.get("names") or {})
+        stall = max(5.0, float(a.get("stall") or 20))
+        sec = max(0.0, min(120.0, float(a.get("seconds") or 0)))
+
+        # ---- 지켜보기: 단계마다 걸린 시간, 내내 켜져 있던 부품 센서
+        dur, slow, on_all = {}, [], None
+        pres = sorted({c["dev"] for line in cps for c in line if sees(c["dev"])})
+        st = api.qa_state()
+        if not st.get("ok"):
+            raise ToolError(st.get("error") or "상태를 읽지 못했습니다")
+        if sec:
+            t0, prev, on_all = time.time(), {}, set(pres)
+            while time.time() - t0 < sec:
+                st = api.qa_state()
+                now = time.time()
+                for q, l in enumerate(st.get("lines") or []):
+                    k = l.get("k")
+                    if q in prev and prev[q][0] != k and prev[q][0]:
+                        pk, since = prev[q]
+                        dur.setdefault((q, pk), []).append(now - since)
+                    if q not in prev or prev[q][0] != k:
+                        prev[q] = (k, now)
+                v = self._read(pres)
+                on_all = {d for d in on_all if v.get(d)}
+                time.sleep(0.4)
+            for (q, k), xs in dur.items():
+                if len(xs) >= 2:
+                    med = statistics.median(xs)
+                    worst = max(xs)
+                    if worst > max(4.0, 3 * med):
+                        l = (st.get("lines") or [{}])[q] if q < len(st.get("lines") or []) else {}
+                        slow.append({"line": l.get("name"), "k": k, "median_s": round(med, 1), "worst_s": round(worst, 1), "times": len(xs)})
+
+        # ---- 지금 서 있는 줄: 부품 센서를 기다리며 stall초 넘게
+        sus = []
+        for q, l in enumerate(st.get("lines") or []):
+            w, k = l.get("wait") or {}, l.get("k") or 0
+            dev = w.get("dev")
+            if not k or w.get("type") not in ("on", "off") or not dev or not sees(dev) or (l.get("secs") or 0) < stall:
+                continue
+            line = cps[q] if q < len(cps) else []
+            back = [c["dev"] for c in line if c["k"] < k and sees(c["dev"]) and c["dev"] != dev]
+            frm = back[-1] if back else None
+            seq = norm if q == 0 else (norm.get("lines") or [])[q - 1]
+            step = (seq.get("steps") or [])[k - 1] if k - 1 < len(seq.get("steps") or []) else {}
+            outs = step.get("outs") or []
+            vals = self._read(outs + [dev] + ([frm] if frm else []))
+            pts = [where[d] for d in (frm, dev) if d and d in where]
+            mid = [round(sum(p[0] for p in pts) / len(pts), 3), round(sum(p[1] for p in pts) / len(pts), 3)] if pts else None
+            sus.append({"line": l.get("name"), "reg": flowgen.seq_devs(q)["step"], "k": k, "step": l.get("step"), "secs": l.get("secs"),
+                        "from": f"{frm} {names.get(frm, '')}" if frm else None, "from_now": vals.get(frm) if frm else None,
+                        "waiting": f"{dev} {names.get(dev, '')}", "waiting_edge": w.get("type"), "waiting_now": vals.get(dev),
+                        "outs": [f"{d} {names.get(d, '')} = {vals.get(d)}" for d in outs], "at": mid,
+                        "guess": ("앞 센서에는 아직 부품이 있다 — 앞에서 걸림(비뚤어짐·턱·끼임)" if frm and vals.get(frm) else
+                                  "앞 센서를 떠났는데 기다리는 센서에 안 왔다 — 사이에서 쓰러졌거나 바닥에 떨어졌을 수 있음") if w.get("type") == "on" else
+                                 "부품이 기다리는 센서를 떠나지 않는다 — 걸렸거나 설비가 안 밀어 줌"})
+        sus.sort(key=lambda s: -(s["secs"] or 0))
+        out = {"stalled": sus, "slow_steps": slow,
+               "stuck_on": {"note": "지켜보는 내내 켜져 있던 부품 센서 — 비뚤게 걸려 센서를 가린 것일 수도, 원래 늘 켜진 센서(가공기 Stock present 등)일 수도 있다: 사진으로 볼 것",
+                            "devices": [f"{d} {names.get(d, '')}" for d in sorted(on_all or [])]} if sec >= 10 else None,
+               "next": ("사진에서 쓰러짐·떨어짐·비뚤게 걸림을 확인하고 원인을 고친 뒤(gxw_burst로 그 구간을 지나는 순간을 찍으면 어디서 넘어지는지 보인다), "
+                        "그 줄의 reg를 gxw_write_device로 0 → 다음 부품을 받는다") if sus else "부품 센서를 기다리며 서 있는 줄 없음"}
+        # ---- 사진
+        spots = [(f"S{n + 1} {s['line'][:14]}", s["at"]) for n, s in enumerate(sus[:max(1, min(4, int(a.get("max") or 3)))]) if s["at"]]
+        if a.get("at"):
+            spots.insert(0, ("여기", [float(a["at"][0]), float(a["at"][1])]))
+        if a.get("photos", True) and spots:
+            import io
+            from PIL import Image, ImageDraw
+            from gxw_ladder import fioview
+            cams = [(i, c) for i, c in enumerate(lay.get("cameras") or []) if c.get("x") is not None]
+            tiles = []
+            for label, (x, z) in spots[:4]:
+                near = sorted(cams, key=lambda ic: math.hypot(ic[1]["x"] - x, ic[1]["z"] - z))
+                top = next((ic for ic in near if ic[1]["name"].startswith("TOP")), None)
+                obl = next((ic for ic in near if not ic[1]["name"].startswith("TOP") and not re.search(r"\d+t\b", ic[1]["name"])), None)
+                for ic in (top, obl):
+                    if not ic:
+                        continue
+                    api.scene_camera(int(ic[0]), scene)
+                    time.sleep(1.0)
+                    try:
+                        g = fioview.grab(1280, api._fio_pid(), quality=85)
+                    except Exception as e:  # noqa: BLE001
+                        raise ToolError(f"화면을 찍지 못했습니다: {e}") from None
+                    tiles.append((f"{label} · {ic[1]['name']}", Image.open(io.BytesIO(g["data"])).convert("RGB")))
+            if tiles:
+                cols, tw = 2, 800
+                th = int(tiles[0][1].size[1] * tw / tiles[0][1].size[0])
+                sheet = Image.new("RGB", (tw * cols, th * ((len(tiles) + 1) // 2)), "white")
+                for k, (name, im) in enumerate(tiles):
+                    im = im.resize((tw, th))
+                    d = ImageDraw.Draw(im)
+                    d.rectangle((0, 0, 8 + 7 * len(name), 18), fill=(0, 0, 0))
+                    d.text((4, 3), name, fill=(255, 255, 0))
+                    sheet.paste(im, ((k % cols) * tw, (k // cols) * th))
+                buf = io.BytesIO()
+                sheet.save(buf, "JPEG", quality=85)
+                return {"_image": (buf.getvalue(), "image/jpeg"), "text": json.dumps(out, ensure_ascii=False)}
+        return out
+
     def gxw_stock_scene(self, a):
         from gxw_ladder import factoryio
         from mcp_server import ToolError
@@ -727,6 +862,91 @@ class AgentTools:
             out["refresh"] = self.gxw_fio_refresh({}).get("state") if hasattr(self, "gxw_fio_refresh") else "gxw_fio_refresh로 다시 열 것"
         out["emitters"] = [f"{it['id']} {it.get('name')}" for it in ems]
         out["changed"] = len(ch)
+        return out
+
+    def gxw_gaps(self, a):
+        import re as _re
+        self._need_project()
+        lay = self._lay()
+        lo, hi = float(a.get("min") or 0.1), float(a.get("max") or 1.0)
+
+        def extent(p):                                          # (뒤로, 앞으로) 미터 — 설비 원점에서 Forward 반대쪽·Forward 쪽
+            pf = p["prefab"]
+            if pf == "ConveyorScale":
+                return 0.625, 0.5
+            if pf == "PopUpWheelSorter":
+                return 0.375, 0.5        # 뒤 0.375 · 앞 0.5 — Twin-Cell 화면에서 뒤로 들어오는 벨트에 0.125 틈이 보였다(사용자 사진, 2026-11-24)
+            m = _re.search(r"(\d+)M$", pf)
+            if m and ("Conveyor" in pf):
+                h = int(m.group(1)) / 2
+                return h, h
+            return None
+
+        carriers = [(i, p, extent(p)) for i, p in enumerate(lay["parts"]) if extent(p) and p.get("fx") is not None]
+        fillers = [(i, p) for i, p in enumerate(lay["parts"]) if p["prefab"] in ("FreeRoller",) or p["prefab"].startswith("Aligner")]
+        W = 0.5                                                 # 벨트·분류기 폭의 반(1 m — 기본 장면에서 벨트 사이 간격으로 잰 값)
+        out = []
+        for i, p, (b1, f1) in carriers:
+            fx, fz = p["fx"], p["fz"]
+            end = (p["x"] + fx * f1, p["z"] + fz * f1)          # 이 설비가 내보내는 끝
+            best = None
+            for j, q, (b2, f2) in carriers:
+                if j == i:
+                    continue
+                gx, gz = q["fx"], q["fz"]
+                rx, rz = gz, -gx                                # 옆 방향
+                ex, ez = end[0] - q["x"], end[1] - q["z"]
+                along_q, lat_q = ex * gx + ez * gz, ex * rx + ez * rz
+                if (gx, gz) == (fx, fz):                        # 곧게 이어짐: 다음 설비의 뒤 끝까지
+                    gap, side = -b2 - along_q, abs(lat_q)
+                    ok = side <= 0.3
+                elif abs(gx * fx + gz * fz) < 0.1:              # 옆으로 들어감: 다음 설비의 옆 가장자리까지
+                    dirn = fx * rx + fz * rz                    # 이 설비가 그 설비의 옆 방향으로 나아가는 쪽(+1/−1)
+                    gap = (-lat_q * dirn) - W
+                    ok = -b2 - 0.05 <= along_q <= f2 + 0.05
+                else:
+                    continue
+                if ok and lo <= gap <= hi and (best is None or gap < best[0]):
+                    best = (gap, j, q)
+            if best:
+                gap, j, q = best
+                mid = (end[0] + fx * gap / 2, end[1] + fz * gap / 2)
+                if any(k not in (i, j) and math.hypot(c["x"] - mid[0], c["z"] - mid[1]) <= gap / 2 + 0.05 for k, c, _ in carriers):
+                    continue                                    # 사이에 다른 설비(분류기 등)가 있다 — 틈이 아니다
+                fill = [f"{fp['prefab']}({fp['x']},{fp['z']})" for _, fp in fillers if math.hypot(fp["x"] - mid[0], fp["z"] - mid[1]) <= gap / 2 + 0.15]
+                out.append({"from": f"{p['prefab']} #{i} " + ",".join(t["name"] for t in p["tags"][:1]),
+                            "to": f"{q['prefab']} #{j} " + ",".join(t["name"] for t in q["tags"][:1]),
+                            "gap_m": round(gap, 3), "at": [round(mid[0], 3), round(mid[1], 3)], "from_part": i, "to_part": j,
+                            "dir": [fx, fz], "fillers": fill})
+        out.sort(key=lambda r: -r["gap_m"])
+        return {"gaps": out, "note": "같은 방향으로 이어지는 설비만 본다(곡선·꺾이는 곳·턴테이블은 안 본다). 틈이 있으면 설비를 1/8 m 옮기거나(gxw_scene_move) 틈에 FreeRoller를 넣는다(gxw_scene_add)."}
+
+    def gxw_fio_speed(self, a):
+        from gxw_ladder import fioview
+        api = self.api
+        out = {}
+        if a.get("apply") or a.get("value") is not None:
+            out["apply"] = api.fio_speed(a.get("value"), bool(a.get("apply", True)))
+        vals = []
+        end = time.time() + max(0.5, min(30.0, float(a.get("samples") or 5)))
+        while time.time() < end:
+            v = api._fio_time_scale()
+            if v is not None:
+                vals.append(v)
+            time.sleep(0.5)
+        try:
+            applied = fioview.speed_applied(api._fio_pid())
+        except Exception as e:  # noqa: BLE001
+            applied = f"못 읽음: {e}"
+        info = {}
+        try:
+            info = api.fio_view_info() or {}
+        except Exception:  # noqa: BLE001
+            pass
+        out.update(setting=api._settings.get().get("fio_speed", 4), time_scale_avg=round(sum(vals) / len(vals), 2) if vals else None,
+                   time_scale_min=min(vals) if vals else None, time_scale_max=max(vals) if vals else None, speed_button_on=applied,
+                   fio_window={k: info.get(k) for k in ("w", "h", "fps", "found", "iconic") if k in info},
+                   note="Time Scale 태그는 Factory IO가 실제로 도는 빠르기다 — 배속 단추가 켜져 있는데 설정보다 낮으면 PC(그래픽)가 그 배속을 못 따라가는 것")
         return out
 
     def gxw_split_line(self, a):
