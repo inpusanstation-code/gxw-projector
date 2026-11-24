@@ -514,6 +514,10 @@ class Api:
         stop = self._stops[qid] = threading.Event()
         lv = self._settings.get()["level"]
         shots = [] if str(req.get("topic")) in ("modbus", "opc", "quiz", "device") else self._fio_shot()   # 원리·문제 주제에는 화면이 필요 없다
+        mine = self._decode_images(req.get("images"))        # 사용자가 입력칸에 붙여 넣은 그림(화면의 paste.js)
+        if mine:
+            user += f"\n\n[사용자가 그림 {len(mine)}장을 붙였다 — 첨부한 그림의 처음 {len(mine)}장이 그것이다(그 뒤가 있으면 지금 Factory IO 화면). 사용자의 그림에 보이는 것은 사실로 보고 답할 것]"
+            shots = mine + list(shots or [])
 
         def run():
             try:
@@ -1284,6 +1288,23 @@ class Api:
         return {"ok": True, "state": p.state, "error": p.error, "progress": p.progress, "results": p.results, "text": probe.text(p.results) if p.state != "working" else ""}
 
     # ---- AI 자율 QA: 연결된 AI가 조작 창구를 직접 쥐고 끝까지 돌 때까지 스스로 실험·수정·확인(qaagent.py)
+    @staticmethod
+    def _decode_images(urls) -> list:
+        """화면이 보낸 data URL들 → [(바이트, MIME)] (4장까지 · 한 장 8 MB까지 · 그림이 아닌 것은 버린다)"""
+        import base64
+        out = []
+        for u in (urls if isinstance(urls, list) else [])[:4]:
+            m = re.match(r"data:(image/(?:png|jpeg|webp|gif));base64,(.+)$", str(u or ""), re.S)
+            if not m:
+                continue
+            try:
+                data = base64.b64decode(m.group(2), validate=False)
+            except Exception:  # noqa: BLE001
+                continue
+            if 0 < len(data) <= 8_000_000:
+                out.append((data, m.group(1)))
+        return out
+
     def qa_agent_start(self, req=None):
         """req = {goal(사용자가 본 것·바라는 것), minutes}. 화면은 qa_agent_poll(since)로 진행 기록을 묻는다."""
         import qaagent
@@ -1301,15 +1322,32 @@ class Api:
         scene, why = self._design()
         if not scene:
             return {"ok": False, "error": why}
+        # mode ask = QA 칸에 적은 요청 하나(피드백 · 래더 수정 · 조건 추가)를 도구를 쥔 AI가 직접 한다 — 예전의 '수정안만 내는 AI'는 태그 잇기·실험을 못 해
+        # "아무리 해달라고 해도 안 됐다"(사용자). full = 공장 전체를 끝까지.
+        mode = "ask" if req.get("mode") == "ask" else "full"
+        goal = str(req.get("goal") or "")[:9000]
+        if mode == "ask" and not goal.strip():
+            return {"ok": False, "error": "무엇을 할지 적으세요"}
+        self._user_imgs = self._decode_images(req.get("images"))      # 입력칸에 붙여 넣은 그림 — AI가 gxw_user_images로 본다(요청마다 새로)
+        if self._user_imgs:
+            goal += (f"\n\n[사용자가 그림 {len(self._user_imgs)}장을 붙였다 — 다른 일보다 먼저 gxw_user_images(n=1…{len(self._user_imgs)})로 볼 것. "
+                     "그림에 보이는 것은 사실이다(어느 설비·어느 자리인지 gxw_layout·gxw_cameras로 맞춰 볼 것)]")
         try:
-            minutes = max(5.0, min(120.0, float(req.get("minutes") or 40)))
+            minutes = max(5.0, min(120.0, float(req.get("minutes") or (25 if mode == "ask" else 40))))
         except (TypeError, ValueError):
             minutes = 40.0
+        hist = getattr(self, "_agent_hist", None)
+        if hist is None or getattr(self, "_agent_hist_scene", None) != scene:
+            hist, self._agent_hist_scene = [], scene
+        if old and old.goal and (old.summary or old.error):       # 앞 요청과 그 보고를 다음 요청에 붙인다(이어서 "그거 말고 반대로" 같은 말이 통하게)
+            hist.append(f"- 요청: {old.goal[:400]}\n  보고: {(old.summary or old.error)[:900]}")
+        self._agent_hist = hist[-4:]
+        history = "\n".join(self._agent_hist) if mode == "ask" else ""
         if use_cli:
-            self._agent = qaagent.Agent(self, str(req.get("goal") or ""), minutes)
+            self._agent = qaagent.Agent(self, goal, minutes, mode=mode, history=history)
         else:
             import apiagent                                  # API 키로 연결한 AI — 앱이 도구 호출 고리를 직접 돌린다
-            self._agent = apiagent.Agent(self, str(req.get("goal") or ""), minutes)
+            self._agent = apiagent.Agent(self, goal, minutes, mode=mode, history=history)
         self._agent.start()
         return {"ok": True, "agent": self._agent.view()}
 
@@ -1579,9 +1617,15 @@ class Api:
                 e["bad"] = not e["on"] and (d in norm.get("always_on") or [] or d not in used)                            # 늘 켜야 하는데 꺼짐, 또는 설계가 아예 안 씀
                 e["unused"] = d not in used and d not in (norm.get("always_on") or [])
         nice2 = lambda d: names.get(d, d).replace(" | ", " · ")                 # noqa: E731
-        out["rules"] = [{"text": (f"{nice2(r2['when']['dev'])} " + ({"on": "켜지면", "off": "꺼지면"}.get(r2["when"]["type"]) or f"{r2['when'].get('op')} {r2['when'].get('value')}이면"))
-                                 + " → " + ", ".join(nice2(d) for d in r2["outs"]),
-                         "devs": r2["outs"] + ([r2["when"]["dev"]] if r2["when"].get("dev") else [])} for r2 in norm.get("rules") or []]
+        def rule_text(w):                       # '모두'·'또는' 조건에는 dev가 없다(예전엔 여기서 KeyError로 상황판 전체가 멈췄다)
+            if w.get("dev"):
+                return f"{nice2(w['dev'])} " + ({"on": "켜지면", "off": "꺼지면"}.get(w["type"]) or f"{w.get('op')} {w.get('value')}이면")
+            return flowgen._cond_text(w, names)
+
+        def rule_devs(w):
+            return [w["dev"]] if w.get("dev") else [d for x in w.get("conds") or [] for d in rule_devs(x)]
+        out["rules"] = [{"text": rule_text(r2["when"]) + " → " + ", ".join(nice2(d) for d in r2["outs"]),
+                         "devs": r2["outs"] + rule_devs(r2["when"])} for r2 in norm.get("rules") or []]
         out["always"] = list(norm.get("always_on") or [])
         out.update(design=True, m0=bool(rd(flowgen.M_RUN)), scene=Path(scene).stem)
         out["items"] = self._track(key, norm, names, [l["name"] for l in out["lines"]], [l.get("done", 0) for l in out["lines"]],
@@ -1621,7 +1665,13 @@ class Api:
             lns = [l.get("name") for l in spec.get("lines") or []]
             # 크레인마다 보낸 수 = 그 내보내기 줄의 완료 횟수(줄의 끝 지점 = 도크 센서 — 래더가 센다, 앱을 켠 뒤부터)
             cnt = [rd(flowgen.seq_devs(lns.index(tg["line"]) + 1)["done"]) if tg.get("line") in lns else 0 for tg in ws.get("targets") or []]
-            out["wh_sort"] = {**ws, "text": whsort.describe(ws), "modes": whsort.MODES, "rfid": rd((ws.get("alt") or {}).get("data")) if ws.get("alt") and rd(ws["alt"]["status"]) else rd(ws.get("reader") or "D16"), "sent": cnt}
+            us0 = ((spec.get("ui") or {}).get("sorts") or [None])[0]
+            if us0:
+                import routines
+                wtext = routines.sort_text(us0, names)
+            else:
+                wtext = whsort.describe(ws)
+            out["wh_sort"] = {**ws, "text": wtext, "modes": whsort.MODES, "rfid": rd((ws.get("alt") or {}).get("data")) if ws.get("alt") and rd(ws["alt"]["status"]) else rd(ws.get("reader") or "D16"), "sent": cnt}
         return out
 
     def wh_sort_set(self, mode, value=0):
@@ -1637,9 +1687,19 @@ class Api:
         cfg = dict((spec.get("ui") or {}).get("wh_sort") or {})
         if not cfg:
             return {"ok": False, "error": "이 설계에는 창고 분류 설정이 없습니다"}
+        if mode not in whsort.MODES:
+            return {"ok": False, "error": "분류 방식을 모릅니다"}
         cfg.update({"mode": mode, "value": int(value or 0)})
+        r = self._design_commit(scene, spec, whsort.ops(spec, cfg), "창고 분류 기준: " + whsort.describe(cfg))
+        return {**r, "text": whsort.describe(cfg)} if r.get("ok") else r
+
+    # ---------- 설비 설정 창: 장면 설정 · 설비 루틴 · 분류 규칙 · 자리 맞추기 (routines.py · align.py) ----------
+    def _design_commit(self, scene, spec, ops, summary):
+        """설계 ops를 입혀 래더를 다시 만들어 넣고 설계를 저장한다(되돌리기에 쌓음) — AI 없이. → {ok} | {ok False, error}"""
+        import flowauto
+        import scenegen
         try:
-            new = flowauto.apply_ops(spec, whsort.ops(spec, cfg))
+            new = flowauto.apply_ops(spec, ops)
             built = scenegen.from_spec(self, scene, new)
         except ValueError as e:
             return {"ok": False, "error": str(e)}
@@ -1651,10 +1711,239 @@ class Api:
             return r
         self.save_edit()
         self.scene_spec_save(scene, new)
-        self._fix_undo.append({"il": now, "edited": was_edited, "values": {}, "summary": "창고 분류 기준: " + whsort.describe(cfg), "spec": spec, "scene": scene})
+        self._fix_undo.append({"il": now, "edited": was_edited, "values": {}, "summary": summary, "spec": spec, "scene": scene})
         del self._fix_undo[:-10]
         self._part_cache = self._qa_cache = None
-        return {"ok": True, "text": whsort.describe(cfg)}
+        return {"ok": True}
+
+    def _sort_cfgs(self, spec):
+        """분류 지점 설정들 — ui.sorts, 없으면 예전 창고 분류(ui.wh_sort)를 규칙 목록으로 옮긴 것"""
+        import routines
+        ui = spec.get("ui") or {}
+        cfgs = [c for c in ui.get("sorts") or []]
+        if not cfgs and ui.get("wh_sort") and len(ui["wh_sort"].get("targets") or []) == 2:
+            cfgs = [routines.sort_from_wh(ui["wh_sort"])]
+        return cfgs
+
+    def equip_info(self):
+        """설비 설정 창의 내용: 장면 설정(Emitter·Remover·센서) · 설비 루틴(푸셔·분류기·멈춤) · 분류 규칙(보낼 곳이 여럿) · 고를 수 있는 센서"""
+        import flowgen
+        import partinfo
+        import routines
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        try:
+            ctx = self._part_ctx()
+            if not ctx:
+                return {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다 — Factory IO 화면 창의 [장면 파일 잇기]로 이어 주세요"}
+            lay, st, spec = ctx["layout"], ctx["settings"], ctx["spec"] or {}
+            parts = lay["parts"]
+            by_key = {q["key"]: q for q in parts}
+            names = {t["device"]: t["name"] for q in parts for t in q.get("tags") or [] if t.get("device")}
+            plc = self._rt.plc
+
+            def rd(d):
+                try:
+                    return plc.read(d)
+                except Exception:  # noqa: BLE001
+                    return 0
+            sets = []
+            for it in st["items"]:
+                q = by_key.get(it["key"])
+                sets.append({"id": it["id"], "kind": it["kind"], "name": it["name"], "prefab": it["prefab"], "part": q["i"] if q else None,
+                             "group": (q or {}).get("group") or it["name"].split(" | ")[0], "rows": partinfo.setting_rows(it, st)})
+            design = bool(ctx["norm"])
+            saved = (spec.get("ui") or {}).get("routines") or {}
+            rts = []
+            for q in parts:
+                k = routines.kind_of(q["prefab"])
+                d = routines.defaults(q, lay) if k else None
+                if not d:
+                    continue
+                opts = saved.get(q["key"]) or d
+                io = lambda tb: [{"dev": t["device"], "name": t["name"].split(" | ")[-1], "role": t.get("role") or ""} for t in q["tags"] if t.get("device") and t.get("table") == tb]      # noqa: E731,B023
+                rts.append({"part": q["i"], "key": q["key"], "name": (q["tags"][0]["name"].split(" | ")[0] if q["tags"] else q["prefab"]), "prefab": q["prefab"], "kind": k[0], "kind_ko": k[1], "why": k[2],
+                            "outs": io("outputs"), "ins": io("inputs"), "opts": opts, "saved": q["key"] in saved, "text": routines.describe(opts, names) if q["key"] in saved else "",
+                            "sens": [{k2: s2[k2] for k2 in ("dev", "name", "kind", "dist", "values") if k2 in s2} for s2 in routines.sensors(lay, q)[:60]]})
+            lines = [l.get("name") or f"줄 {n}" for n, l in enumerate(spec.get("lines") or [], 1)]
+            sorts = []
+            for s, c in enumerate(self._sort_cfgs(spec)):
+                if not c:
+                    continue
+                idx = [lines.index(tg["line"]) if tg.get("line") in lines else -1 for tg in c.get("targets") or []]
+                rdr = str(c.get("reader") or "")
+                alt = (c.get("alts") or {}).get(rdr)
+                sorts.append({**{k2: c.get(k2) for k2 in ("name", "targets", "rules", "default", "alts", "reader")}, "s": s, "text": routines.sort_text(c, names),
+                              "sent": [rd(flowgen.seq_devs(q2 + 1)["done"]) if q2 >= 0 else 0 for q2 in idx],
+                              "last": (rd(alt["data"]) if alt and rd(alt["status"]) else rd(rdr)) if rdr else None, "now": rd(flowgen.sort_reg(s)),
+                              "applied": s < len((spec.get("ui") or {}).get("sorts") or [])})
+            nums = [s2 for s2 in routines.sensors(lay) if s2["kind"] == "num"]
+            return {"ok": True, "scene": ctx["scene"], "design": design, "why": ctx["why"], "settings": sets, "routines": rts, "sorts": sorts, "lines": lines,
+                    "nums": [{k2: s2[k2] for k2 in ("dev", "name", "values") if k2 in s2} for s2 in nums], "names": names}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    def equip_routine_set(self, key, opts):
+        """설비 루틴(조건 → 출력 켜기)을 설계에 넣고 래더를 다시 만든다 — opts{terms, delay, outs, hold, back, rearm, on}"""
+        import routines
+        scene, spec = self._design() if self._loaded and self._rt else (None, "먼저 프로젝트를 여세요")
+        if not scene:
+            return {"ok": False, "error": spec}
+        ctx = self._part_ctx()
+        q = next((x for x in (ctx or {}).get("layout", {}).get("parts", []) if x["key"] == key), None)
+        if not q:
+            return {"ok": False, "error": "그 설비가 장면에 없습니다"}
+        name = q["tags"][0]["name"].split(" | ")[0] if q["tags"] else q["prefab"]
+        names = {t["device"]: t["name"] for x in ctx["layout"]["parts"] for t in x.get("tags") or [] if t.get("device")}
+        try:
+            ops = routines.ops(spec, key, name, opts or {})
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        rr = (opts or {}).get("replace_rule")                 # 이 설비를 켜던 '늘 보는 분류'는 빼고 루틴으로 바꾸기
+        if isinstance(rr, int) and 0 <= rr < len(spec.get("rules") or []):
+            mine = {t["device"] for t in q["tags"] if t.get("device")}
+            if mine & {str(d).upper() for d in spec["rules"][rr].get("outs") or []}:
+                ops.append({"op": "remove", "path": f"rules.{rr}"})
+        r = self._design_commit(scene, spec, ops, f"설비 루틴: {name} — {routines.describe(opts or {}, names)}")
+        return {**r, "text": routines.describe(opts or {}, names)} if r.get("ok") else r
+
+    def equip_sort_set(self, s, cfg):
+        """분류 지점 s의 규칙을 설계에 넣고 래더를 다시 만든다 — cfg{name, targets[{line, label}], rules[{terms|kind, to}], default}"""
+        import routines
+        scene, spec = self._design() if self._loaded and self._rt else (None, "먼저 프로젝트를 여세요")
+        if not scene:
+            return {"ok": False, "error": spec}
+        s, cfg = int(s), dict(cfg or {})
+        old = {c2["line"]: c2 for c in self._sort_cfgs(spec)[s:s + 1] if c for c2 in c.get("targets") or []}
+        cur = (self._sort_cfgs(spec)[s:s + 1] or [None])[0] or {}
+        lines = {l.get("name"): l for l in spec.get("lines") or []}
+        tg = []
+        for x in cfg.get("targets") or []:
+            ln = lines.get(x.get("line"))
+            if not ln:
+                return {"ok": False, "error": f"설계에 '{x.get('line')}' 줄이 없습니다"}
+            if x["line"] in old:
+                base = old[x["line"]].get("base") or []
+            else:                                 # 새 보낼 곳: 그 줄이 지금 시작하는 조건을 그대로 바탕으로
+                sw = ln.get("start_when")
+                base = (sw.get("conds") if sw.get("type") == "all" else [sw]) if sw else ([{"type": "on", "dev": ln["start"]}] if ln.get("start") else [])
+            tg.append({"line": x["line"], "label": str(x.get("label") or x["line"])[:30], "base": base})
+        cfg.update(targets=tg, alts=cfg.get("alts") or cur.get("alts") or {}, reader=cfg.get("reader") or cur.get("reader") or "")
+        ctx = self._part_ctx()
+        names = {t["device"]: t["name"] for x in (ctx or {}).get("layout", {}).get("parts", []) for t in x.get("tags") or [] if t.get("device")}
+        try:
+            ops = routines.sort_ops(spec, s, cfg)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        text = routines.sort_text(cfg, names)
+        r = self._design_commit(scene, spec, ops, f"분류 규칙: {cfg.get('name') or ''} — {text}")
+        return {**r, "text": text} if r.get("ok") else r
+
+    def _routine_sensors(self, ctx):
+        """{설비 번호: 그 루틴의 신호 센서가 달린 설비 번호} — 푸셔를 센서에 맞춰 놓는 데 쓴다"""
+        by_dev = {t["device"]: q["i"] for q in ctx["layout"]["parts"] for t in q.get("tags") or [] if t.get("device")}
+        by_key = {q["key"]: q["i"] for q in ctx["layout"]["parts"]}
+        out = {}
+        for key, o in (((ctx["spec"] or {}).get("ui") or {}).get("routines") or {}).items():
+            t0 = next((t for t in o.get("terms") or [] if t.get("test") in ("on", "off")), None)
+            if key in by_key and t0 and str(t0.get("dev")).upper() in by_dev:
+                out[by_key[key]] = by_dev[str(t0["dev"]).upper()]
+        return out
+
+    def align_plan(self):
+        """설비 자리 점검(align.issues): 컨베이어 사이 틈 · 중심 줄 어긋남 · 푸셔·멈춤 날 같은 설비가 기본 장면의 자리와 다른 것 → 자동으로 옮길 값"""
+        import align
+        ctx = self._part_ctx() if self._loaded and self._rt else None
+        if not ctx:
+            return {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다"}
+        try:
+            found = align.issues(ctx["layout"], self._routine_sensors(ctx))
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        return {"ok": True, "scene": ctx["scene"], "issues": found}
+
+    def align_apply(self, ids=None, test=False):
+        """고른 자리 문제를 장면 파일에서 고친다(설비 옮기기 — 백업 하나). test면 '<이름> (자리 맞춤 시험).factoryio' 사본에만. Factory IO는 장면을 다시 열어야 한다(화면이 새로 고침)."""
+        import agenttools
+        import align
+        ctx = self._part_ctx() if self._loaded and self._rt else None
+        if not ctx:
+            return {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다"}
+        try:
+            found = align.issues(ctx["layout"], self._routine_sensors(ctx))
+            mv = align.moves_of(found, set(ids) if ids else None)
+            if not mv:
+                return {"ok": False, "error": "자동으로 옮길 수 있는 것이 없습니다"}
+            src = Path(ctx["scene"])
+            out = src.with_name(f"{src.stem} (자리 맞춤 시험).factoryio") if test else None
+            r = agenttools.move_parts(src, mv, out)
+        except (OSError, ValueError) as e:
+            return {"ok": False, "error": str(e)}
+        if not test:
+            self._part_cache = self._qa_cache = self._missing_cache = None
+        return {"ok": True, "n": r["changed"], "path": r["path"], "backup": r.get("backup") or "", "test": bool(test)}
+
+    # ---------- 분류 기준 (sortcfg.py): 분류에 쓰이는 설비마다 곁의 센서로 기준을 정한다 — 창고만이 아니라 푸셔·멈춤 날·턴테이블·집게·분류기·위치 결정기 ----------
+    def sort_info(self):
+        """→ {ok, points[{part, kind, name, outs, sensors, used, text, simple, now}], wh(창고 분류 설정이 있는가)}"""
+        import sortcfg
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        ctx = self._part_ctx()
+        if not ctx:
+            return {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다"}
+        names = dict(self._rt.mapping.get("names") or {})
+        pts = sortcfg.points(ctx["layout"], ctx["spec"], names)
+        plc = self._rt.plc
+        for p in pts:
+            for s in p["sensors"]:
+                try:
+                    s["now"] = int(plc.rw(s["dev"])) if s["word"] else int(bool(plc.rbit(s["dev"])))
+                except Exception:  # noqa: BLE001
+                    s["now"] = None
+        return {"ok": True, "points": pts, "design": bool(ctx["spec"]), "wh": bool(((ctx["spec"] or {}).get("ui") or {}).get("wh_sort"))}
+
+    def sort_set(self, part, simple):
+        """분류 설비 하나의 기준 바꾸기: simple = {dev(센서), op(on|off|=|<>|>|>=|<|<=), values[]}.
+        설계가 그 설비를 이미 움직이고 있으면 그 조건만 바꿔 래더를 다시 만든다(되돌리기 가능).
+        아니면 {ok: False, ask: AI에게 시킬 글} — 화면이 도구를 쥔 AI에게 넘긴다(태그 잇기·순서·시간까지 AI가)."""
+        import flowauto
+        import flowgen
+        import scenegen
+        import sortcfg
+        info = self.sort_info()
+        if not info.get("ok"):
+            return info
+        pt = next((p for p in info["points"] if p["part"] == int(part)), None)
+        if not pt:
+            return {"ok": False, "error": "그 설비를 찾지 못했습니다"}
+        names = dict(self._rt.mapping.get("names") or {})
+        try:
+            cond = sortcfg.cond_of(simple if isinstance(simple, dict) else {}, pt["sensors"])
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        text = flowgen._cond_text(cond, names)
+        scene, spec = self._design()
+        fix = sortcfg.ops(pt, cond) if scene else None
+        if not fix:
+            return {"ok": False, "ask": sortcfg.ask_text(pt, text), "text": text}
+        try:
+            new = flowauto.apply_ops(spec, fix)
+            built = scenegen.from_spec(self, scene, new)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        if built["check"]["errors"]:
+            return {"ok": False, "error": "; ".join(built["check"]["errors"][:3])}
+        now, was_edited = "\n".join(str(x) for x in self._loaded.instructions), self._edited
+        r = self.apply_il(built["il"])
+        if isinstance(r, dict) and r.get("ok") is False:
+            return r
+        self.save_edit()
+        self.scene_spec_save(scene, new)
+        self._fix_undo.append({"il": now, "edited": was_edited, "values": {}, "summary": f"분류 기준: {pt['name']} — {text}", "spec": spec, "scene": scene})
+        del self._fix_undo[:-10]
+        self._part_cache = self._qa_cache = None
+        return {"ok": True, "text": text, "name": pt["name"]}
 
     # ---------- 아이템 추적 (itemtrack.py): 센서가 바뀐 순간으로 아이템이 어디쯤인지 추정 ----------
     def _need_emitter(self, key, scene):

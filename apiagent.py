@@ -177,9 +177,10 @@ class Wire:
 class Agent(threading.Thread):
     """qaagent.Agent와 같은 모양(state·log·view·halt·summary·error·calls)"""
 
-    def __init__(self, api, goal: str = "", minutes: float = 40, wire: Wire | None = None):
+    def __init__(self, api, goal: str = "", minutes: float = 40, wire: Wire | None = None, mode: str = "full", history: str = ""):
         super().__init__(daemon=True)
         self.api, self.goal, self.minutes = api, (goal or "").strip(), float(minutes)
+        self.mode, self.history = mode, history
         self.state, self.log, self.summary, self.error = "starting", [], "", ""
         self.t0, self.calls = time.time(), 0
         self._stop_ev = threading.Event()

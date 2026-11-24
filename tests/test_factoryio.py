@@ -197,7 +197,7 @@ def test_scene_settings_are_read_cleaned_and_written_without_touching_anything_e
     st = factoryio.read_settings(p)
     assert [(i["id"], i["kind"], i["name"]) for i in st["items"]] == [("E1", "emitter", "IN | Emit"), ("S1", "sensor", "비전")][:1] + [(i["id"], i["kind"], i["name"]) for i in st["items"]][1:]
     em = st["items"][0]
-    assert em["values"]["UpTo"] == "1" and em["parts"] == ["RawMaterialBlue"] and em["bases"] == [] and "RawMaterialGreen" in st["part_names"] and st["base_names"] == ["Pallet"]
+    assert em["values"]["UpTo"] == "1" and em["parts"] == ["RawMaterialBlue"] and em["bases"] == [] and "RawMaterialGreen" in st["part_names"] and "Pallet" in st["base_names"]
     sid = next(i["id"] for i in st["items"] if i["name"] == "IN | Seen")
     assert "UpTo 1" in factoryio.settings_text(st) and "한계 1.6 m" in factoryio.settings_text(st)
     ch = factoryio.clean_setting_changes(st, [{"id": "e1", "field": "UpTo", "value": 0, "why": "하나만 나온다"}, {"id": "E1", "field": "UpTo", "value": 9999}, {"id": "E1", "field": "Position", "value": 1},

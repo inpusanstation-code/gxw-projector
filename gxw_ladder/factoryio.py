@@ -704,6 +704,95 @@ def _wire_key(text: str, prefix: str, count_attr: str, key: str) -> tuple[str, i
     return text[:a] + block + text[b:], slot
 
 
+# ---------------------------------------------------------------- 장면에 있지만 드라이버에 안 이어진 태그 잇기
+# 2026-11-24 test 장면: 푸셔 둘의 출력·2m 컨베이어·비전 센서 0이 Modbus 칸에 없어 래더가 쓸 수 없었고, 태그에 고장(OpenCircuit·ShortCircuit)·강제 값이 켜져 있었다.
+# 이은 뒤 Factory IO를 다시 열자 푸셔가 신호대로 움직였다(Front/Back Limit로 확인).
+_TAG_RE = r'<(Binary|Int|Float)(Input|Output) Name="([^"]*)"[^>]*?Key="([0-9a-fA-F-]{36})"[^>]*/>'
+_TAG_PREFIX = {("Binary", "Input"): "BitInput", ("Binary", "Output"): "BitOutput", ("Int", "Input"): "NumericInput", ("Float", "Input"): "NumericInput",
+               ("Int", "Output"): "NumericOutput", ("Float", "Output"): "NumericOutput"}
+_PREFIX_TABLE = {"BitInput": "inputs", "BitOutput": "outputs", "NumericInput": "input_registers", "NumericOutput": "holding_registers"}
+_FAULTS = ("OpenCircuit", "ShortCircuit", "UseForcedValue")
+
+
+def _scene_text(path: str | Path) -> tuple[bytes, bool, str]:
+    raw = Path(path).read_bytes()
+    bom = raw[:3] == b"\xef\xbb\xbf"
+    return raw, bom, (raw[3:].decode("utf-8") if bom else raw.decode("utf-8"))
+
+
+def unwired_tags(path: str | Path) -> dict:
+    """→ {unwired[{name, table}](설비의 태그인데 Modbus 서버 칸에 없는 것), faults[{name, what}](고장·강제 값이 켜진 태그)}"""
+    import re
+    _raw, _bom, text = _scene_text(path)
+    a, b = text.find("<ModbusTCPServer>"), text.find("</ModbusTCPServer>")
+    block = text[a:b] if a >= 0 and b >= 0 else ""
+    un, faults = [], []
+    for m in re.finditer(_TAG_RE, text):
+        kind, io, name, key = m.groups()
+        if f'PointIOKey="{key}"' not in block:
+            un.append({"name": name, "table": _PREFIX_TABLE[_TAG_PREFIX[(kind, io)]]})
+        bad = [f for f in _FAULTS if f'{f}="True"' in m.group(0)]
+        if bad:
+            faults.append({"name": name, "what": bad})
+    return {"unwired": un, "faults": faults}
+
+
+def wire_tags(path: str | Path, names: list | None = None, unfault: bool = True) -> dict:
+    """names의 태그(없으면 안 이어진 것 모두)를 Modbus 서버 칸에 잇고, unfault면 모든 태그의 고장·강제 값을 끈다(백업 · 다시 읽어 확인)
+    → {added[{name, table, addr, device}], unfaulted, backup}"""
+    import re
+    import time as _t
+    p = Path(path)
+    raw, bom, text = _scene_text(p)
+    before = read_scene(p)
+    want = None if names is None else {str(n) for n in names}
+    added = []
+    for m in list(re.finditer(_TAG_RE, text)):
+        kind, io, name, key = m.groups()
+        if (want is not None and name not in want) or f'PointIOKey="{key}"' in text:
+            continue
+        prefix = _TAG_PREFIX[(kind, io)]
+        text, _slot = _wire_key(text, prefix, prefix + "Count", key)
+        added.append({"name": name, "key": key, "table": _PREFIX_TABLE[prefix]})
+    if want is not None:
+        missing = want - {x["name"] for x in added} - {x["name"] for t in TABLES for x in before["tags"][t]}
+        if missing:
+            raise ValueError("이 장면에 없는 태그: " + ", ".join(sorted(missing)))
+    n_fault = 0
+    if unfault:
+        def fix(m):
+            nonlocal n_fault
+            s = m.group(0)
+            s2 = s
+            for f in _FAULTS:
+                s2 = s2.replace(f'{f}="True"', f'{f}="False"')
+            n_fault += s2 != s
+            return s2
+        text = re.sub(_TAG_RE, fix, text)
+    if not added and not n_fault:
+        return {"added": [], "unfaulted": 0, "backup": ""}
+    tmp = p.with_name(p.name + ".wiretmp")
+    tmp.write_bytes((b"\xef\xbb\xbf" if bom else b"") + text.encode("utf-8"))
+    try:
+        after = read_scene(tmp)
+        strip = lambda sc: {t: {(x["addr"], x["key"]) for x in sc["tags"][t]} for t in TABLES}  # noqa: E731
+        old, new = strip(before), strip(after)
+        if any(not old[t] <= new[t] for t in TABLES):
+            raise ValueError("고친 파일에서 예전 태그가 달라져 저장하지 않았습니다 (원본은 그대로입니다)")
+        by_key = {x["key"]: x for t in TABLES for x in after["tags"][t]}
+        for x in added:
+            if x["key"] not in by_key:
+                raise ValueError(f"고친 파일을 다시 읽었을 때 '{x['name']}'가 이어지지 않아 저장하지 않았습니다")
+            x["addr"], x["device"] = by_key[x["key"]]["addr"], by_key[x["key"]]["device"]
+        backup = p.with_name(p.name + ".bak-" + _t.strftime("%Y%m%d-%H%M%S"))
+        backup.write_bytes(raw)
+        tmp.replace(p)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return {"added": [{k: x[k] for k in ("name", "table", "addr", "device")} for x in added], "unfaulted": n_fault, "backup": str(backup)}
+
+
 def pallet_spot(layout: dict) -> dict | None:
     """팔레트 Emitter가 있어야 할 자리를 **구조로 추론**한다 → {x, z, part, name, chain[이름], loader, why} 또는 None(팔레트 줄이 없다).
     (사용자: "상식적으로 pallette roller가 있으면 pallette emitter가 어딘가에 있어야 하고, 그 pallete는 아이템을 적재해야 하고 흐름상 어디에 있어야 하는지 추론할 수 있는 거 아니냐")
@@ -1034,7 +1123,12 @@ def move_camera(path: str | Path, name: str, cx: float, cz: float) -> dict:
 # 위치·방향·동작 방식(OperatingMode)은 고치지 않는다.
 SETTING_FIELDS = {"emitter": {"MinTimeToEmit": ("num", 0, 600), "MaxTimeToEmit": ("num", 0, 600), "UpTo": ("int", 0, 500), "RandomPartPosition": ("bool",), "RandomPartOrientation": ("bool",),
                               "Parts": ("names",), "Bases": ("names",)},
-                  "sensor": {"Range": ("num", 0.02, 10)}}
+                  "sensor": {"Range": ("num", 0.02, 10)},
+                  "remover": {"Parts": ("names",), "Bases": ("names",)}}      # Remover가 지우는 것(<Remover><Bases …/><Parts …/></Remover> — 기본 장면 Sorting by Height에서 확인)
+# 부품·받침 이름 전부(기본 장면의 Remover가 모두 켜 둔 목록에서 읽음) — 장면 파일에 아직 안 나온 이름도 고를 수 있게
+PARTS_ALL = ["BoxS", "BoxM", "BoxL", "PalletizingBox", "RawMaterialBlue", "RawMaterialGreen", "RawMaterialMetal", "ProductBaseBlue", "ProductBaseGreen", "ProductBaseMetal",
+             "ProductLidBlue", "ProductLidGreen", "ProductLidMetal", "StackableBox"]
+BASES_ALL = ["Pallet", "SquarePallet", "StackableBox"]
 RANGE_MAX = {"DiffusePhotoelectricSensor": 1.6, "CapacitiveSensor": 0.2, "InductiveSensor": 0.1}       # 설명서의 Sensing range
 
 
@@ -1051,7 +1145,7 @@ def read_settings(path: str | Path) -> dict:
     import re
     raw = Path(path).read_bytes()
     text = raw[3:].decode("utf-8") if raw[:3] == b"\xef\xbb\xbf" else raw.decode("utf-8")
-    items, ne, ns, pn, bn = [], 0, 0, [], []
+    items, ne, ns, nr, pn, bn = [], 0, 0, 0, list(PARTS_ALL), list(BASES_ALL)
     for el, into in (("Parts", pn), ("Bases", bn)):
         for m in re.finditer(rf"<{el}\b([^>]*)/?>", text):
             into += [a for a in re.findall(r'(\w+)="', m.group(1)) if a not in into]
@@ -1065,6 +1159,12 @@ def read_settings(path: str | Path) -> dict:
             at = dict(re.findall(r'(\w+)="([^"]*)"', em.group(1)))
             on = lambda el: [a for a, v in re.findall(r'(\w+)="([^"]*)"', (re.search(rf"<{el}\b([^>]*)/?>", em.group(2)) or [None, ""])[1]) if v == "True"]  # noqa: E731
             items.append({"id": f"E{ne}", "key": key, "kind": "emitter", "prefab": prefab, "name": name, "values": at, "parts": on("Parts"), "bases": on("Bases")})
+            continue
+        rm = re.search(r"<Remover\b[^>]*>(.*?)</Remover>", t, re.S)
+        if rm:
+            nr += 1
+            on = lambda el: [a for a, v in re.findall(r'(\w+)="([^"]*)"', (re.search(rf"<{el}\b([^>]*)/?>", rm.group(1)) or [None, ""])[1]) if v == "True"]  # noqa: E731
+            items.append({"id": f"R{nr}", "key": key, "kind": "remover", "prefab": prefab, "name": name, "values": {}, "parts": on("Parts"), "bases": on("Bases")})
             continue
         se = re.search(r'<Sensor\b[^>]*\bRange="([^"]*)"', t)
         if se:
@@ -1081,6 +1181,8 @@ def settings_text(st: dict) -> str:
         if it["kind"] == "emitter":
             rows.append(f"  {it['id']} Emitter '{it['name']}': MinTimeToEmit {v.get('MinTimeToEmit')} · MaxTimeToEmit {v.get('MaxTimeToEmit')} · UpTo {v.get('UpTo')} · "
                         f"Parts {it['parts'] or '없음'} · Bases {it['bases'] or '없음'} · RandomPartPosition {v.get('RandomPartPosition')} · RandomPartOrientation {v.get('RandomPartOrientation')}")
+        elif it["kind"] == "remover":
+            rows.append(f"  {it['id']} Remover '{it['name']}': 지우는 것 Parts {it['parts'] or '없음'} · Bases {it['bases'] or '없음'}")
         else:
             rows.append(f"  {it['id']} {it['prefab']} '{it['name']}': Range {v.get('Range')}" + (f" (이 종류의 한계 {RANGE_MAX[it['prefab']]} m)" if it["prefab"] in RANGE_MAX else ""))
     if not rows:

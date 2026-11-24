@@ -21,6 +21,24 @@ LABELS = {"MinTimeToEmit": ("내보내는 간격 — 최소(초)", "둘 다 0이
           "UpTo": ("내보낼 총 개수", "0 = 제한 없음(장면 한도 500까지). 1이면 하나만 내고 끝난다"), "RandomPartPosition": ("부품 위치 무작위", ""),
           "RandomPartOrientation": ("부품 방향 무작위", ""), "Parts": ("내보낼 부품", "여럿 고르면 무작위로 하나씩"), "Bases": ("받침(팔레트·상자)", "여럿 고르면 무작위"),
           "Range": ("감지 거리(m)", "")}
+LABELS_RM = {"Parts": ("지울 부품", "고른 종류만 지운다 — 안 고른 것은 그대로 지나간다"), "Bases": ("지울 받침(팔레트·상자)", "")}
+
+
+def setting_rows(it: dict, settings: dict) -> list[dict]:
+    """장면 설정 한 설비(read_settings의 items 하나) → 화면의 칸들[{id, field, label, hint, type, value, min, max, choices}]"""
+    from gxw_ladder import factoryio
+    rows = []
+    for f, spec in factoryio.SETTING_FIELDS[it["kind"]].items():
+        label, hint = (LABELS_RM if it["kind"] == "remover" else LABELS).get(f, (f, ""))
+        row = {"id": it["id"], "field": f, "label": label, "hint": hint, "type": spec[0]}
+        if spec[0] in ("num", "int"):
+            row.update(value=it["values"].get(f, ""), min=spec[1], max=factoryio.RANGE_MAX.get(it["prefab"], spec[2]) if f == "Range" else spec[2])
+        elif spec[0] == "bool":
+            row["value"] = it["values"].get(f) == "True"
+        else:
+            row.update(value=it["parts"] if f == "Parts" else it["bases"], choices=settings["part_names"] if f == "Parts" else settings["base_names"])
+        rows.append(row)
+    return rows
 
 
 def _name(p: dict) -> str:
@@ -148,16 +166,7 @@ def info(api, i: int, layout: dict, norm: dict | None, why: str = "", settings: 
     it = next((x for x in (settings or {}).get("items", []) if x["key"] == p.get("key")), None)
     if it:
         sid = it["id"]
-        for f, spec in factoryio.SETTING_FIELDS[it["kind"]].items():
-            label, hint = LABELS.get(f, (f, ""))
-            row = {"id": it["id"], "field": f, "label": label, "hint": hint, "type": spec[0]}
-            if spec[0] in ("num", "int"):
-                row.update(value=it["values"].get(f, ""), min=spec[1], max=factoryio.RANGE_MAX.get(it["prefab"], spec[2]) if f == "Range" else spec[2])
-            elif spec[0] == "bool":
-                row["value"] = it["values"].get(f) == "True"
-            else:
-                row.update(value=it["parts"] if f == "Parts" else it["bases"], choices=settings["part_names"] if f == "Parts" else settings["base_names"])
-            sets.append(row)
+        sets = setting_rows(it, settings)
     man = fioparts.lookup(p["prefab"])
     return {"ok": True, "part": {"i": p["i"], "name": _name(p), "prefab": p["prefab"], "title": man[0] if man else "", "mode": p.get("mode", ""), "x": p["x"], "z": p["z"]},
             "tags": tags, "settings": sets, "settings_id": sid, "design": design, "linked": order[:24],

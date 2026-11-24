@@ -49,6 +49,12 @@ PLAYBOOK = """너는 GXW Ladder 앱에 연결된 QA 기술자다. 앱의 도구(
    - 지켜볼 때(5-2의 ⑤)는 gxw_lost seconds=50을 몇 번 — 평소보다 3배 넘게 걸린 단계(걸렸다 풀린 곳)도 나온다.
    - 원인은 그 구간을 지나는 순간을 gxw_burst로 찍어 찾는다(밀기 시간이 길어 끝을 넘음 · 턴테이블이 다 올라오기 전에 돎 · 틈 · 가이드). 고친 뒤 그 줄의 단계 레지스터(gxw_lost의 reg)를
      gxw_write_device로 0 → 다음 부품을 받는다. 바닥에 떨어진 것은 장면에 남는다 — 깨끗이 하려면 gxw_start(처음부터).
+   [자리가 어긋난 설비 · 헛도는 푸셔·분류기]
+   - 푸셔·멈춤 날·위치 결정기가 **움직이는데 부품이 안 밀리면(허공을 밂)** 순서·시간보다 먼저 자리를 본다 → **gxw_fit_part**(곁의 컨베이어에 대한 옆 거리·높이·방향을
+     Factory IO 기본 장면의 같은 설비와 비교: 푸셔 = 컨베이어 중심에서 0.875 m 옆 · 벨트보다 0.375 m 위 · 미는 쪽이 컨베이어를 향함). apply=true로 옮기고 gxw_fio_refresh → gxw_burst로 확인.
+   - 공장 전체는 **gxw_align**(컨베이어 사이 틈 · 중심 줄 어긋남 · 위의 자리 점검을 한 번에, apply=true면 묶음째 옮김). 벨트 사이 0.125 m는 기본 장면에도 있는 보통 간격이다.
+   - 푸셔·분류기의 동작은 직접 단계를 짜기 전에 **gxw_routine**(조건 → 지연 → 출력 → 돌아오기)으로 넣는다 — 푸셔의 기본은 '센서가 부품을 보면(+ 값 조건) 민다'.
+     보낼 곳이 여럿인 분류(크레인 둘 · 줄 셋)는 **gxw_sort_rules**(위에서부터 처음 맞는 규칙, 덜 보낸 쪽·비어 있는 쪽도 규칙으로).
    [손으로 해 보기]
    - **gxw_try**(PLC STOP에서 steps를 차례로 켜 둔 채, 차례마다 바뀐 센서 · expect로 기대한 신호가 안 오면 그 차례에서 멈춤 · camera로 끝 사진)로 집게·클램프·리프트·크레인의 올바른 순서를 찾는다.
      예: 클램프 → Clamped 켜짐 / X 내밀기 → Z 내리기 → Item detected 켜짐. 안 켜지면 그 앞 차례의 방향·순서가 틀린 것이다(집게의 쉬는 자리가 제품 위가 아닐 수 있다).
@@ -117,6 +123,20 @@ PLAYBOOK = """너는 GXW Ladder 앱에 연결된 QA 기술자다. 앱의 도구(
   구동은 그 줄의 idle_outs(기다리는 동안만)로, 당기기 0.7초 → 내보내기.
 - 분류기(휠) 바로 뒤 컨베이어를 세우면 부품이 분류기 위에 반쯤 걸려 뒤의 부품이 다 선다 — 분류기에서 나가는 첫 컨베이어는 세우지 않는다(줄 세우기는 그 다음 곧은 벨트에서).
 
+- (2026-11-24 test 장면에서 확인) **설비는 있는데 그 장치가 없다**(푸셔의 밀기 출력·컨베이어·센서가 gxw_layout에는 있는데 태그가 비어 있다) = 장면의 태그가 드라이버에 안 이어진 것 →
+  **gxw_scene_wire**(names 없이 = 목록, names = 잇기 + 고장·강제 끄기) → gxw_fio_refresh → gxw_pulse로 움직이는지 확인 → 설계에. "태그가 없어서 못 한다"로 끝내지 않는다.
+- **푸셔로 벨트 위 부품을 옆으로 밀기**(같은 장면, 4배속): 벨트가 돌고 있으면 푸셔가 다 나오기 전에 부품이 지나가 비스듬히 밀리거나 놓친다 → **미는 동안 그 벨트를 세운다**.
+  줄(모듈) = 시작 조건(비전 값·센서) → 1단계 시간(센서에서 푸셔 앞까지 — 4배속 벨트는 실제 1초에 2.4 m쯤: 0.9 m면 0.4초) → 2단계 푸셔 켬(until Front Limit) → 3단계 거두기(until Back Limit).
+  벨트는 always_on에서 빼고 rules[{when: {type: all, conds: [{type: cmp, dev: 그 줄의 단계 레지스터(D200·D220 …), op: "<>", value: 2}, …]}, outs: [벨트]}]로 "어느 푸셔도 미는 중이 아닐 때만".
+  시간은 gxw_burst(until = 푸셔 출력)로 부품이 푸셔 가운데에 서는지 보고 0.1초씩 맞춘다. 비전 센서(Numerical) 값: 1 파랑 원료 · 2 파랑 뚜껑 · 3 파랑 베이스 · 4 초록 원료 · 5 초록 뚜껑 · 6 초록 베이스 · 7~9 금속.
+
+[사용자의 요청을 받았을 때 — '할 일'이 "사용자의 요청"으로 시작하면]
+- 요청한 것을 **그대로, 그것만** 한다: 피드백(본 문제) → 그 자리를 확인하고 고친다 / 조건·분류 기준·순서·시간을 바꿔 달라 → 설계에서 바꾼다 / 설비를 쓰게 해 달라 → 태그를 잇고 설계에 넣는다 / 물어본 것 → 도구로 확인해 답한다.
+  공장 전체를 다시 손보거나 요청과 상관없는 것을 고치지 않는다(5-2의 속도 맞추기도 요청이 없으면 하지 않는다).
+- 기준이 모호하면 묻느라 멈추지 말고 흔한 쪽으로 정해서 하고, 보고에 "임의로 정한 것:"으로 적는다. 정말 할 수 없는 것(설비를 새로 사 와야 하는 일 등)만 못 한다고 하고, 그때는 무엇이 있으면 되는지 적는다.
+- 고친 뒤에는 반드시 돌려서(gxw_watch·gxw_burst) 요청대로 되는지 확인한다. 확인 못 한 것은 확인 못 했다고 적는다.
+- 마지막 보고는 짧게(사용자가 QA 창에서 읽는다): 한 일 · 확인한 것(무엇으로) · 임의로 정한 것 · 안 된 것. 장치 이름은 설비 이름과 같이.
+
 [지킬 것]
 - 한 번에 한 가지 원인만 고치고 돌려서 확인한다. 같은 것을 두 번 고쳐도 안 풀리면 원인이 다른 것이다 — 실험을 다시 한다.
 - 태그·장치 이름을 지어내지 않는다(gxw_layout · gxw_design_get에 있는 것만).
@@ -128,9 +148,10 @@ PLAYBOOK = """너는 GXW Ladder 앱에 연결된 QA 기술자다. 앱의 도구(
 class Agent(threading.Thread):
     """state: starting | running | done | failed | stopped.  log[{t, kind say|tool|result|error|info, text}]"""
 
-    def __init__(self, api, goal: str = "", minutes: float = 40):
+    def __init__(self, api, goal: str = "", minutes: float = 40, mode: str = "full", history: str = ""):
         super().__init__(daemon=True)
         self.api, self.goal, self.minutes = api, (goal or "").strip(), float(minutes)
+        self.mode, self.history = mode, history       # ask = 사용자가 QA 칸에 적은 요청 하나만 / full = 공장 전체를 끝까지
         self.state, self.log, self.summary, self.error = "starting", [], "", ""
         self.t0, self.calls, self.proc = time.time(), 0, None
         self._stop_ev = threading.Event()
@@ -161,6 +182,12 @@ class Agent(threading.Thread):
             scene = (self.api._rt.mapping.get("scene") or "") if self.api._rt else ""
         except Exception:  # noqa: BLE001
             pass
+        if getattr(self, "mode", "full") == "ask":
+            return ("할 일 — 사용자의 요청(QA 창에 적은 글):\n" + self.goal + "\n\n"
+                    + (f"[이 QA에서 앞서 한 일 — 이어지는 요청일 수 있다]\n{self.history}\n\n" if getattr(self, "history", "") else "")
+                    + (f"이어진 장면 파일: {scene}\n" if scene else "")
+                    + "하는 말과 마지막 보고는 모두 **한국어**로 쓴다(사용자가 QA 창에서 읽는다 — 영어로 쓰지 말 것). "
+                    + f"지침의 [사용자의 요청을 받았을 때]를 따른다. 쓸 수 있는 시간은 {int(self.minutes)}분쯤이다. 먼저 gxw_flow_state · gxw_design_get으로 지금 상태를 읽을 것.")
         return ("할 일: 이 프로젝트의 공장이 시작부터 끝까지 돌게 만들어라. 끝까지 간 횟수가 2번 이상 늘고 화면으로 마지막 자리를 확인할 때까지 스스로 실험하고 고쳐라.\n"
                 + (f"사용자가 본 것 · 바라는 것: {self.goal}\n" if self.goal else "")
                 + (f"이어진 장면 파일: {scene}\n" if scene else "")

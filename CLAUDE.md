@@ -301,6 +301,52 @@
   PLAYBOOK에 '눈으로 보기'(gxw_burst · 비스듬한 카메라 · crop · 사용자의 그림은 사실)·'손으로 해 보기'(gxw_try · 아날로그 값 재기 · 강제 남기지 않기)와 위 사실들을 넣었다.
   새 도구: **gxw_try**(STOP에서 차례로 켜 둔 채 차례마다 바뀐 센서, expect가 안 오면 멈춤, camera로 끝 사진, 워드 변화는 `squash`로 한 줄) · gxw_screenshot `crop` · gxw_cameras `near`/`at`(가까운 순).
 
+- **QA·해설 = 입력칸 하나, 도구를 쥔 AI가 직접**(2026-11-24, 사용자: "여기서 하는 qa 피드백, 래더 수정 요청, 조건 추가 같은 걸 앱에서 할 수 있도록 … 앱에서 아무리 해달라고 해도 안 되더라. qa에도 쓸데없이 버튼만 많고",
+  "레더 창 AI 해설 버튼도 정리 … AI와 대화를 통해서 수정, 개선 여부를 판단하도록"):
+  예전 QA 입력은 '수정안만 내는 AI'(`design_fix_start`)로 가서 태그 잇기·실험·장면 고치기를 못 했고, [AI에게 통째로 맡기기]는 `api.qa_agent_start(…)`(api는 함수다)라 **아예 동작하지 않았다**.
+  지금: 모든 'AI에게 고치게'(`qaFixAsk` — qaSend·아이템·멈춘 줄·자동)가 `qaAgentAsk`(items.js) → `Api.qa_agent_start({goal, mode: "ask"})` = qaagent/apiagent의 **요청 하나만 하는 모드**
+  (`_task`가 "사용자의 요청"으로 시작 · PLAYBOOK의 [사용자의 요청을 받았을 때]: 그것만 · 모호하면 정해서 하고 "임의로 정한 것" · 돌려서 확인 · 한국어 짧은 보고 · 물어본 것은 답만). 앞 요청·보고 4개를 다음 요청에 붙인다(`_agent_hist`).
+  화면: 기록 `#qaAgentLog`(나 · AI · 도구 · 보고) + [AI에게 시키기] `#qaAsk`(Enter) · [멈추기] · [되돌리기] `#qaUndo2` · [↻ 처음부터 다시] `#qaRerun2` · [공장 전체 맡기기] `#qaAgent`(mode full).
+  AI가 하는 중에 적은 글은 대기(`QA.notes`)에 올라가 끝나면 이어서 시킨다. 화면을 다시 읽어도 `qaAgentSync`가 하던 기록을 잇는다.
+  숨긴 것: ①②③·실험 단추 줄(`.qa-old`) · 단계 띠 `#qaPhase` · 아래 옵션 줄 · 'QA할 설비를 고르세요' 카드(→ 멈춘 줄 하나 또는 안내 한 줄). '멈추면 AI가 자동으로'는 기본 끔(`gx_item_auto` = "1"일 때만).
+  **설계가 있는 프로젝트는 QA 밖의 해설 패널도 같은 모양**(`#tutorPane.agent-ok` — designCheck가 붙인다: 단추 묶음 숨김, Enter = qaSend). 설계가 없는 프로젝트는 예전 해설 단추 그대로. 주제 단추(위)는 남아 있다.
+  새 도구 **gxw_scene_wire**(`factoryio.unwired_tags`·`wire_tags` — 설비는 있는데 드라이버에 안 이어진 태그를 잇고 고장·강제 값을 끔 → 매핑에 새 장치) · gxw_app_view의 `say`(밖에서 QA 칸에 글을 넣어 시험).
+  `qa_state`가 '모두/또는' 조건의 rules에서 KeyError로 죽던 것(상황판 전체가 멈춤)을 고쳤다.
+  **실제로 해 봄**(이 PC, 구독 Claude Code, test 장면): "초록 원료만 푸셔 1로" 2분 45초(설계 고침 → 처음부터 돌림 → 연속 사진 확인 → 보고) · "원래대로" · "분류 기준 알려 줘, 고치지는 마" 25초(고침 없이 답).
+  test 장면에서 확인한 것: 4배속 벨트 위 푸셔는 미는 동안 벨트를 세워야 한다(rules의 all[cmp 단계 <> 2]) — PLAYBOOK에 적음. API 키 AI(apiagent)로는 아직 안 해 봄.
+
+- `sortcfg.py` — **분류 기준 = 분류 설비 모두**(2026-11-24, 사용자: "분류는 창고만 하는 게 아니잖아. pusher나 blade, turn table, pickandplace, wheel sorter, arm sorter, positioner … 그 설비와 센서들의 연관관계를 구성해서 유저가 분류 기준을 설정할 수 있게"):
+  `points(layout, spec, names)` = prefab 이름으로 고른 분류 설비(`SORTERS`)마다 출력 · 곁 5 m 센서(비전·저울·RFID 먼저, 가까운 순; 숫자 비전은 값 이름 `VISION`) · 설계에서 그 설비를 움직이는 곳
+  (병렬 줄의 start_when/start → '늘 보는 분류' 규칙 → 본 흐름의 start) · 지금 조건(글 + 화면 칸 모양 `simple_of`). `cond_of`(화면의 {dev, op, values} → on/off · cmp · 값 여럿이면 any) · `ops`(그 조건만 설계에) · `ask_text`.
+  `Api.sort_info` · `Api.sort_set(part, simple)` = 설계가 그 설비를 쓰고 있으면 조건만 바꿔 래더 다시(되돌리기에 쌓음), 아니면(안 쓰는 설비 · 태그 안 이어진 설비 · 본 흐름인데 값 비교) `{ask}` → 화면이 도구를 쥔 AI에게 넘긴다.
+  화면: 도구 모음 [분류 기준] → `sortOpen`(items.js, `#sortDlg` — 설비마다 카드: 지금 기준 · 센서 고르기 · 켜지면/꺼지면 · 값 체크/비교 · [적용] · [위치 보기]). 창고 분류(`whSortOpen`)는 그 창의 [창고 분류 기준…]으로.
+  AI 도구 `gxw_sort`(목록 / 바꾸기). test 장면(푸셔 둘)에서 도구로 바꿔 설계·래더에 반영되는 것을 봄. **화면의 [적용] 단추 · AI에게 넘기는 길 · 푸셔 말고 다른 설비 종류는 확인 전**(prefab 이름은 Twin-Cell 등에서 맞는지 볼 것).
+
+- **설비 설정 창 = 분류 기준 창 + 탭 넷**(2026-11-24 저녁, 사용자: "설비의 위치가 안 맞거나 할 때 자동으로 맞춰 주고, 분류 기준 옵션이 너무 제한적 … factory io 설비들의 설정 옵션들을 쉽게 정리해서",
+  "pusher는 센서의 기준으로 신호를 받아 밀어내는 게 기본이니까 그런 세팅 루틴을 고려해서 옵션을, 공중에서 헛움직임만 반복하면 위치가 잘못된 거니까 위치 조정도 앱이 자동으로, AI 도구도 새로"):
+  도구 모음 [설비 설정](`#whSortTb`) → `sortOpen`의 `#sortDlg`에 `web/equip.js`가 탭을 붙인다(`eqTabsHTML`·`eqPanesHTML`·`eqAfter` — sortOpen이 부른다, `eqOpen(tab)`):
+  ① **설비별 분류·동작** = sortcfg의 카드 그대로 + 카드마다 **[자세히 설정]** = `routines.py`의 **설비 루틴**: ① 언제(조건 줄 여럿 — 센서 · 켜지면/꺼지면 · = ≠ < ≤ > ≥ · 범위 · 짝/홀, 비전은 값 이름) → ② 기다림(초)
+     → ③ 켤 출력 → ④ 얼마나(시간 | 센서 켜질/꺼질 때까지) → ⑤ 돌아오기 → ⑥ 조건 센서가 풀릴 때까지. `routines.defaults`(종류별 첫 값: 푸셔 = 곁 센서 켜짐 → 밀기 → Front Limit까지 → Back Limit까지)
+     · `line`(병렬 줄 '루틴 · 이름' — start_when + 단계) · `ops`(같은 줄이 있으면 바꾸고 없으면 맨 뒤에 — 가운데 줄은 지우지 않는다, 끄기 = 결코 안 맞는 조건) · 설정은 `ui.routines[설비 key]`.
+     `Api.equip_info`·`equip_routine_set(key, opts)`(`replace_rule` = 그 설비를 켜던 '늘 보는 분류'를 빼고 바꾸기) → `_design_commit`(ops → 래더 다시 → 저장 · 되돌리기).
+  ② **여러 곳으로 나누기** = 규칙 목록(위에서부터 처음 맞는 곳, 안 맞으면 기본): 값 조건 · 덜 보낸 쪽(`fewer` — 번갈아) · 비어 있으면(`idle`). flowgen 설계 **`sorts`** = 결과 레지스터 **D700+s**(`sort_reg` —
+     기본값 MOV 뒤에 규칙을 뒤에서부터 MOV → 위 규칙이 이긴다), 보낼 곳마다 그 줄의 start_when = base + `cmp D700 = 번호`. cmp에 **`ref`**(레지스터끼리 비교 — 완료 횟수). `routines.sort_ops`·`sort_from_wh`(예전 창고 방식 여섯 → 규칙),
+     설정 `ui.sorts[s]`, `Api.equip_sort_set(s, cfg)`. 예전 `whSortOpen` 창은 더 안 연다(코드는 남음). 새 분류 지점 = 줄 둘 이상 고르기.
+  ③ **Factory IO 설정** = Emitter · **Remover**(`read_settings`의 `remover` — 지울 부품·받침; 모두 지우는 기본이면 한 줄로 접음) · 센서 감지 거리 표 → `part_settings_apply` → 새로 고침. 부품 이름은 `PARTS_ALL`·`BASES_ALL`(한글은 equip.js `PART_KO`).
+     장면 파일에 든 설정은 이것이 전부다(동작 방식은 태그가 바뀌어 안 건드림 · 컨베이어 속도는 파일에 없다) — 기본 장면 21개를 훑어 확인.
+  ④ **자리 맞추기** = `align.py`: `issues` = gap(곧게 이어지는 컨베이어 사이 틈 — **벨트끼리 0.125 m는 기본 장면에도 있는 보통 간격이라 0.25부터**, FreeRoller로 메운 곳·사이에 다른 설비가 있으면 뺌)
+     · side(중심 줄 어긋남 — 저울의 0.125는 정상) · **fit**(푸셔·멈춤 날·위치 결정기·피벗 암이 기본 장면의 자리와 다름 — `REF`: 푸셔 = 컨베이어 중심에서 **0.875 m 옆 · 벨트보다 0.375 m 위 · Right(fz, −fx)가 컨베이어 쪽**
+     (Separating Station), 멈춤 날·위치 결정기 = 중심 · +0.375 · 같은 방향, 피벗 암 = 0.5 옆; 루틴의 신호 센서가 있으면 푸셔는 그보다 0.25 m 뒤). 틈·어긋남은 다른 설비에 안 닿은 쪽 **묶음째**(이어진 컨베이어 + 붙은 작은 설비) 옮김,
+     양쪽 다 닿아 있으면 fixable False. `agenttools.move_parts`(백업 하나, `out` = 사본) · `Api.align_plan`·`align_apply(ids, test)` → 새로 고침 → `QA.installed`로 열림 확인.
+     기본 장면 21개에서 issues 0, Twin-Cell은 Lid return belt → 분류기 0.125 둘(자동 불가)만.
+  AI 도구: **gxw_align** · **gxw_fit_part** · **gxw_routine** · **gxw_sort_rules** · gxw_gaps는 align.gaps로 · gxw_app_view `open: equip`(tab·part). PLAYBOOK에 '[자리가 어긋난 설비 · 헛도는 푸셔·분류기]'.
+  tests/test_equip.py. **확인한 것**: 앱 창에서 네 탭이 뜨는 것(test 장면), 도구로 목록·점검이 도는 것, Twin-Cell을 창 없이 읽어 equip_info·align_plan.
+  **확인 전**: 루틴·분류 규칙을 실제로 적용해 공장이 그대로 도는 것 · 자리 맞추기로 옮긴 장면을 Factory IO가 여는 것(자리는 정수 칸이라 될 것으로 보지만 안 해 봄) · 어긋난 푸셔를 실제로 옮겨 밀리는 것.
+- **채팅 입력칸에 그림 붙여넣기**(사용자: "앱 채팅 입력창에서도 스크린샷 이미지를 붙여넣어서 AI와 qa나 질문을"): `web/paste.js` — `#tutorInput`에 Ctrl+V·끌어다 놓기 → `#tutorShots`(4장, 긴 변 1600 JPEG) → `shotsTake()`.
+  QA·요청: `qaAgentAsk` → `qa_agent_start`의 `images` → `Api._user_imgs` + 요청 글에 "그림 N장 — gxw_user_images로 먼저 볼 것" → AI 도구 **gxw_user_images**(n). 질문·해설: `tutorRunFirst` → `tutor_start`의 `images`(Factory IO 화면보다 앞에 붙임).
+  구독 CLI의 해설(도구 없는 길)은 그림을 못 받는다 → 알림. 미리보기에서 붙여넣기·작은 그림 표시 확인, tests/test_paste.py. **실제 AI가 붙인 그림을 보고 답하는 것은 확인 전.**
+- 내비게이션·워치 창은 닫힌 것이 기본(`gx_nav_show`·`gx_watch_show` = "1"일 때만 연다).
+
 ## 구조 (스타터 키트에서 시작)
 - `app.py` — pywebview 창과 `Api`(화면이 부르는 파이썬). 화면 호출은 `_js()` 줄로만.
 - `llm.py` — AI 연결(Gemini / Ollama / Claude / OpenRouter / OpenAI 호환), 붐빔 재시도, JSON 수리, 스트리밍, 이어 묻기 history.

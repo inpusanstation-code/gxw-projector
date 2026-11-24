@@ -26,6 +26,12 @@ RUN_TAG = "FACTORY I/O (Run)"
 M_RUN, D_STEP, D_COPY, D_DONE, M_OFF, T_BASE = "M0", "D200", "D201", "D210", "M999", 100
 M_CONT = "M998"            # 연속 투입: 켜면 start_outs의 설비(Emitter)를 운전 중 늘 켠다 — QA가 '하나씩' → '연속'으로 넘어갈 때 앱이 이 비트만 바꾼다(래더를 다시 만들지 않는다)
 LINE_MAX, STEP_MAX = 24, 90       # 병렬 줄(모듈) 24개 = D200~D680 · T100~T2599
+SORT_MAX, D_SORT = 16, 700        # 분류 결과 레지스터 D700~D715 (sorts — 아래 sort_reg)
+
+
+def sort_reg(s: int) -> str:
+    """s번(0부터) 분류 지점의 결과 레지스터 — 값 = 보낼 곳 번호(0, 1, 2 …). 줄의 시작 조건·늘 보는 분류가 `cmp D700 = 1`처럼 본다."""
+    return f"D{D_SORT + s}"
 
 
 def seq_devs(n: int) -> dict:
@@ -82,11 +88,16 @@ def _cond(c, dv, where: str, allow_time: bool) -> dict | None:
         return {"type": "time", "sec": round(sec, 1)}
     if t == "cmp":
         d, op = str(c.get("dev") or "").upper(), str(c.get("op") or "=")
-        internal = {seq_devs(q)["step"] for q in range(LINE_MAX + 1)} | {seq_devs(q)["done"] for q in range(LINE_MAX + 1)}
-        if d not in dv["input_registers"] and d not in internal:       # 줄의 '지금 단계'·'완료 횟수' 레지스터도 비교할 수 있다(다른 줄과 차례 맞추기)
+        internal = _INTERNAL
+        if d not in dv["input_registers"] and d not in internal:       # 줄의 '지금 단계'·'완료 횟수'·분류 결과 레지스터도 비교할 수 있다(다른 줄과 차례 맞추기)
             raise SpecError(f"{where}: 아날로그 센서 '{d or '없음'}'는 이 장면에 없습니다")
         if op not in OPS:
             raise SpecError(f"{where}: 비교는 {' '.join(OPS)} 가운데 하나")
+        if c.get("ref"):                 # 값 대신 다른 레지스터와 비교(두 줄의 완료 횟수 — 덜 보낸 쪽으로 보내기)
+            r = str(c["ref"]).upper()
+            if r not in dv["input_registers"] and r not in internal:
+                raise SpecError(f"{where}: 비교할 레지스터 '{r}'는 이 장면에 없습니다")
+            return {"type": "cmp", "dev": d, "op": op, "ref": r}
         try:
             v = int(c.get("value"))
         except (TypeError, ValueError):
@@ -185,6 +196,16 @@ def normalize(spec, scene: dict) -> dict:
         if sw:
             out["lines"][-1]["start_when"] = sw
         out["lines"][-1]["idle_outs"] = _outs(ln.get("idle_outs"), dv, tag + " 다음 부품 기다리는 동안만 켤 컨베이어") if (out["lines"][-1]["start"] or sw) else []
+    # sorts = 분류 지점: 규칙을 위에서부터 보고 처음 맞는 것의 '보낼 곳 번호'를 결과 레지스터(D700+s)에 넣는다(아무것도 안 맞으면 default).
+    # 보낼 곳마다 그 줄의 시작 조건이 `cmp D700 = 번호`를 본다 — 사용자가 규칙을 몇 개든 차례로 쌓을 수 있게(짝/홀·범위·종류·덜 보낸 쪽 …)
+    out["sorts"] = []
+    for s, so in enumerate((spec.get("sorts") or [])[:SORT_MAX]):
+        rules = []
+        for j, r in enumerate(so.get("rules") or [], 1):
+            when = _cond(r.get("when"), dv, f"분류 지점 {s + 1} 규칙 {j}", False)
+            if when:
+                rules.append({"when": when, "to": max(0, min(31, int(r.get("to") or 0)))})
+        out["sorts"].append({"name": str(so.get("name") or "")[:60], "default": max(0, min(31, int(so.get("default") or 0))), "rules": rules})
     waiting = {d for q in [out] + out["lines"] for d in q["start_outs"] + q["idle_outs"]}
     out["always_on"] = [d for d in out["always_on"] if d not in waiting]      # 둘 다에 있으면 '늘'이 이겨 버린다
     return out
@@ -244,6 +265,8 @@ def _cond_text(c: dict, names: dict) -> str:
         return "(" + " 또는 ".join(_cond_text(x, names).removesuffix("이면").removesuffix("면").strip() for x in c["conds"]) + ") 이면"
     if c["type"] == "bit":
         return f"{nm(c['dev'])}의 비트 {c['bit']}가 {c['value']}" + (" (홀수)" if c["bit"] == 0 and c["value"] else " (짝수)" if c["bit"] == 0 else "") + "이면"
+    if c.get("ref"):
+        return f"{nm(c['dev'])} {c['op']} {nm(c['ref'])} 이면"
     return f"{nm(c['dev'])} {c['op']} {c['value']} 이면"
 
 
@@ -265,6 +288,9 @@ def spec_text(spec: dict, scene: dict) -> str:
             out.append(("본 흐름" if q == 0 else f"병렬 줄 {q}") + "이 시작 지점을 기다리는 동안만 켤 설비(부품을 한 번에 하나씩 내보낸다): " + ", ".join(nm(d) for d in sq["start_outs"]))
         if sq.get("idle_outs"):
             out.append(("본 흐름" if q == 0 else f"병렬 줄 {q}") + "이 다음 부품을 기다리는 동안만 켤 컨베이어(연속 투입이어도 줄이 바쁘면 서서 부품이 그 위에 줄지어 기다린다): " + ", ".join(nm(d) for d in sq["idle_outs"]))
+    for s, so in enumerate(spec.get("sorts") or []):
+        out.append(f"분류 지점 {s + 1}{' ' + so['name'] if so['name'] else ''} — 결과는 {sort_reg(s)}(보낼 곳 번호): "
+                   + " / ".join(f"{_cond_text(r['when'], names)} {r['to']}" for r in so["rules"]) + f" / 그 밖에는 {so['default']}")
     for r in spec.get("rules") or []:
         out.append(f"운전 중 늘 보는 분류: {_cond_text(r['when'], names)} {', '.join(nm(d) for d in r['outs'])}을 켠다(어느 단계에서나)")
     def seq(q, head):
@@ -307,7 +333,7 @@ def _cond_il(c: dict, k: int, tb: int = T_BASE) -> str:
     if c["type"] == "any":               # 갈래마다 LD로 새 덩이 → ORB로 묶고 → ANB로 앞 조건에 잇는다
         blocks = [_cond_ld(x, k, tb) for x in c["conds"]]
         return "\n".join([blocks[0]] + [b + "\nORB" for b in blocks[1:]] + ["ANB"])
-    return f"AND{c['op']} {c['dev']} K{c['value']}"
+    return f"AND{c['op']} {c['dev']} " + (c["ref"] if c.get("ref") else f"K{c['value']}")
 
 
 def _cond_ld(c: dict, k: int, tb: int = T_BASE) -> str:
@@ -340,7 +366,8 @@ def main_cond(c: dict | None) -> dict | None:
     return subs[0] if subs else None
 
 
-_INTERNAL = {f"D{200 + 20 * q}" for q in range(LINE_MAX + 1)} | {f"D{210 + 20 * q}" for q in range(LINE_MAX + 1)}
+_INTERNAL = ({f"D{200 + 20 * q}" for q in range(LINE_MAX + 1)} | {f"D{210 + 20 * q}" for q in range(LINE_MAX + 1)}
+             | {f"D{D_SORT + s}" for s in range(SORT_MAX)})
 
 
 def cond_devs(c: dict | None) -> list[str]:
@@ -366,6 +393,14 @@ def build_il(spec: dict, scene: dict) -> dict:
     if spec["stop_btn"]:
         add(f"{'AND' if spec['stop_nc'] else 'ANI'} {spec['stop_btn']}")
     add(f"OUT {M_RUN}")
+
+    for s, so in enumerate(spec.get("sorts") or []):          # 분류 지점: 기본값을 넣고, 규칙을 뒤에서부터 덮어쓴다 → 위의 규칙이 이긴다
+        reg = sort_reg(s)
+        names[reg] = f"분류 결과 {s + 1}" + (f" ({so['name']})" if so["name"] else "") + " — 보낼 곳 번호"
+        add(f'NOTE "분류 지점 {s + 1}: {(so["name"] or "").replace(chr(34), chr(39))}"')
+        L += [f"LD {M_OFF}", f"ORI {M_OFF}", f"MOV K{so['default']} {reg}"]
+        for r in reversed(so["rules"]):
+            L += [f"LD {M_RUN}", _cond_il(r["when"], 0), f"MOV K{r['to']} {reg}"]
 
     seqs = [("", spec)] + [(f"줄{n} ", ln) for n, ln in enumerate(spec.get("lines") or [], 1)]     # (설명문 앞에 붙일 말, 그 줄) — 0번이 본 흐름
     plain: dict[str, list[tuple[str, int]]] = {}                                                # 장치 → [(단계 장치, 단계)]

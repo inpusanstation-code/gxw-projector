@@ -288,7 +288,7 @@ function togglePane(which, on) {
   const el = which === "nav" ? $("#navPane") : $("#devPanel");
   el.hidden = on === undefined ? !el.hidden : !on;
   (which === "nav" ? $("#navSplit") : $("#watchSplit")).hidden = el.hidden;
-  lsSet(`gx_${which}_hidden`, el.hidden ? "1" : "0");
+  lsSet(`gx_${which}_show`, el.hidden ? "0" : "1");
 }
 $("#navClose").onclick = () => togglePane("nav", false);
 $("#watchClose").onclick = () => togglePane("watch", false);
@@ -305,8 +305,9 @@ dragSize($("#watchSplit"), (m) => { const h = Math.min(innerHeight - 220, Math.m
   const w = lsGet("gx_nav_w"), h = lsGet("gx_watch_h");
   if (w) document.body.style.setProperty("--nav-w", w + "px");
   if (h) document.body.style.setProperty("--watch-h", h + "px");
-  if (lsGet("gx_nav_hidden") === "1") togglePane("nav", false);
-  if (lsGet("gx_watch_hidden") === "1") togglePane("watch", false);
+  // 기본은 닫힘(사용자: "네비게이션, 워치 바는 끄는 걸 기본으로") — 보기 메뉴에서 켜면 그때부터 기억한다
+  togglePane("nav", lsGet("gx_nav_show") === "1");
+  togglePane("watch", lsGet("gx_watch_show") === "1");
 })();
 
 /* 내비게이션 트리 (GX Works2 프로젝트 트리처럼) */
@@ -2203,6 +2204,12 @@ async function tutorRunFirst(card, req, rec) {
   Tutor.busy = "pending"; tutorButtons();
   AI_PENDING++;
   if (!req.history && Tutor.focus) req = { ...req, focus: Tutor.focus.text };       // 배치도에서 가리킨 설비
+  const imgs = typeof shotsTake === "function" ? shotsTake() : [];                  // 입력칸에 붙여 둔 그림(paste.js)
+  if (imgs.length) {
+    req = { ...req, images: imgs };
+    const n = document.createElement("div"); n.className = "tutor-shots sent"; n.innerHTML = imgs.map((u) => `<span class="shot"><img src="${u}" alt="붙인 그림"></span>`).join(""); a.before(n);
+    if (S.settings?.provider === "cli") toast("구독 CLI로 하는 해설·질문은 그림을 받지 못합니다 — 설계가 있는 프로젝트의 요청 칸(QA)이나 API 키로 연결한 AI에서는 그림을 봅니다", true, 9000);
+  }
   const r = await api("tutor_start", req);
   if (!r?.ok) { AI_PENDING--; Tutor.busy = null; tutorButtons(); a.classList.add("err"); a.textContent = r?.error || "시작하지 못했습니다"; card.turns.pop(); return; }
   if (r.first) rec.q = r.first;
@@ -2573,6 +2580,10 @@ async function designCheck() {
   let r = null; try { r = P.proj ? await window.pywebview.api.design_info() : null; } catch (e) { /* 예전 판의 파이썬 */ }
   const b = $("#designSend");
   b.hidden = !r?.has;
+  /* 설계가 있는 프로젝트 = 도구를 쥔 AI가 일할 수 있다 → 해설 패널도 입력칸 하나로(사용자: "AI와 대화를 통해서 수정, 개선 여부를 판단하도록") — 단추 묶음은 숨긴다(app.css .agent-ok) */
+  $("#tutorPane").classList.toggle("agent-ok", !!r?.has);
+  if (!QA.on) { Tutor.placeholder ??= $("#tutorInput").placeholder; $("#tutorInput").placeholder = r?.has ? "AI에게 말하기 (Enter) — 물어보거나, 본 문제를 말하거나, 바꿀 것을 시키면 AI가 설명할지 고칠지 판단해 직접 합니다" : Tutor.placeholder; }
+  if (r?.has && typeof qaAgentSync === "function") qaAgentSync();
   const ab = $("#assumeBtn"); Tutor.assumed = r?.has ? (r.assumed || []) : [];
   ab.hidden = !Tutor.assumed.length; ab.textContent = `분류·설정 정하기 (${Tutor.assumed.filter((a) => !a.answered).length || "✓"})`;
   if (r?.has) b.title = `돌려 본 뒤: 적은 문제를 AI가 기록에서 찾아 공정 설계(${r.scene} — 단계 ${r.steps}개${r.lines ? `, 병렬 줄 ${r.lines}개` : ""})를 고치고, 고친 설계로 래더를 다시 만든다 — 수정이 설계에 남는다 (Ctrl+Shift+Enter)`;
@@ -2971,10 +2982,11 @@ function qaNowHTML(r) {
   const x = qaTargetZone(r);
   if (!x) {                                                  // 아직 구역을 안 골랐다 → 고르게 한다(멈춘 곳이 있으면 맨 앞 것을 권한다)
     const l = stalls[0], z = l && qaZone(l);
-    return applied + box("todo", "①", "QA할 설비를 고르세요",
-      `<div class="qa2-sub"><b>배치도에서 QA할 설비를 누르세요.</b> <b>Ctrl+클릭</b>으로 여러 개를 고르면 누른 순서대로 하나씩 진행합니다(다시 Ctrl+클릭하면 뺌). <b>Ctrl+끌기</b>(또는 배치도 위 [끌어서 고르기])로 네모 안의 설비·센서를 한 번에 넣고, <b>Alt+끌기</b>로 네모 안의 것을 뺍니다. 아래 줄의 구역 칩을 누르면 구역 단위로도 볼 수 있습니다.</div>`
-      + (l ? `<div class="qa2-acts"><button class="btn primary" data-qapick="${r.lines.indexOf(l)}.${l.zones.indexOf(z)}">추천: ${esc(l.name)} · ${esc(z?.name || "")} 구역부터 (지금 멈춰 있음)</button>${stalls.length > 1 ? `<span class="qa2-sub">멈춘 줄 ${stalls.length}개 가운데 맨 앞</span>` : ""}</div>`
-           : (r.lines[0]?.zones?.length ? `<div class="qa2-acts"><button class="btn primary" data-qapick="0.0">${esc(r.lines[0].name)} · ${esc(r.lines[0].zones[0].name)} 구역부터</button></div>` : "")));
+    // QA 정리(2026-11-24, 사용자: "쓸데없이 버튼만 많고 쓸모 있는 기능이 없다"): 고르는 절차를 요구하지 않는다 — 멈춘 곳이 있으면 그것 하나, 없으면 안내 한 줄
+    if (l) return applied + box("bad", "⏸", `${esc(l.name)}이(가) ${Math.round(l.secs)}초째 멈춰 있습니다${stalls.length > 1 ? ` (멈춘 줄 ${stalls.length}개)` : ""}`,
+      `<div class="qa2-sub">${l.k}/${l.n}단계 · ${esc(z?.name || "")} — ${esc(qaWaitText(l.wait))}</div><div class="qa2-acts"><button class="btn primary" data-qafixall>AI에게 고치게</button></div>`);
+    return applied + box("idle", "✓", "멈춘 곳이 없습니다",
+      `<div class="qa2-sub">아래 칸에 시킬 것을 적고 Enter — 본 문제, 바꿀 순서·시간, 분류 조건 추가 같은 것을 AI가 직접 고치고 돌려서 확인합니다. 특정 설비 이야기면 배치도에서 그 설비를 먼저 눌러 두세요.</div>`);
   }
   const isPart = x.z.part != null, nq = QA.queue.length;
   const queue = isPart && nq ? `<div class="qa2-queue">${QA.queue.map((pi, n) => `${n ? `<i class="qa2-arr">›</i>` : ""}<span class="qa2-z ${n === QA.qi ? "now" : QA.doneParts[pi] ? "done" : "todo"}" data-qaq="${n}" title="누르면 이 설비로">${n + 1}. ${esc(qaPartName(pi))}${QA.doneParts[pi] ? " ✓" : ""}</span>`).join("")}<button class="pane-btn" data-qaqclear title="고른 설비를 모두 차례에서 뺀다(배치도 위의 [선택 모두 해제]와 같다)">모두 해제</button><span class="qa2-sub">Ctrl+클릭 = 더하기·빼기 · Ctrl+끌기 = 네모로 넣기 · Alt+끌기 = 네모로 빼기</span></div>` : "";
@@ -3081,7 +3093,7 @@ async function qaPressStart() {
 }
 async function qaStart() {
   if (!P.proj) { toast("먼저 프로젝트를 여세요"); return; }
-  QA.placeholder ??= $("#tutorInput").placeholder; $("#tutorInput").placeholder = "Factory IO에서 본 문제를 적으세요 — Enter = 고른 설비를 AI에게 고치게 (질문은 [끝내기] 뒤 AI 해설에서)";
+  QA.placeholder ??= $("#tutorInput").placeholder; $("#tutorInput").placeholder = "AI에게 시킬 것을 적고 Enter — 본 문제(부품이 여기서 선다) · 바꿀 것(초록 베이스는 푸셔 0으로 밀어 내) · 조건·분류 기준 추가. AI가 직접 고치고 돌려서 확인합니다";
   QA.on = true; QA.st = null; QA.pre = null; QA.fix = { state: "idle" }; QA.target = null; QA.solved = {}; QA.queue = []; QA.qi = 0; QA.doneParts = {}; QA.restored = false; QA.saved = ""; $("#qaBtn").classList.add("on"); $("#qaTb").classList.add("on");
   await openTutor(); qaPaint();
   fvToggle(true); fvMapToggle(true);                          // Factory IO 화면 + 배치도
@@ -3090,7 +3102,7 @@ async function qaStart() {
   QA.pre = r.steps; designCheck(); qaTick();
   if (r.need_reopen) fioRefresh(true, true, r.scene);        // 제어 태그를 방금 이었다 → Factory IO가 장면을 다시 열어야 한다(다시 열기 → 연결 → 실행)
 }
-function qaEnd() { $("#fvSelClear").hidden = true; if (QA.placeholder) $("#tutorInput").placeholder = QA.placeholder; QA.on = false; clearTimeout(QA.timer); $("#qaBtn").classList.remove("on"); $("#qaTb").classList.remove("on"); FVMAP.setFocus([]); qaPaint(); }
+function qaEnd() { $("#fvSelClear").hidden = true; if (QA.placeholder) $("#tutorInput").placeholder = QA.placeholder; setTimeout(designCheck, 0); QA.on = false; clearTimeout(QA.timer); $("#qaBtn").classList.remove("on"); $("#qaTb").classList.remove("on"); FVMAP.setFocus([]); qaPaint(); }
 $("#qaBtn").addEventListener("click", () => (QA.on ? qaEnd() : qaStart()));
 $("#qaTb").addEventListener("click", () => (QA.on ? qaEnd() : qaStart()));
 $("#fvSelClear").addEventListener("click", () => qaClearSel());
@@ -3137,6 +3149,13 @@ async function qaFixAsk(problem, shown, probe) {
   if (QA.notes?.length) { QA.notes = []; if (typeof qaNotesPaint === "function") qaNotesPaint(); }
   if (notes.length) problem += "\n[사용자가 적어 둔 피드백 — 눈으로 본 사실이다. 이번 수정에서 반드시 다룰 것]\n" + notes.map((n) => "- " + n).join("\n");
   extra = notes.join(" / ");
+  /* 모든 'AI에게 고치게'는 도구를 쥔 AI(items.js qaAgentAsk)로 간다 — 아래의 예전 길(수정안만 받아 적용: design_fix)은 태그 잇기·실험·장면 고치기를 못 해
+     사용자가 "앱에서 아무리 해달라고 해도 안 되더라"고 했다. 스스로 묻는 경우(qaItemAuto)는 한 번의 시도로 센다. */
+  if (typeof qaAgentAsk === "function") {
+    if (QA.itemKey) { (QA.itemTries[QA.itemKey] ||= []).push({ cause: "", summary: "(AI에게 시킴)", applied: true }); QA.itemKey = null; }
+    QA.itemAuto = false; QA.click = null;
+    return qaAgentAsk(problem + (probe ? "\n" + probe : ""), shown + (extra ? ` · ${extra}` : ""));
+  }
   QA.fix = { state: "asking", shown: shown + (extra ? ` · 본 것: ${extra}` : ""), problem, probe }; qaPaint();
   const s = await api("design_fix_start", { problem, focus: Tutor.focus?.text, answers: [], click: QA.click || null });
   QA.click = null;
@@ -3161,16 +3180,17 @@ async function qaFixApply() {
 }
 function qaSend() {                                          // QA 입력칸에서 Enter·[AI에게 고치게]: 적은 문제를 고른 범위(설비·구역)로, 고른 것이 없으면 범위 없이
   const input = $("#tutorInput"), note = input.value.trim(), x = qaTargetZone(QA.st);
-  if (QA.fix.state === "asking" || Tutor.busy || QA.busy) {   // AI가 찾는 중·적용하는 중 → 버리지 않고 대기에 올린다(다음 수정 때 같이 본다)
+  if (AGENT.on || QA.fix.state === "asking" || Tutor.busy || QA.busy) {   // AI가 하는 중 → 버리지 않고 대기에 올린다(끝나면 이어서 시킨다)
     if (note && typeof qaNoteAdd === "function") { input.value = ""; syncClear(input); qaNoteAdd(note); }
     return;
   }
   if (typeof qaItemSend === "function" && QA.item != null) { input.value = ""; syncClear(input); qaItemSend(note); return; }   // 아이템을 짚었다 → 그 아이템의 문제로
-  if (!note) { toast("Factory IO에서 본 문제를 적으세요 (예: 컨베이어가 멈춰서 부품이 서 있다)", true, 5000); input.focus(); return; }
+  if (!note) { toast("무엇을 할지 적으세요 — 본 문제(컨베이어가 멈춰서 부품이 서 있다) · 바꿀 것(초록 베이스는 푸셔 0으로 밀어 내 줘) · 조건 추가", true, 6000); input.focus(); return; }
   input.value = ""; syncClear(input);
-  if (x) return qaFixAsk(qaTargetProblem(x, note), (x.z.part != null ? `설비 ${x.z.name}` : `${x.l.name} · ${x.z.name} 구역`) + ` · 본 것: ${note}`);
+  // 적은 글이 요청 그 자체다(본 문제 · 래더를 이렇게 바꿔 달라 · 조건 추가). 배치도에서 고른 범위·멈춘 줄은 참고로만 붙인다.
+  if (x) return qaFixAsk(`${note}\n\n[사용자가 배치도에서 고른 범위 — 요청이 이곳 이야기일 가능성이 높다]\n${qaTargetProblem(x, "")}`, `${note} (${x.z.part != null ? `설비 ${x.z.name}` : `${x.l.name} · ${x.z.name} 구역`})`);
   const stalls = (QA.st?.lines || []).filter(qaStalled);
-  qaFixAsk(`사용자가 본 문제: ${note}\n(사용자가 범위를 고르지 않았다 — 기록에서 줄을 실제로 막고 있는 곳을 찾아 고친다. 목표는 부품이 흐름대로 끝까지 가는 것 — 고침 없이 끝내지 말 것.)` + (stalls.length ? "\n지금 멈춰 있는 줄:\n" + stalls.map(qaProblem).join("\n") : ""), `범위 없음 · 본 것: ${note}`);
+  qaFixAsk(note + (stalls.length ? "\n\n[참고 — 지금 멈춰 있는 줄]\n" + stalls.map(qaProblem).join("\n") : ""), note);
 }
 function qaFixAll() {
   const r = QA.st, f = QA.fix; if (!r) return;
@@ -3271,7 +3291,7 @@ $("#tutorWide").addEventListener("click", () => tutorSize($("#tutorPane").offset
 $("#tutorStop").addEventListener("click", () => { if (Tutor.busy && Tutor.busy !== "pending") api("ask_stop", Tutor.busy); });
 $("#tutorInput").addEventListener("keydown", (e) => {
   if (e.key !== "Enter" || e.isComposing) return;
-  if (QA.on) { if (!e.shiftKey) { e.preventDefault(); qaSend(); } return; }       // QA 세션: 적은 것은 질문이 아니라 문제 — 고른 범위를 AI에게 고치게
+  if (QA.on || $("#tutorPane").classList.contains("agent-ok")) { if (!e.shiftKey) { e.preventDefault(); qaSend(); } return; }   // 적은 것은 도구를 쥔 AI에게 — 설명할지 고칠지는 AI가 판단
   if (e.ctrlKey && e.shiftKey) { e.preventDefault(); if (!$("#designSend").hidden) $("#designSend").click(); return; }      // Ctrl+Shift+Enter = 설계 고치기
   if (!e.shiftKey) { e.preventDefault(); if (e.ctrlKey) $("#fixSend").click(); else tutorFollow(e.altKey); }
 });
