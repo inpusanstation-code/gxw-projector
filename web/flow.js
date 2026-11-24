@@ -253,7 +253,7 @@ $(".dn-save").addEventListener("click", (e) => {
 });
 
 /* ---------------- 전문가 모드: GX Works2 모양의 틀을 보이거나 숨긴다 ---------------- */
-const FL_MOVE = ["#runBtn", "#tutorBtn", "#updBtn", "#guideBtn", "#settingsBtn"];   // 단순 모드에서 단계 막대 오른쪽으로 옮겨 오는 단추
+const FL_MOVE = ["#runBtn", "#whSortTb", "#tutorBtn", "#updBtn", "#guideBtn", "#settingsBtn"];   // 단순 모드에서 단계 막대 오른쪽으로 옮겨 오는 단추
 function applyExpert() {
   const ex = !!S.settings.expert;
   document.body.classList.toggle("simple", !ex);

@@ -1619,20 +1619,10 @@ class Api:
         if ws:                                                   # 창고 분류 기준(whsort.py) — 단계 띠에 보이고 [기준 바꾸기]로 고친다
             import whsort
             lns = [l.get("name") for l in spec.get("lines") or []]
-            cnt = []
-            for tg in ws.get("targets") or []:                   # 크레인마다 지금까지 보낸 수 = 그 내보내기 줄의 완료 수가 없으니 단계 0→1 수를 앱이 센다
-                cnt.append(self._ws_count.get(tg.get("line"), 0) if hasattr(self, "_ws_count") else 0)
+            # 크레인마다 보낸 수 = 그 내보내기 줄의 완료 횟수(줄의 끝 지점 = 도크 센서 — 래더가 센다, 앱을 켠 뒤부터)
+            cnt = [rd(flowgen.seq_devs(lns.index(tg["line"]) + 1)["done"]) if tg.get("line") in lns else 0 for tg in ws.get("targets") or []]
             out["wh_sort"] = {**ws, "text": whsort.describe(ws), "modes": whsort.MODES, "rfid": rd((ws.get("alt") or {}).get("data")) if ws.get("alt") and rd(ws["alt"]["status"]) else rd(ws.get("reader") or "D16"), "sent": cnt}
-            self._ws_track([(tg.get("line"), rd(f"D{200 + 20 * (lns.index(tg['line']) + 1)}") if tg.get("line") in lns else 0) for tg in ws.get("targets") or []])
         return out
-
-    def _ws_track(self, pairs):
-        c = self.__dict__.setdefault("_ws_count", {})
-        last = self.__dict__.setdefault("_ws_last", {})
-        for name, k in pairs:
-            if last.get(name, 0) == 0 and k > 0:
-                c[name] = c.get(name, 0) + 1
-            last[name] = k
 
     def wh_sort_set(self, mode, value=0):
         """창고 분류 기준 바꾸기(사용자) → 두 내보내기 줄의 시작 조건을 다시 쓰고 래더를 다시 만든다(되돌리기 가능)"""
@@ -1664,7 +1654,6 @@ class Api:
         self._fix_undo.append({"il": now, "edited": was_edited, "values": {}, "summary": "창고 분류 기준: " + whsort.describe(cfg), "spec": spec, "scene": scene})
         del self._fix_undo[:-10]
         self._part_cache = self._qa_cache = None
-        self._ws_count = {}
         return {"ok": True, "text": whsort.describe(cfg)}
 
     # ---------- 아이템 추적 (itemtrack.py): 센서가 바뀐 순간으로 아이템이 어디쯤인지 추정 ----------

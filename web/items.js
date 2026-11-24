@@ -201,7 +201,7 @@ function qaPhasePaint(r) {
   if (r.timing?.length) msg += `<br><b class="bad-note">헛도는 설비 ${r.timing.length}개</b> — ${r.timing.slice(0, 3).map((x) => esc((x.name || x.dev).split(" | ").pop()) + `(${x.bad}/${x.acts}번)`).join(", ")}: 부품과 어긋나게 움직입니다${qaItemAutoOn() ? " (AI가 고칩니다)" : ""}.`;
   if (r.wh_sort) {                                           // 창고 분류 기준(whsort.py): 어느 스태커 크레인으로 보낼지 — 사용자가 바꾼다
     const w = r.wh_sort, t = w.targets || [];
-    msg += `<br><b>창고 분류</b>: ${esc(w.text)} · 보낸 수 ${t.map((x, i) => `${esc(x.label)} ${w.sent?.[i] ?? 0}`).join(" / ")} · 마지막 RFID 번호 ${w.rfid ?? "-"}`;
+    msg += `<br><b>창고 분류</b>: ${esc(w.text)} · 보낸 팔레트 ${t.map((x, i) => `${esc(x.label)} ${w.sent?.[i] ?? 0}개`).join(", ")}`;
     acts += `<button class="btn small" data-whsort title="팔레트를 어느 크레인으로 보낼지 기준을 바꿉니다(래더를 다시 만듭니다)">창고 분류 기준 바꾸기</button>`;
   }
   const html = `<div class="ph-bar">${bar}</div><div class="ph-msg">${msg}</div><div class="ph-acts">${acts}</div>`;
@@ -239,16 +239,31 @@ async function installAfterRefresh() {
   if (r.restored) { await fixRefresh(); QA.phaseHtml = ""; await fioRefresh(true, false, it.path); }
 }
 /* 창고 분류 기준 창(사용자: "RFID 인식으로 분류 기준을 나누고 stacker 2개에 분배 … 나중에 유저가 그 기준을 변경할 수 있도록") */
-function whSortOpen() {
-  const w = QA.st?.wh_sort; if (!w) return;
-  const t = w.targets || [], lab = (s) => s.replace("{0}", t[0]?.label || "첫째").replace("{1}", t[1]?.label || "둘째").replace("{v}", "N");
+async function whSortOpen() {
+  let w = QA.st?.wh_sort;
+  if (!w) { const st = await window.pywebview.api.qa_state(); w = st?.ok && st.wh_sort; }      // QA를 켜지 않아도 연다
+  if (!w) { toast("이 프로젝트의 공정 설계에는 창고 분류(두 크레인으로 나누기) 설정이 없습니다", true, 6000); return; }
+  const t = w.targets || [], A = esc(t[0]?.label || "첫째"), B = esc(t[1]?.label || "둘째");
+  const OPT = {                                              // 방식마다 제목 · 어디로 가는지(whsort.MODES와 같은 열쇠)
+    parity: ["번호 짝수 / 홀수로 나누기", `짝수 → <b>${A}</b> · 홀수 → <b>${B}</b>`],
+    parity_swap: ["짝수 / 홀수 거꾸로", `홀수 → <b>${A}</b> · 짝수 → <b>${B}</b>`],
+    below: ["번호 기준값으로 나누기", `N보다 작으면 → <b>${A}</b> · N 이상 → <b>${B}</b>`],
+    free: ["분류 없이 비어 있는 크레인으로", `${B}의 길이 비어 있으면 ${B}, 아니면 ${A}`],
+    only0: [`모두 ${A}로`, `${B}는 쓰지 않음`],
+    only1: [`모두 ${B}로`, `${A}는 쓰지 않음`],
+  };
   let d = $("#whSortDlg");
   if (!d) { d = document.createElement("dialog"); d.id = "whSortDlg"; d.className = "wh-sort"; document.body.append(d); }
-  d.innerHTML = `<h3>창고 분류 기준</h3><p class="qa2-sub">팔레트가 RFID 리더(입고)를 지날 때 읽은 일련번호로 어느 크레인에 쌓을지 정합니다. 바꾸면 래더를 다시 만들어 바로 넣습니다([되돌리기] 가능).</p>`
-    + Object.entries(w.modes || {}).map(([k, s]) => `<label class="wh-opt"><input type="radio" name="whm" value="${k}" ${k === w.mode ? "checked" : ""}> ${esc(lab(s))}</label>`).join("")
-    + `<label class="wh-opt">N = <input type="number" id="whVal" value="${+w.value || (w.rfid || 0)}" style="width:7em"> <span class="qa2-sub">('작으면' 기준일 때 · 지금 읽은 번호 ${w.rfid ?? "-"})</span></label>`
-    + `<div class="ph-acts"><button class="btn primary small" id="whApply">적용</button><button class="btn small" id="whClose">닫기</button></div>`;
-  d.querySelector("#whClose").onclick = () => d.close();
+  d.innerHTML = `<header class="wh-head"><h3>창고 분류 기준</h3><button class="wh-x" id="whClose" title="닫기">✕</button></header>`
+    + `<p class="wh-desc">팔레트가 입고 RFID 리더를 지날 때 읽은 일련번호로 어느 크레인에 쌓을지 정합니다.</p>`
+    + `<div class="wh-now"><div><span>지금 기준</span><b>${OPT[w.mode]?.[0] || esc(w.text)}</b></div><div><span>보낸 팔레트</span><b>${t.map((x, i) => `${esc(x.label)}: ${w.sent?.[i] ?? 0}개`).join("<br>")}</b></div>`
+    + `<div><span>마지막 RFID 번호</span><b>${w.rfid || "아직 없음"}</b></div></div>`
+    + `<div class="wh-list">` + Object.keys(w.modes || OPT).filter((k) => OPT[k]).map((k) => `<label class="wh-opt${k === w.mode ? " on" : ""}">`
+      + `<input type="radio" name="whm" value="${k}" ${k === w.mode ? "checked autofocus" : ""}><span class="wh-txt"><b>${OPT[k][0]}</b><small>${OPT[k][1]}</small>`
+      + (k === "below" ? `<span class="wh-n">N = <input type="number" id="whVal" value="${+w.value || (w.rfid || 0)}"></span>` : "") + `</span></label>`).join("") + `</div>`
+    + `<footer class="wh-foot"><span class="wh-note">적용하면 래더를 다시 만들어 바로 넣습니다 · [되돌리기] 가능</span><button class="btn small" id="whCancel">닫기</button><button class="btn primary small" id="whApply">적용</button></footer>`;
+  d.querySelectorAll("input[name=whm]").forEach((r) => r.onchange = () => d.querySelectorAll(".wh-opt").forEach((l) => l.classList.toggle("on", l.contains(r) && r.checked)));
+  d.querySelector("#whClose").onclick = d.querySelector("#whCancel").onclick = () => d.close();
   d.querySelector("#whApply").onclick = async () => {
     const m = d.querySelector("input[name=whm]:checked")?.value; if (!m) return;
     const r = await api("wh_sort_set", m, +d.querySelector("#whVal").value || 0);

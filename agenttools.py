@@ -73,6 +73,10 @@ AGENT_TOOLS = [
      {"seconds": {"type": "number", "default": 0}, "stall": {"type": "number", "default": 20}, "photos": {"type": "boolean", "default": True},
       "max": {"type": "integer", "default": 3}, "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
                                                            "description": "멈춘 줄이 없어도 이 자리([x, z])를 찍어 본다(사용자가 쓰러진 것을 본 곳)"}}, ()),
+    ("gxw_app_view", "control", "이 앱(GXW Ladder) 창을 찍어 그림으로 돌려준다 — 새로 만든 화면이 실제로 어떻게 보이는지 확인할 때. "
+     "open = 먼저 열 화면: qa(QA 세션 켜기) · wh_sort(창고 분류 기준 창 열기) · close(열린 창 닫기) · reload(화면 파일을 고친 뒤 다시 읽기) · 없으면 지금 화면 그대로. "
+     "QA를 켜도 밖의 AI가 조작 중인 것으로 표시해(10분) 앱의 자동 고치기·투입 방식 바꾸기는 쉰다.",
+     {"open": {"type": "string", "enum": ["qa", "wh_sort", "close", "reload"]}, "wait": {"type": "number", "default": 3}, "width": {"type": "integer", "default": 1400}}, ()),
     ("gxw_scene_add", "setup", "장면 파일에 설비를 하나 넣는다 — 장면에 이미 있는 설비(like = gxw_layout의 번호)를 **방향·높이까지 그대로 복제**해 x·z(미터, 1/8 m 칸)에 놓는다(백업). "
      "부품이 비뚤어지거나 바닥에 떨어지는 곳에 가이드(Aligner)·틀을 더할 때 — 같은 일을 잘 하고 있는 곳의 가이드를 본뜨고, 그 가이드가 제 컨베이어에서 놓인 자리만큼 옮겨 놓을 것. "
      "turn(°)을 주면 세로축으로 더 돌린다(본뜬 설비가 놓인 컨베이어 방향 → 새 컨베이어 방향만큼). 태그가 있는 설비(멈춤 날·센서 …)면 빈 Modbus 칸에 잇고 **이 프로젝트의 매핑에도 장치로 잇는다**(name = 새 태그 이름). "
@@ -535,6 +539,33 @@ class AgentTools:
         buf = io.BytesIO()
         sheet.save(buf, "JPEG", quality=85)
         return {"_image": (buf.getvalue(), "image/jpeg"), "text": "여러 각도: " + " · ".join(f"{i} {nm}" for i, nm in pick)}
+
+    def gxw_app_view(self, a):
+        import os
+        from gxw_ladder import fioview
+        from mcp_server import ToolError
+        api = self.api
+        if api._window is None:
+            raise ToolError("앱 창이 없습니다(창 없이 도는 앱)")
+        api._agent_hold = time.time() + 600                      # QA를 켜도 투입 방식·자동 고치기를 건드리지 않게
+        js = {"qa": "if (!QA.on) qaStart(); 'ok'",
+              "wh_sort": "whSortOpen(); 'ok'",
+              "close": "document.querySelectorAll('dialog[open]').forEach(d => d.close()); 'ok'",
+              "reload": "setTimeout(() => location.reload(), 50); 'ok'"}.get(a.get("open") or "")
+        if js:
+            try:
+                api._window.evaluate_js(js)
+            except Exception as e:  # noqa: BLE001
+                raise ToolError(f"화면을 열지 못했습니다: {e}") from None
+        time.sleep(max(0.5, min(15.0, float(a.get("wait") or 3))))
+        win = fioview.find_window(os.getpid())
+        if not win:
+            raise ToolError("앱 창을 찾지 못했습니다")
+        if win["min"]:
+            win = fioview.unminimize(win, os.getpid())
+        bgra, w, h = fioview._grab_bgra(win["hwnd"], int(a.get("width") or 1400))
+        data, mime = fioview.encode(bgra, w, h, 85)
+        return {"_image": (data, mime), "text": f"앱 창 {w}×{h} · {win['title']}"}
 
     def gxw_lost(self, a):
         import statistics
