@@ -19,6 +19,10 @@ STOCK_DIRS = [Path(p) / "Real Games" / "Factory IO" / "Scenes" for p in (r"C:\Pr
 NO_PULSE = re.compile(r"FACTORY I/O")
 
 AGENT_TOOLS = [
+    ("gxw_ref", "read", "보고·말에 넣을 **링크의 대상**을 찾는다(사용자가 누르면 그 설비·래더·코드로 가는 [[보이는 이름|대상]]). "
+     "queries = 찾을 것들(설비·센서·구역 이름의 일부 \"가공기 앞 센서\"·\"Base CNC\", 장치 번호 \"X25\", 래더 회로 설명문의 일부 \"Base CNC 시작\"). "
+     "답: 찾을 것마다 맞는 설비(종류·이름·장치·자리)와 래더 회로(스텝·설명문), 그리고 바로 쓸 수 있는 link 예시. 끝 보고를 쓰기 전에 부를 것.",
+     {"queries": {"type": "array", "items": {"type": "string"}, "maxItems": 20}}, ("queries",)),
     ("gxw_flow_state", "read", "공정의 지금 상태: 운전 중인가, 줄마다 몇 단계(k/n)·단계 이름·무엇을 기다리는가·그 단계에 머문 초·끝까지 간 횟수. 공장이 끝까지 도는지는 '끝까지 간 횟수'가 느는 것으로 본다.", {}, ()),
     ("gxw_design_get", "read", "이 프로젝트의 공정 설계: 글(text)과 단계 목록(path = 고칠 때 쓰는 자리 'steps.23' · 'lines.0.steps.2', name, outs, sets, until). 래더는 이 설계에서 규칙으로 만들어진다 — 래더를 직접 고치지 말고 설계를 고칠 것.", {}, ()),
     ("gxw_layout", "read", "설비 배치: 설비마다 번호·종류(prefab)·자리(x, z 미터)·높이·향하는 쪽(fx, fz)·동작 방식·태그(장치·이름·원래 뜻 role). near(장치 이름) 또는 at([x, z] 미터)와 radius(미터)를 주면 그 곁의 것만 — "
@@ -76,7 +80,7 @@ AGENT_TOOLS = [
     ("gxw_app_view", "control", "이 앱(GXW Ladder) 창을 찍어 그림으로 돌려준다 — 새로 만든 화면이 실제로 어떻게 보이는지 확인할 때. "
      "open = 먼저 열 화면: qa(QA 세션 켜기) · wh_sort(설비 설정 창 열기) · equip(설비 설정 창의 tab: sort|multi|scene|align, part를 주면 그 설비의 [자세히 설정]도 편다) · close(열린 창 닫기) · reload(화면 파일을 고친 뒤 다시 읽기) · 없으면 지금 화면 그대로. "
      "QA를 켜도 밖의 AI가 조작 중인 것으로 표시해(10분) 앱의 자동 고치기·투입 방식 바꾸기는 쉰다.",
-     {"open": {"type": "string", "enum": ["qa", "wh_sort", "equip", "close", "reload"]}, "tab": {"type": "string"}, "part": {"type": "integer"}, "say": {"type": "string", "description": "앱 밖에서 화면을 시험할 때만: QA 칸에 이 글을 넣고 [AI에게 시키기]를 누른다(앱 안의 AI는 쓰지 말 것)"}, "wait": {"type": "number", "default": 3}, "width": {"type": "integer", "default": 1400}}, ()),
+     {"open": {"type": "string", "enum": ["qa", "wh_sort", "equip", "fio", "flow", "flow_sel", "flow_edit", "move", "dock", "embed_on", "embed_off", "shot", "close", "reload"]}, "tab": {"type": "string"}, "part": {"type": "integer"}, "line": {"type": "integer"}, "say": {"type": "string", "description": "앱 밖에서 화면을 시험할 때만: QA 칸에 이 글을 넣고 [AI에게 시키기]를 누른다(앱 안의 AI는 쓰지 말 것)"}, "wait": {"type": "number", "default": 3}, "width": {"type": "integer", "default": 1400}}, ()),
     ("gxw_scene_add", "setup", "장면 파일에 설비를 하나 넣는다 — 장면에 이미 있는 설비(like = gxw_layout의 번호)를 **방향·높이까지 그대로 복제**해 x·z(미터, 1/8 m 칸)에 놓는다(백업). "
      "부품이 비뚤어지거나 바닥에 떨어지는 곳에 가이드(Aligner)·틀을 더할 때 — 같은 일을 잘 하고 있는 곳의 가이드를 본뜨고, 그 가이드가 제 컨베이어에서 놓인 자리만큼 옮겨 놓을 것. "
      "turn(°)을 주면 세로축으로 더 돌린다(본뜬 설비가 놓인 컨베이어 방향 → 새 컨베이어 방향만큼). 태그가 있는 설비(멈춤 날·센서 …)면 빈 Modbus 칸에 잇고 **이 프로젝트의 매핑에도 장치로 잇는다**(name = 새 태그 이름). "
@@ -102,6 +106,15 @@ AGENT_TOOLS = [
      "길이: 벨트·롤러는 이름의 NM, ConveyorScale은 뒤 0.625·앞 0.5, PopUpWheelSorter 0.5·0.5(기본 장면 Sorting by Weight에서 잰 값). 그 틈 안에 놓인 FreeRoller·가이드도 같이 적는다. "
      "사진에서 부품이 걸린 것인지 떨어진 것인지 헷갈리면 이것과 gxw_views(비스듬히)로 본다.",
      {"min": {"type": "number", "default": 0.1}, "max": {"type": "number", "default": 1.0}}, ()),
+    ("gxw_camera_mouse", "control", "Factory IO의 카메라를 진짜 마우스 입력으로 움직인 뒤 화면을 찍어 돌려준다 — 저장된 카메라(gxw_cameras)로 안 보이는 각도·거리에서 볼 때. "
+     "kind: rotate(오른쪽 단추 끌기 = 돌려 보기) · pan(가운데 단추 끌기 = 옆으로 옮기기) · zoom(휠). dx·dy = 끄는 양(픽셀 — **민감하다: 20~60부터**), wheel = 휠 칸 수(+ 다가감, 1~3). "
+     "at = 창 안의 자리 [0~1, 0~1](기본 가운데). 하는 동안(0.5초쯤) 사용자의 마우스 커서가 Factory IO 창으로 갔다 돌아온다 — 꼭 필요할 때만, 한 번에 조금씩. "
+     "앱의 '아이템 따라가기'나 gxw_screenshot의 camera는 저장된 카메라로 다시 바꾸므로, 이렇게 맞춘 구도는 그 전까지만 남는다.",
+     {"kind": {"type": "string", "enum": ["rotate", "pan", "zoom"]}, "dx": {"type": "integer", "default": 0}, "dy": {"type": "integer", "default": 0},
+      "wheel": {"type": "integer", "default": 0}, "at": {"type": "array", "items": {"type": "number"}}, "width": {"type": "integer", "default": 1280}}, ()),
+    ("gxw_ladder_opt", "control", "래더 최적화(ladopt.py) — 일하는 래더는 그대로 두고, 동작이 같은 더 짧은 판(회로 설명문 유지)을 계산한다: 크기(전·후 스텝)와 시뮬레이터로 같은 동작인지 확인한 결과. "
+     "try=true면 그 최적화 판을 PLC에 넣어 돌려 본다(장치 값·RUN·연결 그대로, 편집본·설계는 안 바뀜), try=false면 원래 판으로 돌아간다. 사용자가 저장할 때 옵션으로 쓰는 것이다 — 설계를 고칠 때는 원래 판에서.",
+     {"try": {"type": "boolean"}}, ()),
     ("gxw_user_images", "read", "사용자가 앱의 입력칸에 붙여 넣은 그림(스크린샷)을 돌려준다 — n번째(1부터, 기본 1). 요청 글에 '그림 N장을 붙였다'가 있으면 먼저 이것으로 볼 것. 그림에 보이는 것은 사실이다.",
      {"n": {"type": "integer", "default": 1}}, ()),
     ("gxw_align", "control", "설비 자리 점검·자동 맞추기(align.py): 컨베이어 사이 틈(gap) · 중심 줄 어긋남(side) · 컨베이어에 붙어 일하는 설비(푸셔·멈춤 날·위치 결정기·피벗 암)가 "
@@ -133,6 +146,23 @@ AGENT_TOOLS = [
      "(못 잡은 것은 skip으로 — 그것은 gxw_routine·gxw_design_apply로 직접 정할 것). 모든 설비는 센서·스위치·단계 가운데 무엇으로 움직이는지가 있어야 한다.",
      {"part": {"type": "integer"}, "only_unused": {"type": "boolean"}, "path": {"type": "string"}, "type": {"type": "string"}, "dev": {"type": "string"}, "sec": {"type": "number"},
       "auto": {"type": "boolean"}}, []),
+    ("gxw_stacker", "control", "창고(스태커 크레인) 칸 번호 · 칸 표. 인자 없이 = 크레인마다 장치(Target Position · 포크 · 리밋) · 칸 설정(구역 · 넣기/꺼내기 줄) · 지금 칸 표(찬 칸 번호와 넣은 값) · "
+     "넣을 칸·꺼낼 칸 · 어림한 넣기/꺼내기 자리(guess). 칸 = 1~54(Target Position 값, 0 = 그 자리 멈춤, 55 = 쉬는 자리), 기본 9열 × 6단 · 1 = 입고 쪽 첫 열 맨 아래 · 가로 먼저(확인 전 — 다르면 cols·rows·order). "
+     "target(크레인의 Target Position 레지스터) + set{name, cols, rows, order, zones[{name, slots '1-27', when(조건 — 없으면 기본)}], store{line, lock, put, code | code_from(레지스터 — RFID 번호 등)}, "
+     "retrieve{line, lock, take, order oldest|first|last, match{op, value}(칸에 적힌 값 조건 — 개수 아님), min_count(찬 칸이 N개 이상일 때만 꺼냄)}} =설정을 설계에 넣고 래더 다시(convert 기본 true = 그 줄에서 크레인을 칸으로 보내던 고정 값·완료 횟수를 칸 표가 고른 칸으로 바꿈). "
+     "line = 줄 번호(0 = 본 흐름, n = 설계의 lines[n-1]), lock = 칸으로 가기 시작하는 단계, put = 놓고 나서 처음 단계, take = 들고 나서 처음 단계. "
+     "target + slots + op(occupy|clear|clear_all) + code = 칸 표를 손으로(장면에 이미 놓인 팔레트 등). 꺼낼 칸이 있을 때만 꺼내는 줄을 돌리려면 그 줄의 start_when에 cmp(꺼낼 칸 레지스터) <> 0을.",
+     {"target": {"type": "string"}, "set": {"type": "object"}, "convert": {"type": "boolean", "default": True}, "slots": {"type": "string"},
+      "op": {"type": "string", "enum": ["occupy", "clear", "clear_all"]}, "code": {"type": "integer", "default": 1}}, []),
+    ("gxw_template", "control", "공정 템플릿(재료 투입 · 가공 · 입고 · 출고 같은 모듈): 잘 도는 줄에서 배우고, 사용자가 정한 개수만큼 같은 종류의 설비에 입히고, 고친 것을 다시 배워 버전을 올린다. "
+     "action list = 템플릿과 이 설계에 입힌 인스턴스(changed = 입힌 뒤 줄이 고쳐짐, done = 끝까지 간 횟수, suggest = 고친 것이 돌고 있으니 템플릿에 반영할 만함). "
+     "learn(lines = 병렬 줄 번호 1…, name, kind, update = 템플릿 id → 새 판) = 그 줄들의 장치를 '설비(기준 설비에서의 자리) + 태그의 원래 뜻'으로 바꿔 둔다 — 스태커 크레인이 있으면 그것이 기준, 창고 칸 설정도 같이. "
+     "같은 설비(도크·턴테이블·크레인)를 쓰는 줄끼리는 공유 가드(서로 쉬는 동안만 시작)가 들어간다 — 한 줄에서 입고·출고가 같이 일어나는 공장. "
+     "plan(id, count | anchors) = 이 장면에서 입힐 수 있는 기준 설비마다 묶어 보기(busy = 이미 설계가 씀, missing = 못 찾은 설비·태그 — 예상 자리 at[x, z]: 센서가 없으면 gxw_scene_add로 넣을 곳). "
+     "apply(id, anchors) = 그 설비들에 줄을 새로 붙이고 래더 다시(busy · missing은 건너뜀). 사용자가 '창고 N개'처럼 말하면 plan count = N.",
+     {"action": {"type": "string", "enum": ["list", "learn", "plan", "apply"]}, "id": {"type": "string"},
+      "lines": {"type": "array", "items": {"type": ["integer", "string"]}, "description": "줄 번호 또는 '23:1-12'(그 줄의 단계 범위만 — 공장의 줄은 나누지 않는다)"},
+      "name": {"type": "string"}, "kind": {"type": "string"}, "update": {"type": "string"}, "count": {"type": "integer"}, "anchors": {"type": "array", "items": {"type": "integer"}}}, ["action"]),
     ("gxw_pace", "setup", "투입 속도(아이템이 컨베이어 위에서 뭉치지 않게): 앱이 QA 내내 재 둔 구간별 '하나에 걸린 시간'·'다음 구간을 기다린 시간'(gate가 크면 그 줄 위에 아이템이 서 있다 = 뭉침), "
      "병목, 원료 Emitter의 지금 간격과 맞는 간격을 바로 준다(잰 것이 없으면 거리 ÷ 컨베이어 속도·단계 시간의 어림 — source). gxw_takt처럼 기다리지 않는다. "
      "apply=true면 그 간격(또는 interval — 장면 초)을 원료 Emitter에 넣고 Factory IO를 다시 연다. 컨베이어가 '다음 구간이 빌 때까지' 자주 서 있으면 먼저 이것.",
@@ -379,13 +409,69 @@ class AgentTools:
         sc = factoryio.read_scene(scene)
         norm = flowgen.normalize(spec, sc)
         names = {t["device"]: t["name"] for g in sc["tags"].values() for t in g if t.get("device")}
-        row = lambda path, s: {"path": path, "name": s["name"], "outs": [f"{d} {names.get(d, '')}" for d in s["outs"]], "sets": s.get("sets") or [], "until": s["until"]}      # noqa: E731
+        # 설계에 있는 것은 다 보여 준다 — 예전엔 줄의 start_when·idle_outs · 단계의 limit · stackers·sorts·cont_outs·hold_sets가 빠져 AI가 공유 가드·창고 칸 설정을 못 보고 고쳤다
+        row = lambda path, s: {"path": path, "name": s["name"], "outs": [f"{d} {names.get(d, '')}" for d in s["outs"]], "sets": s.get("sets") or [], "until": s["until"],      # noqa: E731
+                               **({"limit": s["limit"]} if s.get("limit") else {}), **({"sort": s["sort"]} if s.get("sort") else {})}
         out = {"scene": scene, "text": flowgen.spec_text(norm, sc)[:6000],
-               "top": {k: norm.get(k) for k in ("start_btn", "stop_btn", "auto_start", "start", "end", "repeat", "always_on", "start_outs", "rules")},
+               "top": {k: norm.get(k) for k in ("start_btn", "stop_btn", "auto_start", "start", "end", "repeat", "always_on", "start_outs", "idle_outs", "cont_outs",
+                                                "hold_sets", "feed_cont", "rules", "sorts")},
                "steps": [row(f"steps.{i}", s) for i, s in enumerate(norm["steps"])],
-               "lines": [{"path": f"lines.{q}", "name": l["name"], "start": l.get("start"), "end": l.get("end"), "start_outs": l.get("start_outs"),
-                          "steps": [row(f"lines.{q}.steps.{i}", s) for i, s in enumerate(l["steps"])]} for q, l in enumerate(norm.get("lines") or [])]}
+               "lines": [{"path": f"lines.{q}", "line": q + 1, "step_reg": flowgen.seq_devs(q + 1)["step"], "name": l["name"], "start": l.get("start"), "start_when": l.get("start_when"),
+                          "end": l.get("end"), "repeat": l.get("repeat"), "start_outs": l.get("start_outs"), "idle_outs": l.get("idle_outs"),
+                          "steps": [row(f"lines.{q}.steps.{i}", s) for i, s in enumerate(l["steps"])]} for q, l in enumerate(norm.get("lines") or [])],
+               "stackers": [{"path": f"stackers.{s}", "name": st["name"], "target": st["target"], "cells": st["cells"], "cols": st["cols"], "rows": st["rows"], "order": st["order"],
+                             "zones": [{"name": z["name"], "slots": __import__("stacker").slots_text(z["slots"]), "when": z.get("when")} for z in st["zones"]],
+                             "store": st.get("store"), "retrieve": st.get("retrieve")} for s, st in enumerate(norm.get("stackers") or [])]}
         return out
+
+    def gxw_ref(self, a):
+        """링크 대상 찾기 — 화면(web/reflink.js)이 푸는 대상과 같은 모양: 장치 번호(쉼표) · '스텝 N' · '코드 스텝 N' · 태그 이름."""
+        from gxw_ladder.ladder import step_numbers
+        self._need_project()
+        lay = self._lay()
+        L = self.api._loaded
+        ins = L.instructions
+        steps = step_numbers(ins, L.cpu)
+        notes = [(steps[n], i.operands[0].text.strip('"') if i.operands else "") for n, i in enumerate(ins) if i.op == "NOTE"]
+        dev_re = re.compile(r"^(SM|SD|X|Y|M|L|B|F|D|W|R|T|C|ZR)[0-9A-F]+$", re.I)
+        out = []
+        for q in (a.get("queries") or [])[:20]:
+            q = str(q).strip()
+            if not q:
+                continue
+            ql = q.lower()
+            if dev_re.match(q):
+                d = q.upper()
+                parts = [i for i, p in enumerate(lay["parts"]) if any((t.get("device") or "").upper() == d for t in p["tags"])]
+                uses = [steps[n] for n, i in enumerate(ins) if any(o.text.upper() == d for o in i.operands)]
+                rungs = [{"step": s, "note": next((t for st, t in reversed(notes) if st <= s), "")} for s in uses[:4]]
+            else:
+                words = [w for w in re.split(r"[\s·,/]+", ql) if len(w) >= 2]
+                def score(names):
+                    names = " ".join(n.lower() for n in names if n)
+                    return (ql in names) * 10 + sum(w in names for w in words)
+                cand = []
+                for i, p in enumerate(lay["parts"]):
+                    s = score([p.get("group"), p.get("prefab"), *[t["name"] for t in p["tags"]]])
+                    if s and p["tags"]:
+                        cand.append((s, i))
+                cand.sort(key=lambda x: -x[0])
+                top = cand[0][0] if cand else 0
+                parts = [i for s, i in cand if s >= max(1, top - 1)][:8]
+                ns = sorted(((score([t]), st, t) for st, t in notes), key=lambda x: (-x[0], x[1]))
+                rungs = [{"step": st, "note": t} for s, st, t in ns if s and s >= (ns[0][0] if ns else 0)][:5]
+            rows = [{"part": i, "prefab": lay["parts"][i]["prefab"], "x": lay["parts"][i]["x"], "z": lay["parts"][i]["z"],
+                     "tags": [f"{t.get('device') or '-'} {t['name']}" for t in lay["parts"][i]["tags"]][:6]} for i in parts]
+            devs = []
+            for i in parts:                                    # 설비마다 대표 장치 하나(센서면 그 센서, 아니면 첫 출력)
+                tg = [t for t in lay["parts"][i]["tags"] if t.get("device")]
+                if tg:
+                    devs.append(tg[0]["device"])
+            link = f"[[{q}|{','.join(dict.fromkeys(devs))}]]" if devs else (f"[[{q}|스텝 {rungs[0]['step']}]]" if rungs else "")
+            out.append({"query": q, "parts": rows, "rungs": rungs, "link": link or None,
+                        "ladder_link": f"[[{q}|스텝 {rungs[0]['step']}]]" if rungs else None})
+        return {"refs": out, "how": "보고에서 [[보이는 이름|대상]]으로 쓴다. 대상 = 장치 번호(여럿이면 쉼표) · '스텝 N'(래더) · '코드 스텝 N'(pymodbus 코드). "
+                "설비가 여럿 나오면 말하려는 것만 골라 대상에 넣을 것."}
 
     def gxw_layout(self, a):
         self._need_project()
@@ -613,6 +699,12 @@ class AgentTools:
         js = {"qa": "if (!QA.on) qaStart(); 'ok'",
               "wh_sort": "sortOpen(); 'ok'",
               "close": "document.querySelectorAll('dialog[open]').forEach(d => d.close()); 'ok'",
+              "fio": "fvToggle(true); 'ok'",
+              "flow": "fvToggle(true); fvMapToggle(true); if (!MV.flow) document.querySelector('[data-mapflow]').click(); 'ok'",       # 배치도에 공정 흐름 선
+              "move": "fvToggle(true); fvMapToggle(true); if (!MV.on) mvMode(true); 'ok'",                                              # 배치도의 설비 옮기기 모드
+              "dock": "fvToggle(true); if (typeof qaDock === 'function') qaDock(true); 'ok'",      # QA 화면에서 공장 화면을 래더 자리에                 # Factory IO 화면 창 열기(진짜 창 붙이기 확인용)
+              "shot": "shotFromFio(); 'ok'",          # [이 화면을 AI에게] — 지금 Factory IO 화면을 채팅 입력칸에 붙인다
+              "embed_on": "if (!EMB.on) embToggle(); 'ok'", "embed_off": "if (EMB.on) embToggle(); 'ok'",
               "reload": "setTimeout(() => location.reload(), 50); 'ok'"}.get(a.get("open") or "")
         if a.get("open") == "equip":                             # 설비 설정 창의 탭(sort·multi·scene·align) — part를 주면 그 설비의 [자세히 설정]도 편다
             tab = a.get("tab") if a.get("tab") in ("sort", "multi", "scene", "align") else "sort"
@@ -620,6 +712,11 @@ class AgentTools:
             if a.get("part") is not None:
                 js += f".then(() => {{ const c = document.querySelector('#sortDlg [data-sopart=\"{int(a['part'])}\"]'); if (c) eqRtToggle(c).then(() => c.scrollIntoView()); }})"
             js += "; 'ok'"
+        if a.get("open") in ("flow_sel", "flow_edit"):           # 배치도의 흐름 띠: 한 줄 고르기(line) · 그 줄 고치기
+            n = int(a.get("line") or 0)
+            js = (f"fvToggle(true); fvMapToggle(true); if (!MV.flow) document.querySelector('[data-mapflow]').click(); "
+                  f"setTimeout(() => {{ MV.sel = {n}; " + ("const l = (MV.lines || []).find(x => x.line === MV.sel); if (l) MV.edit = { line: l.line, parts: [...l.parts], at: 1, add: true }; " if a["open"] == "flow_edit" else "MV.edit = null; ")
+                  + "mvFlowDraw(); }, 1500); 'ok'")
         if a.get("say"):                                         # QA 칸에 글을 넣고 [AI에게 시키기]를 누른 것처럼(화면의 요청 흐름을 밖에서 확인할 때)
             js = "document.querySelector('#tutorInput').value = " + json.dumps(str(a["say"])[:2000]) + "; qaSend(); 'ok'"
         if js:
@@ -977,6 +1074,39 @@ class AgentTools:
                                                                                                     for w in o["ways"]]} for o in x["outs"]],
                                                   **({"near_sensors": [f"{s['dev']} {s['name']}" for s in x.get("near") or []]} if x["unused"] or a.get("part") is not None else {})} for x in rows]}
 
+    def gxw_template(self, a):
+        self._need_project()
+        api, act = self.api, a.get("action") or "list"
+        if act == "learn":
+            return self._ok2(api.template_learn(a.get("lines") or [], a.get("name") or "", a.get("kind") or "", a.get("update") or ""))
+        if act == "plan":
+            return self._ok2(api.template_plan(a.get("id") or "", a.get("count"), a.get("anchors")))
+        if act == "apply":
+            api._agent_hold = time.time() + 600
+            return self._ok2(api.template_apply(a.get("id") or "", a.get("anchors") or []))
+        return self._ok2(api.template_list())
+
+    def gxw_stacker(self, a):
+        self._need_project()
+        api = self.api
+        if a.get("target") and a.get("set") is not None:
+            api._agent_hold = time.time() + 600
+            return self._ok2(api.stacker_set(a["target"], a["set"], a.get("convert", True)))
+        if a.get("target") and a.get("op"):
+            r = self._ok2(api.stacker_slots(a["target"], a["op"], a.get("slots"), a.get("code") or 1))
+            live = r["live"]
+            return {"filled": {str(n): v for n, v in enumerate(live["occ"], 1) if v}, "count": live["count"], "store": live["store"], "pick": live["pick"]}
+        r = self._ok2(api.stacker_info())
+        out = []
+        for c in r["cranes"]:
+            live, cfg = c.get("live"), c.get("cfg")
+            out.append({"name": c["name"], "part": c["part"], "devices": {k: c.get(k) for k in ("target", "left", "right", "lift", "moving_x", "moving_z", "at_left", "at_middle", "at_right")},
+                        "configured": bool(cfg), "regs": c["regs"],
+                        "config": ({k: cfg[k] for k in ("name", "cols", "rows", "order", "cells", "store", "retrieve")} | {"zones": [{"name": z["name"], "slots": __import__("stacker").slots_text(z["slots"]), "when": z.get("when")} for z in cfg["zones"]]}) if cfg else None,
+                        "filled": {str(n): v for n, v in enumerate(live["occ"], 1) if v} if live else None,
+                        "now": {k: live[k] for k in ("store", "store_lock", "pick", "pick_lock", "count")} if live else None, "guess": c.get("guess")})
+        return {"cranes": out, "lines": [{"line": x["q"], "name": x["name"], "steps": len(x["steps"])} for x in r["lines"]], "why": r.get("why")}
+
     def gxw_pace(self, a):
         self._need_project()
         api = self.api
@@ -1059,6 +1189,36 @@ class AgentTools:
         if not isinstance(r, dict) or not r.get("ok"):
             raise ToolError((r or {}).get("error") or "실패")
         return {k: v for k, v in r.items() if k != "ok"}
+
+    def gxw_camera_mouse(self, a):
+        from gxw_ladder import fioview
+        from mcp_server import ToolError
+        api = self.api
+        api._agent_hold = time.time() + 600
+        kind = a.get("kind") if a.get("kind") in ("rotate", "pan", "zoom") else "rotate"
+        lim = lambda v, m: max(-m, min(m, int(v or 0)))       # noqa: E731
+        at = a.get("at") if isinstance(a.get("at"), list) and len(a["at"]) == 2 else None
+        try:
+            fioview.mouse_gesture(kind, lim(a.get("dx"), 600), lim(a.get("dy"), 600), lim(a.get("wheel"), 12), api._fio_pid(), at)
+            time.sleep(0.35)
+            g = fioview.grab(int(a.get("width") or 1280), api._fio_pid(), 80)
+        except fioview.ViewError as e:
+            raise ToolError(str(e)) from None
+        return {"_image": (g["data"], g["mime"]), "text": f"카메라 {kind} dx {lim(a.get('dx'), 600)} dy {lim(a.get('dy'), 600)} 휠 {lim(a.get('wheel'), 12)} 뒤의 화면 {g['w']}×{g['h']}"}
+
+    def gxw_ladder_opt(self, a):
+        self._need_project()
+        api = self.api
+        if a.get("try") is not None:
+            r = self._ok2(api.opt_try(bool(a["try"])))
+            return {"trying": r["trying"], "steps": r["project"].get("step_total")}
+        end = time.time() + 120
+        while time.time() < end:
+            r = self._ok2(api.opt_info())
+            if r["state"] != "running":
+                return {k: r[k] for k in ("state", "result", "error", "trying")}
+            time.sleep(1.0)
+        return {"state": "running"}
 
     def gxw_user_images(self, a):
         from mcp_server import ToolError

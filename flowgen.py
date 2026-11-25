@@ -208,6 +208,14 @@ def normalize(spec, scene: dict) -> dict:
         out["sorts"].append({"name": str(so.get("name") or "")[:60], "default": max(0, min(31, int(so.get("default") or 0))), "rules": rules})
     waiting = {d for q in [out] + out["lines"] for d in q["start_outs"] + q["idle_outs"]}
     out["always_on"] = [d for d in out["always_on"] if d not in waiting]      # 둘 다에 있으면 '늘'이 이겨 버린다
+    import stacker                                        # 창고 칸 번호 · 칸 표(stacker.py)
+    out["stackers"] = stacker.normalize(spec.get("stackers"), dv, 1 + len(out["lines"]), _cond)
+    for st in out["stackers"]:
+        for h, k2 in ((st.get("store"), "put"), (st.get("retrieve"), "take")):
+            if h:
+                n = len(([out] + out["lines"])[h["line"]]["steps"])
+                if h["lock"] > n or h[k2] > n + 1:
+                    raise SpecError(f"{st['name']}: 줄 {h['line']}에는 {n}단계까지 있습니다")
     return out
 
 
@@ -228,6 +236,12 @@ def _steps(steps, dv, tag: str) -> list[dict]:
                 continue
             if d not in dv["holding_registers"]:
                 raise SpecError(f"{where}: 아날로그 출력 '{d}'는 이 장면에 없습니다")
+            if x.get("from"):                # 값 대신 레지스터 — 창고 칸 표가 고른 칸(stacker.py: 넣는 중인 칸 · 꺼내는 중인 칸)으로 크레인을 보낸다
+                src = str(x["from"]).upper()
+                if src not in _INTERNAL and src not in dv["input_registers"]:
+                    raise SpecError(f"{where}: {d}에 넣을 레지스터 '{src}'를 모릅니다")
+                st["sets"].append({"dev": d, "from": src, "value": 0})
+                continue
             try:
                 v = int(x.get("value"))
             except (TypeError, ValueError):
@@ -239,6 +253,19 @@ def _steps(steps, dv, tag: str) -> list[dict]:
         st["until"] = _cond(s.get("until"), dv, f"{where} 넘어가는 조건", True)
         if st["until"] is None:
             raise SpecError(f"{where}: 다음 단계로 넘어가는 조건을 정하세요")
+        # limit = 시간 한도(초): 이만큼 지나도 넘어가는 조건이 안 맞으면 **그 줄을 처음(0단계)으로** — 부품이 안 오는 단계에서 줄이 영영 서서
+        # 그 줄을 기다리는 다른 줄까지 막는 것을 끊는다(2026-11-25 Twin-Cell: 창고 구역 A가 오지 않는 팔레트를 466초 기다리고 셀 2 창고가 그것을 기다림).
+        # 그 단계의 시간 타이머 자리를 쓰므로 넘어가는 조건에 시간이 든 단계에는 못 쓴다(시간이 이미 한도다).
+        if s.get("limit") not in (None, "", 0):
+            try:
+                lim = float(s["limit"])
+            except (TypeError, ValueError):
+                raise SpecError(f"{where}: 시간 한도는 초(숫자)로") from None
+            if not 0.5 <= lim <= 3000:
+                raise SpecError(f"{where}: 시간 한도는 0.5~3000초")
+            if _has_time(st["until"]) is not None or st["until"]["type"] == "any" and any(x["type"] == "time" for x in st["until"]["conds"]):
+                raise SpecError(f"{where}: 넘어가는 조건에 시간이 있는 단계에는 시간 한도를 둘 수 없습니다(시간이 이미 한도입니다)")
+            st["limit"] = round(lim, 1)
         for j, r in enumerate(s.get("sort") or [], 1):
             when = _cond(r.get("when"), dv, f"{where} 분류 {j}", False)
             ro = _outs(r.get("outs"), dv, f"{where} 분류 {j}")
@@ -298,9 +325,11 @@ def spec_text(spec: dict, scene: dict) -> str:
                                          f"{nm(q['start'])}에 부품이 오면 한 사이클을 시작한다(그때까지 0단계에서 기다린다)" if q["start"] else "따로 없음 — 운전하면 바로 1단계"))
         for k, st in enumerate(q["steps"], 1):
             line = f"{k}단계" + (f" [{st['name']}]" if st["name"] else "") + ": "
-            acts = [nm(d) for d in st["outs"]] + [f"{nm(x['dev'])} = {x['value']}{' + 완료 횟수' if x.get('add_done') else ''}" for x in st["sets"]]
+            acts = [nm(d) for d in st["outs"]] + [f"{nm(x['dev'])} = {x['from'] + '(창고 칸 표가 고른 칸)' if x.get('from') else x['value']}{' + 완료 횟수' if x.get('add_done') else ''}" for x in st["sets"]]
             line += ("켜는 것 " + ", ".join(acts) if acts else "아무것도 켜지 않고 기다림")
             line += f" → {_cond_text(st['until'], names)} 다음 단계"
+            if st.get("limit"):
+                line += f" (시간 한도 {st['limit']:g}초 — 넘으면 이 줄을 처음 0단계로)"
             out.append(line)
             for r in st["sort"]:
                 out.append(f"    분류: {_cond_text(r['when'], names)} {', '.join(nm(d) for d in r['outs'])}을 켠다")
@@ -312,6 +341,9 @@ def spec_text(spec: dict, scene: dict) -> str:
     for n, ln in enumerate(lines, 1):
         out.append(f"[병렬 줄 {n}{': ' + ln['name'] if ln['name'] else ''}] — 본 흐름과 따로, 제 단계 번호로 동시에 돈다")
         seq(ln, "")
+    if spec.get("stackers"):
+        import stacker
+        out += stacker.text(spec["stackers"], names)
     if spec["note"]:
         out.append("추가 설명: " + spec["note"])
     return "\n".join(out)
@@ -367,7 +399,7 @@ def main_cond(c: dict | None) -> dict | None:
 
 
 _INTERNAL = ({f"D{200 + 20 * q}" for q in range(LINE_MAX + 1)} | {f"D{210 + 20 * q}" for q in range(LINE_MAX + 1)}
-             | {f"D{D_SORT + s}" for s in range(SORT_MAX)})
+             | {f"D{D_SORT + s}" for s in range(SORT_MAX)} | __import__("stacker").internal())      # 창고 칸 표(D1000~ — 넣을 칸 · 꺼낼 칸 · 찬 칸 수 …)
 
 
 def cond_devs(c: dict | None) -> list[str]:
@@ -429,6 +461,13 @@ def build_il(spec: dict, scene: dict) -> dict:
                 add(f'NOTE "{tag}{k}단계 시간: {title}"')
                 L += [f"LD {M_RUN}", f"AND= {st_d} K{k}", f"OUT T{tb + k} K{max(1, round(sec * 10))}"]
                 names[f"T{tb + k}"] = f"{tag}{k}단계 시간 {sec:g}초"
+            elif s.get("limit"):                                  # 시간 한도: 그 단계 타이머 자리로 재고, 다 되면 이 줄을 0단계로(아래 넘어가기 회로가 같은 스캔이면 그쪽이 이긴다)
+                add(f'NOTE "{tag}{k}단계 시간 한도 {s["limit"]:g}초 - 넘으면 처음으로: {title}"')
+                L += [f"LD {M_RUN}", f"AND= {st_d} K{k}", f"OUT T{tb + k} K{max(1, round(s['limit'] * 10))}"]
+                # 타이머도 같이 푼다(RST) — 안 풀면 시작 조건이 그대로 켜져 있을 때 줄이 곧바로 다시 이 단계로 들어와 다 찬 타이머에 또 걸려
+                # 매 스캔 0 ↔ k로 깜빡였다(2026-11-25 Twin-Cell 창고 구역 A: 컨베이어가 30 ms마다 켜졌다 꺼져 팔레트가 곡선 입구에서 비뚤게 끼었다)
+                L += [f"LD {M_RUN}", f"AND= {cp_d} K{k}", f"AND T{tb + k}", f"MOV K0 {st_d}", f"RST T{tb + k}"]
+                names[f"T{tb + k}"] = f"{tag}{k}단계 시간 한도 {s['limit']:g}초"
             add(f'NOTE "{tag}{k}단계 -> {nxt if nxt <= n else "끝"}: {title}"')
             L += [f"LD {M_RUN}", f"AND= {cp_d} K{k}", _cond_il(s["until"], k, tb), f"MOV K{nxt} {st_d}"]
             for d in s["outs"]:
@@ -441,6 +480,13 @@ def build_il(spec: dict, scene: dict) -> dict:
             add(f'NOTE "{tag}끝 지점: 완료 횟수"')
             L += [f"LDP {sq['end']}", f"AND {M_RUN}", f"INC {dvs['done']}"]
 
+    # 창고 칸 표(stacker.py): 넣을 칸·꺼낼 칸 고르기 · 잠그기 · 칸에 적기/비우기 — 아날로그 출력(크레인 Target = 잠근 칸)보다 앞에
+    if spec.get("stackers"):
+        import stacker
+        sl, sn = stacker.build_il(spec["stackers"], lambda q: seq_devs(q)["step"], lambda c: _cond_il(c, 0), M_RUN, M_OFF)
+        L += sl
+        names.update(sn)
+
     # 아날로그 출력: 먼저 0, 그 단계에서 값 (같은 스캔에서는 뒤의 MOV가 이긴다)
     set_devs = sorted({x["dev"] for _t, _d, _k, x in sets_all})
     if set_devs:
@@ -449,8 +495,8 @@ def build_il(spec: dict, scene: dict) -> dict:
             add('NOTE "아날로그 출력: 기본 0"')
             L += [f"LD {M_OFF}", f"ORI {M_OFF}"] + [f"MOV K0 {d}" for d in zero]
         for tag, st_d, k, x in sets_all:
-            add(f'NOTE "{tag}{k}단계: {dv["holding_registers"][x["dev"]]} = {x["value"]}"'.replace('""', '"'))
-            L += [f"LD {M_RUN}", f"AND= {st_d} K{k}", (f"+ K{x['value']} {x['_done']} {x['dev']}" if x.get("add_done") else f"MOV K{x['value']} {x['dev']}")]
+            add(f'NOTE "{tag}{k}단계: {dv["holding_registers"][x["dev"]]} = {x.get("from") or x["value"]}"'.replace('""', '"'))
+            L += [f"LD {M_RUN}", f"AND= {st_d} K{k}", (f"MOV {x['from']} {x['dev']}" if x.get("from") else f"+ K{x['value']} {x['_done']} {x['dev']}" if x.get("add_done") else f"MOV K{x['value']} {x['dev']}")]
 
     # 비트 출력: 장치마다 OUT 하나 — 그 장치를 켜는 모든 줄의 단계를 OR
     run_tags = [d for d, nm in dv["outputs"].items() if nm == RUN_TAG]

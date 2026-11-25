@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 29
+VERSION = 30
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -207,6 +207,7 @@ Never answer with only an explanation of why things are fine.
 ONE ITEM PER LINE: each line's sequencer follows exactly ONE item from its start sensor to its end. While it is busy (step >= 1) it does not react to another item at the start sensor.
 - "start_outs" (top level for the main line, and inside each "lines" entry) = actuators that are ON ONLY while that line waits at its start (step 0). Put the line's Emitter there so the next item is emitted only after the previous one has left the line.
 - If items PILE UP and stand still at a line's start (several tracked items waiting at the first sensor while the line is in a later step), the cause is an Emitter in "always_on": remove it from "always_on" and set that line's "start_outs" to [that emitter] (op "set", path "start_outs" or "lines.N.start_outs"). This is a real fault — fix it, do not call it normal.
+- A step may have "limit": seconds (op "set", path "lines.N.steps.K.limit"). If its "until" has not come true by then, that line goes back to step 0 (waits at its start again). Use it on transport steps that wait for an item to arrive at a sensor, when an item that never arrives (fell, jammed, or the line started without an item) would otherwise freeze the line AND every other line waiting for it. Set it to several times the normal travel time. Not allowed when "until" already contains a time.
 
 SORTING AND EQUIPMENT SETS — decide, do not ask: "[설비 세트 …]" lists each pusher / sorter / stop blade / gripper with the sensors and conveyors/chutes/removers beside it. A pusher or sorter exists to SORT.
 - If the sorting criterion is not given, CHOOSE a common one yourself and wire it (vision sensor value != 0 or == a specific value -> push/divert, otherwise pass; a height/weight threshold; or simply every item to the main destination) so that EVERY item reaches SOME destination. Getting every item to an end point comes first; the user refines criteria afterwards.

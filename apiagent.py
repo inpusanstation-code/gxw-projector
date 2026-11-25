@@ -196,7 +196,10 @@ class Agent(threading.Thread):
     _task = qaagent.Agent._task
 
     def halt(self):
+        """[멈추기] — 곧바로 '멈춤'(화면·위치 보정이 바로 풀리게), 도구 사이에서 고리를 끝낸다. 부르던 도구 하나는 끝까지 간다."""
         self._stop_ev.set()
+        if self.state in ("starting", "running"):
+            self.state = "stopped"
 
     def run(self):
         import mcp_server
@@ -221,15 +224,18 @@ class Agent(threading.Thread):
                 Wire.thin_images(msgs)
                 text, calls, raw, done = self.wire.send(qaagent.PLAYBOOK, msgs, tools)
                 msgs.append(self.wire.assistant(raw))
-                if text.strip():
+                if text.strip() and not done:                # 끝 말은 아래 'result'로 한 번만(같은 글이 AI·보고로 두 번 보이던 것)
                     self._add("say", text.strip())
                 if done:
                     self.summary = text.strip()
                     self._add("result", self.summary or "(끝 — 보고 글 없음)")
-                    self.state = "done"
+                    if not self._stop_ev.is_set():
+                        self.state = "done"
                     return
                 res = []
                 for c in calls:
+                    if self._stop_ev.is_set():                   # 멈춘 뒤에는 남은 도구를 부르지 않는다
+                        break
                     self.calls += 1
                     self._add("tool", f"{c['name']} {json.dumps(c['args'], ensure_ascii=False)[:300]}")
                     out = mcp.call(c["name"], c["args"] if isinstance(c["args"], dict) else {})

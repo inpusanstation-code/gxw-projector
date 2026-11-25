@@ -8,7 +8,7 @@
         align = 자리 맞추기(틈 · 중심 줄 어긋남 · 푸셔 같은 설비의 자리 — Api.align_plan / align_apply → Factory IO 다시 열기)
    색은 CSS 토큰만(app.css .eq-*). */
 const EQ = { tab: "trig", info: null, sets: {}, plan: null, multi: null };
-const EQ_TABS = [["trig", "움직이는 조건"], ["sort", "설비별 분류 · 동작"], ["multi", "여러 곳으로 나누기"], ["scene", "Factory IO 설정"], ["align", "자리 맞추기"]];
+const EQ_TABS = [["trig", "움직이는 조건"], ["sort", "설비별 분류 · 동작"], ["multi", "여러 곳으로 나누기"], ["stk", "창고 칸"], ["tpl", "공정 복사"], ["scene", "Factory IO 설정"], ["align", "자리 맞추기"]];
 const PART_KO = { BoxS: "상자 소", BoxM: "상자 중", BoxL: "상자 대", PalletizingBox: "적재 상자", RawMaterialBlue: "원료 파랑", RawMaterialGreen: "원료 초록", RawMaterialMetal: "원료 금속",
   ProductBaseBlue: "베이스 파랑", ProductBaseGreen: "베이스 초록", ProductBaseMetal: "베이스 금속", ProductLidBlue: "뚜껑 파랑", ProductLidGreen: "뚜껑 초록", ProductLidMetal: "뚜껑 금속",
   StackableBox: "쌓는 상자", Pallet: "팔레트", SquarePallet: "정사각 팔레트" };
@@ -31,6 +31,8 @@ async function eqShow(tab) {
   $$("[data-eqpane]", d).forEach((p) => { p.hidden = p.dataset.eqpane !== tab; });
   if (tab === "trig") await eqTrigRender();                     // trig.js — 설비마다 무엇이 켜고 끄는가 · 투입 속도
   if (tab === "multi") await eqMultiRender();
+  if (tab === "stk" && typeof stkRender === "function") await stkRender();       // stackerui.js — 창고 칸 번호 · 칸 표 · 구역 · 넣기/꺼내기
+  if (tab === "tpl" && typeof tplRender === "function") await tplRender();       // tplui.js — 공정 템플릿: 배우기 · 입히기 · 키우기
   if (tab === "scene") await eqSceneRender();
   if (tab === "align") await eqAlignRender();
 }

@@ -21,6 +21,20 @@ async function shotAdd(file) {
     SHOTS.list.push(c.toDataURL("image/jpeg", 0.88)); shotsPaint();
   } catch (e) { toast("그 그림을 읽지 못했습니다", true, 4000); }
 }
+/* Factory IO 화면을 바로 붙이기(사용자: "유저가 화면을 조정해서 버튼을 누르면 그 화면이 곧바로 ai qa채팅창 입력창으로 넘어가도록" — Windows 캡처 도구로 찍어 붙여넣던 일을 단추 하나로):
+   화면 창의 [📷 이 화면을 AI에게] `#fvShotBtn` → 지금 보이는 Factory IO 화면(진짜 화면으로 붙어 있어도 그 창을 그대로 찍는다 — Api.fio_view)을 입력칸의 그림으로 → 입력칸에 커서. 4장까지 여러 각도를 이어 붙일 수 있다. */
+async function shotFromFio() {
+  if (SHOTS.list.length >= SHOTS.max) { toast(`그림은 ${SHOTS.max}장까지 붙일 수 있습니다 — 입력칸 위의 그림을 ✕로 빼고 다시 누르세요`, true, 5000); return; }
+  const btn = $("#fvShotBtn"); if (btn) btn.disabled = true;
+  let r = null; try { r = await api("fio_view", 1600); } finally { if (btn) btn.disabled = false; }
+  if (!r?.ok || !r.src) return;                               // 못 찍은 이유는 api()가 알림으로
+  SHOTS.list.push(r.src); shotsPaint();
+  if ($("#tutorPane").hidden && typeof openTutor === "function") await openTutor();
+  const input = $("#tutorInput"); input.focus();
+  $("#tutorShots")?.scrollIntoView({ block: "nearest" });
+  toast(`지금 화면을 입력칸에 붙였습니다 (${SHOTS.list.length}/${SHOTS.max}) — 본 문제를 적고 Enter`, false, 3500);
+}
+document.addEventListener("click", (e) => { if (e.target.closest("#fvShotBtn")) shotFromFio(); });
 (function shotsInit() {
   const input = $("#tutorInput"); if (!input) return;
   input.addEventListener("paste", (e) => {

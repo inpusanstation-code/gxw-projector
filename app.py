@@ -187,6 +187,7 @@ class Api:
         self._rec = fixer.Recorder(self)             # 장치가 바뀐 순간의 기록 — 문제 고치기에서 AI의 눈
         self._fio_pid_at, self._fio_pid_val, self._fio_view_logged = 0.0, None, False
         self._stream = None                          # Factory IO 화면의 연속 영상 서버(fiostream.Stream) — 처음 쓸 때 켠다
+        self._embed = None                           # Factory IO의 진짜 창을 앱의 화면 자리에 붙이기(fioembed.Embed) — 화면이 켜면
         self._trial = None                           # 자동 시운전(trial.Trial) — 한 번에 하나
         self._refresh = None                         # Factory IO 새로 고침(fiorefresh.Refresh) — 한 번에 하나
         self._scene_jobs = {}                        # 장면에서 래더 만들기 작업(scene_generate)
@@ -654,6 +655,31 @@ class Api:
             import fiostream
             self._stream = fiostream.Stream(self._fio_pid)
         return {"ok": True, "url": self._stream.url(max(240, min(1920, int(max_w or 960))))}
+
+    def fio_embed(self, rect=None):
+        """Factory IO의 진짜 창을 앱의 화면 자리에 붙인다(fioembed.py) — rect = 앱 화면 안의 네모 [x, y, w, h](장치 픽셀), None이면 잠깐 앱 뒤로 숨김.
+        찍어 보내는 영상과 달리 프레임이 Factory IO 그대로고, 마우스·키보드도 Factory IO가 직접 받는다(카메라를 Factory IO에서 하듯이)."""
+        from gxw_ladder import fioview
+        if not fioview.WINDOWS:
+            return {"ok": False, "error": "Windows에서만 됩니다"}
+        try:
+            if self._embed is None:
+                import fioembed
+                self._embed = fioembed.Embed(DATA / "fio_embed.json", self._fio_pid)
+            self._embed.set_rect(rect if isinstance(rect, (list, tuple)) and len(rect) == 4 else None)
+            return {"ok": True, **self._embed.view()}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    def fio_embed_off(self):
+        """붙이기를 끈다 — Factory IO 창을 원래 모양(테두리·크기·최대화)으로 되돌린다"""
+        e, self._embed = self._embed, None
+        if e:
+            try:
+                e.stop()
+            except Exception as x:  # noqa: BLE001
+                return {"ok": False, "error": str(x)}
+        return {"ok": True}
 
     def fio_view_info(self):
         """Factory IO 창이 있는지·크기(영상을 받는 동안 화면이 가끔 묻는다 — 창이 없거나 최소화면 이유를 보여 주려고, 마우스 좌표도 이 크기로 맞춘다)"""
@@ -1447,20 +1473,95 @@ class Api:
         notes.append({"id": nid, "text": text, "read": False, "imgs": [first, first + len(imgs) - 1] if imgs else None})
         return {"ok": True, "id": nid}
 
+    # ---------- 앱의 안내: 수습하지 말고 다시 시작 ----------
+    # (사용자: "공장이 수습할 수 없을 정도가 되고, 수정안을 시험해 보다가 수습이 힘들어지면 앱 AI가 쓸데없이 시간 지체하지 말고 공장 재시작해서 수정 사항 검증·재수정·개선을 신속하게")
+    # 지침(PLAYBOOK의 [수습하지 말고 다시 시작])만으로는 AI가 엉킨 공장을 붙들고 있을 수 있다 → 도구를 부를 때마다 앱이 상태를 보고, 때가 되면 그 도구의 답 끝에 붙여 준다.
+    GUIDE_CHANGE = ("gxw_design_apply", "gxw_apply_program", "gxw_routine", "gxw_sort", "gxw_sort_rules", "gxw_split_line", "gxw_triggers", "gxw_scene_settings",
+                    "gxw_scene_move", "gxw_scene_add", "gxw_scene_remove", "gxw_align", "gxw_fit_part", "gxw_pace", "gxw_takt")
+    GUIDE_MESS = ("gxw_try", "gxw_pulse", "gxw_force", "gxw_write_device", "gxw_selfcheck")
+
+    def agent_guide_text(self, name: str, args=None, now: float | None = None, state: dict | None = None) -> str:
+        """방금 부른 도구(name)를 적어 두고, 다시 시작할 때가 됐으면 AI에게 줄 글을 돌려준다(아니면 '').
+        때: ① 수정을 넣고 2분 넘게 gxw_start 없이 다른 일을 함 ② 멈춘 줄이 셋 이상(60초 넘게)이고 마지막 시작에서 3분 넘음 ③ 손으로 건드린 것(강제·실험)이 여섯 번을 넘음
+        ④ 마지막 시작에서 8분이 넘었는데 그동안 끝까지 간 것이 하나도 안 늘음. 안내는 3분에 한 번, gxw_start를 부르면 모두 처음으로."""
+        a = getattr(self, "_agent", None)
+        if not a or a.state not in ("starting", "running"):
+            self._guide = None
+            return ""
+        now = time.time() if now is None else now
+        g = getattr(self, "_guide", None)
+        if not g or g.get("agent") is not a:
+            g = self._guide = {"agent": a, "start": now, "change": 0.0, "mess": 0, "hint": 0.0, "chk": 0.0, "done0": None, "done": None, "stalled": []}
+        if name in ("gxw_start", "gxw_fio_refresh"):
+            g.update(start=now, change=0.0, mess=0, done0=None)
+            return ""
+        changed = name in self.GUIDE_CHANGE and not (name in ("gxw_align", "gxw_fit_part", "gxw_pace", "gxw_takt", "gxw_scene_settings", "gxw_triggers", "gxw_routine", "gxw_sort", "gxw_sort_rules")
+                                                     and not any((args or {}).get(k) for k in ("apply", "opts", "cfg", "changes", "simple", "path", "auto", "set")))
+        if changed:
+            g["change"] = now
+        if name in self.GUIDE_MESS:
+            g["mess"] += 1
+        if now - g["chk"] >= 45 or state is not None:        # 멈춘 줄·끝까지 간 수는 45초에 한 번만 다시 본다
+            g["chk"] = now
+            try:
+                st = state if state is not None else self.qa_state()
+                lines = st.get("lines") or [] if isinstance(st, dict) else []
+                g["stalled"] = [l.get("name") or "" for l in lines if (l.get("k") or 0) > 0 and (l.get("secs") or 0) >= 60 and (l.get("wait") or {}).get("type") != "time"]
+                g["done"] = sum(l.get("done") or 0 for l in lines)
+                if g["done0"] is None:
+                    g["done0"] = g["done"]
+            except Exception:  # noqa: BLE001
+                pass
+        if now - g["hint"] < 180:
+            return ""
+        why = ""
+        if g["change"] and now - g["change"] >= 120:
+            why = f"수정을 넣은 지 {int((now - g['change']) // 60)}분이 지났는데 처음부터 다시 돌려 확인하지 않았다"
+        elif len(g["stalled"]) >= 3 and now - g["start"] >= 180:
+            why = f"줄 {len(g['stalled'])}개가 1분 넘게 서 있다({', '.join(n for n in g['stalled'][:3] if n)}{' …' if len(g['stalled']) > 3 else ''}) — 공장이 엉켰다"
+        elif g["mess"] >= 6:
+            why = f"설비를 손으로 건드린 것(강제·실험)이 {g['mess']}번이다 — 부품과 설비가 제자리가 아닐 수 있다"
+        elif now - g["start"] >= 480 and g["done0"] is not None and g["done"] is not None and g["done"] <= g["done0"]:
+            why = f"마지막으로 다시 시작한 지 {int((now - g['start']) // 60)}분인데 그동안 끝까지 간 것이 하나도 늘지 않았다"
+        if not why:
+            return ""
+        g["hint"] = now
+        try:
+            a._add("info", "앱의 안내: " + why + " — 다시 시작해 확인하라고 AI에게 알렸습니다")
+        except Exception:  # noqa: BLE001
+            pass
+        return ("\n\n[앱의 안내 — 다시 시작] " + why + ". 제자리에서 수습하려고 시간을 쓰지 말 것: 지금까지 알아낸 원인을 한 줄로 정리하고(고칠 것이 있으면 먼저 넣고) "
+                "**바로 gxw_start**로 처음부터 돌려, gxw_watch로 그 구간이 지나가는지만 본다 → 안 되면 고쳐서 다시 gxw_start. (지침의 [수습하지 말고 다시 시작])")
+
     def agent_note_text(self) -> str:
         """아직 안 읽힌 피드백을 AI에게 줄 글로(읽음으로 표시) — 없으면 ''"""
         a = getattr(self, "_agent", None)
         new = [n for n in getattr(self, "_agent_notes", []) if not n["read"]]
+        if a and a.state in ("starting", "running") and not new:
+            due = getattr(self, "_note_due", None)           # 읽은 피드백에 아직 "[답]"으로 답하지 않았으면 다음 도구의 답에 한 번 더 일러 준다(세 번까지)
+            if due:
+                answered = any(l["kind"] == "say" and re.match(r"\s*\**\[답", l["text"]) and a.t0 + l["t"] >= due["at"] - 1 for l in a.log[-60:])
+                if answered or due["nag"] >= 3:
+                    self._note_due = None
+                else:
+                    due["nag"] += 1
+                    return ("\n\n[아직 사용자의 피드백에 답하지 않았다 — 다른 도구를 부르기 전에 **`[답 #번호]`로 시작하는 한두 문장**으로 그 말에 직접 답할 것: "
+                            f"{due['text'][:300]}]")
         if not new or not a or a.state not in ("starting", "running"):
             return ""
+        self._note_due = {"at": time.time(), "text": " / ".join(f"#{n['id']} \"{n['text'][:150]}\"" for n in new), "nag": 0}
         for n in new:
             n["read"] = True
-        rows = [f"- {n['text']}" + (f" (그림 {n['imgs'][1] - n['imgs'][0] + 1}장 — gxw_user_images n={n['imgs'][0]}…{n['imgs'][1]}로 먼저 볼 것)" if n.get("imgs") else "") for n in new]
+        # 번호를 붙여 준다 — AI가 "[답 #n]"으로 답하면 화면이 그 말과 짝짓는다(사용자: "요구사항과 전혀 맞지 않는 답변을 서로 매칭" — 예전엔 화면이 가장 최근 말에 붙였다)
+        rows = [f"- #{n['id']} {n['text']}" + (f" (그림 {n['imgs'][1] - n['imgs'][0] + 1}장 — gxw_user_images n={n['imgs'][0]}…{n['imgs'][1]}로 먼저 볼 것)" if n.get("imgs") else "") for n in new]
         try:
             a._add("info", "AI가 방금 보낸 피드백을 읽었습니다 — 다음 동작부터 반영합니다")
         except Exception:  # noqa: BLE001
             pass
-        return ("\n\n[사용자가 방금 보낸 피드백 — 이 도구의 결과가 아니라 **지금 일하는 중에 사용자가 직접 한 말**이다. 지침의 [일하는 중에 온 피드백]대로 바로 반영할 것]\n" + "\n".join(rows))
+        return ("\n\n[사용자가 방금 보낸 피드백 — 이 도구의 결과가 아니라 **지금 일하는 중에 사용자가 직접 한 말**이다. 지침의 [일하는 중에 온 피드백]대로 바로 반영할 것]\n" + "\n".join(rows)
+                + "\n→ **다음에 하는 말은 반드시 `[답 #번호]`로 시작해 그 번호의 말에 직접 답한다**(여럿이면 말마다 따로 — `[답 #3] …` 줄, `[답 #4] …` 줄): 무엇으로 알아들었는지 · (사용자가 원인을 짚었으면) 그것이 맞는지 — 모르면 '확인해 보겠습니다' · 지금부터 무엇을 할지. "
+                  "화면은 그 번호로 사용자의 말과 답을 짝지어 보인다 — 번호를 틀리거나 빼면 엉뚱한 말에 붙거나 짝이 안 보인다. "
+                  "하던 일의 진행 상황(다른 것을 찍어 본다 등)을 이 말에 대한 답처럼 쓰지 말 것. 그 답을 하기 전에는 다른 말을 하지 않는다.")
 
     def qa_agent_stop(self):
         a = getattr(self, "_agent", None)
@@ -1607,6 +1708,7 @@ class Api:
                         pass
         zero(True)                                           # 완료 횟수도 0 — 장면이 처음 상태(랙이 빔)라 크레인 칸 번호(add_done)도 1부터
         if reset:
+            self._stacker_clear()                            # 랙이 비었다 — 창고 칸 표도
             time.sleep(1.5)                                  # Factory IO가 멈추고 장면을 처음 상태로 되돌릴 시간
             reset = bool(self.fio_control("run", True).get("ok"))
             # 장면이 처음으로 돌아가는 몇 초 동안 센서가 깜빡여 구간이 부품 없이 시작한다 → 3초 뒤 한 번 더 비운다
@@ -1759,6 +1861,9 @@ class Api:
                                  "idx": max(0, j - 1), "at": nm(a), "next": nm(b) if b else None, "next_k": b["k"] if b else None, "next_edge": b["edge"] if b else None,
                                  "secs": l.get("secs", 0), "typical": None, "frac": 0.6, "stuck": bool(b) and not wait_time and l.get("secs", 0) >= 15,
                                  "done": False, "merged": False, "origin": False, "age": l.get("secs", 0), "hist": [], "synthetic": True})
+        self._mark_lost(out["items"], out["lines"])
+        if norm.get("stackers"):
+            self._stacker_save(norm)                         # 창고 칸 표를 파일로(바뀌었을 때만) — 앱을 다시 켜면 되살린다
         out["timing"] = self._timing(sum(l.get("done", 0) for l in out["lines"])) if out["run"] and out["m0"] else []
         try:                                                     # 투입 속도(pace.py): 줄마다 한 바퀴를 재 두고, 원료가 병목보다 빨리 나오면 알린다
             if out["run"] and out["m0"]:
@@ -1842,6 +1947,320 @@ class Api:
         if not cfgs and ui.get("wh_sort") and len(ui["wh_sort"].get("targets") or []) == 2:
             cfgs = [routines.sort_from_wh(ui["wh_sort"])]
         return cfgs
+
+    # ---- 창고 칸 번호 · 칸 표(stacker.py) — 사용자: "stacker는 적재 slot마다 번호가 부여되는 것을 기본으로 … AI가 적재 출하를 수월하게, 유저도 조건 부여를 자세하게"
+    def _stacker_live(self, s, cells):
+        import stacker
+        R, plc = stacker.regs(s), self._rt.plc
+
+        def rd(d):
+            try:
+                return int(plc.read(d) or 0)
+            except Exception:  # noqa: BLE001
+                return 0
+        return {"occ": [rd(R["occ"](n)) for n in range(1, cells + 1)], "stamp": [rd(R["stamp"](n)) for n in range(1, cells + 1)],
+                "store": rd(R["store"]), "store_lock": rd(R["store_lock"]), "pick": rd(R["pick"]), "pick_lock": rd(R["pick_lock"]), "count": rd(R["count"]), "seq": rd(R["seq"])}
+
+    def stacker_info(self):
+        """창고(스태커 크레인)마다: 장치 · 칸 설정(구역·넣기/꺼내기 줄) · 지금 칸 표(넣은 값) · 어림한 넣기/꺼내기 자리 · 고를 수 있는 줄·레지스터"""
+        import stacker
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        ctx = self._part_ctx()
+        if not ctx:
+            return {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다"}
+        norm, spec = ctx["norm"], ctx["spec"] or {}
+        raw = list(spec.get("stackers") or [])
+        names = {t["device"]: t["name"] for q in ctx["layout"]["parts"] for t in q.get("tags") or [] if t.get("device")}
+        out = []
+        for c in stacker.cranes(ctx["layout"]):
+            s = next((i for i, x in enumerate(raw) if str(x.get("target") or "").upper() == (c.get("target") or "").upper()), None)
+            cfg = norm["stackers"][s] if (norm and s is not None and s < len(norm.get("stackers") or [])) else None
+            cells = cfg["cells"] if cfg else 54
+            out.append({**c, "index": s, "raw": raw[s] if s is not None else None, "cfg": cfg, "regs": {k: v for k, v in stacker.regs(s if s is not None else len(raw)).items() if isinstance(v, str)},
+                        "live": self._stacker_live(s, cells) if s is not None else None, "guess": stacker.guess_hooks(norm, c["target"]) if norm and c.get("target") else {}})
+        lines = [{"q": q, "name": sq.get("name") or ("본 흐름" if q == 0 else f"병렬 줄 {q}"), "steps": [st.get("name") or f"{k}단계" for k, st in enumerate(sq["steps"], 1)]}
+                 for q, sq in enumerate([norm] + list(norm.get("lines") or []))] if norm else []
+        regs = [{"dev": d, "name": names.get(d, "")} for d in sorted((self._rt.mapping.get("input_registers") or {}), key=lambda x: int(x[1:]) if x[1:].isdigit() else 0)]
+        return {"ok": True, "cranes": out, "lines": lines, "regs": regs, "why": ctx.get("why") or ""}
+
+    def stacker_set(self, target, cfg, convert=True):
+        """창고 하나의 칸 설정을 설계에 — cfg {name, cols, rows, order, zones, store, retrieve}. convert면 넣기/꺼내기 줄에서 크레인을 칸으로 보내던 값(완료 횟수 · 고정 칸)을
+        칸 표가 고른 칸(넣는 중인 칸 · 꺼내는 중인 칸)으로 바꾼다. → 래더 다시(되돌리기에 쌓임)"""
+        import copy as _copy
+        import stacker
+        scene, spec = self._design() if self._loaded and self._rt else (None, "먼저 프로젝트를 여세요")
+        if not scene:
+            return {"ok": False, "error": spec}
+        target = str(target or "").upper()
+        raw = _copy.deepcopy(list(spec.get("stackers") or []))
+        s = next((i for i, x in enumerate(raw) if str(x.get("target") or "").upper() == target), None)
+        entry = {"target": target, **{k: v for k, v in (cfg or {}).items() if k in ("name", "cols", "rows", "order", "zones", "store", "retrieve")}}
+        if s is None:
+            if len(raw) >= stacker.STACKER_MAX:
+                return {"ok": False, "error": f"창고는 {stacker.STACKER_MAX}개까지"}
+            raw.append(entry)
+            s = len(raw) - 1
+        else:
+            raw[s] = {**raw[s], **entry}
+        R = stacker.regs(s)
+        ops, conv = [{"op": "set", "path": "stackers", "value": raw}], []
+        if convert:
+            for hk, k2, src in (("store", "put", R["store_lock"]), ("retrieve", "take", R["pick_lock"])):
+                h = raw[s].get(hk)
+                if not isinstance(h, dict) or h.get("line") in (None, ""):
+                    continue
+                q = int(h["line"])
+                seq = spec if q == 0 else (spec.get("lines") or [])[q - 1]
+                for k in range(int(h["lock"]), int(h[k2])):
+                    st = (seq.get("steps") or [])[k - 1] if k - 1 < len(seq.get("steps") or []) else None
+                    if not st:
+                        continue
+                    sets = _copy.deepcopy(st.get("sets") or [])
+                    hit = False
+                    for x in sets:
+                        if str(x.get("dev") or "").upper() == target and not x.get("from") and (x.get("add_done") or 0 < int(x.get("value") or 0) <= stacker.CELLS):
+                            x.clear()
+                            x.update({"dev": target, "from": src})
+                            hit = True
+                    if hit:
+                        ops.append({"op": "set", "path": (f"steps.{k - 1}.sets" if q == 0 else f"lines.{q - 1}.steps.{k - 1}.sets"), "value": sets})
+                        conv.append(f"{seq.get('name') or ('본 흐름' if q == 0 else f'줄 {q}')} {k}단계 → {src}")
+        r = self._design_commit(scene, spec, ops, f"창고 칸 설정: {entry.get('name') or target}")
+        return {**r, "converted": conv, "index": s} if r.get("ok") else r
+
+    def stacker_slots(self, target, op, slots=None, code=1):
+        """칸 표를 손으로 — op occupy(그 칸들을 '참'으로, 값 code) · clear(비움) · clear_all. 장면에 이미 놓인 팔레트를 알려 주거나 어긋난 표를 바로잡을 때"""
+        import stacker
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        info = self.stacker_info()
+        c = next((x for x in info.get("cranes") or [] if (x.get("target") or "").upper() == str(target or "").upper()), None)
+        if not c or c["index"] is None or not c["cfg"]:
+            return {"ok": False, "error": "그 크레인에는 아직 칸 설정이 없습니다 — 먼저 칸 설정을 적용하세요"}
+        s, cells, R, plc = c["index"], c["cfg"]["cells"], stacker.regs(c["index"]), self._rt.plc
+        ns = list(range(1, cells + 1)) if op == "clear_all" else [n for n in stacker.parse_slots(",".join(str(x) for x in (slots or [])) if isinstance(slots, list) else slots, cells)]
+        if not ns:
+            return {"ok": False, "error": "칸 번호를 적으세요"}
+        for n in ns:
+            if op == "occupy":
+                if not int(plc.read(R["occ"](n)) or 0):
+                    seq = int(plc.read(R["seq"]) or 0) + 1
+                    plc.write(R["seq"], seq)
+                    plc.write(R["stamp"](n), seq)
+                plc.write(R["occ"](n), max(1, min(32767, int(code or 1))))
+            else:
+                plc.write(R["occ"](n), 0)
+                plc.write(R["stamp"](n), 0)
+        plc.write(R["count"], sum(1 for n in range(1, cells + 1) if int(plc.read(R["occ"](n)) or 0)))
+        self._stacker_save(force=True)
+        return {"ok": True, "live": self._stacker_live(s, cells)}
+
+    # ---- 공정 템플릿(templates.py) — 잘 도는 줄에서 배우고 · 정한 개수만큼 입히고 · 고친 것을 다시 배워 키운다
+    def _tpl_ctx(self):
+        scene, spec = self._design() if self._loaded and self._rt else (None, "먼저 프로젝트를 여세요")
+        if not scene:
+            raise ValueError(spec)
+        ctx = self._part_ctx()
+        if not ctx:
+            raise ValueError("이 프로젝트에 이어진 Factory IO 장면이 없습니다")
+        return scene, spec, ctx
+
+    def _tpl_busy(self, spec, layout, part_i):
+        """그 설비의 장치를 이미 설계의 줄이 쓰는가"""
+        import templates
+        p = next((q for q in layout["parts"] if q["i"] == part_i), None)
+        devs = {t["device"].upper() for t in (p or {}).get("tags") or [] if t.get("device")}
+        return any(devs & templates._devs(ln) for ln in [spec] + list(spec.get("lines") or []))
+
+    def template_list(self):
+        """템플릿 목록(요약) + 이 설계에 입힌 인스턴스와 그 뒤 고쳐졌는지·도는지"""
+        import templates
+        out = {"ok": True, "templates": [templates.summary(t) for t in templates.lib_list(DATA)], "instances": [], "lines": []}
+        try:
+            out["instances"] = self.template_status().get("instances") or []
+            _scene, spec = self._design()
+            out["lines"] = [{"q": q, "name": ln.get("name") or f"병렬 줄 {q}", "steps": len(ln.get("steps") or [])} for q, ln in enumerate(spec.get("lines") or [], 1)] if _scene else []
+        except Exception:  # noqa: BLE001
+            pass
+        return out
+
+    def template_learn(self, line_qs, name, kind="", update_id=""):
+        """설계의 줄들(병렬 줄 번호 1…)을 템플릿으로 — update_id면 그 템플릿의 새 판(예전 판은 history)"""
+        import stacker
+        import templates
+        try:
+            scene, spec, ctx = self._tpl_ctx()
+            qs = list(line_qs or [])                         # 줄 번호 또는 '23:1-12'(그 줄의 단계 범위만 — 공장의 줄은 그대로)
+            lines = spec.get("lines") or []
+            used = set().union(*[templates._devs(templates._slice(lines[q - 1], a, b)) for q, a, b in (templates.parse_pick(p, lines) for p in qs)])
+            stk = next(((i, s) for i, s in enumerate(spec.get("stackers") or []) if str(s.get("target") or "").upper() in used), None)
+            base = templates.lib_get(DATA, update_id) if update_id else None
+            if update_id and not base:
+                return {"ok": False, "error": f"템플릿 '{update_id}'이 없습니다"}
+            tpl = templates.learn(spec, ctx["layout"], qs, name or (base or {}).get("name") or "템플릿", kind, stacker.regs(stk[0]) if stk else None, base)
+            templates.attach_stacker(tpl, stk[1] if stk else None, qs, lines)
+            templates.lib_save(DATA, tpl)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "template": templates.summary(tpl)}
+
+    def template_plan(self, tid, count=None, anchors=None):
+        """그 템플릿을 입힐 수 있는 기준 설비(같은 종류)마다 묶어 본다 — 이미 설계가 쓰는 것은 busy. count면 쓰지 않는 것부터 그만큼, anchors면 그것들"""
+        import templates
+        tpl = templates.lib_get(DATA, tid)
+        if not tpl:
+            return {"ok": False, "error": f"템플릿 '{tid}'이 없습니다"}
+        try:
+            _scene, spec, ctx = self._tpl_ctx()
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        lay = ctx["layout"]
+        rows = []
+        for a in templates.anchors(tpl, lay):
+            b = templates.bind(tpl, lay, a)
+            rows.append({"part": a["i"], "name": str((a.get("tags") or [{}])[0].get("name") or a.get("prefab")).split(" | ")[0], "x": a["x"], "z": a["z"],
+                         "busy": self._tpl_busy(spec, lay, a["i"]), "side": b["side"], "missing": b["missing"], "bound": len(b["parts"]), "of": len(tpl["equipment"])})
+        pick = [r for r in rows if r["part"] in set(anchors or [])] if anchors else sorted(rows, key=lambda r: (r["busy"], len(r["missing"])))[: int(count)] if count else rows
+        return {"ok": True, "template": templates.summary(tpl), "anchors": rows, "pick": [r["part"] for r in pick],
+                "note": "" if not count or len(pick) >= int(count) else f"이 장면에서 맞는 설비는 {len(pick)}개뿐입니다"}
+
+    def template_apply(self, tid, anchors):
+        """템플릿을 고른 기준 설비들에 입힌다 — 줄을 새로 붙이고(장치 · 줄 레지스터 · 창고 칸 표는 그 설비의 것) 창고면 칸 설정도. 이미 설계가 쓰는 설비 · 못 묶은 설비가 있으면 그 설비는 건너뛴다."""
+        import copy as _copy
+        import stacker
+        import templates
+        tpl = templates.lib_get(DATA, tid)
+        if not tpl:
+            return {"ok": False, "error": f"템플릿 '{tid}'이 없습니다"}
+        try:
+            scene, spec, ctx = self._tpl_ctx()
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        lay = ctx["layout"]
+        lines = _copy.deepcopy(list(spec.get("lines") or []))
+        stks = _copy.deepcopy(list(spec.get("stackers") or []))
+        ui = _copy.deepcopy(dict(spec.get("ui") or {}))
+        inst = list(ui.get("templates") or [])
+        done, skipped = [], []
+        for ai in anchors or []:
+            a = next((p for p in lay["parts"] if p["i"] == int(ai)), None)
+            if not a or a.get("prefab") != tpl["anchor"]["prefab"]:
+                skipped.append({"part": ai, "why": "템플릿의 기준 설비와 종류가 다릅니다"})
+                continue
+            if self._tpl_busy({**spec, "lines": lines}, lay, a["i"]):
+                skipped.append({"part": ai, "why": "이미 설계의 줄이 이 설비를 씁니다 — 그 줄을 먼저 빼야 합니다"})
+                continue
+            b = templates.bind(tpl, lay, a)
+            if b["missing"]:
+                skipped.append({"part": ai, "why": "못 묶은 설비 · 태그가 있습니다", "missing": b["missing"]})
+                continue
+            q0 = len(lines) + 1
+            s_idx = len(stks) if tpl.get("stacker") is not None else None
+            r = templates.instantiate(tpl, b, q0, s_idx, stacker.regs)
+            if r["unbound"]:
+                skipped.append({"part": ai, "why": "바꾸지 못한 자리: " + ", ".join(r["unbound"][:5])})
+                continue
+            tag = str((a.get("tags") or [{}])[0].get("name") or a.get("prefab")).split(" | ")[0]
+            for ln in r["lines"]:
+                ln["name"] = f"{tag} · {ln.get('name') or tpl['name']}"[:60]
+            lines += r["lines"]
+            if r["stacker"]:
+                stks.append({**r["stacker"], "name": tag})
+            inst.append({"template": tpl["id"], "version": tpl["version"], "anchor": a["i"], "anchor_key": a.get("key", ""), "name": tag,
+                         "lines": list(range(q0, q0 + len(r["lines"]))), "base": r["lines"], "applied": time.strftime("%Y-%m-%d %H:%M")})
+            done.append({"part": a["i"], "name": tag, "lines": len(r["lines"]), "side": b["side"]})
+        if not done:
+            return {"ok": False, "error": "입힌 것이 없습니다", "skipped": skipped}
+        ui["templates"] = inst
+        res = self._design_commit(scene, spec, [{"op": "set", "path": "lines", "value": lines}, {"op": "set", "path": "stackers", "value": stks},
+                                                {"op": "set", "path": "ui", "value": ui}], f"템플릿 '{tpl['name']}'을(를) {len(done)}곳에")
+        if not res.get("ok"):
+            return {**res, "skipped": skipped}
+        tpl["stats"] = {**(tpl.get("stats") or {}), "applied": int((tpl.get("stats") or {}).get("applied") or 0) + len(done)}
+        templates.lib_save(DATA, tpl)
+        return {"ok": True, "applied": done, "skipped": skipped}
+
+    def template_status(self):
+        """입힌 인스턴스마다: 입힌 뒤 줄이 고쳐졌는가(changed) · 그 줄들이 끝까지 간 횟수(done) — 고친 것이 돌고 있으면 템플릿에 반영할 만하다(learn update_id)"""
+        import flowgen
+        _scene, spec, _ctx = self._tpl_ctx()
+        lines = spec.get("lines") or []
+        out = []
+        for it in (spec.get("ui") or {}).get("templates") or []:
+            cur = [lines[q - 1] for q in it.get("lines") or [] if 1 <= q <= len(lines)]
+            changed = json.dumps(cur, sort_keys=True, ensure_ascii=False) != json.dumps(it.get("base"), sort_keys=True, ensure_ascii=False)
+            done = 0
+            for q in it.get("lines") or []:
+                try:
+                    done += int(self._rt.plc.read(flowgen.seq_devs(q)["done"]) or 0)
+                except Exception:  # noqa: BLE001
+                    pass
+            out.append({"template": it["template"], "version": it.get("version"), "name": it.get("name"), "lines": it.get("lines"), "changed": changed, "done": done,
+                        "suggest": changed and done > 0})
+        return {"ok": True, "instances": out}
+
+    def _stacker_file(self):
+        scene = (self._rt.mapping.get("scene") or "") if self._rt else ""
+        return (DATA / "stackers" / (Path(scene).stem + ".json")) if scene else None
+
+    def _stacker_save(self, norm=None, force=False):
+        """칸 표를 파일로(앱을 다시 켜도 랙에 놓인 팔레트를 잊지 않게) — 바뀌었을 때만, 3초에 한 번. 처음 부를 때 PLC가 비어 있으면 파일에서 되살린다."""
+        import stacker
+        try:
+            f = self._stacker_file()
+            if not f:
+                return
+            if norm is None:
+                ctx = self._part_ctx()
+                norm = (ctx or {}).get("norm")
+            sts = (norm or {}).get("stackers") or []
+            if not sts:
+                return
+            now = time.time()
+            if not force and now - getattr(self, "_stk_at", 0) < 3:
+                return
+            self._stk_at = now
+            snap = {str(s): self._stacker_live(s, st["cells"]) for s, st in enumerate(sts)}
+            if getattr(self, "_stk_restored", None) != str(f):        # 이 장면에서 처음: PLC가 비었으면 저장해 둔 칸 표를 되살린다
+                self._stk_restored = str(f)
+                if f.is_file() and all(not any(v["occ"]) for v in snap.values()):
+                    old = json.loads(f.read_text(encoding="utf-8"))
+                    for s, v in old.items():
+                        s = int(s)
+                        if s >= len(sts):
+                            continue
+                        R = stacker.regs(s)
+                        for n, (o, t) in enumerate(zip(v.get("occ") or [], v.get("stamp") or []), 1):
+                            if n <= sts[s]["cells"]:
+                                self._rt.plc.write(R["occ"](n), int(o))
+                                self._rt.plc.write(R["stamp"](n), int(t))
+                        self._rt.plc.write(R["count"], int(v.get("count") or 0))
+                        self._rt.plc.write(R["seq"], int(v.get("seq") or 0))
+                    return
+            keep = {s: {k: v[k] for k in ("occ", "stamp", "count", "seq")} for s, v in snap.items()}
+            if keep != getattr(self, "_stk_last", None):
+                self._stk_last = keep
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(json.dumps(keep, ensure_ascii=False), encoding="utf-8")
+        except Exception:  # noqa: BLE001 — 칸 표 저장이 상황판을 멈추게 하지 않는다
+            pass
+
+    def _stacker_clear(self):
+        """Factory IO가 장면을 처음 상태로 되돌렸다(랙이 빔) → 칸 표도 비운다"""
+        import stacker
+        try:
+            ctx = self._part_ctx()
+            for s, st in enumerate(((ctx or {}).get("norm") or {}).get("stackers") or []):
+                R = stacker.regs(s)
+                for n in range(1, st["cells"] + 1):
+                    self._rt.plc.write(R["occ"](n), 0)
+                    self._rt.plc.write(R["stamp"](n), 0)
+                for k in ("count", "seq", "store_lock", "pick_lock"):
+                    self._rt.plc.write(R[k], 0)
+            self._stacker_save(force=True)
+        except Exception:  # noqa: BLE001
+            pass
 
     def equip_info(self):
         """설비 설정 창의 내용: 장면 설정(Emitter·Remover·센서) · 설비 루틴(푸셔·분류기·멈춤) · 분류 규칙(보낼 곳이 여럿) · 고를 수 있는 센서"""
@@ -2016,6 +2435,153 @@ class Api:
                       "보고에는 사용자의 보정이 무엇을 낫게 했는지·아직 걸리는 것이 무엇인지를 적는다.")
         return {"ok": True, "changes": changes, "text": text, "ran": ran, "saved": saved}
 
+    # ---------- QA 배치도: 공정 흐름 선 · 설비를 끌어 옮겨 흐름 바꾸기 (web/moveflow.js) ----------
+    @staticmethod
+    def _carrier_of(parts, i):
+        """센서·작은 설비 i가 놓인 컨베이어(가장 가까운 것, 1.1 m 안) — 없으면 None. 컨베이어·큰 설비 자신이면 그대로."""
+        import math
+        p = parts[i]
+        if p["kind"] == "conveyor" or re.search(r"Turntable|Sorter|Transfer|Elevator|MachiningCenter|Crane", p["prefab"]):
+            return i
+        best = None
+        for q in parts:
+            if q["kind"] != "conveyor" or abs((q.get("y") or 0) - (p.get("y") or 0)) > 2.0:
+                continue
+            dx, dz = p["x"] - q["x"], p["z"] - q["z"]
+            h = (q.get("len") or 0) / 2
+            al = max(-h, min(h, dx * q["fx"] + dz * q["fz"]))
+            d = math.hypot(dx - al * q["fx"], dz - al * q["fz"])
+            if d <= 1.1 and (best is None or d < best[0]):
+                best = (d, q["i"])
+        return best[1] if best else None
+
+    def flow_lines(self):
+        """설계의 줄마다 부품이 타고 가는 설비의 차례 → {lines[{name, line, parts[설비 번호 …], user}]} — 배치도가 그 컨베이어들의 축을 따라 흐름 선을 그린다(설비를 옮기면 따라간다).
+        차례 = 단계마다 (그 단계가 켜는 컨베이어·턴테이블·분류기 → 기다리는 센서가 놓인 컨베이어), 같은 설비는 한 번만. 센서 자리로 꺾지 않는다(사용자: "흐름이 너무 난잡한데").
+        사용자가 흐름을 고쳐 두었으면(설계의 ui.flows[줄 이름] = 설비 key들 — flow_edit_apply) 그것이 먼저다."""
+        import flowgen
+        ctx = self._part_ctx() if self._loaded and self._rt else None
+        if not ctx or not ctx["norm"]:
+            return {"ok": False, "error": (ctx or {}).get("why") or "이 프로젝트에 이어진 공정 설계가 없습니다"}
+        parts = ctx["layout"]["parts"]
+        by_dev = {t["device"]: q["i"] for q in parts for t in q.get("tags") or [] if t.get("device")}
+        by_key = {q["key"]: q["i"] for q in parts if q.get("key")}
+        saved = ((ctx["spec"] or {}).get("ui") or {}).get("flows") or {}
+        norm, out = ctx["norm"], []
+        for n, sq in enumerate([norm] + list(norm.get("lines") or [])):
+            name = "본 흐름" if n == 0 else (sq.get("name") or f"병렬 줄 {n}")
+            seq = []
+
+            def add(i):
+                c = self._carrier_of(parts, i) if i is not None else None
+                if c is not None and c not in seq:
+                    seq.append(c)
+            start = sq.get("start") or next(iter(flowgen.cond_devs(sq.get("start_when"))), "")
+            add(by_dev.get(start))
+            for st in sq["steps"]:
+                conv = [by_dev[d] for d in st["outs"] if d in by_dev and self._carrier_of(parts, by_dev[d]) == by_dev[d] and by_dev[d] not in seq]
+                if conv and seq:                             # 지금 자리에서 가까운 것부터
+                    conv.sort(key=lambda i: (parts[i]["x"] - parts[seq[-1]]["x"]) ** 2 + (parts[i]["z"] - parts[seq[-1]]["z"]) ** 2)
+                for i in conv[:3]:
+                    add(i)
+                c = flowgen.main_cond(st["until"]) or {}
+                if c.get("type") in ("on", "off"):
+                    add(by_dev.get(c.get("dev")))
+            user = [by_key[k] for k in saved.get(name) or [] if k in by_key]
+            if len(user) >= 2:
+                out.append({"name": name, "line": n, "parts": user, "user": True, "auto": seq})
+            elif seq:
+                out.append({"name": name, "line": n, "parts": seq, "user": False})
+        return {"ok": True, "lines": out}
+
+    def flow_edit_apply(self, line, keys, note=""):
+        """사용자가 배치도에서 고친 한 줄의 흐름(타고 갈 설비의 차례 — 설비 key들)을 설계의 ui.flows에 적어 두고, AI에게 줄 글을 만든다
+        → {ok, text(그 줄의 단계를 새 차례대로 다시 짜라), shown}. keys가 비면 사용자가 고친 것을 지운다(자동으로 잡은 차례로)."""
+        scene, spec = self._design() if self._loaded and self._rt else (None, "먼저 프로젝트를 여세요")
+        if not scene:
+            return {"ok": False, "error": spec}
+        cur = self.flow_lines()
+        if not cur.get("ok"):
+            return cur
+        ln = next((x for x in cur["lines"] if x["line"] == int(line)), None)
+        parts = self._part_ctx()["layout"]["parts"]
+        by_key = {q["key"]: q for q in parts if q.get("key")}
+        new = [by_key[k] for k in keys or [] if k in by_key]
+        if not ln or (keys and len(new) < 2):
+            return {"ok": False, "error": "흐름에는 설비가 둘 이상 있어야 합니다"}
+        nm = lambda q: (q["tags"][0]["name"] if q.get("tags") else q["prefab"])       # noqa: E731
+        desc = lambda q: f"{nm(q)} ({q['prefab']} · x {q['x']}, z {q['z']}" + (" · 장치 " + ", ".join(t["device"] for t in q["tags"] if t.get("device")) if q.get("tags") else "") + ")"   # noqa: E731
+        old = [parts[i] for i in ln["parts"]]
+        ui = dict(spec.get("ui") or {})
+        flows = dict(ui.get("flows") or {})
+        if new:
+            flows[ln["name"]] = [q["key"] for q in new]
+        else:
+            flows.pop(ln["name"], None)
+        ui["flows"] = flows
+        spec2 = {**spec, "ui": ui}
+        self.scene_spec_save(scene, spec2)
+        self._part_cache = self._qa_cache = None
+        if not new:
+            return {"ok": True, "text": "", "shown": f"'{ln['name']}'의 흐름을 자동으로 잡은 차례로 되돌렸습니다"}
+        gone = [nm(q) for q in old if q not in new]
+        came = [nm(q) for q in new if q not in old]
+        text = (f"사용자가 QA 배치도에서 **'{ln['name']}' 줄의 흐름을 직접 고쳤다**(부품이 타고 갈 설비의 차례). 설비 자리는 그대로다 — 래더(설계의 단계)를 이 차례에 맞춰야 한다.\n"
+                f"예전 차례: " + " → ".join(nm(q) for q in old) + "\n"
+                f"새 차례:\n" + "\n".join(f"  {k}. {desc(q)}" for k, q in enumerate(new, 1))
+                + (f"\n빠진 설비: {', '.join(gone)}" if gone else "") + (f"\n새로 들어온 설비: {', '.join(came)}" if came else "")
+                + (f"\n\n사용자가 적은 뜻: {str(note)[:600]}" if str(note or "").strip() else "")
+                + f"\n\n할 일: ① gxw_design_get으로 이 줄(설계의 줄 번호 {ln['line']} — 0 = 본 흐름)의 단계를 읽고, gxw_layout으로 새 차례의 설비 곁 센서·이어짐을 본다. "
+                  "② 이 줄의 단계(켜는 설비 · 넘어가는 센서 · 시간)를 **새 차례대로** 다시 짠다(gxw_design_apply): 빠진 설비는 이 줄에서 켜지 않고, 새로 들어온 설비는 차례에 맞는 단계에서 켜며, "
+                  "컨베이어 사이에 분류기·턴테이블·푸셔가 있어야 넘어갈 수 있으면 그것도 넣는다. 다른 줄과 만나는 곳(넘겨받는 센서·차례 맞추기)이 달라지면 그 줄도 맞춘다. "
+                  "③ 설비가 이어져 있지 않아 부품이 그 차례로 갈 수 없으면(틈·방향) 억지로 짜지 말고 무엇을 어디로 옮겨야 하는지 보고한다(gxw_align·gxw_gaps로 확인). "
+                  "④ gxw_start로 처음부터 돌려 부품이 새 차례대로 끝까지 가는지 확인하고(gxw_watch·gxw_burst), 안 되면 고쳐서 다시. ⑤ 보고: 고친 단계 · 확인한 것 · 남은 것.")
+        return {"ok": True, "text": text, "shown": f"'{ln['name']}'의 흐름을 고쳤습니다 — " + " → ".join(nm(q).split(" | ")[0] for q in new)[:200]}
+
+    def layout_move_apply(self, moves, note=""):
+        """배치도에서 끌어 옮긴 설비를 장면 파일에 넣는다(자리는 1/8 m 칸, 백업 하나) — moves[{key, x, z, forward[fx, fz]}].
+        → {changes(무엇이 어디로), text(AI에게: 바뀐 배치에 맞춰 흐름·래더를 다시 완성하라), path, backup}. Factory IO는 장면을 다시 열어야 한다(화면이 새로 고침 → AI에게)."""
+        import agenttools
+        from gxw_ladder import factoryio
+        scene = (self._rt.mapping.get("scene") or "") if self._loaded and self._rt else ""
+        if not scene or not Path(scene).is_file():
+            return {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다"}
+        a = getattr(self, "_agent", None)
+        if a and a.state in ("starting", "running"):
+            return {"ok": False, "error": "AI가 공장을 붙잡고 있습니다 — [멈추기]를 누르거나 끝난 뒤에 하세요"}
+        mv = []
+        for m in moves if isinstance(moves, list) else []:
+            if not isinstance(m, dict) or not m.get("key"):
+                continue
+            x = {"key": str(m["key"])}
+            if m.get("x") is not None and m.get("z") is not None:
+                x.update(x=float(m["x"]), z=float(m["z"]))
+            if isinstance(m.get("forward"), list) and len(m["forward"]) == 2:
+                x["forward"] = [int(round(float(v))) for v in m["forward"]]
+            if len(x) > 1:
+                mv.append(x)
+        if not mv:
+            return {"ok": False, "error": "옮긴 설비가 없습니다"}
+        try:
+            before = self._layout_snap(factoryio.read_layout(scene))
+            r = agenttools.move_parts(scene, mv)
+            changes = self.layout_diff(before, self._layout_snap(factoryio.read_layout(scene)))
+        except (OSError, ValueError) as e:
+            return {"ok": False, "error": str(e)}
+        self._part_cache = self._qa_cache = self._missing_cache = None
+        if not changes:
+            return {"ok": False, "error": "자리가 그대로입니다(1/8 m 칸으로 맞추면 같은 자리)"}
+        text = ("사용자가 QA 중에 배치도에서 설비를 직접 옮겨 **공정 흐름을 바꿨다**(앱이 장면 파일에 넣고 Factory IO를 다시 열었다). 바뀐 것(좌표는 m):\n"
+                + "\n".join(f"- {c['name']} ({c['prefab']}): {c['text']}" for c in changes[:30])
+                + (f"\n\n사용자가 적은 뜻: {str(note)[:600]}" if str(note or "").strip() else "")
+                + "\n\n할 일 — 바뀐 배치에 맞춰 흐름·래더를 **끝까지 다시 완성**한다:\n"
+                  "① gxw_layout(옮긴 설비 곁) · gxw_design_get · gxw_flow_state로, 바뀐 배치에서 부품이 실제로 지나갈 길을 다시 읽는다(컨베이어가 어디로 이어지는지 · 센서가 어느 컨베이어 위에 있는지 · 푸셔·분류기가 어디를 향하는지).\n"
+                  "② 센서의 순서나 줄의 이어짐이 달라졌으면 그 줄의 단계(켜는 설비 · 넘어가는 센서 · 시간)를 바뀐 흐름대로 다시 짠다(gxw_design_apply — 필요하면 줄을 나누거나 새 줄·gxw_routine·gxw_sort_rules). 옮긴 센서를 기다리던 단계, 옮긴 설비의 시간 값을 먼저 본다.\n"
+                  "③ 틈·어긋남은 gxw_align · gxw_fit_part로 본다. **사용자가 옮긴 설비는 되돌리지 않는다** — 곁의 다른 설비를 그에 맞추는 것은 된다(무엇을 옮겼는지 보고에 적는다).\n"
+                  "④ gxw_start로 처음부터 돌려 바뀐 흐름으로 끝까지 가는지 확인한다(gxw_watch · gxw_burst). 안 되면 고쳐서 다시.\n"
+                  "⑤ 보고: 흐름이 어떻게 바뀌었는지 · 고친 단계 · 아직 걸리는 것(사용자가 더 옮겨야 할 것이 있으면 무엇을 어디로 얼마나).")
+        return {"ok": True, "changes": changes, "text": text, "path": r["path"], "backup": r.get("backup") or "", "n": r["changed"]}
+
     def manual_fix_state(self):
         m = getattr(self, "_manual", None)
         return {"ok": True, "on": bool(m), "secs": round(time.time() - m["at"]) if m else 0}
@@ -2145,7 +2711,7 @@ class Api:
         self._part_cache = self._qa_cache = None
         self._pace_meter().reset()
         self._pace_done = time.time()
-        return {"ok": True, "interval": clean[0]["value"], "plan": p, "scene": {"changed": w["changed"], "backup": w["backup"], "path": w["path"]}}
+        return {"ok": True, "interval": clean[0]["new"], "plan": p, "scene": {"changed": w["changed"], "backup": w["backup"], "path": w["path"]}}
 
     def equip_routine_set(self, key, opts):
         """설비 루틴(조건 → 출력 켜기)을 설계에 넣고 래더를 다시 만든다 — opts{terms, delay, outs, hold, back, rearm, on}"""
@@ -2515,6 +3081,59 @@ class Api:
         self._timing_cache = (now, found)
         return found
 
+    LOST_SEC = 45.0             # 옮기는 설비가 이만큼(그리고 보통 걸리던 시간의 4배 넘게) 돌았는데 다음 센서에 안 닿으면 '보이지 않을 수 있음'
+
+    @staticmethod
+    def _mark_lost(items, lines):
+        """'있는 것처럼 나오는데 화면에 없는' 아이템을 가린다(사용자: "13번 아이템은 화면에 보이지도 않는데 있는 것처럼 나온다").
+        Factory IO는 아이템 자리를 알려 주지 않아 추적은 센서와 순서 회로의 믿음이다 — 순서 회로가 그 구간의 단계에서 컨베이어를 계속 돌리는데도 다음 센서가 안 켜지면
+        부품은 그 길 위에 없다(떨어졌거나 · 끼었거나 · 시작 센서가 부품 없이 켜져 줄이 헛 시작했다). 2026-11-25 Twin-Cell: 창고 구역 A가 X92로 시작해 컨베이어 넷을 466초 돌렸는데
+        X21에 아무것도 안 왔고, 셀 2 창고가 구역 A를 기다려 창고 전체가 섰다. → state 'lost' + 이유(lost_why) — 화면이 [목록에서 지우기]·[이 줄 처음으로]를 낸다."""
+        for it in items:
+            if it.get("done") or not it.get("next") or not it.get("stuck"):
+                continue
+            q = it.get("line", -1)
+            l = lines[q] if 0 <= q < len(lines) else None
+            if not l:
+                continue
+            secs, typ = float(it.get("secs") or 0), it.get("typical")
+            if secs < max(Api.LOST_SEC, 4 * typ if typ else 0):
+                continue
+            nm = lambda d: (d.get("name") or "").split(" | ")[-1] or d.get("dev", "")      # noqa: E731
+            if l.get("k") == it.get("next_k"):
+                on = [o for o in l.get("outs") or [] if o.get("on")]
+                if not on:
+                    continue                                  # 단계가 아무것도 안 돌리고 기다린다 — 진짜로 서 있는 것(보이는 아이템)
+                it["lost_why"] = (f"순서 회로가 {it['next_k']}단계에서 {', '.join(o['dev'] + ' ' + nm(o) for o in on[:4])}를 {int(secs)}초째 돌리는데 "
+                                  f"{nm(it['next'])}({it['next']['dev']})에 아무것도 안 닿았습니다 — 부품이 떨어졌거나 끼었거나, 처음부터 없었을 수 있습니다(시작 센서가 부품 없이 켜짐)")
+            elif l.get("k") == 0 and not it.get("synthetic"):
+                it["lost_why"] = f"{l.get('name', '')} 줄은 쉬고 있는데(0단계) 이 아이템만 {int(secs)}초째 남아 있습니다 — 추적이 어긋난 것으로 보입니다"
+            else:
+                continue
+            it["lost"], it["state"] = True, "lost"
+
+    def qa_item_drop(self, item_id, reset_line=False):
+        """보이지 않는 아이템 정리: 추적 목록에서 지우고, reset_line이면 그 줄의 순서 회로를 0단계로(단계·복사 레지스터) — 헛 시작한 줄이 다른 줄을 막고 있을 때"""
+        import flowgen
+        st = self.qa_state()
+        it = next((x for x in st.get("items") or [] if x["id"] == item_id), None)
+        if not it:
+            return {"ok": False, "error": "그 아이템은 이미 목록에서 사라졌습니다"}
+        t = getattr(self, "_tracker", None)
+        if t and not it.get("synthetic"):
+            with t.lock:
+                t.items = [x for x in t.items if x["id"] != item_id]
+        note = ""
+        if reset_line:
+            sd = flowgen.seq_devs(it["line"])
+            for d in (sd["step"], sd["copy"]):
+                self._rt.plc.write(d, 0)
+            seen = getattr(self, "_qa_seen", None)
+            if seen:
+                seen.pop(it["line"], None)
+            note = f"{it.get('line_name', '')} 줄을 처음(0단계)으로 되돌렸습니다({sd['step']} = 0)"
+        return {"ok": True, "note": note}
+
     def _track(self, key, norm, names, line_names, done_counts=None, prefabs=None):
         """QA 중이면 추적기를 (설계가 바뀌면 새로) 만들고 지금 아이템들을 돌려준다"""
         import itemtrack
@@ -2541,7 +3160,7 @@ class Api:
         if not it:
             return {"ok": False, "error": "그 아이템은 이미 끝 지점에 닿았거나 기록에서 사라졌습니다 — 배치도에서 다시 고르세요"}
         line = (st.get("lines") or [None])[it["line"]] if it["line"] < len(st.get("lines") or []) else None
-        near, parts = [], []
+        near, parts, equip = [], [], []
         try:
             lay = tutor.project_layout(self)
             ps = (lay or {}).get("parts") or []
@@ -2563,6 +3182,7 @@ class Api:
                     if not outs or dist(p) > reach or len(near) >= 14:
                         continue
                     parts.append(p["i"])
+                    equip.append(self._qa_equip(p, round(dist(p), 1)))
                     for t in outs:
                         try:
                             v = "ON" if self._rt.plc.read(t["device"]) else "OFF"
@@ -2570,11 +3190,80 @@ class Api:
                             v = "?"
                         near.append(f"{t['device']} = {v}   {t.get('name', '')} ({p.get('prefab', '')}, {dist(p):.1f} m)")
                 parts = [a["i"], b["i"]] + [i for i in parts if i not in (a["i"], b["i"])]
+                sens = [self._qa_equip(a, 0, "지난 센서")] + ([self._qa_equip(b, 0, "다음 센서")] if b is not a else [])
+                equip = sens + [e for e in equip if e["i"] not in (a["i"], b["i"])]
         except Exception:  # noqa: BLE001 — 배치를 못 읽어도 글은 준다
             pass
         nm = lambda x: (x.get("name") or "").split(" | ")[-1] or x["dev"]      # noqa: E731
         shown = f"아이템 #{it['id']} · {it['line_name']} · {nm(it['at'])}" + (f" → {nm(it['next'])} 구간 {int(it['secs'])}초째" if it.get("next") else "")
-        return {"ok": True, "item": it, "text": itemtrack.item_text(it, line, near), "shown": shown, "parts": parts[:12]}
+        return {"ok": True, "item": it, "text": itemtrack.item_text(it, line, near), "shown": shown, "parts": parts[:12],
+                "ladder": self._qa_ladder(it["line"], it.get("next_k")), "equip": equip[:10]}
+
+    def _qa_equip(self, p, dist, role=""):
+        """설비 하나 → 화면에 보일 이름·종류·래더 장치(매핑된 것만) — 아이템·설비 카드의 '래더 정보'"""
+        tags = [{"dev": t["device"], "name": (t.get("name") or "").split(" | ")[-1], "table": t.get("table", ""), "role": t.get("role", "")}
+                for t in p.get("tags") or [] if t.get("device")]
+        nm = next((t["name"] for t in p.get("tags") or [] if t.get("name")), "")
+        return {"i": p["i"], "name": (p.get("names") or [nm.split(" | ")[-1] if nm else ""])[0] or p.get("prefab", ""), "group": p.get("group", ""),
+                "prefab": p.get("prefab", ""), "dist": dist, "role": role, "tags": tags}
+
+    def _qa_ladder(self, q, k=None):
+        """줄 q의 래더 안쪽 장치(flowgen.seq_devs): 단계 레지스터 · 복사 · 완료 횟수 + 단계 k(없으면 지금 단계)의 켜는 출력 · 넘어가는 조건의 장치 · 단계 타이머"""
+        import flowgen
+        c = getattr(self, "_qa_cache", None)
+        if not c:
+            return None
+        sc, norm = c[1], c[2]
+        seqs = [norm] + list(norm.get("lines") or [])
+        if not (0 <= q < len(seqs)):
+            return None
+        sq, sd = seqs[q], flowgen.seq_devs(q)
+        names = {x["device"]: x["name"] for t in sc["tags"].values() for x in t if x.get("device")}
+        nm = lambda d: {"dev": d, "name": names.get(d, "").split(" | ")[-1]}      # noqa: E731
+        try:
+            cur = int(self._rt.plc.read(sd["step"]) or 0)
+        except Exception:  # noqa: BLE001
+            cur = 0
+        k = k or cur
+        st = sq["steps"][k - 1] if 1 <= (k or 0) <= len(sq["steps"]) else None
+
+        def timed(u):
+            return bool(u) and (u.get("type") == "time" or any(timed(x) for x in u.get("conds") or []))
+
+        out = {"line": q, "n": len(sq["steps"]), "regs": [{"dev": sd["step"], "what": "지금 단계(0 = 시작 지점 대기)"}, {"dev": sd["done"], "what": "완료 횟수"},
+                                                          {"dev": sd["copy"], "what": "스캔 처음의 단계(복사)"}],
+               "k": k if st else None, "step": st["name"] if st else "", "outs": [], "conds": [], "sets": [], "timer": None}
+        if st:
+            out["outs"] = [nm(d) for d in st["outs"]]
+            out["conds"] = [nm(d) for d in flowgen.cond_devs(st["until"])]
+            out["sets"] = [{**nm(x["dev"]), "value": x.get("value")} for x in st.get("sets") or []]
+            if timed(st["until"]):
+                out["timer"] = {"dev": f"T{sd['t'] + k}", "cur": f"TN{sd['t'] + k}", "what": f"{k}단계 시간(현재값 ×0.1초)"}
+            try:
+                out["cond"] = flowgen._cond_text(st["until"], {d: n.split(" | ")[-1] for d, n in names.items()})
+            except Exception:  # noqa: BLE001
+                out["cond"] = ""
+        return out
+
+    def qa_ladder(self, q, k=None):
+        """화면용: 줄 q의 단계 레지스터·단계 k의 장치(설비 카드가 부른다)"""
+        try:
+            return self._qa_ladder(int(q), int(k) if k else None)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def qa_devs(self, devs):
+        """화면이 보여 주는 장치들의 지금 값(아이템·설비 카드의 래더 정보를 1초마다 새로) — {장치: 값}"""
+        out = {}
+        if not self._rt:
+            return out
+        for d in list(devs or [])[:80]:
+            try:
+                v = self._rt.plc.read(str(d))
+                out[d] = int(v) if isinstance(v, bool) or isinstance(v, int) else v
+            except Exception:  # noqa: BLE001
+                out[d] = None
+        return out
 
     def qa_click(self, u, v, cam=None, aspect=None):
         """Factory IO 화면에서 누른 자리(u, v = 0~1, 왼쪽 위가 0) → 바닥의 자리(m) → 가장 가까운 추적 아이템, 없으면 가장 가까운 설비.
@@ -3487,7 +4176,91 @@ class Api:
                 seen.setdefault(str(i), i)
         return [seen.get(str(i), i) for i in ins]
 
+    # ---------- 래더 최적화 (ladopt.py): 최종 저장할 때만 쓰는, 동작이 같은 더 짧은 래더 — 일하는 래더는 그대로 둔다 ----------
+    def _opt_base_ins(self):
+        """최적화의 바탕 = 일하는 래더(최적화 판을 돌려 보는 중이면 그 전의 것)"""
+        b = getattr(self, "_opt_base", None)
+        return b["ins"] if getattr(self, "_opt_on", False) and b else self._loaded.instructions
+
+    def _opt_compute(self, sm400=True):
+        """{lines, rules, dropped, checked, ok, before, after, logic_before, logic_after, notes} — 같은 래더면 기억한 것"""
+        import hashlib
+        import ladopt
+        from gxw_ladder.ladder import step_size
+        lines = [str(i) for i in self._opt_base_ins()]
+        key = (hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest(), bool(sm400))
+        c = getattr(self, "_opt_cache", None)
+        if c and c[0] == key:
+            return c[1]
+        r = ladopt.safe(lines, sm400=sm400)
+        count = lambda ls: (lambda ins: (sum(step_size(i) for i in ins), sum(step_size(i) for i in ins if i.op == "NOTE"), sum(1 for i in ins if i.op == "NOTE")))(parse_il_text("\n".join(ls)))      # noqa: E731
+        (b, bn, bc), (a, an, ac) = count(lines), count(r["lines"])
+        r.update(before=b, after=a, logic_before=b - bn, logic_after=a - an, notes_before=bc, notes_after=ac)
+        self._opt_cache = (key, r)
+        return r
+
+    def opt_info(self):
+        """최적화 판의 크기·검사 결과(계산은 뒤에서 — 큰 래더는 10초쯤) + 지금 어느 판이 돌고 있는가"""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        job = getattr(self, "_opt_job", None)
+        if job is None or (job["state"] != "running" and job.get("n") != len(self._opt_base_ins())):
+            job = self._opt_job = {"state": "running", "n": len(self._opt_base_ins())}
+
+            def run(job=job):
+                try:
+                    r = self._opt_compute()
+                    job.update(state="done", result={k: r[k] for k in ("rules", "dropped", "checked", "ok", "before", "after", "logic_before", "logic_after", "notes_before", "notes_after")})
+                except Exception as e:  # noqa: BLE001
+                    job.update(state="error", error=f"{type(e).__name__}: {e}")
+            threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "state": job["state"], "result": job.get("result"), "error": job.get("error", ""), "trying": bool(getattr(self, "_opt_on", False))}
+
+    def opt_try(self, on=True):
+        """최적화 판만 따로 돌려 본다(on) / 원래 판으로 돌아간다(off) — 장치 값·RUN·연결은 그대로, 편집본·설계는 건드리지 않는다(앱을 다시 켜면 원래 판)"""
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        try:
+            if on and not getattr(self, "_opt_on", False):
+                r = self._opt_compute()
+                if not r["ok"] or not r["rules"]:
+                    return {"ok": False, "error": "이 래더는 같은 동작으로 줄일 곳을 찾지 못했습니다"}
+                base = {"ins": self._loaded.instructions, "edited": self._edited}
+                self._opt_swapping = True
+                try:
+                    self._swap_program(self._with_raw(parse_il_text("\n".join(r["lines"]))))
+                finally:
+                    self._opt_swapping = False
+                self._opt_base, self._opt_on = base, True
+            elif not on and getattr(self, "_opt_on", False):
+                base = self._opt_base
+                self._opt_swapping = True
+                try:
+                    self._swap_program(base["ins"])
+                finally:
+                    self._opt_swapping = False
+                self._edited, self._opt_on, self._opt_base = base["edited"], False, None
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        return {"ok": True, "trying": bool(self._opt_on), "project": self._project_json()}
+
+    def _export_ins(self, opt=False, template=None):
+        """저장할 명령들 — opt면 최적화 판(.gxw로 못 쓰는 SM400이면 그것만 빼고 다시), 아니면 일하는 래더 그대로 → (명령들, 최적화 정보 또는 None)"""
+        base = self._opt_base_ins()
+        if not opt:
+            return base, None
+        r = self._opt_compute()
+        ins = self._with_raw(parse_il_text("\n".join(r["lines"])))
+        if template:
+            from gxw_ladder.gxwwrite import plan, template_cpu
+            if not plan(ins, template_cpu(template), template, self._raw_source())["ok"] and plan(base, template_cpu(template), template, self._raw_source())["ok"]:
+                r = self._opt_compute(sm400=False)           # 본 파일에 SM400이 없어 못 쓰는 경우 — 늘 켜짐은 예전 모양 그대로
+                ins = self._with_raw(parse_il_text("\n".join(r["lines"])))
+        return ins, {k: r[k] for k in ("before", "after", "rules")}
+
     def _swap_program(self, ins):
+        if not getattr(self, "_opt_swapping", False):       # 다른 길로 프로그램이 바뀌었다(설계 고침·되돌리기 …) — 돌려 보던 최적화 판은 끝
+            self._opt_on, self._opt_base = False, None
         with self._rt_lock:
             old = self._rt
             old.stop()
@@ -3666,6 +4439,9 @@ class Api:
         if not self._rt:
             return {"ok": True, "state": None, "rev": self._ui_rev, "tutor_rev": self._tutor_rev}
         st = self._rt.status()
+        if self._loaded and time.time() - getattr(self, "_stk_poll", 0) > 3:      # 창고 칸 표: QA를 안 켜도 앱을 다시 켜면 되살리고 바뀌면 저장(예전엔 QA 상황판만 불러 앱 재시작 뒤 칸 표가 비었다)
+            self._stk_poll = time.time()
+            self._stacker_save()
         st["opc"] = self._opc.status() if self._opc else None
         st["ai"] = self._mcp.level if self._mcp.httpd else None
         return {"ok": True, "state": st, "rev": self._ui_rev, "tutor_rev": self._tutor_rev}
@@ -3849,11 +4625,14 @@ class Api:
             return {"ok": False, "error": f"코드로 옮기지 못했습니다: {type(e).__name__}: {e}"}
 
     # ---------- 내보내기 ----------
-    def export_file(self, fmt):
-        """fmt: 'csv'(GX Works2 '파일에서 읽기'용) | 'txt'(명령어 목록) | 'ladder'(글자 래더) | 'py'(pymodbus 코드)"""
+    def export_file(self, fmt, opt=False):
+        """fmt: 'csv'(GX Works2 '파일에서 읽기'용) | 'txt'(명령어 목록) | 'ladder'(글자 래더) | 'py'(pymodbus 코드). opt = 최적화 판으로(csv·txt·ladder)"""
         if not self._loaded:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
-        ins = self._loaded.instructions
+        try:
+            ins, optinfo = self._export_ins(bool(opt) and fmt != "py")
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"최적화하지 못했습니다 ({type(e).__name__}: {e})"}
         stem = Path(self._loaded.path).stem
         prog, cpu = self._program_name(), self._loaded.cpu
         body, ext = {"csv": (lambda: gxw2_csv_bytes(ins, prog, cpu), "csv"), "txt": (lambda: to_il_text(ins), "txt"),
@@ -3870,7 +4649,7 @@ class Api:
             out.write_bytes(data)
         else:
             out.write_text(data, encoding="utf-8", newline="")
-        return {"ok": True, "path": str(out)}
+        return {"ok": True, "path": str(out), "opt": optinfo}
 
     # ---------- 완성 뒤 학생용 구현 방법 설명 (lesson.py) ----------
     def _lesson_file(self):
@@ -3992,7 +4771,7 @@ class Api:
             return {"ok": True, "cancel": True}
         return {"ok": True, "template": r[0] if isinstance(r, (list, tuple)) else r}
 
-    def export_gxw(self, template, program="MAIN", out=None):
+    def export_gxw(self, template, program="MAIN", out=None, opt=False):
         """본 .gxw(같은 CPU)의 프로그램 코드만 바꾼 새 .gxw를 만든다. 원본·본 파일은 덮어쓰지 않는다."""
         if not self._loaded:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
@@ -4014,7 +4793,10 @@ class Api:
         if not str(out).lower().endswith(".gxw"):
             out = str(out) + ".gxw"
         try:
-            res = write_gxw(template, out, self._loaded.instructions, program or "MAIN", self._raw_source())
+            ins, optinfo = self._export_ins(bool(opt), template)
+            res = write_gxw(template, out, ins, program or "MAIN", self._raw_source())
+            if optinfo:
+                res["opt"] = optinfo
         except GxwWriteError as e:
             return {"ok": False, "error": str(e)}
         except Exception as e:
@@ -4138,6 +4920,12 @@ class Api:
             self._trial.stop.set()
         if self._stream:
             self._stream.stop()
+        if getattr(self, "_embed", None):            # 붙여 둔 Factory IO 창을 원래 모양으로
+            try:
+                self._embed.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            self._embed = None
         if self._refresh:
             self._refresh.stop.set()
         self._rec.stop()
@@ -4203,6 +4991,11 @@ def main():
                                 width=1280, height=860, min_size=(900, 600), text_select=True)
     api._window = win
     win.events.closed += api.shutdown
+    try:                                                      # 지난번에 Factory IO 창을 붙여 둔 채 앱이 꺼졌으면 원래 모양으로 되돌린다
+        import fioembed
+        fioembed.recover(DATA / "fio_embed.json")
+    except Exception:  # noqa: BLE001
+        pass
     threading.Thread(target=api._update_loop, daemon=True).start()
     api._mcp_apply()
     s = api._settings.get()
@@ -4210,7 +5003,11 @@ def main():
         last = s["recent"][0]["path"]
         if Path(last).exists() and not last.lower().endswith(".factoryio"):
             api.open_project(last)
-    webview.start()
+    # 화면의 localStorage(칸 나눔 비율 · 창 자리 · 펼친 칸 · QA 차례 …)가 앱을 다시 켜도 남게 — pywebview는 기본이 private_mode=True라
+    # "세션 사이에 아무것도 저장하지 않는다"(설명서). 사용자: "앱 껐다 키니까 화면 분할 배율 정해 놓은 게 계속 초기화된다"
+    store = DATA / "webview"
+    store.mkdir(parents=True, exist_ok=True)
+    webview.start(private_mode=False, storage_path=str(store))
     try:                                                      # 창이 닫혔다 — 남은 스레드(스캔·영상·조작 창구)가 프로세스를 붙잡아 Factory IO에 계속 붙어 있지 않게 확실히 끝낸다
         api.shutdown()
     except Exception:  # noqa: BLE001

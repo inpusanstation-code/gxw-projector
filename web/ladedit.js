@@ -37,23 +37,40 @@ function drawLadder() {
   if (!pr) { L.doc = null; L.of = null; paintLMode(); return; }
   if (L.of !== pr) buildDoc(pr);
   const doc = L.doc, cols = doc.cols;
-  const outX = LEFT + cols * CW, railR = outX + OUTC * CW, W = railR + 24;
-  const X = (x) => LEFT + x * CW;
+  const outX = LEFT + cols * CW, railR = outX + OUTC * CW;
+  let W = railR + 24;
+  /* 좁게 보기(사용자: "아무것도 안 쓰여있는 긴 가로줄의 길이는 좀 줄여서"): 모니터 모드에서는 회로마다 마지막 접점 뒤의 빈 가로선(가장 넓은 회로에 맞춰 늘어난 것)을
+     짧은 한 토막(TAIL)으로 줄이고 출력을 바로 뒤에 붙인다 — 오른쪽 모선도 회로마다 그 자리에. 쓰기 모드는 칸을 놓아야 하니 격자 그대로. 끄기: localStorage gx_ld_compact = "0". */
+  const compact = L.mode === "read" && lsGet("gx_ld_compact") !== "0", TAIL = Math.round(CW * 0.45);
+  const usedOf = (blk) => {
+    if (!compact || blk.dirty || !blk.grid) return cols;
+    let u = 1;
+    for (const row of blk.grid.rows) row.cells.forEach((c, x) => { if (c && c.t !== "h") u = Math.max(u, x + 1); });
+    for (const [x] of blk.grid.v) u = Math.max(u, x);
+    return Math.min(cols, u);
+  };
+  let used = cols, wide = 0;
+  const X = (x) => (x <= used ? LEFT + x * CW : LEFT + used * CW + Math.round(TAIL * (x - used) / Math.max(1, cols - used)));
   L.dim = { outX, railR, cols };
   L.geo = [];
+  if (compact) { for (const blk of doc.blocks) if (blk.grid) wide = Math.max(wide, usedOf(blk)); W = Math.min(W, LEFT + wide * CW + (wide < cols ? TAIL : 0) + OUTC * CW + 24); }
+  const fullR = W - 24;                                    // 설명문·포인터 줄의 폭(가장 넓은 회로까지)
   let y0 = TOPPAD;
   doc.blocks.forEach((blk, b) => {
     const g = svgEl("g", { class: "rung" + (blk.dirty ? " dirty" : ""), "data-b": b, "data-first": blk.first ?? "" });
     if (!blk.grid) {                                       // 회로 설명문(초록) · 포인터 P10
       const h = blk.kind === "note" ? STMT_H : 24;
-      g.append(svgEl("rect", { class: "rung-hit", x: LEFT, y: y0, width: railR - LEFT, height: h }));
+      g.append(svgEl("rect", { class: "rung-hit", x: LEFT, y: y0, width: fullR - LEFT, height: h }));
       if (blk.kind === "note") g.append(svgEl("text", { class: "stmt", x: LEFT + 8, y: y0 + 14 }, noteText(blk.text)));
       else g.append(svgEl("text", { class: "label-txt", x: LEFT - 8, y: y0 + 16, "text-anchor": "end" }, blk.text.replace(/:$/, "")));
-      L.geo.push({ y0, rh: h, rows: 1 }); svg.append(g); y0 += h; return;
+      L.geo.push({ y0, rh: h, rows: 1, used: cols, outX: fullR - OUTC * CW, railR: fullR }); svg.append(g); y0 += h; return;
     }
     const rows = blk.grid.rows, h = rows.length * RH;
     const midY = (y) => y0 + y * RH + RH * MID;
-    g.append(svgEl("rect", { class: "rung-hit", x: LEFT, y: y0, width: railR - LEFT, height: h }));
+    used = usedOf(blk);
+    const bOut = used < cols ? LEFT + used * CW + TAIL : outX, bRail = bOut + OUTC * CW;      // 이 회로의 출력 칸·오른쪽 모선
+    g.append(svgEl("rect", { class: "rung-hit", x: LEFT, y: y0, width: bRail - LEFT, height: h }));
+    if (compact) g.append(svgEl("line", { class: "rail", x1: bRail, y1: y0, x2: bRail, y2: y0 + h }));
     g.append(svgEl("text", { class: "step", x: LEFT - 8, y: midY(0) + 4, "text-anchor": "end" }, blk.dirty ? "*" : blk.step ?? blk.first));
     rows.forEach((row, y) => {
       const yy = midY(y);
@@ -68,20 +85,26 @@ function drawLadder() {
           g.append(ln);
         } else if (c.t === "c") g.append(drawContact({ op: c.op, args: c.args }, blk.dirty ? null : c.i, X(x), yy, c.w || 1));
       });
-      if (row.out) g.append(drawOutput({ op: row.out.op, args: row.out.args, known: !row.out.op.startsWith("?") }, blk.dirty ? null : row.out.i, outX, railR, yy));
+      if (row.out) g.append(drawOutput({ op: row.out.op, args: row.out.args, known: !row.out.op.startsWith("?") }, blk.dirty ? null : row.out.i, bOut, bRail, yy));
     });
     for (const [x, y] of blk.grid.v) if (x > 0) g.append(svgEl("line", { class: "wire", x1: X(x), y1: midY(y), x2: X(x), y2: midY(y + 1) }));
     for (const e of blk.errors || []) g.append(svgEl("text", { class: "bad-txt", x: LEFT + 6, y: y0 + h - 4 }, "⚠ " + e));
-    L.geo.push({ y0, rh: RH, rows: rows.length }); svg.append(g); y0 += h;
+    L.geo.push({ y0, rh: RH, rows: rows.length, used, outX: bOut, railR: bRail, tail: TAIL }); svg.append(g); y0 += h;
   });
   svg.prepend(svgEl("line", { class: "rail", x1: LEFT, y1: 0, x2: LEFT, y2: y0 + TOPPAD }));
-  svg.append(svgEl("line", { class: "rail", x1: railR, y1: 0, x2: railR, y2: y0 + TOPPAD }));
+  if (!compact) svg.append(svgEl("line", { class: "rail", x1: railR, y1: 0, x2: railR, y2: y0 + TOPPAD }));
   svg.setAttribute("viewBox", `0 0 ${W} ${y0 + TOPPAD * 2}`);
   applyZoom(W, y0 + TOPPAD * 2);
   markSelected();
   paintLMode();
   if (P.state) paintState();
   refreshFind();
+}
+/* 회로 b의 x칸 왼쪽 가장자리(좁게 보기에서는 마지막 접점 뒤의 칸들이 짧은 토막 안에 모여 있다) */
+function cellX(b, x) {
+  const g = L.geo[b], cols = L.dim.cols;
+  if (!g || g.used == null || g.used >= cols || x <= g.used) return LEFT + x * CW;
+  return LEFT + g.used * CW + Math.round((g.tail || 0) * (x - g.used) / Math.max(1, cols - g.used));
 }
 const noteText = (t) => t.replace(/^NOTE\s*/i, "").replace(/^"|"$/g, "");
 
@@ -97,15 +120,15 @@ function markSelected(scroll = false) {
   const s = selRange();
   if (s) {
     const box = (x, y, w, h) => $("#ladder").append(svgEl("rect", { class: "selbox", x, y, width: w, height: h }));
-    if (s.blocks) for (let k = s.blocks[0]; k <= s.blocks[1]; k++) { const g = L.geo[k]; if (g) box(LEFT, g.y0, L.dim.railR - LEFT, g.rh * g.rows); }
-    else { const g = L.geo[s.b], x0 = LEFT + s.x1 * CW, x1 = s.x2 >= L.dim.cols ? L.dim.railR : LEFT + (s.x2 + 1) * CW; box(x0, g.y0 + s.y1 * RH, x1 - x0, (s.y2 - s.y1 + 1) * RH); }
+    if (s.blocks) for (let k = s.blocks[0]; k <= s.blocks[1]; k++) { const g = L.geo[k]; if (g) box(LEFT, g.y0, g.railR - LEFT, g.rh * g.rows); }
+    else { const g = L.geo[s.b], x0 = cellX(s.b, s.x1), x1 = s.x2 >= L.dim.cols ? g.railR : cellX(s.b, s.x2 + 1); box(x0, g.y0 + s.y1 * RH, x1 - x0, (s.y2 - s.y1 + 1) * RH); }
   }
   const { b, y, x } = L.cur, geo = L.geo[b], blk = L.doc.blocks[b], d = L.dim;
   if (!geo) return;
   let r;
-  if (!blk.grid) r = { x: LEFT + 1, y: geo.y0 + 1, width: d.railR - LEFT - 2, height: geo.rh - 2 };
-  else if (x >= d.cols) r = { x: d.outX + 1, y: geo.y0 + y * RH + 1, width: OUTC * CW - 2, height: CELL_UP + CELL_DN };
-  else r = { x: LEFT + x * CW + 1, y: geo.y0 + y * RH + 1, width: (blk.grid.rows[y].cells[x]?.w || 1) * CW - 2, height: CELL_UP + CELL_DN };
+  if (!blk.grid) r = { x: LEFT + 1, y: geo.y0 + 1, width: geo.railR - LEFT - 2, height: geo.rh - 2 };
+  else if (x >= d.cols) r = { x: geo.outX + 1, y: geo.y0 + y * RH + 1, width: OUTC * CW - 2, height: CELL_UP + CELL_DN };
+  else { const w = blk.grid.rows[y].cells[x]?.w || 1; r = { x: cellX(b, x) + 1, y: geo.y0 + y * RH + 1, width: Math.max(6, cellX(b, x + w) - cellX(b, x) - 2), height: CELL_UP + CELL_DN }; }
   const rect = svgEl("rect", { class: "cursor", ...r });
   $("#ladder").append(rect);
   if (scroll) rect.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -142,7 +165,7 @@ function cellFromEvent(e) {
   pt.x = e.clientX; pt.y = e.clientY;
   const p = pt.matrixTransform(svg.getScreenCTM().inverse());
   const b = +g.dataset.b, geo = L.geo[b];
-  return { b, y: clamp(Math.floor((p.y - geo.y0) / geo.rh), 0, geo.rows - 1), x: p.x >= L.dim.outX ? L.dim.cols : clamp(Math.floor((p.x - LEFT) / CW), 0, L.dim.cols - 1) };
+  return { b, y: clamp(Math.floor((p.y - geo.y0) / geo.rh), 0, geo.rows - 1), x: p.x >= geo.outX ? L.dim.cols : clamp(Math.floor((p.x - LEFT) / CW), 0, Math.min(L.dim.cols - 1, geo.used ?? L.dim.cols)) };
 }
 $("#ladder").addEventListener("click", (e) => {
   const c = cellFromEvent(e);
@@ -257,7 +280,7 @@ async function setLMode(m) {
   if (m === L.mode) return;
   if (m === "read" && L.changed && !(await convertLadder())) return;    // 변환 안 된 채로는 모니터로 못 감
   L.mode = m;
-  paintLMode(); tabTitles(); renderMenubar();
+  drawLadder(); tabTitles(); renderMenubar();              // 모니터는 좁게, 쓰기는 격자 그대로 — 다시 그린다(drawLadder가 paintLMode를 부른다)
   if (m === "write") toast("쓰기 모드 — F5 a접점 · F6 b접점 · F7 코일 · F8 명령 · F9 가로선 · 글자를 치면 회로 입력 · F4 변환", false, 5000);
 }
 function paintLMode() {

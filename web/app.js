@@ -147,8 +147,8 @@ document.addEventListener("click", (e) => {
 });
 async function exportAs(fmt) {
   if (!P.proj) { toast("먼저 프로젝트를 여세요", true); return; }
-  const r = await api("export_file", fmt);
-  if (r?.ok && r.path) toast(`저장했습니다: ${r.path}`);
+  const r = await api("export_file", fmt, typeof optOn === "function" && optOn());     // 최적화 옵션(opt.js) — 켜 두면 저장할 때만 더 짧은 판으로
+  if (r?.ok && r.path) toast(`저장했습니다: ${r.path}` + (r.opt ? ` — 최적화 판(${r.opt.before.toLocaleString()} → ${r.opt.after.toLocaleString()} 스텝)` : ""), false, 6000);
 }
 
 /* 다크 모드 색 고르기(설정 → 화면): 견본을 누르면 그 팔레트로 바로 어둡게 */
@@ -251,7 +251,7 @@ function codeToggle(on) {
   pane.hidden = $("#codeSplit").hidden = !show_;
   $("#codeBtn").classList.toggle("on", show_);
   lsSet("gx_code_open", show_ ? "1" : "0");
-  if (show_) { show("ladder"); if (CODE.proj !== P.proj) codeLoad(); else codeSync(true); }
+  if (show_) { if (!document.body.classList.contains("qa-dock")) show("ladder"); if (CODE.proj !== P.proj) codeLoad(); else codeSync(true); }   // QA 중에는 떠 있는 창으로(codefloat.js) — 단계·화면은 그대로
 }
 $("#codeBtn").addEventListener("click", () => codeToggle());
 function codeTheme(t) {                                      // 따뜻한 어둠(warm-dark) ↔ 따뜻한 밝음(warm-light)
@@ -883,8 +883,8 @@ class LayoutMap {
     const order = { scenery: 0, conveyor: 1, io: 2 };
     const idx = L.parts.map((p, k) => k).sort((x, y) => order[L.parts[x].kind] - order[L.parts[y].kind]);
     const cams = (L.cameras || []).map((c, i) => { if (camIsVar(c)) return ""; const [x, y] = this.xy(c.x, c.z); return `<g class="cam ${camKind(c)}${camMain(L, MAPVIEW.cam) === i ? " cur" : ""}" data-cam="${i}"><title>${esc(camNice(c))} — 눌러서 Factory IO 화면을 이 카메라로 (우클릭: 메뉴)</title><circle cx="${x}" cy="${y}" r="0.62"/><text x="${x}" y="${y + 0.27}">${camTag(L, i)}</text></g>`; }).join("");
-    this.svg.innerHTML = idx.map((k) => shape(L.parts[k], k)).join("") + `<g class="route"></g><g class="camview"></g>` + cams + `<g class="marks"></g>`;
-    this.view(); this.setMarks(this.marks); this.camView(); this.setRoute(this.route); mapCamShow(false); mapItemsShow(false);
+    this.svg.innerHTML = idx.map((k) => shape(L.parts[k], k)).join("") + `<g class="route"></g><g class="flow"></g><g class="camview"></g>` + cams + `<g class="marks"></g>`;
+    this.view(); this.setMarks(this.marks); this.camView(); this.setRoute(this.route); this.setFlow(this.flow); mapCamShow(false); mapItemsShow(false);
   }
   camView() {                                                // 지금 카메라가 어디에 서서 어디를 보는지: 카메라 자리(작은 점)에서 보는 점까지 굵은 선
     const g = this.svg.querySelector(".camview"), c = this.L?.cameras?.[MAPVIEW.cam];
@@ -934,6 +934,44 @@ class LayoutMap {
     }).join("");
     g.innerHTML = feed + side + hand + `<polyline points="${pts.map((q) => q.join(",")).join(" ")}"/>${arrows}${tx(pts[0], "시작")}${r.end != null ? tx(pts[pts.length - 1], "끝") : ""}`;
   }
+  flowPts(ids) {                                             // 설비 번호들 → 선의 점들: 컨베이어는 축을 따라 끝에서 끝까지(앞 점에 가까운 끝부터), 나머지는 가운데
+    const P = this.L?.parts || [], out = [];
+    const ends = (p) => { const h = (p.len || 0) / 2; return h ? [[p.x - p.fx * h, p.z - p.fz * h], [p.x + p.fx * h, p.z + p.fz * h]] : [[p.x, p.z]]; };
+    const d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2;
+    const list = ids.filter((i) => P[i]);
+    list.forEach((i, k) => {
+      let e = ends(P[i]);
+      if (e.length === 2) {
+        const ref = out.length ? out[out.length - 1].w : (list[k + 1] != null ? [P[list[k + 1]].x, P[list[k + 1]].z] : null);
+        if (ref && (out.length ? d2(e[1], ref) < d2(e[0], ref) : d2(e[0], ref) < d2(e[1], ref))) e = [e[1], e[0]];   // 처음 것은 다음 설비에서 먼 끝부터
+      }
+      e.forEach((w) => out.push({ w, i }));
+    });
+    return out.map((o) => ({ p: this.xy(o.w[0], o.w[1]), i: o.i }));
+  }
+  setFlow(lines, sel = null, badges = false) {               // 공정 흐름 선(moveflow.js): [{name, line, parts[설비 번호 …]}] · sel = 고른 줄(line) — 그것만 굵게, 나머지는 흐리게 · badges = 고른 줄의 설비에 차례 번호
+    this.flow = lines || null; this.flowSel = sel; this.flowBadges = badges;
+    const g = $(".flow", this.svg); if (!g) return;
+    const P = this.L?.parts || [];
+    g.innerHTML = (lines || []).map((ln) => {
+      const pts = this.flowPts(ln.parts); if (pts.length < 2) return "";
+      const on = sel === ln.line, q = pts.map((o) => o.p);
+      let arrows = "", acc = 0;
+      for (let k = 1; k < q.length; k++) {
+        const [ax, ay] = q[k - 1], [bx, by] = q[k], len = Math.hypot(bx - ax, by - ay); acc += len;
+        if (len < 1.2 || (!on && acc < 5)) continue;           // 고르지 않은 줄은 화살표를 드문드문
+        acc = 0;
+        const mx = (ax + bx) / 2, my = (ay + by) / 2, ux = (bx - ax) / len, uy = (by - ay) / len, s = on ? 1 : 0.75;
+        arrows += `<path d="M${mx + ux * 0.4 * s} ${my + uy * 0.4 * s}L${mx - ux * 0.25 * s - uy * 0.28 * s} ${my - uy * 0.25 * s + ux * 0.28 * s}L${mx - ux * 0.25 * s + uy * 0.28 * s} ${my - uy * 0.25 * s - ux * 0.28 * s}z"/>`;
+      }
+      let extra = "";
+      if (on) {
+        extra = `<text class="fl-name" x="${q[0][0] + 0.7}" y="${q[0][1] - 0.7}">${esc(ln.name.length > 22 ? ln.name.slice(0, 21) + "…" : ln.name)}</text>`;
+        if (badges) extra += ln.parts.filter((i) => P[i]).map((i, n) => { const [x, y] = this.xy(P[i].x, P[i].z); return `<g class="fl-no"><circle cx="${x}" cy="${y}" r="0.48"/><text x="${x}" y="${y + 0.2}">${n + 1}</text></g>`; }).join("");
+      }
+      return `<g class="fl f${ln.line % 6}${on ? " sel" : sel != null ? " dim" : ""}" data-flow="${ln.line}"><title>${esc(ln.name)}</title><polyline points="${q.map((v) => v.join(",")).join(" ")}"/>${arrows}<circle class="fl-start" cx="${q[0][0]}" cy="${q[0][1]}" r="${on ? 0.42 : 0.3}"/>${extra}</g>`;
+    }).join("");
+  }
   setMarks(m) {                                              // {start: 장치, end: 장치} → 초록·빨강 고리
     this.marks = m || {};
     const g = $(".marks", this.svg); if (!g) return;
@@ -963,8 +1001,8 @@ class LayoutMap {
       const x = p[0] + (n - 1) * 0.5, y = p[1] - (n - 1) * 0.35;
       if (it.merged) return "";                               // 병렬 줄의 끝 = 본 흐름으로 넘어감 — 완료 표시를 하지 않는다
       if (it.done) return `<g class="item done"><circle cx="${x}" cy="${y}" r="0.75"/><text x="${x}" y="${y + 0.25}">✓</text><title>아이템 #${it.id} — 공정의 끝 지점까지 갔습니다(완료)</title></g>`;
-      return `<g class="item${it.stuck ? " stuck" : ""}${it.id === sel ? " sel" : ""}" data-item="${it.id}"><circle cx="${x}" cy="${y}" r="0.75"/><text x="${x}" y="${y + 0.25}">${it.short ?? it.id}</text>`
-        + `<title>아이템 #${it.id} — ${esc(it.line_name)} · ${Math.round(it.secs)}초째${it.stuck ? " (멈춤)" : ""} — 누르면 이 아이템의 문제를 AI에게</title></g>`;
+      return `<g class="item${it.lost ? " lost" : it.stuck ? " stuck" : ""}${it.id === sel ? " sel" : ""}" data-item="${it.id}"><circle cx="${x}" cy="${y}" r="0.75"/><text x="${x}" y="${y + 0.25}">${it.lost ? "?" : it.short ?? it.id}</text>`
+        + `<title>아이템 #${it.id} — ${esc(it.line_name)} · ${Math.round(it.secs)}초째${it.lost ? " (화면에 없을 수 있음 — " + esc(it.lost_why || "") + ")" : it.stuck ? " (멈춤)" : ""} — 누르면 이 아이템을 짚습니다</title></g>`;
     }).join("");
   }
   live(live) {                                               // 켜진 센서·움직이는 설비를 초록으로
@@ -991,7 +1029,8 @@ class LayoutMap {
     return camWithDir(this.L, best);
   }
   bind() {
-    const svg = this.svg; let drag = null;
+    const svg = this.svg; let drag = null, pm = null;         // pm = 설비를 끌어 옮기는 중(moveMode — moveflow.js)
+    const toWorld = (mx, my) => { let [px, py] = [mx, my]; for (let k = 0; k < MAPVIEW.rot; k++) [px, py] = [py, -px]; return [MAPVIEW.flip ? -px : px, -py]; };   // xy()를 거꾸로
     const toMap = (e) => { const r = svg.getBoundingClientRect(), s = Math.max(this.vb[2] / r.width, this.vb[3] / r.height); return [this.vb[0] + this.vb[2] / 2 + (e.clientX - r.left - r.width / 2) * s, this.vb[1] + this.vb[3] / 2 + (e.clientY - r.top - r.height / 2) * s, s]; };
     svg.addEventListener("wheel", (e) => {
       if (!this.vb) return; e.preventDefault(); e.stopPropagation();
@@ -1005,6 +1044,8 @@ class LayoutMap {
       const itEl = e.target.closest?.(".item[data-item]");    // 아이템 점이 설비보다 먼저(끝난 것은 누르지 않는다)
       if (itEl && this.cb.onItem) { this.cb.onItem(+itEl.dataset.item, e); return; }
       if (e.target.closest?.(".camview .eye") && this.cb.onCamMove) { eye = { cam: MAPVIEW.cam, moved: false }; svg.setPointerCapture(e.pointerId); svg.classList.add("eyedrag"); return; }
+      const mvEl = this.moveMode && this.cb.onPartMove && e.target.closest?.(".part[data-part]");      // 옮기기 모드: 설비를 잡았다
+      if (mvEl) { pm = { i: +mvEl.dataset.part, el: mvEl, at: toMap(e), d: null }; svg.setPointerCapture(e.pointerId); return; }
       // 네모로 고르기(cb.onBox가 있을 때): Ctrl(⌘)·Shift를 누르고 끌거나, [끌어서 고르기]를 켜 두고 끌면 화면을 옮기지 않고 네모를 그린다
       // Alt를 누르고 끌거나 boxMode가 "sub"면 **빼는 네모**(빨강) — 네모 안의 것을 고른 데서 뺀다(사용자: "드레그로 해당 부분을 선택 해제 할 수도 있게")
       const box = !!this.cb.onBox && (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || this.boxMode), sub = box && (e.altKey || this.boxMode === "sub");
@@ -1021,6 +1062,7 @@ class LayoutMap {
         ln?.setAttribute("x1", mx); ln?.setAttribute("y1", my); dot?.setAttribute("cx", mx); dot?.setAttribute("cy", my);
         return;
       }
+      if (pm) { const [mx, my] = toMap(e); pm.d = [mx - pm.at[0], my - pm.at[1]]; pm.el.setAttribute("transform", `translate(${pm.d[0]} ${pm.d[1]})`); return; }
       if (!drag) return;
       const s = toMap(e)[2], dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; svg.classList.add("drag"); }
@@ -1048,6 +1090,12 @@ class LayoutMap {
           for (let k = 0; k < MAPVIEW.rot; k++) [px, py] = [py, -px];            // xy()를 거꾸로
           this.cb.onCamMove(was.cam, MAPVIEW.flip ? -px : px, -py);
         }
+        return;
+      }
+      if (pm) {                                               // 놓았다 → 그 자리(미터)로 cb.onPartMove — 끌지 않고 누르기만 했으면 고르기
+        const w = pm; pm = null;
+        if (w.d && Math.hypot(w.d[0], w.d[1]) > 0.05) { const p = this.L.parts[w.i], [ox, oy] = this.xy(p.x, p.z), [x, z] = toWorld(ox + w.d[0], oy + w.d[1]); this.cb.onPartMove(w.i, x, z); }
+        else { w.el.removeAttribute("transform"); this.cb.onPart?.(w.i, e); }
         return;
       }
       const was = drag; drag = null; svg.classList.remove("drag");
@@ -1354,6 +1402,7 @@ async function fioRefreshWatch() {
   MAPVIEW.cam = -1;                                          // 끝났다 — 다시 읽는다
   if (typeof linkAfterRefresh === "function") linkAfterRefresh(v);
   if (typeof installAfterRefresh === "function") installAfterRefresh(v);
+  if (typeof mvAfterRefresh === "function") mvAfterRefresh(v);
   if ($("#sceneDlg").open) $("#scCamBar")._afterWire?.();
   if (!$("#fioView").hidden) { $("#fvCamBar")._afterWire?.(); fvTick(); }
   if (v.state === "done") setTimeout(() => { if ($("#fioRefresh .fr-sum.done")) $("#fioRefresh")?.remove(); }, 6000);
@@ -2370,6 +2419,7 @@ async function fvTick() {
   const el = $("#fioView");
   if (el.hidden) return;
   const img = $("#fvImg"), msg = $("#fvMsg");
+  if (typeof EMB !== "undefined" && EMB.shown) { fioStreamStop(img); FV.timer = setTimeout(fvTick, 1500); return; }   // Factory IO의 진짜 창이 이 자리에 붙어 있다(embed.js) — 찍지 않는다
   if (document.hidden || el.classList.contains("novid")) fioStreamStop(img);       // 화면을 숨겼으면(배치도만) 찍지 않는다
   else if (!FV.busy) {
     FV.busy = true;
@@ -2454,9 +2504,10 @@ function fvSend(ev) {
 }
 /* Factory IO 화면 창의 배치도: 이 프로젝트에 이어진 장면(매핑의 scene)의 설비 위치. 설비를 누르면 그 입출력(이 프로젝트의 PLC 장치)이 나오고,
    장치를 누르면 래더에서 그 장치를 쓰는 자리로, [이 설비로 묻기·고치기]는 AI 해설 패널에 '가리킨 설비'로 넘긴다. Factory IO는 가까운 저장 카메라로. */
-const FVMAP = new LayoutMap($("#fvMap"), { onItem: (id) => { if (typeof qaPickItem === "function") qaPickItem(id); }, onPart: (i, e) => { fvPart(i); if (typeof qaPickPart === "function") qaPickPart(i, e); }, onBox: (list, e, sub) => qaPickBox(list, e, sub), onCam: (i) => fioCamera(i), onBlank: () => fvPart(null),
+const FVMAP = new LayoutMap($("#fvMap"), { onItem: (id) => { if (typeof qaPickItem === "function") qaPickItem(id); }, onPart: (i, e) => { if (typeof mvFlowPick === "function" && mvFlowPick(i)) return; fvPart(i); if (typeof qaPickPart === "function") qaPickPart(i, e); }, onBox: (list, e, sub) => qaPickBox(list, e, sub), onCam: (i) => fioCamera(i), onBlank: () => fvPart(null),
   onMenu: (ev) => mapMenu(FVMAP, ev, FV.layout?.path || "", $("#fvCamBar")._afterWire),
-  onCamMove: (i, x, z) => camMoved(FVMAP, i, x, z, FV.layout?.path || ""), onCamAim: (x, z) => camAim(FVMAP, x, z) });
+  onCamMove: (i, x, z) => camMoved(FVMAP, i, x, z, FV.layout?.path || ""), onCamAim: (x, z) => camAim(FVMAP, x, z),
+  onPartMove: (i, x, z) => { if (typeof mvMoved === "function") mvMoved(i, x, z); } });
 const FV_PART_HINT = "설비를 누르면 그 입출력과, 래더에서 쓰이는 자리를 볼 수 있습니다.";
 async function fvMapLoad() {
   if ($("#fvMapBox").hidden) return;
@@ -2534,11 +2585,43 @@ function fvVideo(on) {
   if (!on && $("#fvMapBox").hidden) fvMapToggle(true);        // 둘 다 숨길 수는 없다
   fvMapHeight(); fvTick();
 }
-function fvMapHeight(h) {                                    // 배치도 높이(px) — 화면을 숨겼거나 정한 적이 없으면 저절로
-  const box = $("#fvMapBox"), novid = $("#fioView").classList.contains("novid");
-  if (h !== undefined) lsSet("gx_fio_maph", h ? String(Math.round(h)) : "");
-  const v = +lsGet("gx_fio_maph") || 0;
-  box.style.flex = novid ? "1 1 auto" : v ? `0 0 ${v}px` : "";
+function fvMapHeight(h) {                                    // 배치도 높이 — 끌어 정한 값(px)을 **창 높이의 비율**로 기억한다(gx_fio_mapr — 창 크기·QA에 붙은 자리·다른 파일이 달라도 같은 비율). 화면을 숨겼거나 정한 적이 없으면 저절로
+  const el = $("#fioView"), box = $("#fvMapBox"), novid = el.classList.contains("novid");
+  if (h !== undefined) { lsSet("gx_fio_mapr", h && el.clientHeight ? (h / el.clientHeight).toFixed(4) : ""); lsSet("gx_fio_maph", ""); }
+  let r = +lsGet("gx_fio_mapr") || 0;
+  const old = +lsGet("gx_fio_maph") || 0;                    // 예전 판이 px로 적어 둔 것 — 지금 창 높이로 비율로 바꾼다
+  if (!r && old && el.clientHeight > 200) { r = Math.min(0.85, old / el.clientHeight); lsSet("gx_fio_mapr", r.toFixed(4)); lsSet("gx_fio_maph", ""); }
+  box.style.flex = novid ? "1 1 auto" : r ? `0 0 ${(r * 100).toFixed(2)}%` : "";
+}
+/* 창 크기를 네 변·네 귀퉁이로(사용자: "factory io 화면 보기 창의 가로세로 길이를 자유롭게") — CSS resize는 오른쪽 아래 귀퉁이 하나뿐인데
+   그 자리를 진짜 화면(embed.js — Factory IO 창이 .fv-body 위에 올라앉는다)이 덮어 잡을 수 없었다. 손잡이는 창 둘레의 테두리(padding) 위에만 있어 .fv-body와 겹치지 않는다. */
+function fvResizers(el) {
+  const MINW = 260, MINH = 170;
+  for (const d of ["n", "s", "e", "w", "ne", "nw", "se", "sw"]) {
+    const h = document.createElement("div");
+    h.className = `fv-rz fv-rz-${d}`; h.title = "끌어서 창 크기 바꾸기";
+    el.appendChild(h);
+    let st = null;
+    h.addEventListener("pointerdown", (e) => {
+      if (document.body.classList.contains("qa-dock") || e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const r = el.getBoundingClientRect();
+      Object.assign(el.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px", right: "auto", bottom: "auto" });
+      st = { x: e.clientX, y: e.clientY, l: r.left, t: r.top, w: r.width, h: r.height };
+      h.setPointerCapture(e.pointerId); document.body.classList.add("fv-resizing");
+    });
+    h.addEventListener("pointermove", (e) => {
+      if (!st) return;
+      const dx = e.clientX - st.x, dy = e.clientY - st.y, s = {};
+      if (d.includes("e")) s.width = Math.max(MINW, Math.min(innerWidth - st.l, st.w + dx));
+      if (d.includes("s")) s.height = Math.max(MINH, Math.min(innerHeight - st.t, st.h + dy));
+      if (d.includes("w")) { const w = Math.max(MINW, Math.min(st.l + st.w, st.w - dx)); s.width = w; s.left = st.l + st.w - w; }
+      if (d.includes("n")) { const hh = Math.max(MINH, Math.min(st.t + st.h, st.h - dy)); s.height = hh; s.top = st.t + st.h - hh; }
+      for (const k in s) el.style[k] = Math.round(s[k]) + "px";
+    });
+    const end = () => { if (!st) return; st = null; document.body.classList.remove("fv-resizing"); fvSave(); };
+    h.addEventListener("pointerup", end); h.addEventListener("pointercancel", end);
+  }
 }
 function fvMouseOn() { return false; }                      // 마우스 조작(실험)은 뺐다 — 이 창은 보기·카메라·실행/일시정지·새로 고침만(사용자: "디테일한 설비 설정, 이동을 하지는 않을 거니까")
 function fvToggle(on) {
@@ -2555,6 +2638,7 @@ function fvToggle(on) {
   if (st.x != null) Object.assign(el.style, { left: Math.max(0, Math.min(innerWidth - 120, st.x)) + "px", top: Math.max(0, Math.min(innerHeight - 60, st.y)) + "px", right: "auto", bottom: "auto" });
   if (st.rate) $("#fvRate").value = st.rate;
   dragBy($(".fv-head", el), el);
+  fvResizers(el);
   el.addEventListener("mouseup", fvSave);
   $("#fvRate").addEventListener("change", () => { fvSave(); fvTick(); });
   $("#fvClose").addEventListener("click", () => fvToggle(false));
@@ -3066,7 +3150,8 @@ function qaNowHTML(r) {
     const l = stalls[0], z = l && qaZone(l);
     // QA 정리(2026-11-24, 사용자: "쓸데없이 버튼만 많고 쓸모 있는 기능이 없다"): 고르는 절차를 요구하지 않는다 — 멈춘 곳이 있으면 그것 하나, 없으면 안내 한 줄
     if (l) return applied + box("bad", "⏸", `${esc(l.name)}이(가) ${Math.round(l.secs)}초째 멈춰 있습니다${stalls.length > 1 ? ` (멈춘 줄 ${stalls.length}개)` : ""}`,
-      `<div class="qa2-sub">${l.k}/${l.n}단계 · ${esc(z?.name || "")} — ${esc(qaWaitText(l.wait))}</div><div class="qa2-acts"><button class="btn primary" data-qafixall>AI에게 고치게</button></div>`);
+      `<div class="qa2-sub">${l.k}/${l.n}단계 · ${esc(z?.name || "")} — ${esc(qaWaitText(l.wait))}</div>`
+      + (typeof ladBlockHTML === "function" ? ladBlockHTML(null, ladPartLad(r.lines.indexOf(l), l.k), `멈춘 순서 회로 — ${l.name}`) : "") + `<div class="qa2-acts"><button class="btn primary" data-qafixall>AI에게 고치게</button></div>`);
     return applied + box("idle", "✓", "멈춘 곳이 없습니다",
       `<div class="qa2-sub">아래 칸에 시킬 것을 적고 Enter — 본 문제, 바꿀 순서·시간, 분류 조건 추가 같은 것을 AI가 직접 고치고 돌려서 확인합니다. 특정 설비 이야기면 배치도에서 그 설비를 먼저 눌러 두세요.</div>`);
   }
@@ -3079,8 +3164,8 @@ function qaNowHTML(r) {
       + `<div class="qa2-state ${z0.unused ? "stall" : "idle"}">${z0.unused ? "지금 설계는 이 설비를 쓰지 않습니다 — 움직이지 않습니다" : "이 설비는 단계가 아니라 아래 규칙으로 움직입니다 — 되는지는 Factory IO 화면을 보고 판단하세요"}</div>`
       + (z0.rules.length ? `<div class="qa2-lab">늘 보는 분류</div><div class="qa2-text">${z0.rules.map((t2) => esc(t2)).join("\n")}</div>` : "")
       + (z0.always.length ? `<div class="qa2-sub">운전 중 늘 켜 두는 장치: ${z0.always.map((d) => esc(d)).join(", ")}</div>` : "")
-      + `<div class="qa2-sub">장치: ${z0.tags.map((t2) => esc(t2)).join(" · ")}</div>
-         <div class="qa2-sub qa2-how">아래 단추로: <b>①</b> 바라는 동작을 적고 고치게 → <b>②</b> 적용하고 다시 돌리기 → <b>③</b> 됐다</div>
+      + (typeof ladBlockHTML === "function" ? ladBlockHTML(ladPartEquip(z0.part), null) : `<div class="qa2-sub">장치: ${z0.tags.map((t2) => esc(t2)).join(" · ")}</div>`)
+      + `<div class="qa2-sub qa2-how">아래 단추로: <b>①</b> 바라는 동작을 적고 고치게 → <b>②</b> 적용하고 다시 돌리기 → <b>③</b> 됐다</div>
          <div class="qa2-sub">Factory IO에서 본 것·바라는 동작을 아래 칸에 적고 누르세요(예: 가벼운 부품이 와도 푸셔가 안 민다).</div>`);
   }
   const { l, z } = x, t = QA.target, inZone = z.from <= l.k && l.k <= z.to, stall = inZone && qaStalled(l), nx = isPart ? null : l.zones[x.zi + 1];
@@ -3090,7 +3175,8 @@ function qaNowHTML(r) {
   const verdict = t.passes ? ["ok", `✔ ${t.fixes ? "고친 뒤 " : ""}이 구역을 ${t.passes}번 통과했습니다${nx ? ` → 다음 구역 [${esc(nx.name)}]에 닿음` : isPart ? " (이 설비의 단계를 지나감)" : " (끝 지점까지)"}`]
     : t.fixes ? (stall ? ["bad", `✖ 수정 ${t.fixes}번 적용 뒤에도 아직 멈춥니다 — 본 것을 적고 다시 고치게 하세요`] : ["wait", `수정 ${t.fixes}번 적용 — 통과하는지 지켜보는 중…`]) : null;
   return applied + box(stall ? "todo" : t.passes ? "ok" : "wait", stall ? "①" : t.passes ? "✔" : "▶", isPart ? `지금 QA하는 설비${nq > 1 ? ` (${QA.qi + 1}/${nq})` : ""}: ${esc(z.name)} <span class="qa2-sub">${esc(l.name)} ${z.from === z.to ? z.from : `${z.from}~${z.to}`}단계</span>` : `지금 푸는 구역: ${esc(l.name)} · ${esc(z.name)}`,
-    queue + `<div class="qa2-state ${state[0]}">${state[1]}</div>${verdict ? `<div class="qa2-verdict ${verdict[0]}">${verdict[1]}</div>` : ""}
+    queue + `<div class="qa2-state ${state[0]}">${state[1]}</div>${verdict ? `<div class="qa2-verdict ${verdict[0]}">${verdict[1]}</div>` : ""}`
+     + (isPart && typeof ladBlockHTML === "function" ? ladBlockHTML(ladPartEquip(z.part), ladPartLad(x.li, inZone ? l.k : z.from), `이 설비를 쓰는 순서 회로 — ${l.name}`) : "") + `
      <table class="qa2-steps"><tbody>${z.steps.map((st) => `<tr class="${st.k === l.k ? (stall ? "cur stall" : "cur") : ""}"><td>${st.k}</td><td>${st.outs.map((o) => esc(o)).join("<br>") || `<span class="qa2-sub">켜는 것 없음</span>`}</td><td>→ ${esc(st.wait)}</td></tr>`).join("")}</tbody></table>
      <div class="qa2-sub qa2-how">아래 단추로: <b>①</b> 본 것을 적고 고치게 → <b>②</b> 수정안이 오면 적용하고 다시 돌리기 → 통과하면 <b>③</b> 됐다</div>
      <div class="qa2-sub">Factory IO에서 본 것(예: 부품이 기계 앞에 서 있다 / 집게가 안 내려온다)을 아래 칸에 적고 ${isPart ? "[이 설비를 AI에게 고치게]. 다른 설비는 배치도에서 누르고, Ctrl+클릭으로 차례에 더합니다" : "[이 구역을 AI에게 고치게]. 다른 구역은 아래 칩에서, 설비 단위로는 배치도에서 고릅니다"}.</div>`);
@@ -3114,7 +3200,7 @@ function qaRestore() {
 function qaHealthText(r) {                                   // 머리 줄의 상태 — '돌아가는 중'은 정말 돌 때만(사용자: "정지 상태인데 정지 상태인지 인지도 못하고 있고")
   if (!r.run) return "■ PLC가 STOP입니다";
   if (r.design && !r.m0) return "■ 운전이 꺼져 있습니다 (시작 버튼)";
-  const stalls = (r.lines || []).filter(qaStalled), stuck = (r.items || []).filter((x) => x.stuck && !x.done).length;
+  const stalls = (r.lines || []).filter(qaStalled), stuck = (r.items || []).filter((x) => x.stuck && !x.done && !x.lost).length;
   if (stalls.length && stalls.length === (r.lines || []).length) return `⏸ 멈춰 있습니다 — 줄 ${stalls.length}개 모두 ${Math.round(Math.max(...stalls.map((l) => l.secs)))}초째`;
   if (stalls.length || stuck) return `⏸ 일부가 멈춰 있습니다 — 줄 ${stalls.length}개${stuck ? ` · 아이템 ${stuck}개` : ""}`;
   return "● 연결됨 · 돌아가는 중";
@@ -3359,7 +3445,7 @@ $("#tutorNew").addEventListener("click", () => tutorFollow(true));
 /* 해설 패널 크기: 왼쪽 가장자리를 끌어 폭, 가−/가+로 글자 크기, [넓게]로 화면 절반 — 이 PC에 기억 */
 function tutorSize(w, fs) {
   const pane = $("#tutorPane");
-  if (w != null) { w = Math.round(Math.min(innerWidth * 0.8, Math.max(260, w))); document.body.style.setProperty("--tutor-w", w + "px"); lsSet("gx_tutor_w", w); }
+  if (w != null) { w = Math.round(Math.min(innerWidth * 0.8, Math.max(260, w))); const r = w / innerWidth; document.body.style.setProperty("--tutor-w", (r * 100).toFixed(2) + "vw"); lsSet("gx_tutor_wr", r.toFixed(4)); lsSet("gx_tutor_w", ""); }   // 폭은 창 폭의 비율로 기억(창 크기가 바뀌어도 화면을 차지하는 비율 그대로)
   if (fs != null) { fs = Math.round(Math.min(1.8, Math.max(0.8, fs)) * 10) / 10; pane.style.setProperty("--tutor-fs", fs); lsSet("gx_tutor_fs", fs); }
   $("#tutorWide").textContent = $("#tutorPane").offsetWidth > innerWidth * 0.45 ? "기본 폭" : "넓게";
 }
@@ -3370,7 +3456,7 @@ $("#tutorGrip").addEventListener("dblclick", () => tutorSize(380));
 $("#tutorFontUp").addEventListener("click", () => tutorSize(null, tutorFs() + 0.1));
 $("#tutorFontDown").addEventListener("click", () => tutorSize(null, tutorFs() - 0.1));
 $("#tutorWide").addEventListener("click", () => tutorSize($("#tutorPane").offsetWidth > innerWidth * 0.45 ? 380 : innerWidth * 0.5));
-(() => { const w = lsGet("gx_tutor_w"), fs = lsGet("gx_tutor_fs"); if (w) document.body.style.setProperty("--tutor-w", w + "px"); if (fs) $("#tutorPane").style.setProperty("--tutor-fs", fs); })();
+(() => { const r = +lsGet("gx_tutor_wr") || 0, w = +lsGet("gx_tutor_w") || 0, fs = lsGet("gx_tutor_fs"); if (r) document.body.style.setProperty("--tutor-w", (r * 100).toFixed(2) + "vw"); else if (w) tutorSize(w); if (fs) $("#tutorPane").style.setProperty("--tutor-fs", fs); })();
 $("#tutorStop").addEventListener("click", () => { if (Tutor.busy && Tutor.busy !== "pending") api("ask_stop", Tutor.busy); });
 $("#tutorInput").addEventListener("keydown", (e) => {
   if (e.key !== "Enter" || e.isComposing) return;
@@ -3604,6 +3690,7 @@ $("#devPanel").addEventListener("keydown", (e) => { if (e.key === "Escape" && !t
 let lastPane = "";
 document.addEventListener("mousedown", (e) => { lastPane = e.target.closest("#devPanel") ? "watch" : e.target.closest("main, .toolbar, #navPane") ? "" : lastPane; }, true);
 function ctrlF(view) {
+  if (typeof mapFindWants === "function" && mapFindWants()) return mapFindOpen();      // 배치도(Factory IO 화면 창)를 보고 있었다 → 배치도 찾기(mapfind.js)
   if (lastPane === "watch" || document.activeElement?.closest?.("#devPanel")) return WTBOX.open();
   if (view === "il") return ILBOX.open();
   findFocus();
@@ -4054,9 +4141,9 @@ $("#gxwExport").addEventListener("click", async () => {
 $("#gxwPick").addEventListener("click", async () => { const r = await api("pick_template"); if (r?.template) { $("#gxwTemplate").value = r.template; gxwPlanShow(r.template); } });   // 본 파일이 바뀌면 다시 검사
 $("#gxwGo").addEventListener("click", async () => {
   const b = $("#gxwGo"); b.disabled = true; b.innerHTML = `<span class="spin"></span> 저장하는 중…`;
-  const r = await api("export_gxw", $("#gxwTemplate").value, $("#gxwProgram").value.trim() || "MAIN");
+  const r = await api("export_gxw", $("#gxwTemplate").value, $("#gxwProgram").value.trim() || "MAIN", null, typeof optOn === "function" && optOn());
   b.disabled = false; b.textContent = "새 .gxw 저장";
-  if (r?.ok && r.path) { $("#gxwDlg").close(); toast(`저장했습니다: ${r.path} (${r.steps}스텝, 다시 읽어 확인함)${r.notes?.length ? " — " + r.notes[0] : ""}`, !!r.notes?.length, r.notes?.length ? 9000 : 6000); }
+  if (r?.ok && r.path) { $("#gxwDlg").close(); toast(`저장했습니다: ${r.path} (${r.opt ? "최적화 판 · " : ""}${r.steps}스텝, 다시 읽어 확인함)${r.notes?.length ? " — " + r.notes[0] : ""}`, !!r.notes?.length, r.notes?.length ? 9000 : 6000); }
 });
 $("#trainCsv").addEventListener("click", async () => {
   const r = await api("training_csv");

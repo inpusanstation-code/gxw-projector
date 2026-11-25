@@ -399,18 +399,19 @@
     <button id="fvSpeedTgl" title="배속 적용 켜기/끄기 — Factory IO 창에 B 키를 한 번 누릅니다(잠깐 Factory IO 창이 앞으로 옵니다)">배속 켜기/끄기</button>
     <span class="fv-state" id="fvState"></span><span class="grow"></span>
     <label class="fv-mouse fv-x" title="이 창에서 한 클릭·끌기·휠을 Factory IO 창에 전달한다(실험). Factory IO가 받아 주지 않으면 아무 일도 안 일어난다 — 그때는 Factory IO 창에서 직접 조작"><input type="checkbox" id="fvMouse"> 마우스 조작(실험)</label>
-    <button id="fvVidBtn" class="on" title="Factory IO 화면(영상)을 보이기/숨기기 — 숨기면 배치도만 크게 본다">화면</button><button id="fvMapBtn" title="이 프로젝트에 이어진 장면의 배치도를 같이 본다 — 설비를 눌러 그 자리의 래더로 가거나 AI에게 그 설비에 대해 묻고 고친다">배치도</button>
+    <button id="fvEmbedBtn" class="on">진짜 화면</button><button id="fvVidBtn" class="on" title="Factory IO 화면(영상)을 보이기/숨기기 — 숨기면 배치도만 크게 본다">화면</button><button id="fvMapBtn" title="이 프로젝트에 이어진 장면의 배치도를 같이 본다 — 설비를 눌러 그 자리의 래더로 가거나 AI에게 그 설비에 대해 묻고 고친다">배치도</button>
     <button id="fvReload" class="fv-x" title="제어 태그를 다시 조사 (장면·드라이버를 바꿨을 때)">↻</button>
   </div>
   <div class="fv-why" id="fvWhy" hidden></div>
   <div class="fv-mapbox" id="fvMapBox" hidden>
-    <div class="sc-mapbar"><b id="fvMapName">배치도</b><span class="grow"></span><button class="sp-mini" id="fvCamDense" title="설비 둘레를 2 m 간격으로 위 카메라를 촘촘히 깝니다 — 화면을 끌거나 WASD로 옮길 때 이어서 움직이는 것처럼 보입니다. 장면 파일에 넣고(원본 백업) Factory IO를 다시 엽니다">카메라 촘촘히</button><button class="sp-mini" data-mapitems title="배치도의 아이템 점을 숨기거나 다시 보입니다 — 점이 설비를 가려 누를 수 없을 때(오른쪽 아이템 목록은 그대로)">아이템 숨기기</button><button class="sp-mini" data-mapcams title="배치도의 카메라 표시: 흐리게(기본 — 흐름·설비를 가리지 않게) → 또렷이 → 숨김">카메라 흐리게</button><button class="sp-mini" id="fvSelClear" hidden title="QA 차례에 넣은 설비·센서를 모두 뺀다">선택 모두 해제</button><button class="sp-mini" id="fvMapBox2" title="누를 때마다: 끌어서 넣기 → 끌어서 빼기 → 끔. 켜 두면 배치도를 끌 때 화면이 움직이지 않고 네모가 그려져, 네모 안의 설비·센서를 QA 차례에 넣거나 뺀다 (켜지 않아도 Ctrl+끌기 = 넣기 · Alt+끌기 = 빼기)">끌어서 고르기</button><button class="sp-mini" id="fvMapRot" title="90° 돌리기">돌리기</button><button class="sp-mini" id="fvMapFlip" title="좌우 뒤집기">뒤집기</button><button class="sp-mini" id="fvMapFit" title="전체 보기">전체</button></div>
+    <div class="sc-mapbar"><b id="fvMapName">배치도</b><span class="map-main"><button class="sp-mini map-tog" data-mapflow title="공정 흐름을 배치도에 선으로 보입니다 — 설계의 줄마다 부품이 지나가는 차례(센서·컨베이어)를 잇습니다">흐름 보기</button><button class="sp-mini map-tog" data-mapmove title="설비·센서를 배치도에서 끌어 옮겨 공정 흐름을 바꿉니다(두 번 누르면 90° 돌리기). 다 옮긴 뒤 [적용]하면 장면에 넣고, AI가 바뀐 흐름에 맞춰 래더까지 다시 완성합니다">설비 옮기기</button><button class="sp-mini map-tog" id="fvMapBox2" title="누를 때마다: 끌어서 넣기 → 끌어서 빼기 → 끔. 켜 두면 배치도를 끌 때 화면이 움직이지 않고 네모가 그려져, 네모 안의 설비·센서를 QA 차례에 넣거나 뺀다 (켜지 않아도 Ctrl+끌기 = 넣기 · Alt+끌기 = 빼기)">끌어서 고르기</button><button class="sp-mini" id="fvSelClear" hidden title="QA 차례에 넣은 설비·센서를 모두 뺀다">선택 모두 해제</button></span><span class="grow"></span><details class="map-pop" id="fvMapPop"><summary class="sp-mini" title="배치도에 무엇을 어떻게 보일지 — 아이템 점 · 카메라 표시 · 방향(돌리기·뒤집기) · 카메라 더 깔기">보기 설정 ▾</summary><div class="map-popbox"><div><span>아이템 점</span><button class="sp-mini" data-mapitems title="배치도의 아이템 점을 숨기거나 다시 보입니다 — 점이 설비를 가려 누를 수 없을 때(오른쪽 아이템 목록은 그대로)">아이템 숨기기</button></div><div><span>카메라 표시</span><button class="sp-mini" data-mapcams title="배치도의 카메라 표시: 흐리게(기본 — 흐름·설비를 가리지 않게) → 또렷이 → 숨김">카메라 흐리게</button></div><div><span>배치도 방향</span><button class="sp-mini" id="fvMapRot" title="90° 돌리기">돌리기</button><button class="sp-mini" id="fvMapFlip" title="좌우 뒤집기">뒤집기</button></div><div><span>화면 카메라</span><button class="sp-mini" id="fvCamDense" title="설비 둘레를 2 m 간격으로 위 카메라를 촘촘히 깝니다 — 화면을 끌거나 WASD로 옮길 때 이어서 움직이는 것처럼 보입니다. 장면 파일에 넣고(원본 백업) Factory IO를 다시 엽니다">카메라 촘촘히</button></div></div></details><button class="sp-mini" id="fvMapFit" title="전체 보기">전체</button></div>
     <svg id="fvMap" class="sc-map" xmlns="http://www.w3.org/2000/svg"></svg>
     <div class="fv-part" id="fvPart">설비를 누르면 그 입출력과, 래더에서 쓰이는 자리를 볼 수 있습니다.</div>
     <div class="sc-cambar" id="fvCamBar"></div>
   </div>
   <div class="fv-split" id="fvSplit" title="끌어서 배치도와 화면의 높이를 나눈다 (두 번 누르면 처음대로)"></div>
-  <div class="fv-hint">화면 위에서: <b>끌기</b> 옮기기 · <b>오른쪽 끌기</b> 돌려 보기 · <b>휠</b> 위에서 ↔ 비스듬히 <span class="sp-hint">(저장된 카메라끼리 바꿉니다 — 구역 카메라를 만들어 두면 촘촘합니다)</span></div>
+  <div class="fv-hint"><span class="fv-hint-t">화면 위에서: <b>끌기</b> 옮기기 · <b>오른쪽 끌기</b> 돌려 보기 · <b>휠</b> 위에서 ↔ 비스듬히 <span class="sp-hint">(저장된 카메라끼리 바꿉니다 — 구역 카메라를 만들어 두면 촘촘합니다)</span></span>
+    <button id="fvShotBtn" class="fv-shot" title="지금 보이는 Factory IO 화면(바로 아래)을 그대로 찍어 AI 채팅 입력칸에 붙인다 — 화면을 원하는 구도로 맞춘 뒤 누르고, 본 문제를 적어 Enter. 4장까지 이어 붙일 수 있다(캡처 도구로 찍어 붙여넣지 않아도 된다)">📷 이 화면을 AI에게</button></div>
   <div class="fv-body"><img id="fvImg" alt="Factory IO 화면" hidden draggable="false"><p id="fvMsg">Factory IO 창을 찾는 중…</p></div>
 </section>
 
@@ -773,10 +774,21 @@
 <script src="partwin.js"></script>
 <script src="flow.js"></script>
 <script src="items.js"></script>
+<script src="qalayout.js"></script>
+<script src="codefloat.js"></script>
 <script src="equip.js"></script>
 <script src="trig.js"></script>
 <script src="paste.js"></script>
+<script src="embed.js"></script>
+<script src="opt.js"></script>
+<script src="moveflow.js"></script>
+<script src="flowedit.js"></script>
+<script src="mapfind.js"></script>
+<script src="stackerui.js"></script>
+<script src="tplui.js"></script>
 <script src="mention.js"></script>
+<script src="reflink.js"></script>
+<script src="qacompose.js"></script>
 
 </body>
 </html>

@@ -487,6 +487,65 @@ def send_key(vk: int, hold: float = 0.3, pid: int | None = None) -> None:
             u.SetWindowPos(h, ctypes.c_void_p(1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
 
 
+def mouse_gesture(kind: str = "rotate", dx: int = 0, dy: int = 0, wheel: int = 0, pid: int | None = None, at=None, steps: int = 12) -> dict:
+    """Factory IO의 카메라를 **진짜 마우스 입력**으로 움직인다(SendInput) — 창 메시지(PostMessage)로 보낸 마우스는 Factory IO가 받지 않는다(2026-11-25 확인).
+    kind: rotate(오른쪽 단추 끌기 = 돌려 보기) · pan(가운데 단추 끌기 = 옮기기) · zoom(휠만). dx·dy = 끄는 양(픽셀), wheel = 휠 칸 수(+ 다가감).
+    at = 창 안의 자리(0~1, 기본 가운데). 하는 동안(0.5초쯤) 사용자의 마우스 커서가 Factory IO 창으로 갔다가 제자리로 돌아오고, 앞 창도 되돌린다."""
+    import time
+    if not WINDOWS:
+        raise ViewError("Factory IO 조작은 Windows에서만 됩니다")
+    win = find_window(pid) or (find_window(None) if pid else None)
+    if not win:
+        raise ViewError("Factory IO 창을 찾지 못했습니다 — Factory IO를 켜 두세요")
+    if win["min"]:
+        win = unminimize(win, pid)
+    ctypes, wt, u, _g = _api()
+    h = ctypes.c_void_p(win["hwnd"])
+
+    class MI(ctypes.Structure):
+        _fields_ = [("dx", wt.LONG), ("dy", wt.LONG), ("mouseData", wt.DWORD), ("dwFlags", wt.DWORD), ("time", wt.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+    class INPUT(ctypes.Structure):
+        _fields_ = [("type", wt.DWORD), ("mi", MI)]
+
+    def send(flags, x=0, y=0, data=0):
+        i = INPUT(0, MI(x, y, data & 0xFFFFFFFF, flags, 0, 0))
+        u.SendInput(1, ctypes.byref(i), ctypes.sizeof(INPUT))
+
+    u.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+    u.GetForegroundWindow.restype = ctypes.c_void_p
+    fx, fy = at if at else (0.5, 0.5)
+    pt = wt.POINT(int(win["w"] * max(0.05, min(0.95, fx))), int(win["h"] * max(0.05, min(0.95, fy))))
+    u.ClientToScreen(h, ctypes.byref(pt))
+    old = wt.POINT()
+    u.GetCursorPos(ctypes.byref(old))
+    prev = u.GetForegroundWindow()
+    down, up = {"rotate": (0x0008, 0x0010), "pan": (0x0020, 0x0040)}.get(kind, (0, 0))
+    steps = max(1, min(60, int(steps)))
+    u.SetWindowPos(h, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)        # 잠깐 맨 위(HWND_TOPMOST) — 커서 아래에 Factory IO가 오게
+    try:
+        u.SetCursorPos(pt.x, pt.y)
+        time.sleep(0.08)
+        if down:
+            send(down)
+            time.sleep(0.08)
+            for k in range(steps):
+                send(0x0001, int(dx) * (k + 1) // steps - int(dx) * k // steps, int(dy) * (k + 1) // steps - int(dy) * k // steps)     # MOUSEEVENTF_MOVE(상대)
+                time.sleep(0.02)
+            time.sleep(0.05)
+            send(up)
+        for _ in range(abs(int(wheel))):
+            send(0x0800, data=120 if wheel > 0 else -120)   # MOUSEEVENTF_WHEEL
+            time.sleep(0.04)
+        time.sleep(0.1)
+    finally:
+        u.SetWindowPos(h, ctypes.c_void_p(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)    # HWND_NOTOPMOST
+        u.SetCursorPos(old.x, old.y)
+        if prev and prev != win["hwnd"] and u.GetForegroundWindow() != prev:
+            focus(prev)
+    return {"kind": kind, "dx": int(dx), "dy": int(dy), "wheel": int(wheel)}
+
+
 def send_input(events: list, pid: int | None = None) -> int:
     """마우스 조작을 Factory IO 창에 보낸다 → 보낸 개수"""
     if not WINDOWS:

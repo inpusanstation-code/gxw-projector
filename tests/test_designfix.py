@@ -105,7 +105,10 @@ def test_design_fix_rebuilds_the_ladder_saves_the_design_and_can_be_undone(scene
         api._rt.running = False
         api._rt.plc.write("D200", 1)
         q = api.qa_state()                                                              # QA 상황판: 줄마다 지금 단계·기다리는 것
-        assert api.qa_restart() == {"ok": True, "reset": False} and api._rt.plc.read("D200") == 0 and api.qa_state()["lines"][0]["k"] == 0     # 처음부터 다시(Factory IO 없음 → 단계만)
+        # 처음부터 다시(Factory IO 없음 → 단계만): 단계·완료 횟수를 0으로. 이 설계는 시작 지점 센서가 없어(start "") 다시 돌자마자 1단계로 넘어가므로
+        # 단계가 0에 머무는 것은 보지 않고, 끝 지점이 없어 다시 늘지 않는 완료 횟수(D210)로 비웠는지 본다
+        api._rt.plc.write("D210", 7)
+        assert api.qa_restart() == {"ok": True, "reset": False} and api._rt.plc.read("D210") == 0 and api.qa_state()["lines"][0]["k"] in (0, 1)
         api._rt.running = False
         api._rt.plc.write("D200", 1)
         assert q["ok"] and q["design"] and len(q["lines"]) == 1 and q["lines"][0]["k"] == 1 and q["lines"][0]["n"] == 2 and q["lines"][0]["step"] == "이송"
@@ -116,6 +119,12 @@ def test_design_fix_rebuilds_the_ladder_saves_the_design_and_can_be_undone(scene
         assert sum(len(z["steps"]) for z in zs) == 2 and zs[0]["steps"][0]["k"] == 1 and isinstance(zs[0]["devs"], list) and zs[0]["steps"][0]["wait"]
         assert isinstance(zs[0]["steps"][0]["devs"], list) and q["rules"] == [] and isinstance(q["always"], list)      # 설비 → 그 설비를 쓰는 단계를 찾는 데 쓴다
         assert zs and zs[0]["from"] == 1 and zs[-1]["to"] == 2 and [z["state"] for z in zs if z["from"] <= 1 <= z["to"]] == ["now"] and all(z["state"] in ("now", "done", "todo") for z in zs)
+        lad = api.qa_ladder(0, 1)                                                      # 카드의 '래더 정보': 단계 레지스터 · 그 단계의 출력·조건 장치
+        assert [r["dev"] for r in lad["regs"]][:2] == ["D200", "D210"] and lad["k"] == 1 and lad["step"] == "이송" and lad["n"] == 2
+        assert all("dev" in o and "name" in o for o in lad["outs"] + lad["conds"]) and lad["cond"]
+        qi = api.qa_item(900)
+        assert qi["ok"] and qi["ladder"]["regs"][0]["dev"] == "D200" and isinstance(qi["equip"], list)
+        assert api.qa_devs(["D200", "X2"]) == {"D200": 1, "X2": 0}
         s = api.design_fix_start({"problem": "상자가 안 움직인다"})
         assert s["ok"]
         for _ in range(300):

@@ -20,7 +20,30 @@ function toast(msg, bad = false, ms = 2600) {
   let t = $("#toast");
   if (!t) { t = document.createElement("div"); t.id = "toast"; t.className = "toast"; t.setAttribute("role", "status"); document.body.append(t); }
   t.textContent = msg; t.classList.toggle("bad", bad); t.classList.add("on");
+  toastPlace(t);
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), ms);
+}
+/* 진짜 화면(앱에 붙인 Factory IO 창 — embed.js, body.fv-embedded)은 앱 위에 떠 있는 OS 창이라 HTML은 그 위에 못 그린다
+   (사용자: "알림이 앱에 이식한 factory io 화면에 가려서 제대로 안 보인다") → 그 창이 덮는 네모를 피해 가장 넓은 빈 쪽(오른쪽·왼쪽·아래·위)에 띄운다. */
+function toastPlace(t) {
+  const body = document.body.classList.contains("fv-embedded") && document.querySelector("#fioView .fv-body");
+  Object.assign(t.style, { left: "", right: "", top: "", bottom: "", transform: "", maxWidth: "" });
+  if (!body) return;
+  const R = body.getBoundingClientRect(), W = innerWidth, H = innerHeight, pad = 12;
+  const sides = [["right", W - R.right], ["left", R.left], ["below", H - R.bottom], ["above", R.top]].sort((a, b) => b[1] - a[1]);
+  const th = t.offsetHeight || 40;
+  for (const [side, room] of sides) {
+    if ((side === "right" || side === "left") && room >= 220) {
+      const x0 = side === "right" ? R.right : 0;
+      Object.assign(t.style, { left: `${x0 + room / 2}px`, transform: "translateX(-50%)", maxWidth: `${room - pad * 2}px`, bottom: "1.5rem" });
+      return;
+    }
+    if ((side === "below" || side === "above") && room >= th + pad * 2) {
+      Object.assign(t.style, side === "below" ? { bottom: `${Math.max(pad, (H - R.bottom - th) / 2)}px` } : { top: `${Math.max(pad, (R.top - th) / 2)}px`, bottom: "auto" });
+      return;
+    }
+  }
+  Object.assign(t.style, { top: `${pad}px`, bottom: "auto" });     // 빈 곳이 없으면 맨 위(제목 줄 쪽)
 }
 
 /* ---------------- 파이썬 호출 ---------------- */

@@ -93,6 +93,51 @@ def test_one_step_per_scan_and_no_repeat_stops_at_the_end(scene):
     assert seen == [1, 2, 3, 3, 3] and plc.read("Y20") and not plc.read("Y21")          # 끝(3)에서 멈춘다, 늘 켜 둘 설비는 켜져 있다
 
 
+def test_step_time_limit_sends_the_line_back_to_the_start(scene):
+    # 시간 한도: 부품이 안 오는 단계에서 줄이 영영 서지 않게 — 한도가 지나면 0단계(시작 지점 대기)로, 부품이 제때 오면 그대로 넘어간다
+    spec = flowgen.normalize({"auto_start": True, "start": "X0", "repeat": True,
+                              "steps": [{"name": "이송", "outs": ["Y21"], "until": {"type": "on", "dev": "X2"}, "limit": 1.0},
+                                        {"name": "끝", "outs": [], "until": {"type": "time", "sec": 0.3}}]}, scene)
+    assert spec["steps"][0]["limit"] == 1.0 and "시간 한도 1초" in flowgen.spec_text(spec, scene)
+    plc = PLC(parse_il_text(flowgen.build_il(spec, scene)["il"]))
+
+    def scan(n=1, **inputs):
+        for d, v in inputs.items():
+            plc.write(d, v)
+        for _ in range(n):
+            plc.scan(100)
+
+    scan(2, X0=True)
+    scan(1, X0=False)
+    assert plc.read("D200") == 1 and plc.read("Y21")
+    scan(6)                                             # 0.6초 — 아직 한도 전
+    assert plc.read("D200") == 1
+    scan(6)                                             # 1초 넘음 → X2가 안 왔다 → 처음으로
+    assert plc.read("D200") == 0 and not plc.read("Y21")
+    scan(2, X0=True)                                    # 다음 부품: 이번엔 제때 온다
+    assert plc.read("D200") == 1
+    scan(1, X0=False, X2=True)
+    assert plc.read("D200") == 2                        # 한도 전에 X2 → 정상으로 다음 단계
+    assert not plc.warnings
+    # 시작 조건이 켜진 채로 한도가 걸려도 깜빡이지 않는다: 다시 들어온 단계는 한도만큼 온전히 머문다(타이머가 풀려야)
+    scan(3, X0=True, X2=False)
+    seen = []
+    for _ in range(30):
+        scan(1)
+        seen.append(plc.read("D200"))
+    runs, n = [], 0                                     # 1단계에 머문 길이들 — 매 스캔 0 ↔ 1(길이 1)이 아니라 한도(1초 = 10스캔)만큼
+    for v in seen:
+        if v == 1:
+            n += 1
+        elif n:
+            runs.append(n)
+            n = 0
+    assert runs and min(runs) >= 8, seen
+    for bad in ({"type": "time", "sec": 2}, {"type": "all", "conds": [{"type": "on", "dev": "X2"}, {"type": "time", "sec": 2}]}):
+        with pytest.raises(flowgen.SpecError, match="시간 한도"):
+            flowgen.normalize({"auto_start": True, "steps": [{"outs": [], "until": bad, "limit": 5}]}, scene)
+
+
 def test_generated_ladder_passes_the_scene_check_and_writes_gxw(scene, tmp_path, monkeypatch):
     app = pytest.importorskip("app")
     import scenegen

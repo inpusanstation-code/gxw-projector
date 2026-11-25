@@ -500,6 +500,10 @@ class McpServer:
             if need != "read" and self.changed:
                 self.changed()
             note = self._user_note()                          # AI가 하는 중에 사용자가 보낸 피드백 → 이 답 끝에 붙여 바로 읽힌다
+            try:                                              # 공장이 엉켰거나 수정을 넣고 다시 돌리지 않았으면 '다시 시작하라'를 붙인다(Api.agent_guide_text)
+                note += self.api.agent_guide_text(name, args)
+            except Exception:  # noqa: BLE001
+                pass
             if isinstance(result, dict) and "_image" in result:      # 그림을 돌려주는 도구(gxw_screenshot)
                 import base64
                 data, mime = result["_image"]

@@ -252,6 +252,10 @@ def item_text(item: dict, line: dict | None, near: list[str]) -> str:
                    + (" — **멈춰 있다**" if item.get("stuck") else ""))
     else:
         out.append("지금: 이 줄의 마지막 센서까지 왔다")
+    if item.get("lost_why"):
+        out.append(f"**이 아이템은 실제로는 없을 가능성이 크다** — {item['lost_why']}. 화면(그림)으로 그 구간에 부품이 있는지 먼저 볼 것. "
+                   "없으면 줄이 부품 없이 시작했거나 부품이 떨어진 것이다 → 시작 조건을 부품을 확실히 보는 센서로 바꾸거나, 이 단계에 시간 한도를 두어 "
+                   "부품이 안 오면 줄이 0단계로 돌아가게(다른 줄이 이 줄을 기다리며 서지 않게) 고칠 것. 떨어졌으면 그 자리의 가이드·속도·넘겨주는 순서를 고칠 것.")
     if line and item.get("next_k"):
         st = next((s for z in line.get("zones") or [] for s in z.get("steps") or [] if s.get("k") == item["next_k"]), None)
         if st:

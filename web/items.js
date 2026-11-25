@@ -46,14 +46,14 @@ function qaItemListPaint(items) {
   items = items.filter((it) => !it.synthetic);
   const el = $("#fvItems"), live = QA.on ? items.filter((it) => !it.done) : [], fin = QA.on ? items.filter((it) => it.done && !it.merged) : [], mer = QA.on ? items.filter((it) => it.merged) : [];
   const short = (x) => esc(((x || {}).name || "").split(" | ").pop() || (x || {}).dev || "");
-  const html = !live.length && !fin.length && !mer.length ? "" : `<div class="fi-head">아이템 ${live.length}개${live.some((x) => x.stuck) ? ` · <b>멈춤 ${live.filter((x) => x.stuck).length}</b>` : ""}${fin.length ? ` · <span class="fi-ok">완료 ${fin.length}</span>` : ""}</div>`
+  const html = !live.length && !fin.length && !mer.length ? "" : `<div class="fi-head">아이템 ${live.length}개${live.some((x) => x.stuck && !x.lost) ? ` · <b>멈춤 ${live.filter((x) => x.stuck && !x.lost).length}</b>` : ""}${live.some((x) => x.lost) ? ` · <span class="fi-lostn" title="순서 회로가 컨베이어를 계속 돌리는데 다음 센서에 안 닿음 — 화면에 없을 수 있습니다">없을 수 있음 ${live.filter((x) => x.lost).length}</span>` : ""}${fin.length ? ` · <span class="fi-ok">완료 ${fin.length}</span>` : ""}</div>`
     + `<label class="fi-auto" title="멈춘 아이템이 생기면 AI가 스스로 원인을 찾아 고치고(래더 + Factory IO 설비 설정) 처음부터 다시 돌립니다 — 같은 구간은 ${QA_ITEM_MAX}번까지"><input type="checkbox" data-qaitemauto ${qaItemAutoOn() ? "checked" : ""}> 멈추면 AI가 자동으로 고치기</label>`
     + [...live].sort((a, b) => a.id - b.id).map((it) => {
       const sec = Math.round(it.secs), st = it.state || (it.stuck ? "stopped" : it.next ? "moving" : "waiting");
-      const what = st === "stopped" ? `${sec}초째 서 있음` : st === "waiting" ? `다음 구간을 기다림 · ${sec}초` : `가는 중 · ${sec}초`;
+      const what = st === "lost" ? `보이지 않을 수 있음 · ${sec}초` : st === "stopped" ? `${sec}초째 서 있음` : st === "waiting" ? `다음 구간을 기다림 · ${sec}초` : `가는 중 · ${sec}초`;
       const where = it.next ? `${short(it.at)} → ${short(it.next)} 사이` : `${short(it.at)}까지 옴`;
       const pos = it.pos || [it.idx, 1], pct = Math.round(100 * Math.min(1, (pos[0] + (it.next ? it.frac || 0 : 0)) / pos[1]));
-      const tip = `아이템 #${it.id} — 지금 구간: ${it.line_name}${(it.path || []).length ? `\n지나온 구간: ${it.path.join(" → ")}` : ""}\n나온 지 ${Math.round(it.age)}초\n누르면 이 아이템을 짚고 화면이 따라갑니다`;
+      const tip = `아이템 #${it.id} — 지금 구간: ${it.line_name}${it.lost_why ? `\n${it.lost_why}` : ""}${(it.path || []).length ? `\n지나온 구간: ${it.path.join(" → ")}` : ""}\n나온 지 ${Math.round(it.age)}초\n누르면 이 아이템을 짚고 화면이 따라갑니다`;
       return `<button class="fi fi-${st}${it.id === QA.item ? " sel" : ""}" data-qaitem="${it.id}" title="${esc(tip)}"><span class="fi-n">${it.id}</span><span class="fi-t"><b class="fi-st">${what}</b><small>${where}</small><small class="fi-line">${esc(it.line_name)}</small><i class="fi-bar"><i style="width:${pct}%"></i></i></span></button>`;
     }).join("")
     + fin.map((it) => `<div class="fi done"><span class="fi-n">✓</span><span class="fi-t">#${it.id} 완료<small>${esc(it.line_name)} · 공정의 끝 지점까지 감</small></span></div>`).join("")
@@ -84,8 +84,26 @@ function qaItemTriesText(k) {
 const AGENT = { on: false, n: 0, timer: null };
 const AGENT_KIND = { say: "AI", tool: "도구", result: "보고", error: "오류", info: "알림", me: "나", did: "한 일" };
 /* AI의 말·보고를 읽기 좋게(사용자: "보고를 가독성 있게 명료하게 핵심만"): 첫 줄(결론)은 굵게, "머리말:" 줄은 작은 표지 + 내용, "- " 줄은 들여 쓴 점, **굵게**는 굵게(기호는 지움) */
+/* "…"라고 적어 주세요 → [승인 · 실행](사용자: "뭔가를 써 달라고 하지 말고 옆에 승인 버튼을 별도로 달아서 유저가 누르면 해당 프롬프트가 입력되고 실행되도록"):
+   AI가 사용자에게 시킬 말을 따옴표로 적고 "라고 적어/말해/입력해/시켜 주세요"로 끝내면, 그 요청 글을 칩으로 보이고 옆에 단추 — 누르면 채팅 칸에 적고 Enter와 같이 보낸다(AI가 하는 중이면 대기에). */
+const RP_ASK = /["“'‘]([^"”'’]{2,240})["”'’]\s*(?:이?라고|고|을|를)?\s*(?:채팅\s*칸에\s*|QA\s*창에\s*)?(?:적어|말해|입력해|써|시켜|요청해|보내)\s*주(?:세요|십시오)\.?/;
+function rpAskHTML(l, b) {
+  const m = RP_ASK.exec(l); if (!m) return null;
+  const before = l.slice(0, m.index), after = l.slice(m.index + m[0].length).trim();
+  return `${b(before.trim())} <span class="rp-ask"><q>${b(m[1])}</q><button class="rp-go" data-rpgo="${esc(m[1])}" title="이 요청을 AI에게 보냅니다(채팅 칸에 적고 Enter와 같이 — AI가 하는 중이면 대기에)">승인 · 실행</button></span>${after ? " " + b(after) : ""}`;
+}
+document.addEventListener("click", (e) => {
+  const g = e.target.closest("[data-rpgo]"); if (!g || g.disabled) return;
+  e.preventDefault(); e.stopPropagation();
+  const input = $("#tutorInput"); if (!input) return;
+  input.value = g.dataset.rpgo; if (typeof syncClear === "function") syncClear(input);
+  if (typeof qaSend === "function" && QA.on) qaSend(); else input.focus();
+  g.disabled = true; g.textContent = AGENT.on ? "대기에 올림" : "보냄";
+});
 function qaReportHTML(text) {
-  const b = (s) => esc(s).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\*\*/g, "");
+  const bf = (s) => esc(s).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\*\*/g, "");
+  const b0 = (s) => typeof refLinks === "function" ? refLinks(s, bf) : bf(s);     // [[이름|대상]]·장치 번호 → 누르면 그 설비·래더·코드로(reflink.js)
+  const b = (s) => rpAskHTML(s, b0) ?? b0(s);                 // "…"라고 적어 주세요 → [승인 · 실행]
   const lines = String(text || "").split(/\r?\n/).map((l) => l.replace(/\s+$/, ""));
   let out = "", first = true;
   for (const raw of lines) {
@@ -101,7 +119,18 @@ function qaReportHTML(text) {
 }
 function qaAgentLine(kind, text, t, imgs, typed) {
   const box = $("#qaAgentLog"); box.hidden = false; $("#qaAgentBox").classList.add("live");
+  // AI가 사용자의 말에 **직접 답한 말**은 "[답]"으로 시작한다(지침·피드백 글이 그렇게 시킨다) — 그 말에만 "↳ '…'에 대한 답"을 붙인다.
+  // (사용자: "질문에 맞지 않은 답변들을 연결시켜 놓고 마치 질문에 답을 한 것처럼 넘어가는데" — 예전엔 피드백 뒤의 첫 AI 말이면 무엇이든 답으로 묶었다)
+  // 끝 보고(result)도 같은 글이 "[답]"으로 시작할 수 있다 — 표시를 떼야 바로 앞 AI 줄과 같은 글인지 견줄 수 있고(아래 — 예전엔 "[답]" 하나 차이로 같은 답이 두 번 보였다) 화면에도 "[답]"이 남지 않는다
+  // "[답 #2]" = 하는 중에 보낸 말 #2에 대한 답(사용자: "요구사항과 전혀 맞지 않는 답변을 서로 매칭" — 예전엔 가장 최근 말에 붙였다). 번호는 앱이 피드백마다 붙여 AI에게 준다(Api.agent_note_text)
+  const ansM = kind === "say" || kind === "result" ? /^\s*\**\[답(?:\s*#\s*(\d+))?\]\**[\s:：-]*/.exec(text || "") : null, isAns = kind === "say" && !!ansM, ansNo = ansM?.[1] ? +ansM[1] : null;
+  if (ansM) text = text.slice(ansM[0].length);
   qaLogPin(box);
+  if (kind === "result") {                                    // AI의 마지막 말과 끝 보고가 같은 글이면 한 번만(사용자: "똑같은 답변이 2개가 나온다") — 앞의 AI 줄을 지우고 보고로
+    const norm = (s) => String(s || "").replace(/\s+/g, " ").trim();
+    const prev = [...box.querySelectorAll(".al-say")].pop();
+    if (prev && norm(prev._raw) === norm(text) && !prev.nextElementSibling?.matches(".al-me")) prev.remove();
+  }
   if (imgs?.length) setTimeout(() => {                        // 그 글에 붙인 그림 — 작은 그림으로 보이고 누르면 크게(shotView)
     const row = [...box.querySelectorAll(".al")].reverse().find((r) => r._imgs === imgs); if (!row) return;
     $(".al-x", row).insertAdjacentHTML("beforeend", `<span class="al-imgs">${imgs.map((u, i) => `<img src="${u}" data-shotview alt="붙인 그림 ${i + 1}" title="누르면 크게 봅니다">`).join("")}</span>`);
@@ -110,16 +139,45 @@ function qaAgentLine(kind, text, t, imgs, typed) {
   box.insertAdjacentHTML("beforeend", `<div class="al al-${kind}"><span class="al-t">${t == null ? "" : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`}</span><span class="al-k">${AGENT_KIND[kind] || kind}</span><span class="al-x${kind === "result" || kind === "say" ? " rp" : ""}">${kind === "me" && typeof mentionLinks === "function" ? mentionLinks(esc(text)) : kind === "result" || kind === "say" ? qaReportHTML(text) : esc(text)}</span></div>`);
   /* 어느 피드백에 대한 답인지 보이게(사용자: "유저 피드백에 대한 답변은 채팅창에서 해당 피드백에 대한 답변이라는 걸 직관적으로"):
      '나' 줄마다 묶음이 새로 시작하고(위에 간격 + 왼쪽 색 띠가 그 묶음의 끝까지), 보고와 그 피드백 뒤의 첫 AI 말 위에는 "↳ '피드백 글'에 대한 답"이 붙는다. */
-  const row = box.lastElementChild, sub = kind === "me" && /^\(하는 중에 보냄/.test(text);
+  const subM = kind === "me" ? /^\(하는 중에 보냄(?:\s*#(\d+))?[^)]*\)\s*/.exec(text) : null, sub = !!subM;
+  const row = box.lastElementChild;
+  row._raw = text;
   if (kind === "me" && !sub) { box._th = (box._th || 0) + 1; row.classList.add("th-start"); }
   row.classList.add(`th-${(box._th || 0) % 2 ? "a" : "b"}`);
-  if (kind === "me" && !sub) box._main = typed ? text : null;      // "↳ '…'에 대한 답/보고"는 사용자가 채팅 칸에 적은 피드백에만(사용자: "공장 전체를 맡김 같은 건 채팅 피드백이 아니잖아 … 저건 그냥 보고잖아") — 단추로·앱이 스스로 시킨 일에는 안 붙인다
-  if (kind === "me") box._re = sub || typed ? { text: text.replace(/^\(하는 중에 보냄[^)]*\)\s*/, ""), main: !sub, fresh: true } : null;
-  else if ((kind === "result" || (kind === "say" && box._re?.fresh)) && box._re?.text) {
-    const q = (kind === "result" ? box._main || box._re.text : box._re.text).replace(/\s+/g, " ");
-    $(".al-x", row).insertAdjacentHTML("afterbegin", `<span class="al-re" title="${esc(q)}">↳ <q>${esc(q.slice(0, 46))}${q.length > 46 ? "…" : ""}</q>에 대한 ${kind === "result" ? "보고" : "답"}</span>`);
-    row.classList.add("al-reply");                           // 피드백에 대한 답 — 옅은 바탕색으로 가른다
-    if (box._re) box._re.fresh = false;
+  /* 어느 말에 대한 답인지는 **번호로만** 짝짓는다(사용자: "요구사항과 전혀 맞지 않는 답변을 서로 매칭 … 유저 요청사항도 충분히 다 보여지게 — AI 답변이 느려서 어떤 질문·요구였는지 확인이 꼭 필요"):
+     한 번의 요청(묶음) = 처음 요청(box._main — 채팅 칸에 적은 것만) + 하는 중에 보낸 말 #1, #2 …(box._notes). AI는 "[답 #n]"으로 그 말에, 번호 없는 첫 "[답]"은 처음 요청에 답한다.
+     번호 없는 [답]이 또 오면 기다리는 말이 하나일 때만 그 말에 붙이고, 여럿이면 어느 말인지 모른다고 적는다(엉뚱한 말에 붙이지 않는다). 끝 보고에는 이번 요청을 모두(글 전체) 보인다. */
+  const quote = (s) => `<q>${esc(String(s).replace(/\s+/g, " ").slice(0, 600))}</q>`;
+  const waitOff = (r) => r?.querySelectorAll(".al-wait").forEach((w) => w.remove());
+  if (kind === "me" && !sub) {
+    box._main = typed ? { text, row, answered: false } : null;      // 단추로·앱이 스스로 시킨 일에는 "↳ …"을 안 붙인다(사용자: "공장 전체를 맡김 같은 건 채팅 피드백이 아니잖아")
+    box._notes = new Map();
+    if (typed) $(".al-x", row).insertAdjacentHTML("beforeend", `<span class="al-wait">AI의 답을 기다리는 중…</span>`);
+  } else if (sub) {
+    const no = subM[1] ? +subM[1] : ((box._notes?.size || 0) + 1);
+    (box._notes ||= new Map()).set(no, { text: text.slice(subM[0].length), row, answered: false });
+    $(".al-x", row).insertAdjacentHTML("afterbegin", `<span class="al-no">#${no}</span>`);
+    $(".al-x", row).insertAdjacentHTML("beforeend", `<span class="al-wait">AI의 답을 기다리는 중…</span>`);
+  } else if (isAns) {
+    const notes = [...(box._notes || new Map()).entries()], open = notes.filter(([, n]) => !n.answered);
+    let tgt = null, label = "";
+    if (ansNo != null && box._notes?.has(ansNo)) { tgt = box._notes.get(ansNo); label = `↳ #${ansNo} ${quote(tgt.text)}에 대한 답`; }
+    else if (ansNo == null && box._main && !box._main.answered) { tgt = box._main; label = `↳ ${quote(tgt.text)}에 대한 답`; }
+    else if (ansNo == null && open.length === 1) { tgt = open[0][1]; label = `↳ #${open[0][0]} ${quote(tgt.text)}에 대한 답`; }
+    else if (open.length || box._main) label = `↳ 하는 중에 보낸 말에 대한 답 <small>(AI가 어느 말인지 번호를 붙이지 않았습니다)</small>`;
+    if (tgt) { tgt.answered = true; waitOff(tgt.row); }
+    if (label) { $(".al-x", row).insertAdjacentHTML("afterbegin", `<span class="al-re">${label}</span>`); row.classList.add("al-reply"); }
+  } else if (kind === "result") {
+    const notes = [...(box._notes || new Map()).entries()];
+    if (box._main) { box._main.answered = true; waitOff(box._main.row); }
+    for (const [, n] of notes) n.row?.querySelectorAll(".al-wait").forEach((w) => { w.textContent = n.answered ? "" : "AI가 이 말에 따로 답하지 않았습니다 — 아래 끝 보고를 보세요"; w.classList.add("no"); if (n.answered) w.remove(); });
+    if (box._main || notes.length) {
+      const items = (box._main ? [`<li><b>처음 요청</b> ${quote(box._main.text)}</li>`] : [])
+        + notes.map(([no, n]) => `<li><b>#${no} 하는 중에 보냄</b> ${quote(n.text)} <small>${n.answered ? "— 따로 답함" : "— 따로 답 없음(이 보고로)"}</small></li>`).join("");
+      $(".al-x", row).insertAdjacentHTML("afterbegin", `<details class="al-reqs" open><summary>↳ 이번 요청에 대한 보고 · 요청 ${(box._main ? 1 : 0) + notes.length}개</summary><ul>${[].concat(items).join("")}</ul></details>`);
+      row.classList.add("al-reply");
+    }
+    box.querySelectorAll(".al-wait:not(.no)").forEach((w) => w.remove());
   }
   if (imgs?.length) row._imgs = imgs;
   if (kind === "me") box._pin = true;
@@ -132,11 +190,15 @@ const MANUAL = { on: false };
 function manualPaint() {
   const b = $("#manualFix"); if (!b) return;
   b.textContent = MANUAL.on ? "✔ 보정 끝 — AI에게 알리기" : "직접 위치 보정";
+  // 아래 도구 줄의 단추는 'ghost'(바탕 없음)라 primary(흰 글자)를 더하면 흰 바탕 위 흰 글자로 사라졌다(사용자: "보정 끝 버튼이 대체 어디 있나") — 보정 중에는 ghost를 뗀다
+  if (MANUAL.on) { if (b.classList.contains("ghost")) b.dataset.ghost = "1"; b.classList.remove("ghost"); }
+  else if (b.dataset.ghost) b.classList.add("ghost");
   b.classList.toggle("primary", MANUAL.on);
   let bar = $("#manualBar");
   if (!bar) { bar = document.createElement("div"); bar.id = "manualBar"; bar.className = "manual-bar"; $("#qaAgentLog").before(bar); }
   bar.hidden = !MANUAL.on;
-  if (MANUAL.on) bar.innerHTML = `<b>직접 위치 보정 중</b> — Factory IO를 멈췄습니다. ① Factory IO에서 설비를 옮기고 ② <b>Ctrl+S로 저장</b>한 뒤 ③ 여기로 돌아와 <b>[보정 끝]</b>을 누르세요. 그동안 앱과 AI는 공장을 건드리지 않습니다. <button class="btn small" id="manualCancel">그만두기</button>`;
+  if (MANUAL.on) bar.innerHTML = `<b>직접 위치 보정 중</b> — Factory IO를 멈췄습니다. ① Factory IO에서 설비를 옮기고 ② <b>Ctrl+S로 저장</b>한 뒤 ③ 아래 단추를 누르세요. 그동안 앱과 AI는 공장을 건드리지 않습니다.`
+    + `<div class="manual-acts"><button class="btn primary" data-manualdone>✔ 보정 끝 — AI에게 알리기</button><button class="btn small" id="manualCancel">그만두기</button></div>`;
 }
 async function manualToggle(cancel) {
   if (!MANUAL.on) {
@@ -158,7 +220,7 @@ async function manualToggle(cancel) {
 }
 document.addEventListener("click", (e) => {
   if (e.target.closest("#manualCancel")) manualToggle(true);
-  else if (e.target.closest("#manualFix")) manualToggle(false);
+  else if (e.target.closest("#manualFix, [data-manualdone]")) manualToggle(false);
 });
 function shotView(src) {
   let d = $("#shotView");
@@ -166,8 +228,16 @@ function shotView(src) {
     d = document.createElement("dialog"); d.id = "shotView"; d.className = "shot-view"; document.body.append(d);
     d.addEventListener("click", () => d.close());
   }
-  d.innerHTML = `<img src="${src}" alt="붙인 그림"><small>아무 데나 누르거나 Esc로 닫습니다</small>`;
-  if (!d.open) d.showModal();
+  // 그림을 다 읽은 뒤 찍은 비율 그대로 창에 맞는 크기를 정해 연다(사용자: "찍어 올린 이미지를 다시 클릭했을 때 세로로 나온다 — 가로로 유저가 찍은 구도대로").
+  // 예전엔 그림을 읽기 전에 창을 열어 창 폭이 빈 그림(0 px)에 맞춰 정해졌고, 그 뒤 그림이 높이에 맞춰 커지며 옆이 잘려 세로로 좁은 조각만 보였다.
+  const im = new Image();
+  im.onload = () => {
+    const s = Math.min(1, (innerWidth * 0.9) / im.naturalWidth, (innerHeight * 0.86) / im.naturalHeight);
+    d.innerHTML = `<img src="${src}" alt="붙인 그림" style="width:${Math.round(im.naturalWidth * s)}px;height:${Math.round(im.naturalHeight * s)}px"><small>아무 데나 누르거나 Esc로 닫습니다</small>`;
+    if (!d.open) d.showModal();
+  };
+  im.onerror = () => toast("그림을 열지 못했습니다", true, 3000);
+  im.src = src;
 }
 document.addEventListener("click", (e) => {
   const im = e.target.closest("img[data-shotview], .qa-notes .qn img, #tutorShots .shot img");
@@ -196,7 +266,7 @@ function qaLogStick(box) {                                    // 붙어 있으�
    AI가 부른 도구 이름은 줄로 쌓지 않는다 — 지금 하는 일은 상태 줄에 한 마디로(AGENT.now), 공장·래더·장면을 **바꾼 일**만 기록에 '한 일'로 남긴다.
    도구가 거절된 것은 AI가 알아서 다른 길을 찾는 일이라 보이지 않는다. [자세히]를 켜면 도구 이름·인자·거절까지 그대로 보인다(gx_agent_detail). */
 const AGENT_NOW = [
-  [/^gxw_(watch|repeat|takt|lost|pace)$/, "공장을 지켜보는 중"], [/^gxw_(screenshot|burst|views|cameras|app_view|user_images)$/, "화면을 보는 중"],
+  [/^gxw_(watch|repeat|takt|lost|pace)$/, "공장을 지켜보는 중"], [/^gxw_(screenshot|burst|views|cameras|app_view|user_images|camera_mouse)$/, "화면을 보는 중"],
   [/^gxw_(pulse|try|selfcheck|force|write_device)$/, "설비를 직접 움직여 보는 중"], [/^gxw_(start|run|reset)$/, "공장을 다시 돌리는 중"],
   [/^gxw_(design_apply|apply_program|routine|sort|sort_rules|split_line|revert_program|triggers)$/, "래더·설계를 고치는 중"],
   [/^gxw_(scene_|align|fit_part|gaps)/, "Factory IO 장면을 살피는 중"], [/^gxw_fio_/, "Factory IO를 다시 여는 중"],
@@ -212,11 +282,16 @@ const AGENT_DID = {                                           // 바꾼 일만 �
   gxw_fit_part: (a) => (a.apply ? "설비 자리를 맞췄습니다" : null), gxw_align_entry: () => "입구 가이드 자리를 맞췄습니다",
   gxw_takt: (a) => (a.apply ? "원료 투입 간격을 맞췄습니다" : null), gxw_pace: (a) => (a.apply ? "원료 투입 간격을 맞췄습니다" : null),
   gxw_triggers: (a) => (a.path || a.auto ? "설비가 움직이는 조건을 바꿨습니다" : null), gxw_fio_refresh: () => "Factory IO를 다시 열었습니다",
+  gxw_stacker: (a) => (a.set ? "창고 칸 설정(구역·넣기/꺼내기)을 바꿨습니다" : a.op ? "창고 칸 표를 고쳤습니다" : null),
+  gxw_template: (a) => (a.action === "apply" ? "템플릿을 설비에 입혔습니다" : a.action === "learn" ? `줄을 템플릿으로 배웠습니다${a.name ? ` — ${a.name}` : ""}` : null),
   gxw_fio_speed: () => "Factory IO 배속을 맞췄습니다", gxw_start: (a) => (a.from_beginning === false ? "공장을 다시 돌렸습니다" : "공장을 처음부터 다시 돌렸습니다"),
 };
 /* 지금 AI가 무엇을 하는지 — 크게, 구체적으로(사용자: "유저가 AI가 뭘 하고 있는지 모르니까 계속 뭔가 안 된다고 피드백을 주게 된다. 래더 수정 중이면 래더 수정 중이다 … 그래야 기다리든 뭘 하든 하지").
    기록 창 위의 띠 #qaAgentNow: 지금 하는 일(도구와 인자에서) · 단계(살펴보기 → 고치기 → 다시 돌리기 → 확인) · 무엇을 시켰는지 · 지난 시간 · 기다리면 된다는 안내. */
 const AGENT_DOING = {
+  gxw_ref: () => "보고에 넣을 링크(설비·래더 자리)를 찾는 중",
+  gxw_stacker: (a) => (a.set ? "창고 칸 설정을 바꾸는 중" : a.op ? "창고 칸 표를 고치는 중" : "창고 칸 표를 읽는 중"),
+  gxw_template: (a) => ({ learn: "잘 도는 줄을 템플릿으로 배우는 중", plan: "템플릿을 입힐 설비를 찾는 중", apply: "템플릿을 설비에 입히는 중" }[a.action] || "템플릿 목록을 읽는 중"),
   gxw_design_apply: (a) => `래더·설계를 고치는 중${a.note ? ` — ${a.note}` : a.ops?.length ? ` (${a.ops.length}곳)` : ""}`,
   gxw_apply_program: () => "래더를 바꿔 넣는 중", gxw_routine: (a) => (a.opts || a.set ? "설비 동작(루틴)을 설정하는 중" : "설비 동작(루틴)을 읽는 중"),
   gxw_sort: (a) => (a.part != null && a.dev ? "분류 기준을 설정하는 중" : "분류 기준을 읽는 중"), gxw_sort_rules: (a) => (a.cfg || a.rules ? "나누기 규칙을 설정하는 중" : "나누기 규칙을 읽는 중"),
@@ -227,7 +302,7 @@ const AGENT_DOING = {
   gxw_watch: (a) => `공장을 지켜보는 중${a.until?.device ? ` — ${a.until.device}가 바뀔 때까지` : ""}${a.seconds ? ` (길어야 ${a.seconds}초)` : ""}`,
   gxw_takt: (a) => `구간마다 걸리는 시간을 재는 중 (${a.seconds || 180}초)`, gxw_pace: (a) => (a.apply ? "원료 투입 간격을 맞추는 중" : "아이템이 뭉치는지 보는 중"),
   gxw_repeat: () => "같은 동작을 여러 번 되풀이해 보는 중", gxw_lost: () => "넘어지거나 떨어진 아이템을 찾는 중",
-  gxw_screenshot: () => "Factory IO 화면을 찍어 보는 중", gxw_burst: () => "움직이는 순간을 연속으로 찍어 보는 중", gxw_views: () => "설비를 여러 각도에서 보는 중", gxw_user_images: () => "붙여 주신 그림을 보는 중",
+  gxw_screenshot: () => "Factory IO 화면을 찍어 보는 중", gxw_burst: () => "움직이는 순간을 연속으로 찍어 보는 중", gxw_views: () => "설비를 여러 각도에서 보는 중", gxw_camera_mouse: () => "카메라를 돌려 다른 각도에서 보는 중", gxw_user_images: () => "붙여 주신 그림을 보는 중",
   gxw_try: () => "PLC를 세우고 설비를 하나씩 켜 보는 중", gxw_pulse: (a) => `설비를 잠깐 켜 보는 중${a.device ? ` — ${a.device}` : ""}`, gxw_selfcheck: () => "설비가 신호를 따르는지 하나씩 점검하는 중",
   gxw_flow_state: () => "어느 줄이 어디서 서 있는지 읽는 중", gxw_design_get: () => "지금 설계를 읽는 중", gxw_layout: () => "설비 배치를 읽는 중", gxw_recent_events: () => "최근 센서 기록을 읽는 중",
 };
@@ -677,7 +752,7 @@ document.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (!"wasdqe".includes(k) || k.length !== 1) return;
   const t = e.target, typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
-  if (typing || $("#fioView").hidden || document.querySelector("dialog[open]") || (document.body.dataset.view === "ladder" && L.mode === "write" && !document.body.classList.contains("qa-dock"))) return;
+  if (typing || $("#fioView").hidden || document.body.classList.contains("fv-embedded") || document.querySelector("dialog[open]") || (document.body.dataset.view === "ladder" && L.mode === "write" && !document.body.classList.contains("qa-dock"))) return;      // fv-embedded = 진짜 화면이면 WASD는 Factory IO 창이 직접 받는다(앱의 저장 카메라 건너뛰기는 쉰다)
   const done = k === "q" ? (camRot(-1), true) : k === "e" ? (camRot(1), true) : camKeyMove(k === "d" ? 1 : k === "a" ? -1 : 0, k === "w" ? 1 : k === "s" ? -1 : 0);
   if (done) { e.preventDefault(); e.stopPropagation(); }
 }, true);
@@ -729,7 +804,7 @@ function qaNotesRead(ids) {                                   // AI가 읽은 �
   let hit = false;
   for (let i = QA.notes.length - 1; i >= 0; i--) {
     if (QA.noteIds[i] == null || !ids.includes(QA.noteIds[i])) continue;
-    qaAgentLine("me", `(하는 중에 보냄 · AI가 읽음) ${QA.notes[i]}`, null, QA.noteImgs[i] || []);
+    qaAgentLine("me", `(하는 중에 보냄 #${QA.noteIds[i]} · AI가 읽음) ${QA.notes[i]}`, null, QA.noteImgs[i] || []);    // 번호 = AI에게 준 피드백 번호 — "[답 #n]"과 짝짓는다
     QA.notes.splice(i, 1); QA.noteImgs.splice(i, 1); QA.noteIds.splice(i, 1); hit = true;
   }
   if (hit) qaNotesPaint();
@@ -774,14 +849,94 @@ async function qaPickItem(id, auto) {                         // auto = 앱이 �
   qaPaint(); $("#tutorInput").focus();
 }
 function qaItemClear() { QA.item = null; QA.itemInfo = null; QA.click = null; QA.html = {}; FVMAP.setFocus([]); FVMAP.setItems(QA.st?.items || [], null); qaPaint(); }
+/* 래더 정보(사용자: "정지되어 있는 설비나 아이템을 눌렀을 때 설비의 이름과 래더상에서 할당된 레지스터 정보 등도 직관적으로"):
+   설비마다 이름 · 종류 · 구역 + 이어진 PLC 장치(X·Y·D) 칩, 그리고 맡은 순서 회로의 레지스터(단계 D200+20n · 완료 D210+20n) · 그 구간 단계가 켜는 출력 · 넘어가는 조건 · 단계 타이머.
+   값은 `qa_devs`로 1초마다 새로(`LAD.vals`), 칩을 누르면 래더에서 그 장치를 쓰는 자리로. */
+const LAD = { vals: {}, devs: [], t: 0, cache: {} };
+function ladOpen() { return lsGet("gx_lad_open") !== "0"; }
+function ladVal(d) { const v = LAD.vals[d]; return v === undefined || v === null ? null : v; }
+function ladChip(d, name, kind) {                            // kind: bit | word
+  LAD.devs.push(d);
+  const v = ladVal(d), bit = kind !== "word" && /^[XYMLBSFT]/i.test(d) && !/^TN/i.test(d);
+  const val = v == null ? "" : bit ? `<i class="lad-v ${v ? "on" : ""}">${v ? "ON" : "OFF"}</i>` : `<i class="lad-v w">${esc(String(v))}</i>`;
+  return `<button class="lad-chip ${bit && v ? "on" : ""}" data-laddev="${esc(d)}" data-ladname="${esc(name || "")}" title="누르면 래더에서 ${esc(d)}를 쓰는 자리로 · 우클릭 = QA 입력칸에 넣기"><b>${esc(d)}</b>${name ? ` ${esc(name)}` : ""}${val}</button>`;
+}
+function ladEquipHTML(eq) {
+  if (!eq?.length) return "";
+  return `<div class="lad-sec">설비</div>` + eq.map((e) => `<div class="lad-eq"><div class="lad-eqh">${e.role ? `<span class="lad-role">${esc(e.role)}</span>` : ""}${e.i != null ? `<a class="lad-go" data-ladpart="${e.i}" title="누르면 배치도·Factory IO 화면이 이 설비로 · 우클릭 = QA 입력칸에 넣기">${esc(e.name || e.prefab)}</a>` : `<b>${esc(e.name || e.prefab)}</b>`} <span class="lad-meta">${esc([e.prefab, e.group, e.dist ? e.dist + " m" : ""].filter(Boolean).join(" · "))}</span></div>`
+    + `<div class="lad-chips">${(e.tags || []).map((t) => ladChip(t.dev, t.name, /register/.test(t.table) ? "word" : "bit")).join("") || `<span class="lad-meta">래더에 이어진 장치 없음</span>`}</div></div>`).join("");
+}
+function ladSeqHTML(lad, title) {
+  if (!lad) return "";
+  const st = lad.regs?.[0], cur = st ? ladVal(st.dev) : null;
+  let h = `<div class="lad-sec">${esc(title || "순서 회로")}</div><table class="lad-tbl"><tbody>`
+    + (lad.regs || []).slice(0, 2).map((r, j) => { LAD.devs.push(r.dev); const v = ladVal(r.dev); return `<tr><td>${ladChip(r.dev, "", "word")}</td><td>${esc(r.what)}${j === 0 && v != null ? ` — <b>${v} / ${lad.n}단계</b>` : ""}</td></tr>`; }).join("");
+  if (lad.k) {
+    h += `<tr class="lad-step ${cur === lad.k ? "now" : ""}"><td><b>${lad.k}단계</b></td><td>${esc(lad.step)}${cur != null && cur !== lad.k ? ` <span class="lad-meta">(지금은 ${cur}단계 — 이 단계가 안 돌고 있어 출력이 꺼져 있습니다)</span>` : ""}</td></tr>`
+      + `<tr><td>켜는 출력</td><td><div class="lad-chips">${lad.outs.map((o) => ladChip(o.dev, o.name)).join("") || `<span class="lad-meta">없음</span>`}${(lad.sets || []).map((o) => ladChip(o.dev, `${o.name} ← ${o.value}`, "word")).join("")}</div></td></tr>`
+      + `<tr><td>넘어가는 때</td><td>${lad.conds.length ? `<div class="lad-chips">${lad.conds.map((o) => ladChip(o.dev, o.name)).join("")}</div>` : ""}<span class="lad-meta">${esc(lad.cond || "")}</span></td></tr>`
+      + (lad.timer ? `<tr><td>타이머</td><td><div class="lad-chips">${ladChip(lad.timer.dev, "", "bit")}${ladChip(lad.timer.cur, "", "word")}</div><span class="lad-meta">${esc(lad.timer.what)}</span></td></tr>` : "");
+  }
+  return h + `</tbody></table>`;
+}
+function ladBlockHTML(eq, lad, title) {
+  const body = ladEquipHTML(eq) + ladSeqHTML(lad, title);
+  return body ? `<details class="lad" ${ladOpen() ? "open" : ""} data-ladbox><summary>설비 · 래더 장치 정보</summary>${body}</details>` : "";
+}
+function ladPartLad(li, k) {                                 // 설비 카드용 — 그 줄·단계의 레지스터를 한 번 받아 둔다
+  if (li == null || li < 0) return null;
+  const key = `${li}:${k}`, c = LAD.cache[key], now = Date.now();
+  if (!c || now - c.t > 10000) {                             // 설계가 고쳐지면 단계가 바뀐다 — 10초마다 다시
+    LAD.cache[key] = { r: c?.r || null, t: now };
+    api("qa_ladder", li, k).then((r) => { LAD.cache[key] = { r, t: Date.now() }; if (JSON.stringify(r) !== JSON.stringify(c?.r)) { QA.html = {}; qaPaint(); } });
+  }
+  return LAD.cache[key].r;
+}
+function ladPartEquip(i) {
+  const q = FVMAP.L?.parts?.[i]; if (!q) return [];
+  const tags = (q.tags || []).filter((t) => t.device).map((t) => ({ dev: t.device, name: (t.name || "").split(" | ").pop(), table: t.table || "" }));
+  return [{ i, name: (q.names || [])[0] || (q.tags?.[0]?.name || "").split(" | ").pop() || q.prefab, prefab: q.prefab, group: q.group || "", tags }];
+}
+setInterval(async () => {                                    // 보이는 장치들의 값만 1초마다
+  if (!QA.on || !LAD.devs.length || document.hidden) return;
+  const devs = [...new Set(LAD.devs)]; LAD.devs = [];
+  const r = await api("qa_devs", devs);
+  if (r && typeof r === "object") { const ch = devs.some((d) => r[d] !== LAD.vals[d]); Object.assign(LAD.vals, r); if (ch) { QA.html = {}; qaPaint(); } }
+}, 1000);
+document.addEventListener("click", (e) => {                   // 설비 이름 → 배치도·Factory IO 화면이 그 설비로(QA에서 래더를 보고 있었으면 공장 화면으로 바꿔서)
+  const g = e.target.closest("[data-ladpart]"); if (!g) return;
+  e.preventDefault(); e.stopPropagation();
+  if (typeof QADOCK !== "undefined" && QA.on && !QADOCK.on && typeof qaDock === "function") { qaDock(true); if (typeof flowPaint === "function") flowPaint(); }
+  if (!FVMAP.L && typeof fvMapToggle === "function") fvMapToggle(true);
+  mentionGo(+g.dataset.ladpart);
+}, true);
+document.addEventListener("contextmenu", (e) => {             // 우클릭 = QA 입력칸에 그 설비 언급
+  const g = e.target.closest("[data-ladpart]"); if (!g || typeof mentionAdd !== "function") return;
+  e.preventDefault(); e.stopPropagation();
+  mentionAdd([+g.dataset.ladpart]); toast(`QA 입력칸에 넣었습니다: ${g.textContent}`, false, 2500);
+}, true);
+document.addEventListener("click", (e) => {
+  const c = e.target.closest("[data-laddev]"); if (!c) return;
+  e.preventDefault(); e.stopPropagation();
+  const ix = P.proj ? (tutorIndex().byDev.get(devKey(c.dataset.laddev)) || []) : [];
+  if (!ix.length) { toast(`래더가 ${c.dataset.laddev}를 쓰지 않습니다`, true, 3000); return; }
+  if (typeof QADOCK !== "undefined" && QADOCK.on && typeof qaDock === "function") qaDock(false);
+  tutorGoInstr(ix[0]);
+}, true);
+document.addEventListener("toggle", (e) => { if (e.target.matches?.("[data-ladbox]")) lsSet("gx_lad_open", e.target.open ? "1" : "0"); }, true);
 function qaItemName(x) { return x ? `${esc((x.name || "").split(" | ").pop() || x.dev)} <span class="qa2-sub">${esc(x.dev)}</span>` : "?"; }
 function qaItemCard(r, box) {                                // '지금 할 일' 자리의 카드 — 짚은 아이템이 먼저, 없으면 멈춘 아이템 목록
   const items = (r.items || []).filter((it) => !it.done), it = items.find((x) => x.id === QA.item);
   if (it) {
     const hist = it.hist.map((h) => `<span class="it-h">${qaItemName(h)} <i>${Math.round(h.ago)}초 전</i></span>`).join(`<span class="it-arrow">→</span>`);
-    return box(it.stuck ? "bad" : "todo", "●", `${esc(it.label || ("아이템 #" + it.id + " — " + it.line_name))}${it.stuck ? " · 멈춤" : ""}`,
-      `<div class="qa2-sub">${it.next ? `${qaItemName(it.at)}를 지난 뒤 <b>${Math.round(it.secs)}초째</b> ${qaItemName(it.next)}에 닿지 못했습니다${it.typical ? ` (이 구간은 보통 ${it.typical}초)` : ""}` : "이 줄의 마지막 센서까지 왔습니다"}</div>`
+    const lost = it.lost ? `<div class="it-lost"><b>⚠ 화면에 이 아이템이 없을 수 있습니다</b><div>${esc(it.lost_why || "")}</div>`
+      + `<div class="it-lost-q">Factory IO 화면에 정말 없으면: 목록에서 지우거나, 이 줄을 처음으로 되돌려 막힌 뒤쪽 줄들이 다시 움직이게 하세요. 있다면(끼어 있음) AI에게 고치게 하세요.</div>`
+      + `<div class="qa2-acts"><button class="btn small" data-qaitemdrop="${it.id}" title="추적 목록에서만 지웁니다 — 래더는 그대로">목록에서 지우기</button>`
+      + `<button class="btn small primary" data-qaitemdrop="${it.id}" data-reset="1" title="이 줄의 순서 회로를 0단계(부품을 기다림)로 — 이 줄을 기다리던 다른 줄이 다시 움직입니다">${esc(it.line_name)} 줄을 처음으로</button></div></div>` : "";
+    return box(it.stuck ? "bad" : "todo", "●", `${esc(it.label || ("아이템 #" + it.id + " — " + it.line_name))}${it.lost ? " · 보이지 않을 수 있음" : it.stuck ? " · 멈춤" : ""}`,
+      lost + `<div class="qa2-sub">${it.next ? `${qaItemName(it.at)}를 지난 뒤 <b>${Math.round(it.secs)}초째</b> ${qaItemName(it.next)}에 닿지 못했습니다${it.typical ? ` (이 구간은 보통 ${it.typical}초)` : ""}` : "이 줄의 마지막 센서까지 왔습니다"}</div>`
       + `<div class="it-hist">${hist || "지나온 기록이 없습니다"}</div>`
+      + (QA.itemInfo?.item?.id === it.id ? ladBlockHTML(QA.itemInfo.equip, QA.itemInfo.ladder, `맡은 순서 회로 — ${it.line_name}`) : "")
       + `<div class="qa2-sub">센서 기록으로 추정한 위치입니다. 무엇이 잘못됐는지 아래 칸에 적어도 되고(Enter), 적지 않아도 됩니다.</div>`
       + `<label class="it-follow" title="아이템이 있는 구역의 저장 카메라 가운데 '위에서' 보는 것으로 Factory IO 화면을 바꿉니다 — 구역이 바뀔 때 넘어갑니다. 구역 카메라가 없으면 가장 가까운 저장 카메라로."><input type="checkbox" data-qafollow ${qaFollowOn() ? "checked" : ""}> 카메라가 이 아이템을 위에서 따라가기${qaFollowHint()}</label>`
       + `<div class="qa2-acts"><button class="btn primary" data-qaitemfix>이 아이템의 문제를 AI에게 고치게</button><button class="btn small" data-qaitemclear>선택 해제</button></div>`);
@@ -814,6 +969,15 @@ $("#qaBoard").addEventListener("click", (e) => {
   if (p) { qaPickItem(+p.dataset.qaitem); return; }
   if (e.target.closest("[data-qaitemfix]")) { const input = $("#tutorInput"), note = input.value.trim(); input.value = ""; syncClear(input); qaItemSend(note); return; }
   if (e.target.closest("[data-qatopmake]")) { e.preventDefault(); camTopMake(FVMAP.L?.path); return; }
+  const dr = e.target.closest("[data-qaitemdrop]");
+  if (dr) {
+    const reset = !!dr.dataset.reset;
+    api("qa_item_drop", +dr.dataset.qaitemdrop, reset).then((r) => {
+      if (!r?.ok) { toast(r?.error || "지우지 못했습니다", true, 4000); return; }
+      toast(r.note || `아이템 #${dr.dataset.qaitemdrop}을 목록에서 지웠습니다`, false, 4000); qaItemClear();
+    });
+    return;
+  }
   if (e.target.closest("[data-qaitemclear]")) qaItemClear();
 });
 

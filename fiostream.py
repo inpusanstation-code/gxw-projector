@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 from gxw_ladder import fioview
 
-FPS = 15
+FPS = 30                 # 목표 — 실제로는 창 찍기(PrintWindow 40~70 ms)가 한계다. 더 부드럽게는 진짜 창 붙이기(fioembed.py)
 BOUNDARY = "gxwframe"
 
 
