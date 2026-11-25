@@ -66,7 +66,9 @@ def test_part_info_shows_options_and_linked(api):
     assert r["ok"] and r["part"]["mode"] == "BeltConveyor_OM_DoubleBinary" and r["manual"]["title"].startswith("Conveyors")
     t = r["tags"][0]
     assert t["device"] == "Y21" and t["role"] == "Roll" and t["out"] and t["bit"] and t["used"] and not t["always"]
-    assert [s["k"] for s in r["design"]["steps"]] == [1] and r["design"]["steps"][0]["path"] == "steps.0" and len(r["design"]["rules"]) == 1
+    assert [s["k"] for s in r["design"]["steps"]] == [1] and r["design"]["steps"][0]["path"] == "steps.0"
+    rules = r["design"]["rules"]                           # 설계의 분류 규칙 하나 + 저장할 때 앱이 넣은 '흐름의 벨트' 규칙(scenegen.enforce: 서야 할 센서 X3이 비면 Y21이 돈다)
+    assert len(rules) == 2 and any(x["when"] == {"type": "off", "dev": "X3"} for x in rules)
     link = {e["part"]: e for e in r["linked"]}
     assert sens in link and any("다음 단계로" in w for w in link[sens]["why"]) and any("곁에" in w for w in link[sens]["why"])      # 기다리는 센서 + 곁에 있음
     assert any("늘 보는 분류" in w for e in r["linked"] for w in e["why"])                                                      # 분류 규칙의 조건(Start 버튼)

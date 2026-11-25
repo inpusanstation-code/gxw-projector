@@ -1056,7 +1056,46 @@ class Api:
         spec = self._spec_load(scene)
         if not spec or not isinstance(spec.get("steps"), list):
             return None, "이 장면에 저장해 둔 공정 설계가 없습니다 — 공정 설계 창에서 설계를 만들어 [설계대로 래더 만들기]로 연 프로젝트에서 쓸 수 있습니다"
+        spec = self._design_repair(scene, spec)
         return scene, spec
+
+    def _design_repair(self, scene, spec):
+        """저장된 설계가 지금 장면과 맞지 않으면(설비를 빼서 없는 장치가 남음) 그 자리에서 고친다 — ① 없는 장치를 매핑·설계에서 치우고(_heal_scene)
+        ② 그래도 안 맞으면 설계는 그대로 두고 AI에게 그 부분만 고치게(처음부터 다시 짜지 않는다). 같은 장면 시각·설계에는 한 번만 시도한다.
+        (사용자: 'Y20을 뺐더니 "저장된 설계를 읽지 못했습니다: 늘 켜 둘 설비 Y20이 이 장면에 없습니다"' — "알아서 하는 거 맞냐?")"""
+        import flowgen
+        from gxw_ladder import factoryio
+        if getattr(self, "_repairing", False):
+            return spec
+        key = (str(scene), Path(scene).stat().st_mtime, hash(json.dumps(spec, sort_keys=True, ensure_ascii=False)))
+        if getattr(self, "_repair_key", None) == key:
+            return spec
+        try:
+            flowgen.normalize(spec, factoryio.read_scene(scene))
+            self._repair_key = key
+            return spec
+        except ValueError:
+            pass
+        self._repairing = True
+        try:
+            healed = self._heal_scene()
+            spec2 = self._spec_load(scene) or spec
+            try:
+                flowgen.normalize(spec2, factoryio.read_scene(scene))
+                self._repair_note = "장면에 없어진 장치를 설계에서 치웠습니다: " + ", ".join(healed[:10])
+                spec = spec2
+            except ValueError as e:
+                # 치워도 안 맞는다 — 그래도 **처음부터 다시 짜지는 않는다**(사용자가 다듬은 설계 — 분류·시간·손본 단계 — 를 버리면 첫 분류도 못 했다:
+                # "지금 구조 바꾸고 제대로 첫 번째 분류도 못 하고 있는데"). 설계는 그대로 두고 AI에게 맞추게 한다(QA의 구조 바뀜 알림 → 앱 AI).
+                self._repair_note = f"구조가 바뀌어 설계가 맞지 않는 곳이 있습니다({e}) — 다듬은 설계는 그대로 두고 AI가 그 부분만 고칩니다"
+                self._struct_pending = {"id": f"repair-{int(time.time())}", "n": 1,
+                                        "text": f"저장된 설계가 바뀐 장면과 맞지 않는다: {e}\n설계를 처음부터 다시 짜지 말고(사용자가 다듬은 설계다) 맞지 않는 그 부분만 고칠 것 — "
+                                                "gxw_design_get · gxw_units로 보고 gxw_design_apply로 그 단계·장치만 바꾼 뒤 gxw_start로 확인."}
+            self._part_cache = self._qa_cache = None
+        finally:
+            self._repairing = False
+        self._repair_key = (str(scene), Path(scene).stat().st_mtime, hash(json.dumps(spec, sort_keys=True, ensure_ascii=False)))
+        return spec
 
     def design_info(self):
         """[설계 고치기]를 쓸 수 있는가 — 이 프로젝트의 장면에 공정 설계가 저장돼 있어야 한다"""
@@ -1181,6 +1220,7 @@ class Api:
                 ui["assumed"][i].update(default=v, answered=True)
             job["spec_new"] = {**job["spec_new"], "ui": ui}
         self.scene_spec_save(job["scene"], job["spec_new"])
+        self._clamp_line_steps(job["spec_new"])
         try:
             self._rt.mapping.setdefault("names", {}).update({k: v for k, v in (job.get("names") or {}).items() if k not in self._rt.mapping.get("names", {})})
         except Exception:  # noqa: BLE001
@@ -1208,6 +1248,12 @@ class Api:
         healed = self._heal_scene()                          # 장면을 백업으로 되돌렸으면 매핑·설계에 남은 없는 장치를 치운다
         if healed:
             steps.append({"what": "장면에 없는 장치 치우기", "ok": True, "note": ", ".join(healed[:8]) + " — 장면 파일이 예전 것으로 돌아가 매핑·설계에서 뺐습니다"})
+        try:                                                 # 설비의 목적대로가 기본 — QA를 켤 때 어긋난 곳(조립·옮겨 싣기·벨트·연속 투입)을 앱이 먼저 표준으로 맞춘다
+            us = self.design_units_apply()
+            if us.get("ok") and us.get("did"):
+                steps.append({"what": "설비의 목적대로 맞추기", "ok": True, "note": " · ".join(us["did"])[:600]})
+        except Exception:  # noqa: BLE001
+            pass
         try:                                                 # 하나씩 보내는 설계인데 늘 켜 두는 Emitter가 남아 있다(나중에 넣은 팔레트 Emitter 등) → 그것도 한 번에 하나씩으로
             st0 = self.qa_state()
             if (st0.get("feed") or {}).get("can") and (st0.get("feed") or {}).get("always"):
@@ -1263,6 +1309,8 @@ class Api:
             return None
         m = self._rt.mapping
         spec = self._spec_load(scene)
+        if spec and isinstance(spec.get("steps"), list):
+            spec = self._design_repair(scene, spec)           # 없어진 장치 → 치우거나 흐름을 다시(읽지 못했다고만 하지 않는다)
         key = (scene, Path(scene).stat().st_mtime, json.dumps([m.get(t) for t in ("inputs", "outputs", "input_registers", "holding_registers")], sort_keys=True),
                json.dumps(spec, sort_keys=True, ensure_ascii=False))
         c = getattr(self, "_part_cache", None)
@@ -1877,6 +1925,16 @@ class Api:
         except Exception:  # noqa: BLE001
             out["pace"] = None
         out["agent_hold"] = max(0, round(getattr(self, "_agent_hold", 0) - time.time()))   # 밖의 AI가 조작 중 — 화면의 자동 고치기·단계 넘기기가 쉰다
+        if time.time() - getattr(self, "_struct_at", 0) > 3:       # 구조가 바뀌었는가(3초에 한 번 장면 파일 시각만 본다) — 바뀌면 화면이 AI에게 흐름을 다시 짜게 한다
+            self._struct_at = time.time()
+            try:
+                self._struct_last = self._struct_check()
+            except Exception:  # noqa: BLE001
+                self._struct_last = None
+        if getattr(self, "_struct_last", None) and not getattr(self, "_manual", None):
+            out["structure_changed"] = self._struct_last
+        if getattr(self, "_repair_note", ""):                    # 저장된 설계를 앱이 스스로 고쳤다 — 화면에 한 번 알린다
+            out["repair_note"], self._repair_note = self._repair_note, ""
         out["need_emitter"] = self._need_emitter(key, scene)   # 팔레트를 다루는 설비는 있는데 팔레트 Emitter가 없다 → 앱이 만들어 넣을 수 있다
         out["missing"] = self._missing(key, scene)             # 빠진 것으로 보이는 설비(센서·Emitter·Remover — combos.py) → 앱이 본떠 넣을 수 있다
         feed = [d for q2 in [norm] + list(norm.get("lines") or []) for d in q2.get("start_outs") or []]
@@ -1917,6 +1975,20 @@ class Api:
         return {**r, "text": whsort.describe(cfg)} if r.get("ok") else r
 
     # ---------- 설비 설정 창: 장면 설정 · 설비 루틴 · 분류 규칙 · 자리 맞추기 (routines.py · align.py) ----------
+    def _clamp_line_steps(self, spec):
+        """래더를 다시 만든 뒤: 줄의 지금 단계(D200+20n)가 새 설계의 단계 수보다 크면 0(처음)으로 — 안 그러면 그 줄은 없는 단계에서 영영 선다.
+        (2026-11-25 Twin-Cell: 32단계 줄을 12단계로 바꿨더니 'Warehouse 1 적재'가 14/12에서 섰다)"""
+        import flowgen
+        try:
+            plc = self._rt.plc
+            for q, sq in enumerate([spec] + list(spec.get("lines") or [])):
+                sd = flowgen.seq_devs(q)
+                if int(plc.read(sd["step"]) or 0) > len(sq.get("steps") or []):
+                    plc.write(sd["step"], 0)
+                    plc.write(sd["copy"], 0)
+        except Exception:  # noqa: BLE001 — 연결·PLC가 없으면 할 것 없음
+            pass
+
     def _design_commit(self, scene, spec, ops, summary):
         """설계 ops를 입혀 래더를 다시 만들어 넣고 설계를 저장한다(되돌리기에 쌓음) — AI 없이. → {ok} | {ok False, error}"""
         import flowauto
@@ -1934,6 +2006,7 @@ class Api:
             return r
         self.save_edit()
         self.scene_spec_save(scene, new)
+        self._clamp_line_steps(new)
         self._fix_undo.append({"il": now, "edited": was_edited, "values": {}, "summary": summary, "spec": spec, "scene": scene})
         del self._fix_undo[:-10]
         self._part_cache = self._qa_cache = None
@@ -1942,7 +2015,7 @@ class Api:
     def _sort_cfgs(self, spec):
         """분류 지점 설정들 — ui.sorts, 없으면 예전 창고 분류(ui.wh_sort)를 규칙 목록으로 옮긴 것"""
         import routines
-        ui = spec.get("ui") or {}
+        ui = (routines.with_sort_ui(spec).get("ui") or {})            # AI가 설계에 바로 넣은 분류 지점도 고칠 수 있게
         cfgs = [c for c in ui.get("sorts") or []]
         if not cfgs and ui.get("wh_sort") and len(ui["wh_sort"].get("targets") or []) == 2:
             cfgs = [routines.sort_from_wh(ui["wh_sort"])]
@@ -2327,7 +2400,7 @@ class Api:
                 sorts.append({**{k2: c.get(k2) for k2 in ("name", "targets", "rules", "default", "alts", "reader")}, "s": s, "text": routines.sort_text(c, names),
                               "sent": [rd(flowgen.seq_devs(q2 + 1)["done"]) if q2 >= 0 else 0 for q2 in idx],
                               "last": (rd(alt["data"]) if alt and rd(alt["status"]) else rd(rdr)) if rdr else None, "now": rd(flowgen.sort_reg(s)),
-                              "applied": s < len((spec.get("ui") or {}).get("sorts") or [])})
+                              "applied": True})
             nums = [s2 for s2 in routines.sensors(lay) if s2["kind"] == "num"]
             return {"ok": True, "scene": ctx["scene"], "design": design, "why": ctx["why"], "settings": sets, "routines": rts, "sorts": sorts, "lines": lines,
                     "nums": [{k2: s2[k2] for k2 in ("dev", "name", "values") if k2 in s2} for s2 in nums], "names": names}
@@ -2419,6 +2492,8 @@ class Api:
         self._manual = None
         self._agent_hold = 0
         self._part_cache = self._qa_cache = None
+        self._struct_seen(scene)                              # 이 변화는 아래 글로 AI에게 간다 — 구조 바뀜 알림을 또 내지 않게
+        self._struct_pending = None
         ran = False
         try:
             r = self.fio_control("run", True)
@@ -2429,7 +2504,8 @@ class Api:
         if changes:
             text = ("사용자가 방금 Factory IO에서 설비를 **직접 손으로 고치고 저장했다**. 앱이 장면 파일을 앞뒤로 견줘 찾은 바뀐 것(좌표는 m):\n"
                     + "\n".join(f"- {c['name']} ({c['prefab']}): {c['text']}" for c in changes[:30])
-                    + "\n\n할 일: ① 이 변화가 흐름·센서·타이밍에 무엇을 바꾸는지 본다(gxw_layout으로 곁의 설비, 필요하면 gxw_views·gxw_gaps·gxw_align) "
+                    + "\n\n할 일: ⓪ **지금 설계를 바뀐 배치에 맞춘다** — 사용자가 다듬은 설계(분류·시간·손본 단계)를 버리지 말 것. 처음부터 다시(gxw_flow_rebuild)는 사용자가 원하거나 예전 흐름이 거의 안 맞을 때만 "
+                      "① 이 변화가 흐름·센서·타이밍에 무엇을 바꾸는지 본다(gxw_layout으로 곁의 설비, 필요하면 gxw_views·gxw_gaps·gxw_align) "
                       "② 설계가 그대로 맞는지 처음부터 돌려 확인한다(센서를 옮겼으면 그 센서를 기다리는 단계, 설비를 옮겼으면 그 설비의 시간 값) "
                       "③ 맞춰야 할 것만 고친다. **사용자가 옮긴 자리는 되돌리지 않는다** — 문제가 보이면 고치지 말고 왜 그런지와 어디로 얼마나 옮기면 좋은지를 보고에 적어 사용자와 의논한다. "
                       "보고에는 사용자의 보정이 무엇을 낫게 했는지·아직 걸리는 것이 무엇인지를 적는다.")
@@ -2463,23 +2539,297 @@ class Api:
         ctx = self._part_ctx() if self._loaded and self._rt else None
         if not ctx or not ctx["norm"]:
             return {"ok": False, "error": (ctx or {}).get("why") or "이 프로젝트에 이어진 공정 설계가 없습니다"}
-        parts = ctx["layout"]["parts"]
+        return {"ok": True, "lines": self._design_flow(ctx["layout"]["parts"], ctx["norm"], ((ctx["spec"] or {}).get("ui") or {}).get("flows") or {})}
+
+    # ---------- 재료 흐름(matflow.py) — Emitter가 내는 재료마다의 길 · 집게(결합/싣기) · 분류 · 창고 적재 · 사용자가 그은 선 ----------
+    def _mat_path(self, path=None):
+        return path or ((self._rt.mapping.get("scene") or "") if self._rt else "")
+
+    def mat_flow(self, path=None):
+        """→ {ok, path, materials, nodes, links, text} — QA 배치도와 래더 만들기 창 배치도가 같이 쓴다(장면 파일 + data/mflow/<장면>.json)"""
+        import matflow
+        from gxw_ladder import factoryio
+        path = self._mat_path(path)
+        if not path:
+            return {"ok": False, "error": "어느 장면인지 모릅니다 — 장면을 먼저 이으세요"}
+        try:
+            lay = factoryio.read_layout(path)
+            st = factoryio.read_settings(path)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"장면을 읽지 못했습니다: {e}"}
+        cfg = matflow.load_cfg(DATA, path)
+        return {"ok": True, "path": str(path), **matflow.build(lay, st, cfg), "cfg": cfg, "stamp": self.mat_flow_stamp(path)}
+
+    def mat_keep_running(self, path=None):
+        """흐름도에 걸친 컨베이어·분류기 구동 가운데 아무 데서도 켜지 않는 것을 늘 돌게(cont_outs) — 래더를 다시 만들어 넣는다(되돌리기 가능).
+        래더를 만드는 모든 길(scenegen.enforce)도 같은 것을 지킨다. → {ok, added[글]}"""
+        import matflow
+        from gxw_ladder import factoryio
+        scene, spec = self._design() if self._loaded and self._rt else (None, "먼저 프로젝트를 여세요")
+        if not scene:
+            return {"ok": False, "error": spec}
+        path = self._mat_path(path)
+        try:
+            lay = (self._part_ctx() or {}).get("layout") or factoryio.read_layout(path)
+            ids = matflow.flow_parts(factoryio.read_layout(path), factoryio.read_settings(path), matflow.load_cfg(DATA, path))
+            ops, added = matflow.keep_running_ops(spec, lay, ids)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e)}
+        if not ops:
+            return {"ok": True, "added": []}
+        r = self._design_commit(scene, spec, ops, "흐름도의 컨베이어·분류기를 늘 돌게: " + ", ".join(added[:8]))
+        return {**r, "added": added}
+
+    def mat_flow_stamp(self, path=None):
+        """재료 흐름 설정 파일의 시각 — 화면이 다른 곳(다른 배치도·다른 창)에서 바뀐 것을 알아채 다시 읽는다"""
+        import matflow
+        try:
+            return matflow.cfg_path(DATA, self._mat_path(path)).stat().st_mtime
+        except OSError:
+            return 0
+
+    def mat_flow_set(self, path, cfg):
+        """사용자가 그은 선·고른 동작을 저장하고 다시 계산 — cfg {links[{a, b}](설비 key), ops{key: 동작}}"""
+        import matflow
+        path = self._mat_path(path)
+        if not path:
+            return {"ok": False, "error": "어느 장면인지 모릅니다"}
+        matflow.save_cfg(DATA, path, cfg or {})
+        return self.mat_flow(path)
+
+    def mat_emitter_apply(self, path, key, values=None):
+        """흐름도에서 고른 Emitter 하나를 세부 조정해 장면 파일에 넣는다(백업) — 바꿔 둔 재료(cfg.items[key]) + values{MinTimeToEmit, MaxTimeToEmit, UpTo,
+        RandomPartPosition, RandomPartOrientation}. Factory IO는 다시 열어야 먹는다(화면이 새로 고침)."""
+        import matflow
+        from gxw_ladder import factoryio
+        path = self._mat_path(path)
+        if not path:
+            return {"ok": False, "error": "어느 장면인지 모릅니다"}
+        cfg = matflow.load_cfg(DATA, path)
+        plan = (cfg.get("items") or {}).get(key)
+        try:
+            st = factoryio.read_settings(path)
+            it = next((x for x in st["items"] if x["kind"] == "emitter" and x.get("key") == key), None)
+            if not it:
+                return {"ok": False, "error": "장면에서 이 Emitter를 찾지 못했습니다"}
+            why = "흐름도에서 Emitter를 세부 조정"
+            ch = [{"id": it["id"], "field": f, "value": v, "why": why} for f, v in (values or {}).items()
+                  if f in ("MinTimeToEmit", "MaxTimeToEmit", "UpTo", "RandomPartPosition", "RandomPartOrientation")]
+            if plan:
+                ch += [{"id": it["id"], "field": "Parts", "value": plan.get("parts") or ["None"], "why": why},
+                       {"id": it["id"], "field": "Bases", "value": plan.get("bases") or ["None"], "why": why}]
+            clean = factoryio.clean_setting_changes(st, ch)
+            if not clean and not plan:
+                return {"ok": False, "error": "바꿀 값이 없습니다 (지금 장면과 같거나 범위를 벗어남)"}
+            w = factoryio.write_settings(path, clean) if clean else {"changed": 0, "backup": None, "path": str(path)}
+        except (OSError, ValueError) as e:
+            return {"ok": False, "error": str(e)}
+        if any(f in (values or {}) for f in ("MinTimeToEmit", "MaxTimeToEmit")):     # 사용자가 간격을 정함 → 자동 맞추기가 덮지 않게 잠금
+            cfg["locked"] = list(dict.fromkeys(list(cfg.get("locked") or []) + [key]))
+            matflow.save_cfg(DATA, path, cfg)
+        if plan:
+            cfg["items"].pop(key, None)
+            matflow.save_cfg(DATA, path, cfg)
+        self._part_cache = self._qa_cache = None
+        return {**self.mat_flow(path), "scene": {"changed": w.get("changed"), "backup": w.get("backup"), "path": w.get("path")}, "wrote": bool(clean),
+                "changes": [{k: v for k, v in c.items() if k != "key"} for c in clean]}
+
+    def scene_spec_flow(self, path, spec):
+        """공정 설계 창: 지금 설계(화면의 SC.spec — AI가 고친 것 포함)를 줄마다 타고 가는 설비의 차례로 → 배치도의 색 선(flow_lines와 같은 규칙)"""
+        import flowgen
+        from gxw_ladder import factoryio
+        import flowrules
+        try:
+            sc = factoryio.read_scene(path)
+            lay = factoryio.read_layout(path, sc)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e)}
+        c = flowrules.check(spec or {}, lay)                  # 끊김 점검은 설계 검사에 걸려도 한다
+        cont = {"issues": c["issues"], "can_fix": bool(flowrules.continuous_ops(spec or {}, lay)[0])}
+        try:
+            norm = flowgen.normalize(spec or {}, sc)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e), "cont": cont}
+        return {"ok": True, "lines": self._design_flow(lay["parts"], norm, ((spec or {}).get("ui") or {}).get("flows") or {}), "cont": cont}
+
+    def scene_spec_continuous(self, path, spec):
+        """래더 만들기 창의 [끊김 없이 돌게 고치기] — AI 없이: 연속 투입 켜기 + 흐르기만 하는 컨베이어를 늘 돌게(flowrules). → {ok, spec, did}"""
+        import flowauto
+        import flowrules
+        from gxw_ladder import factoryio
+        try:
+            sc = factoryio.read_scene(path)
+            ops, did = flowrules.continuous_ops(spec or {}, factoryio.read_layout(path, sc))
+            return {"ok": True, "spec": flowauto.apply_ops(spec or {}, ops), "did": did}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e)}
+
+    def scene_spec_station(self, path, spec, name=None):
+        """래더 만들기 창: 조립 스테이션을 표준 조립 줄로(AI 없이 — flowrules.apply_station). name이 없으면 기본을 안 지키는 스테이션 모두 → {ok, spec, did}"""
+        import flowrules
+        from gxw_ladder import factoryio
+        try:
+            sc = factoryio.read_scene(path)
+            lay = factoryio.read_layout(path, sc)
+            if not name:                                     # 설비의 목적대로 한 번에(조립 스테이션 · 옮겨 싣기 · 흐름의 벨트 · 연속 투입)
+                new, did = flowrules.unit_setup(spec or {}, lay, float(self._settings.get().get("fio_speed", 4) or 1))
+                return {"ok": True, "spec": new, "did": did}
+            new, did = flowrules.apply_station(spec or {}, lay, name)
+            return {"ok": True, "spec": new, "did": did}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e)}
+
+    def design_station_apply(self, name=None):
+        """열린 프로젝트의 설계에서 조립 스테이션을 표준 조립 줄로 바꾸고 래더를 다시 만든다(되돌리기에 쌓임) — AI 도구 gxw_station"""
+        import flowrules
+        scene, spec = self._design() if self._loaded and self._rt else (None, "먼저 프로젝트를 여세요")
+        if not scene:
+            return {"ok": False, "error": spec}
+        lay = (self._part_ctx() or {}).get("layout") or {"parts": []}
+        names = [name] if name else [i["station"] for i in flowrules.station_issues(spec, lay)]
+        if not names:
+            return {"ok": True, "did": [], "note": "조립 스테이션이 이미 기본 순서를 지킵니다"}
+        new, did = spec, []
+        try:
+            for n in names:
+                new, d = flowrules.apply_station(new, lay, n)
+                did += d
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        ops = [{"op": "set", "path": k, "value": new.get(k)} for k in ("start", "steps", "lines") if new.get(k) != spec.get(k)]
+        r = self._design_commit(scene, spec, ops, "조립 스테이션을 표준 순서로: " + " · ".join(did))
+        return {**r, "did": did}
+
+    def design_rebuild(self):
+        """구조가 바뀌었다(설비를 옮김·넣음·뺌) → 바뀐 배치에서 흐름을 처음부터 다시 잡아 래더까지(flowauto.rebuild — 앱 표준, AI 없이). 되돌리기에 쌓인다.
+        먼저 장면에 없어진 장치를 매핑·설계에서 치운다(_heal_scene)."""
+        import flowauto
+        from gxw_ladder import factoryio
+        scene, spec = self._design() if self._loaded and self._rt else (None, "먼저 프로젝트를 여세요")
+        if not scene:
+            scene = (self._rt.mapping.get("scene") or "") if self._rt else ""
+            spec = self._spec_load(scene) if scene else None
+            if not scene:
+                return {"ok": False, "error": "이 프로젝트에 이어진 장면이 없습니다"}
+        healed = self._heal_scene()
+        try:
+            sc = factoryio.read_scene(scene)
+            new, did = flowauto.rebuild(sc, factoryio.read_layout(scene, sc), spec or {}, float(self._settings.get().get("fio_speed", 4) or 1))
+        except (ValueError, OSError) as e:
+            return {"ok": False, "error": str(e)}
+        old = spec or {}
+        ops = [{"op": "set", "path": k, "value": v} for k, v in new.items()]
+        for k, v in old.items():                              # 새 설계에 없는 열쇠는 비운다(예전 줄·규칙이 남지 않게)
+            if k not in new and k != "ui":
+                ops.append({"op": "set", "path": k, "value": [] if isinstance(v, list) else ({} if isinstance(v, dict) else ("" if isinstance(v, str) else False))})
+        r = self._design_commit(scene, old, ops, "구조가 바뀌어 흐름을 처음부터 다시: " + " · ".join(did))
+        if healed:
+            did.insert(0, "장면에 없어진 장치를 치움: " + ", ".join(healed[:10]))
+        self._struct_seen(scene)
+        return {**r, "did": did}
+
+    def _struct_seen(self, scene):
+        """지금 장면 파일의 배치를 '본 것'으로 적어 둔다 — 그 뒤에 바뀌면 qa_state가 알린다"""
+        from gxw_ladder import factoryio
+        try:
+            self._struct = {"scene": str(scene), "mtime": Path(scene).stat().st_mtime, "snap": self._layout_snap(factoryio.read_layout(scene))}
+        except Exception:  # noqa: BLE001
+            self._struct = None
+
+    def _struct_check(self):
+        """QA 중 장면 파일의 배치가 바뀌었는가(Factory IO에서 저장 · 직접 보정 · 설비 옮기기 · 넣기) → {id, n, text(AI에게)} | None. 한 번 바뀐 것은 한 번만 알린다."""
+        from gxw_ladder import factoryio
+        scene = (self._rt.mapping.get("scene") or "") if self._rt else ""
+        if not scene or not Path(scene).is_file():
+            return None
+        st = getattr(self, "_struct", None)
+        if not st or st.get("scene") != scene:
+            self._struct_seen(scene)
+            return None
+        mt = Path(scene).stat().st_mtime
+        if mt == st["mtime"]:
+            return getattr(self, "_struct_pending", None)
+        try:
+            after = self._layout_snap(factoryio.read_layout(scene))
+            changes = self.layout_diff(st["snap"], after)
+        except Exception:  # noqa: BLE001
+            return None
+        self._struct = {"scene": scene, "mtime": mt, "snap": after}
+        if not changes:
+            return getattr(self, "_struct_pending", None)
+        text = ("공장의 **구조가 바뀌었다**(장면 파일의 설비 배치 — 사용자가 옮기거나 넣거나 뺐다). 바뀐 것(좌표 m):\n"
+                + "\n".join(f"- {c['name']} ({c['prefab']}): {c['text']}" for c in changes[:30])
+                + "\n\n할 일: ① **지금 설계를 바뀐 배치에 맞춘다**(gxw_design_get · gxw_units로 바뀐 설비·센서가 걸린 단계만 찾아 gxw_design_apply) — 사용자가 다듬은 설계(분류 기준·시간·손본 단계)는 버리지 않는다. 처음부터 다시(gxw_flow_rebuild)는 사용자가 원하거나 예전 흐름이 거의 안 맞을 때만 "
+                  "② gxw_units로 설비마다 할 일이 맞는지 보고 unused·fix인 것을 잇는다 ③ gxw_start로 처음부터 돌려 끝까지 가는지 확인하고, 문제가 보이면 그 자리부터 고친다(지켜보기만 하지 않는다) "
+                  "④ 사용자가 옮긴 설비는 되돌리지 않는다 ⑤ 보고: 다시 잡은 흐름 · 고친 것 · 아직 걸리는 것.")
+        self._struct_pending = {"id": f"{int(mt)}", "n": len(changes), "text": text}
+        return self._struct_pending
+
+    def design_unit_apply(self, name):
+        """설비 하나만 표준대로 잇고 래더를 다시 만든다(flowrules.apply_unit) — AI 도구 gxw_units"""
+        import flowrules
+        scene, spec = self._design() if self._loaded and self._rt else (None, "먼저 프로젝트를 여세요")
+        if not scene:
+            return {"ok": False, "error": spec}
+        lay = (self._part_ctx() or {}).get("layout") or {"parts": []}
+        try:
+            new, did = flowrules.apply_unit(spec, lay, str(name), float(self._settings.get().get("fio_speed", 4) or 1))
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        ops = [{"op": "set", "path": k, "value": new.get(k)} for k in ("start", "steps", "lines", "rules", "stackers") if new.get(k) != spec.get(k)]
+        if not ops:
+            return {"ok": True, "did": [], "note": "이미 표준대로입니다"}
+        r = self._design_commit(scene, spec, ops, f"설비 '{name}'을 표준대로: " + " · ".join(did))
+        return {**r, "did": did}
+
+    def design_units_apply(self):
+        """열린 프로젝트의 설계를 설비의 목적대로 한 번에 맞춘다(flowrules.unit_setup — 조립 스테이션 · 옮겨 싣기 · 흐름의 벨트 · 연속 투입) → 래더 다시(되돌리기에 쌓임)"""
+        import flowrules
+        scene, spec = self._design() if self._loaded and self._rt else (None, "먼저 프로젝트를 여세요")
+        if not scene:
+            return {"ok": False, "error": spec}
+        lay = (self._part_ctx() or {}).get("layout") or {"parts": []}
+        try:
+            new, did = flowrules.unit_setup(spec, lay, float(self._settings.get().get("fio_speed", 4) or 1))
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        if not did:
+            return {"ok": True, "did": [], "note": "설비가 이미 목적대로 이어져 있습니다"}
+        ops = [{"op": "set", "path": k, "value": new.get(k)} for k in ("start", "steps", "lines", "rules", "cont_outs", "feed_cont", "stackers") if new.get(k) != spec.get(k)]
+        r = self._design_commit(scene, spec, ops, "설비의 목적대로: " + " · ".join(did))
+        return {**r, "did": did}
+
+    def design_continuous_apply(self):
+        """열린 프로젝트의 설계에 같은 고침을 넣고 래더를 다시 만든다(되돌리기에 쌓임) — 화면·AI 도구 gxw_continuity가 부른다"""
+        import flowrules
+        scene, spec = self._design() if self._loaded and self._rt else (None, "먼저 프로젝트를 여세요")
+        if not scene:
+            return {"ok": False, "error": spec}
+        ctx = self._part_ctx()
+        ops, did = flowrules.continuous_ops(spec, (ctx or {}).get("layout") or {"parts": []})
+        if not ops:
+            return {"ok": True, "did": [], "note": "AI 없이 고칠 것이 없습니다"}
+        r = self._design_commit(scene, spec, ops, "끊김 없이 돌게: " + " · ".join(did))
+        return {**r, "did": did}
+
+    @classmethod
+    def _design_flow(cls, parts, norm, saved):
+        import flowgen
         by_dev = {t["device"]: q["i"] for q in parts for t in q.get("tags") or [] if t.get("device")}
         by_key = {q["key"]: q["i"] for q in parts if q.get("key")}
-        saved = ((ctx["spec"] or {}).get("ui") or {}).get("flows") or {}
-        norm, out = ctx["norm"], []
+        out = []
         for n, sq in enumerate([norm] + list(norm.get("lines") or [])):
             name = "본 흐름" if n == 0 else (sq.get("name") or f"병렬 줄 {n}")
             seq = []
 
             def add(i):
-                c = self._carrier_of(parts, i) if i is not None else None
+                c = cls._carrier_of(parts, i) if i is not None else None
                 if c is not None and c not in seq:
                     seq.append(c)
             start = sq.get("start") or next(iter(flowgen.cond_devs(sq.get("start_when"))), "")
             add(by_dev.get(start))
             for st in sq["steps"]:
-                conv = [by_dev[d] for d in st["outs"] if d in by_dev and self._carrier_of(parts, by_dev[d]) == by_dev[d] and by_dev[d] not in seq]
+                conv = [by_dev[d] for d in st["outs"] if d in by_dev and cls._carrier_of(parts, by_dev[d]) == by_dev[d] and by_dev[d] not in seq]
                 if conv and seq:                             # 지금 자리에서 가까운 것부터
                     conv.sort(key=lambda i: (parts[i]["x"] - parts[seq[-1]]["x"]) ** 2 + (parts[i]["z"] - parts[seq[-1]]["z"]) ** 2)
                 for i in conv[:3]:
@@ -2492,7 +2842,7 @@ class Api:
                 out.append({"name": name, "line": n, "parts": user, "user": True, "auto": seq})
             elif seq:
                 out.append({"name": name, "line": n, "parts": seq, "user": False})
-        return {"ok": True, "lines": out}
+        return out
 
     def flow_edit_apply(self, line, keys, note=""):
         """사용자가 배치도에서 고친 한 줄의 흐름(타고 갈 설비의 차례 — 설비 key들)을 설계의 ui.flows에 적어 두고, AI에게 줄 글을 만든다
@@ -2571,10 +2921,13 @@ class Api:
         self._part_cache = self._qa_cache = self._missing_cache = None
         if not changes:
             return {"ok": False, "error": "자리가 그대로입니다(1/8 m 칸으로 맞추면 같은 자리)"}
+        self._struct_seen(scene)
+        self._struct_pending = None
         text = ("사용자가 QA 중에 배치도에서 설비를 직접 옮겨 **공정 흐름을 바꿨다**(앱이 장면 파일에 넣고 Factory IO를 다시 열었다). 바뀐 것(좌표는 m):\n"
                 + "\n".join(f"- {c['name']} ({c['prefab']}): {c['text']}" for c in changes[:30])
                 + (f"\n\n사용자가 적은 뜻: {str(note)[:600]}" if str(note or "").strip() else "")
                 + "\n\n할 일 — 바뀐 배치에 맞춰 흐름·래더를 **끝까지 다시 완성**한다:\n"
+                  "⓪ 지금 설계를 바뀐 흐름에 맞춘다 — 다듬어 둔 설계는 버리지 않는다(처음부터 다시 gxw_flow_rebuild는 사용자가 원할 때만).\n"
                   "① gxw_layout(옮긴 설비 곁) · gxw_design_get · gxw_flow_state로, 바뀐 배치에서 부품이 실제로 지나갈 길을 다시 읽는다(컨베이어가 어디로 이어지는지 · 센서가 어느 컨베이어 위에 있는지 · 푸셔·분류기가 어디를 향하는지).\n"
                   "② 센서의 순서나 줄의 이어짐이 달라졌으면 그 줄의 단계(켜는 설비 · 넘어가는 센서 · 시간)를 바뀐 흐름대로 다시 짠다(gxw_design_apply — 필요하면 줄을 나누거나 새 줄·gxw_routine·gxw_sort_rules). 옮긴 센서를 기다리던 단계, 옮긴 설비의 시간 값을 먼저 본다.\n"
                   "③ 틈·어긋남은 gxw_align · gxw_fit_part로 본다. **사용자가 옮긴 설비는 되돌리지 않는다** — 곁의 다른 설비를 그에 맞추는 것은 된다(무엇을 옮겼는지 보고에 적는다).\n"
@@ -2677,7 +3030,8 @@ class Api:
         ts = self._fio_time_scale() or float(self._settings.get().get("fio_speed") or 1)
         try:
             est = pace.estimate(ctx["norm"], ctx["layout"], ts) if ctx.get("norm") else []
-            st = factoryio.read_settings(ctx["scene"])
+            import matflow as _mf
+            st = _mf.mark_locked(factoryio.read_settings(ctx["scene"]), DATA, ctx["scene"])      # 사용자가 간격을 정한 Emitter는 자동 맞추기에서 뺀다
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
         return pace.plan(self._pace_meter().rows(), est, st, ts)
@@ -2690,7 +3044,8 @@ class Api:
         if not p.get("ok"):
             return p
         ctx = self._part_ctx()
-        st = factoryio.read_settings(ctx["scene"])
+        import matflow as _mf
+        st = _mf.mark_locked(factoryio.read_settings(ctx["scene"]), DATA, ctx["scene"])
         if interval:
             v = int(max(1, min(3600, float(interval))))
             ch = [{"id": e["id"], "field": f, "value": v, "why": "투입 간격(사용자)"} for e in pace.raw_emitters(st) for f in ("MinTimeToEmit", "MaxTimeToEmit")]
@@ -3561,6 +3916,7 @@ class Api:
         """공정 설계를 장면별로 저장(data/specs) — 다음에 그 장면을 고르면 그대로 나온다"""
         if not path or not isinstance(spec, dict):
             return {"ok": False, "error": "저장할 설계가 없습니다"}
+        spec = scenegen.enforce(self, path, None, spec)     # 저장하는 설계에도 같은 것(벨트는 이유 없이 서지 않게 · 턴테이블은 가운데에서) — 래더와 설계가 같게
         f = self._spec_file(path)
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps(spec, ensure_ascii=False, indent=1), encoding="utf-8")

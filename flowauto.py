@@ -291,7 +291,7 @@ def _line_steps(layout: dict, route: list[int], always: list[str]) -> dict:
     return {"steps": steps, "spans": spans, "start": first["dev"] if steps else "", "end": steps[-1]["until"]["dev"] if steps else "", "sensors": sens, "run": run}
 
 
-def suggest(scene: dict, layout: dict, emitter: int | None = None) -> dict:
+def suggest(scene: dict, layout: dict, emitter: int | None = None, ts: float = 1.0) -> dict:
     """첫 안 → {ok, spec(flowgen의 모양 — 화면에서 고칠 수 있게 검사 전), route{parts, sensors, end, emitter}, starts[고를 수 있는 시작점], why[글], loose[못 정한 설비]}"""
     parts = layout["parts"]
     emitters = [p for p in parts if p["prefab"] == "Emitter"]
@@ -404,7 +404,13 @@ def suggest(scene: dict, layout: dict, emitter: int | None = None) -> dict:
         main_feed = list(dict.fromkeys(x["device"] for x in [_run_tag(o) for o in emitters if traced[o["i"]]["parts"][:1] == tr["parts"][:1]] if x))
         always = [d for d in always if d not in main_feed]
     spec = {"start_btn": sb, "stop_btn": pb, "stop_nc": True, "auto_start": not sb, "start": start_dev, "end": end_dev, "repeat": True,
-            "always_on": always, "start_outs": main_feed, "rules": [], "steps": steps, "lines": lines, "note": note}
+            "always_on": always, "start_outs": main_feed, "rules": [], "steps": steps, "lines": lines, "note": note, "feed_cont": True}
+    import flowrules                                          # 공장은 끊임없이 돈다 — 처음부터 연속 투입, 흐르기만 하는 컨베이어는 늘 돌게(서는 것은 설비 앞·병목 때만)
+    spec["cont_outs"] = flowrules.check(spec, layout)["stops"]
+    try:                                                      # 설비의 목적대로가 기본: 조립 스테이션 · 옮겨 싣기 · 흐름의 벨트 · 연속 투입(flowrules.unit_setup)
+        spec, _did = flowrules.unit_setup(spec, layout, ts)
+    except ValueError:
+        pass
     return {"ok": True, "spec": spec, "route": {"parts": tr["parts"], "sensors": [s["part"] for s in sens], "end": tr["end"], "emitter": em["i"]},
             "starts": starts, "why": why, "loose": loose, "branches": brs, "spans": spans, "feeders": feeders, "handlers": hs}
 
@@ -429,8 +435,11 @@ def revise(llm, scene: dict, layout: dict, spec: dict, feedback: str, route: dic
     import scenegen
     if not str(feedback or "").strip():
         raise ValueError("어떻게 고칠지 적어 주세요")
-    user = "\n\n".join([scenegen.brief(scene), layout_brief(layout, route), "[지금 공정 설계(JSON)]\n" + json.dumps(spec, ensure_ascii=False, indent=1),
-                        "[사용자가 고쳐 달라는 것]\n" + str(feedback).strip()[:3000]])
+    import flowrules
+    user = "\n\n".join(x for x in [scenegen.brief(scene), layout_brief(layout, route), "[지금 공정 설계(JSON)]\n" + json.dumps(spec, ensure_ascii=False, indent=1),
+                                   flowrules.check(spec, layout)["text"],          # 끊김 점검(이유 없이 서는 컨베이어 · 연속 투입 · 긴 줄)
+                                   flowrules.roles_text(layout),                   # 설비의 목적(집게·클램프·위치 결정기 …) — 흐름을 그 목적대로 잇게
+                                   "[사용자가 고쳐 달라는 것]\n" + str(feedback).strip()[:3000]] if x)
 
     def take(raw):
         if not isinstance(raw, dict) or not isinstance(raw.get("spec"), dict):
@@ -442,7 +451,12 @@ def revise(llm, scene: dict, layout: dict, spec: dict, feedback: str, route: dic
         for ln in s.setdefault("lines", []) or []:
             for st in ln.get("steps") or []:
                 st.setdefault("outs", []), st.setdefault("sets", []), st.setdefault("sort", [])
+        for k in ("ui", "stackers", "hold_sets", "cont_outs", "feed_cont"):        # AI가 빠뜨린 열쇠는 원래 설계의 것 그대로(화면 설정·창고 칸 표가 사라지지 않게)
+            if k in spec and k not in s:
+                s[k] = spec[k]
         flowgen.normalize(s, scene)                                           # 장면에 없는 장치·빠진 값이면 SpecError
+        import routines                                                     # AI가 바로 넣은 분류 지점 → ui.sorts(나중에 [설비 설정 → 여러 곳으로 나누기]에서 기준을 바꾼다)
+        s = routines.with_sort_ui(s, {t["device"]: t["name"] for tb in scene["tags"].values() for t in tb or [] if isinstance(t, dict) and t.get("device")})
         return s, str(raw.get("summary") or "")[:1500]
 
     raw = llm.chat_json(prompts.FLOW_REVISE_SYSTEM, user, max_tokens=8000, temperature=0.2, timeout=240)
@@ -588,6 +602,8 @@ def fix_design(llm, scene: dict, layout: dict, spec: dict, problem: str, observe
     user = "\n\n".join(x for x in [scenegen.brief(scene), layout_brief(layout), fioparts.notes(layout), "[지금 공정 설계(JSON) — path의 번호는 이 JSON의 자리(0부터)]\n" + json.dumps(shown, ensure_ascii=False, indent=1),
                                      settings, ("[돌려 본 기록]\n" + observed) if observed else "",
                                      ("[지금 멈춘 줄 — 부품이 여기서 서 있다. 이것이 풀려야 끝난다]\n" + stalled) if stalled else "",
+                                     __import__("flowrules").check(spec, layout)["text"],          # 끊김 점검 — 공정·병목 말고 이유 없이 서는 곳
+                                     __import__("flowrules").roles_text(layout),                   # 설비의 목적대로 흐름 잇기
                                      "[사용자가 본 문제 — 사용자가 눈으로 본 것은 사실이다]\n" + str(problem).strip()[:9000]] if x)
 
     r = _ask_ops(llm, prompts.DESIGN_FIX_SYSTEM, user, spec, scene, images)
@@ -719,6 +735,13 @@ def fill_design(llm, scene: dict, layout: dict, spec: dict, request: str = "", h
         stx = combos.sets_text(layout)                        # 설비 세트(푸셔 ↔ 센서 ↔ 받는 쪽 …) — 분류 기준을 임의로라도 정해 모든 아이템이 목적지에 닿게
         if stx:
             head.append(stx)
+        import flowrules
+        ct = flowrules.check(spec, layout)["text"]            # 끊김 점검 — 공장은 끊임없이 돈다(공정·병목 말고는 서지 않는다)
+        if ct:
+            head.append(ct)
+        rt = flowrules.roles_text(layout)                     # 설비의 목적 — 집게·클램프·위치 결정기가 하는 일대로 흐름을 잇는다
+        if rt:
+            head.append(rt)
     except Exception:  # noqa: BLE001
         pass
     want = "[사용자가 바라는 것]\n" + (str(request).strip()[:3000] or "따로 없음 — 이 공장이 시작에서 끝까지 돌아가도록 빠진 동작을 채워 줄 것")
@@ -746,3 +769,30 @@ def fill_design(llm, scene: dict, layout: dict, spec: dict, request: str = "", h
         raise ValueError(" / ".join(failed)[:1500])
     return {"spec": cur, "ops": ops, "cause": "", "summary": "\n".join(summary), "cannot": "\n".join(cannot), "questions": questions[:12], "asked_again": asked, "vision": "",
             "failed": failed, "rounds": len(rounds)}
+
+
+# ---------------------------------------------------------------- 구조가 바뀌면 흐름을 처음부터 다시
+# 사용자: "구조를 조금 바꾸니까 흐름도가 완전히 망가졌다 — QA에서 구조를 바꾸면 다시 흐름도를 AI가 짜도록"
+def rebuild(scene: dict, layout: dict, old: dict | None = None, ts: float = 1.0) -> tuple[dict, list[str]]:
+    """바뀐 배치에서 흐름을 처음부터: suggest(앱이 잡은 흐름 + 설비 표준 — 조립·옮겨 싣기·창고·가공기·분류·RFID·턴테이블·벨트) →
+    예전 설계에서 아직 장면에 있는 것만 물려받는다(시작/정지 단추 · 시작 버튼 없이 운전 · 화면 설정(ui — 흐름 고친 차례는 빼고)).
+    → (새 설계, 한 일). 예전 단계·줄은 버린다 — 구조가 바뀌면 예전 순서는 맞지 않는다(필요한 것은 AI가 다시 다듬는다)."""
+    old = old or {}
+    r = suggest(scene, layout, None, ts)
+    if not r.get("ok"):
+        raise ValueError(r.get("error") or "바뀐 배치에서 흐름을 잡지 못했습니다")
+    new = r["spec"]
+    dv = flowgen.devices(scene)
+    for k in ("start_btn", "stop_btn"):
+        if str(old.get(k) or "").upper() in dv["inputs"]:
+            new[k] = str(old[k]).upper()
+            new["auto_start"] = False if k == "start_btn" else new.get("auto_start")
+    if "stop_nc" in old:
+        new["stop_nc"] = bool(old["stop_nc"])
+    ui = {k: v for k, v in (old.get("ui") or {}).items() if k not in ("flows", "sorts", "routines", "templates")}
+    if ui:
+        new["ui"] = ui
+    lines = [ln.get("name") for ln in new.get("lines") or []]
+    did = [f"바뀐 배치에서 흐름을 다시 잡음 — 본 흐름 {len(new.get('steps') or [])}단계 · 병렬 줄 {len(lines)}개"
+           + (f"({', '.join(n for n in lines[:8] if n)}{' …' if len(lines) > 8 else ''})" if lines else "")]
+    return new, did

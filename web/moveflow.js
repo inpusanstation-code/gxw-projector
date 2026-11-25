@@ -5,7 +5,7 @@
    옮기기: [설비 옮기기] `[data-mapmove]` → FVMAP.moveMode — 설비·센서를 끌면 1/8 m 칸에 맞춰 옮기고(두 번 누르면 90° 돌리기), 배치도 아래 #mvBar에 옮긴 목록.
      [적용하고 AI에게 맡기기] = Api.layout_move_apply(장면 파일에 넣음 · 백업) → Factory IO 새로 고침(열리는지 확인 — QA.installed) → 끝나면 그 변화와 '바뀐 흐름에 맞춰 다시 완성하라'를 AI에게(qaAgentAsk).
      [되돌리기] = 배치도만 원래대로(아직 장면 파일은 안 건드렸다). Factory IO 쪽에서 손으로 옮기는 [직접 위치 보정](items.js)은 그대로 있다. */
-const MV = { flow: lsGet("gx_map_flow") === "1", on: false, moves: {}, after: null, lines: null, sel: null, edit: null };   // sel = 고른 줄(line) · edit = {line, parts[], at(끼울 자리), add}
+const MV = { kind: lsGet("gx_flow_kind") || "mat", flow: lsGet("gx_map_flow") === "1", on: false, moves: {}, after: null, lines: null, sel: null, edit: null };   // sel = 고른 줄(line) · edit = {line, parts[], at(끼울 자리), add}
 const mvSnap = (v) => Math.round(v * 8) / 8;
 const mvName = (p) => p.tags[0]?.name || p.names?.[0] || p.group || p.prefab || "설비";      // 태그 이름째로("IN | At end") — 구역 이름만으로는 어느 설비인지 모른다
 /* 흐름 띠 #mvFlowBar(배치도 아래): 줄마다 칩 — 누르면 그 줄만 굵게(나머지는 흐리게), 다시 누르면 전체.
@@ -13,12 +13,16 @@ const mvName = (p) => p.tags[0]?.name || p.names?.[0] || p.group || p.prefab || 
    고른 줄의 [흐름 고치기] = 부품이 타고 갈 설비의 차례를 고친다: 차례 칩(◀ ▶ 로 차례 바꾸기 · ✕ 빼기) · [＋ 설비 넣기]를 켜고 배치도의 설비를 누르면 고른 칩 뒤에 들어간다.
    [적용하고 AI에게 맡기기] = Api.flow_edit_apply(설계의 ui.flows에 적어 둠) → AI가 그 줄의 단계를 새 차례대로 다시 짜고 돌려 확인한다. [자동 차례로] = 고친 것을 지움. */
 async function mvFlowLoad(force) {
+  // 재료 흐름(matflow.js — 기본): Emitter의 재료마다 · 래더 줄(예전): 설계의 줄마다. 사이드바 머리의 [재료 | 래더 줄]로 바꾼다(gx_flow_kind)
+  if (typeof matState === "function") { const s = matState(FVMAP); s.on = MV.flow && MV.kind === "mat"; if (!s.on) matPaint(FVMAP); }
+  if (MV.flow && MV.kind === "mat") { if (FVMAP.L) FVMAP.setFlow(null); await matLoad(FVMAP, force); mvFlowBar(); return; }
   if (!MV.flow) { if (FVMAP.L) FVMAP.setFlow(null); mvFlowBar(); return; }
   if (!MV.lines || force) { let r = null; try { r = await window.pywebview.api.flow_lines(); } catch (e) { /* 다음에 */ } MV.lines = r?.ok ? r.lines : null; if (r && !r.ok && force) toast(r.error || "흐름을 읽지 못했습니다", true, 5000); }
   mvFlowDraw();
 }
 function mvFlowDraw() {
   if (!FVMAP.L) return;
+  if (MV.kind === "mat") { FVMAP.setFlow(null); if (typeof matPaint === "function") matPaint(FVMAP); mvFlowBar(); return; }
   const lines = (MV.lines || []).map((l) => (MV.edit && MV.edit.line === l.line ? { ...l, parts: MV.edit.parts } : l));
   FVMAP.setFlow(MV.flow ? lines : null, MV.sel, !!MV.edit);
   mvFlowBar();
@@ -30,9 +34,20 @@ function mvFlowBar() {
   const row = $("#fvMap").closest(".fv-maprow");
   if (!bar) { bar = document.createElement("div"); bar.id = "mvFlowBar"; bar.className = "mv-flowside view-scroll"; if (row) row.prepend(bar); else $("#fvMap").after(bar); }
   else if (row && bar.parentElement !== row) row.prepend(bar);
+  const fold = lsGet("gx_flow_side") === "0";
+  const kindSw = `<span class="mf-kind"><button class="${MV.kind === "mat" ? "on" : ""}" data-flkind="mat" title="Emitter가 내는 재료마다 길을 그립니다 — 결합·싣기·분류·적재를 고르고 선을 그어 잇습니다">재료</button><button class="${MV.kind === "mat" ? "" : "on"}" data-flkind="line" title="공정 설계(래더)의 줄마다 타고 가는 설비 — 줄의 차례를 고칩니다">래더 줄</button></span>`;
+  if (MV.kind === "mat") {
+    bar.hidden = !MV.flow;
+    if (bar.hidden) return;
+    bar.classList.toggle("folded", fold);
+    const s = matState(FVMAP);
+    const html = fold ? `<button class="fs-fold" data-flfold title="흐름 목록 펼치기">▶</button><div class="fs-dots">${(s.data?.materials || []).filter((m) => m.branch_of == null).map((m) => `<button class="fs-dot mc${m.color}${s.sel === m.id ? " on" : ""}" data-mfsel="${esc(m.id)}" title="${esc(matLabel(m))}"><i></i></button>`).join("")}</div>`
+      : matPanelHTML(FVMAP, `<div class="fs-head"><button class="fs-all${s.sel == null ? " on" : ""}" data-mfsel="" title="모든 재료를 같이 봅니다">재료 ${s.data?.materials.length ?? ""}</button>${kindSw}<button class="fs-fold" data-flfold title="흐름 목록 접기">◀</button></div>`);
+    if (bar.dataset.h !== html) { const st = $(".fs-list", bar)?.scrollTop || 0; bar.dataset.h = html; bar.innerHTML = html; const l = $(".fs-list", bar); if (l) l.scrollTop = st; }
+    return;
+  }
   bar.hidden = !MV.flow || !MV.lines?.length;
   if (bar.hidden) return;
-  const fold = lsGet("gx_flow_side") === "0";
   bar.classList.toggle("folded", fold);
   if (fold) {
     const html = `<button class="fs-fold" data-flfold title="흐름 목록 펼치기">▶</button><div class="fs-dots">${MV.lines.map((l) => `<button class="fs-dot f${l.line % 6}${MV.sel === l.line ? " on" : ""}" data-flsel="${l.line}" title="${esc(l.name)}"><i></i></button>`).join("")}</div>`;
@@ -51,7 +66,7 @@ function mvFlowBar() {
   if (cur && (!MV.edit || typeof feRender === "function")) {
     const rows = MV.lines.map((l) => `<button class="fs-row f${l.line % 6}${MV.sel === l.line ? " on" : ""}" data-flsel="${l.line}" title="${esc(l.name)} — 누르면 이 흐름만 봅니다(다시 누르면 전체) · 우클릭 = QA 입력칸에 이 흐름을 넣기${l.user ? " · 직접 고친 차례" : ""}"><i></i><span>${esc(l.name)}${l.user ? " ✎" : ""}</span></button>`
       + (MV.sel === l.line ? `<div class="fs-open">${body}</div>` : "")).join("");
-    const html = `<div class="fs-head"><button class="fs-all${MV.sel == null ? " on" : ""}" data-flsel="all" title="모든 흐름을 같이 봅니다">흐름 ${MV.lines.length}줄</button><button class="fs-fold" data-flfold title="흐름 목록 접기">◀</button></div><div class="fs-list">${rows}</div>`;
+    const html = `<div class="fs-head"><button class="fs-all${MV.sel == null ? " on" : ""}" data-flsel="all" title="모든 흐름을 같이 봅니다">흐름 ${MV.lines.length}줄</button>${kindSw}<button class="fs-fold" data-flfold title="흐름 목록 접기">◀</button></div><div class="fs-list">${rows}</div>`;
     if (bar.dataset.h !== html) { const st = $(".fs-list", bar)?.scrollTop || 0; bar.dataset.h = html; bar.innerHTML = html; const l = $(".fs-list", bar); if (l) l.scrollTop = st; }
     if (bar._sel !== MV.sel) { bar._sel = MV.sel; $(".fs-open", bar)?.scrollIntoView({ block: "nearest" }); $(".fs-row.on", bar)?.scrollIntoView({ block: "nearest" }); }     // 고른 흐름이 보이게(펼친 칸까지)
     return;
@@ -59,7 +74,7 @@ function mvFlowBar() {
   if (!cur) {
     bar._sel = null;
     const rows = MV.lines.map((l) => `<button class="fs-row f${l.line % 6}" data-flsel="${l.line}" title="${esc(l.name)} — 누르면 이 흐름만 봅니다 · 우클릭 = QA 입력칸에 이 흐름을 넣기${l.user ? " · 직접 고친 차례" : ""}"><i></i><span>${esc(l.name)}${l.user ? " ✎" : ""}</span></button>`).join("");
-    const html = `<div class="fs-head"><button class="fs-all on" data-flsel="all">흐름 ${MV.lines.length}줄</button><button class="fs-fold" data-flfold title="흐름 목록 접기">◀</button></div><div class="fs-list">${rows}</div>`;
+    const html = `<div class="fs-head"><button class="fs-all on" data-flsel="all">흐름 ${MV.lines.length}줄</button>${kindSw}<button class="fs-fold" data-flfold title="흐름 목록 접기">◀</button></div><div class="fs-list">${rows}</div>`;
     if (bar.dataset.h !== html) { const st = $(".fs-list", bar)?.scrollTop || 0; bar.dataset.h = html; bar.innerHTML = html; const l = $(".fs-list", bar); if (l) l.scrollTop = st; }
     return;
   }
@@ -105,6 +120,8 @@ async function mvFlowApply(auto) {
 }
 document.addEventListener("click", (ev) => {
   const bar = ev.target.closest("#mvFlowBar"); if (!bar) return;
+  const kb = ev.target.closest("[data-flkind]");
+  if (kb) { if (MV.edit && !confirm("고치던 흐름을 버릴까요?")) return; MV.edit = null; MV.kind = kb.dataset.flkind; lsSet("gx_flow_kind", MV.kind); bar.dataset.h = ""; mvFlowLoad(true); return; }
   if (ev.target.closest("[data-flfold]")) { lsSet("gx_flow_side", lsGet("gx_flow_side") === "0" ? "1" : "0"); mvFlowBar(); if (typeof qaDockFit === "function") qaDockFit(); return; }
   const s = ev.target.closest("[data-flsel]");
   if (s) { if (MV.edit && !confirm("고치던 흐름을 버릴까요?")) return; MV.edit = null; const v = s.dataset.flsel === "all" ? null : +s.dataset.flsel; MV.sel = MV.sel === v ? null : v; mvFlowDraw(); return; }
@@ -196,7 +213,8 @@ document.addEventListener("click", (e) => {
 $("#fvMap")?.addEventListener("dblclick", (e) => { const el = MV.on && e.target.closest?.(".part[data-part]"); if (el) { e.preventDefault(); e.stopPropagation(); mvTurn(+el.dataset.part); } }, true);
 setInterval(() => {                                           // 배치도가 새로 그려지면(장면을 다시 읽음) 흐름 선을 다시 입힌다 · 옮기던 것이 있으면 그 자리도
   if (!FVMAP.L || $("#fioView")?.hidden) return;
-  if (MV.flow && !$("#fvMap .flow")?.firstChild) mvFlowLoad(!MV.lines);
+  if (MV.flow && MV.kind === "mat") { const ms = typeof matState === "function" && matState(FVMAP); if (ms && (!ms.on || !ms.data)) mvFlowLoad(true); }      // 앱을 다시 켜거나 화면을 다시 읽은 뒤에도 재료 흐름이 저절로 켜지게
+  else if (MV.flow && !$("#fvMap .flow")?.firstChild) mvFlowLoad(!MV.lines);
   else if (MV.flow && FVMAP.flowSel !== MV.sel) mvFlowDraw();
   if (MV.on && !FVMAP.moveMode) FVMAP.moveMode = true;
 }, 1500);

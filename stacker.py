@@ -86,7 +86,9 @@ def cranes(layout: dict) -> list[dict]:
     for p in layout.get("parts") or []:
         if not str(p.get("prefab", "")).startswith("StackerCrane"):
             continue
-        c = {"part": p["i"], "name": ((p.get("tags") or [{}])[0].get("name") or p.get("group") or "Stacker crane").split(" | ")[0]}
+        nm0 = str((p.get("tags") or [{}])[0].get("name") or "")
+        # 태그 이름이 "설비 | 신호" 꼴이면 그 설비 이름, 아니면(기본 장면: "Target Position"처럼 신호 이름뿐) '스태커 크레인 N'
+        c = {"part": p["i"], "name": nm0.split(" | ")[0] if " | " in nm0 else (p.get("group") or f"스태커 크레인 {sum(1 for x in out) + 1}")}
         for t in p.get("tags") or []:
             role = str(t.get("role") or "").lower().replace(" ", "")
             nm = str(t.get("name") or "").split(" | ")[-1].lower()

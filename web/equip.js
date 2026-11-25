@@ -133,8 +133,8 @@ function eqRuleHTML(r, c, i) {
   const o = (v, t) => `<option value="${v}" ${kind === v ? "selected" : ""}>${t}</option>`;
   const sens = EQ.info.nums.map((x) => ({ ...x, kind: "num" }));
   const term = (r.terms || [])[0] || { dev: c.reader || sens[0]?.dev, test: "even" };
-  return `<div class="eq-rule" data-rule="${i}"><span class="eq-no">${i + 1}</span><select data-rf="kind">${o("value", "센서 값이")}${o("fewer", "덜 보낸 쪽이면")}${o("idle", "길이 비어 있으면")}</select>`
-    + (kind === "value" ? eqTermHTML(term, sens, false) : `<span class="eq-sub grow">${kind === "fewer" ? "보낸 수가 가장 적은 곳이 오른쪽이면 (번갈아 보내기)" : "오른쪽 줄이 쉬고 있으면"}</span>`)
+  return `<div class="eq-rule" data-rule="${i}"><span class="eq-no">${i + 1}</span><select data-rf="kind">${o("value", "센서 값이")}${o("fewer", "덜 보낸 쪽이면")}${o("idle", "길이 비어 있으면")}${r.when ? o("raw", "AI가 정한 조건") : ""}</select>`
+    + (kind === "value" ? eqTermHTML(term, sens, false) : kind === "raw" ? `<span class="eq-sub grow" title="AI가 임의로 정한 기준입니다 — 왼쪽에서 다른 종류를 고르면 바꿀 수 있습니다">${esc(r.text || "AI가 정한 조건")}</span>` : `<span class="eq-sub grow">${kind === "fewer" ? "보낸 수가 가장 적은 곳이 오른쪽이면 (번갈아 보내기)" : "오른쪽 줄이 쉬고 있으면"}</span>`)
     + `<span class="eq-arrow">→</span><select data-rf="to">${tg.map((t, k) => `<option value="${k}" ${+r.to === k ? "selected" : ""}>${esc(t.label || t.line)}</option>`).join("")}</select>`
     + `<button class="eq-x" data-ruleup title="위로">↑</button><button class="eq-x" data-ruledel title="이 규칙 빼기">✕</button></div>`;
 }
@@ -153,7 +153,8 @@ function eqMultiRead(card, c) {                                   // 화면 → 
   c.name = $('[data-mf="name"]', card).value; c.default = +$('[data-mf="default"]', card).value || 0;
   $$("[data-tlabel]", card).forEach((el) => { c.targets[+el.dataset.tlabel].label = el.value; });
   c.rules = $$("[data-rule]", card).map((row) => {
-    const kind = $('[data-rf="kind"]', row).value, to = +$('[data-rf="to"]', row).value || 0, tm = $(".eq-term", row);
+    const kind = $('[data-rf="kind"]', row).value, to = +$('[data-rf="to"]', row).value || 0, tm = $(".eq-term", row), old = c.rules?.[+row.dataset.rule];
+    if (kind === "raw" && old?.when) return { kind, when: old.when, text: old.text, to };       // AI가 정한 조건은 그대로
     return kind === "value" ? { terms: [tm ? eqTermRead(tm) : { dev: c.reader || EQ.info.nums[0]?.dev, test: "even" }], to } : { kind, to };
   });
   return c;

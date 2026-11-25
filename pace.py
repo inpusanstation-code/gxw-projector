@@ -130,7 +130,7 @@ def raw_emitters(settings: dict) -> list[dict]:
     """원료를 내는 Emitter(부품이 있고 개수 제한이 없는 것) — 빈 팔레트만 내는 것은 뺀다(그것은 공정이 필요할 때 켠다)"""
     out = []
     for it in settings.get("items") or []:
-        if it.get("kind") != "emitter":
+        if it.get("kind") != "emitter" or it.get("locked"):        # 사용자가 간격을 직접 정한 Emitter는 건드리지 않는다(matflow.mark_locked)
             continue
         parts = [p for p in it.get("parts") or [] if p and p != "None"]
         if parts and str((it.get("values") or {}).get("UpTo", "0")) == "0":

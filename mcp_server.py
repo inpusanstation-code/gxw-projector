@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 LEVELS = ["off", "read", "setup", "control"]
+HOLD_FREE = {"gxw_app_view", "gxw_screenshot", "gxw_burst", "gxw_views", "gxw_flow_state", "gxw_cameras"}   # 보기만 하는 조작 도구 — 앱 QA를 멈추게 하지 않는다
 LEVEL_KO = {"read": "보기", "setup": "세팅", "control": "조작"}
 PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 SETTING_KEYS = {"fio_host", "fio_port", "fio_unit", "scan_ms", "mb_master", "mb_slave", "mb_srv_host", "mb_srv_port", "mb_srv_unit",
@@ -491,9 +492,12 @@ class McpServer:
             if LEVELS.index(self.level) < LEVELS.index(need):
                 raise ToolError(f"사용자가 이 작업을 허락하지 않았습니다 (지금 허용: {LEVEL_KO.get(self.level, '꺼짐')}, 필요: {LEVEL_KO[need]}). "
                                 f"사용자에게 앱의 설정 → AI 조작에서 허용 수준을 '{LEVEL_KO[need]}'(으)로 올려 달라고 하세요.")
-            if need == "control":
-                # 밖의 AI가 공장을 직접 맞추는 동안(조작 도구를 쓴 뒤 10분) 앱 QA의 자동 고치기·자동 다시 시작은 쉰다 —
-                # 둘이 같이 고치면 서로 설계를 덮어쓰고 공장을 다시 시작해 실험이 깨진다(2026-11-23: QA가 합류 순서 단계를 바꿔 두 줄이 한 길에 같이 들어감)
+            own = getattr(getattr(self.api, "_agent", None), "state", "") in ("starting", "running")
+            if need == "control" and not own and name not in HOLD_FREE:
+                # **밖의** AI가 공장을 직접 맞추는 동안(조작 도구를 쓴 뒤 10분) 앱 QA의 자동 고치기·자동 다시 시작은 쉰다 —
+                # 둘이 같이 고치면 서로 설계를 덮어쓰고 공장을 다시 시작해 실험이 깨진다(2026-11-23: QA가 합류 순서 단계를 바꿔 두 줄이 한 길에 같이 들어감).
+                # 앱의 **자기** AI(qaagent·apiagent)가 부른 것은 멈추게 하지 않는다 — 예전엔 그 AI가 끝난 뒤에도 10분 동안 QA가 넋 놓고 있었다
+                # (사용자: "QA에서도 넋 놓고 있다는 거잖아"). 앱 창 보기·화면 찍기는 공장을 바꾸지 않으니 멈추지 않는다.
                 self.api._agent_hold = time.time() + 600
             result = getattr(self.control, name)(args)
             entry["ok"] = True

@@ -266,7 +266,7 @@ function qaLogStick(box) {                                    // 붙어 있으�
    AI가 부른 도구 이름은 줄로 쌓지 않는다 — 지금 하는 일은 상태 줄에 한 마디로(AGENT.now), 공장·래더·장면을 **바꾼 일**만 기록에 '한 일'로 남긴다.
    도구가 거절된 것은 AI가 알아서 다른 길을 찾는 일이라 보이지 않는다. [자세히]를 켜면 도구 이름·인자·거절까지 그대로 보인다(gx_agent_detail). */
 const AGENT_NOW = [
-  [/^gxw_(watch|repeat|takt|lost|pace)$/, "공장을 지켜보는 중"], [/^gxw_(screenshot|burst|views|cameras|app_view|user_images|camera_mouse)$/, "화면을 보는 중"],
+  [/^gxw_continuity$/, "공장이 이유 없이 서는 곳을 찾는 중"], [/^gxw_station$/, "조립 스테이션 순서를 살피는 중"], [/^gxw_unit_setup$/, "설비를 목적대로 맞추는 중"], [/^gxw_units$/, "설비·센서마다 할 일을 읽는 중"], [/^gxw_flow_rebuild$/, "바뀐 배치로 흐름을 처음부터 다시 짜는 중"], [/^gxw_(watch|repeat|takt|lost|pace)$/, "공장을 지켜보는 중"], [/^gxw_(screenshot|burst|views|cameras|app_view|user_images|camera_mouse)$/, "화면을 보는 중"],
   [/^gxw_(pulse|try|selfcheck|force|write_device)$/, "설비를 직접 움직여 보는 중"], [/^gxw_(start|run|reset)$/, "공장을 다시 돌리는 중"],
   [/^gxw_(design_apply|apply_program|routine|sort|sort_rules|split_line|revert_program|triggers)$/, "래더·설계를 고치는 중"],
   [/^gxw_(scene_|align|fit_part|gaps)/, "Factory IO 장면을 살피는 중"], [/^gxw_fio_/, "Factory IO를 다시 여는 중"],
@@ -284,6 +284,11 @@ const AGENT_DID = {                                           // 바꾼 일만 �
   gxw_triggers: (a) => (a.path || a.auto ? "설비가 움직이는 조건을 바꿨습니다" : null), gxw_fio_refresh: () => "Factory IO를 다시 열었습니다",
   gxw_stacker: (a) => (a.set ? "창고 칸 설정(구역·넣기/꺼내기)을 바꿨습니다" : a.op ? "창고 칸 표를 고쳤습니다" : null),
   gxw_template: (a) => (a.action === "apply" ? "템플릿을 설비에 입혔습니다" : a.action === "learn" ? `줄을 템플릿으로 배웠습니다${a.name ? ` — ${a.name}` : ""}` : null),
+  gxw_flow_rebuild: () => "바뀐 배치로 흐름을 처음부터 다시 짰습니다(설비마다 할 일대로)",
+  gxw_units: (a) => (a.apply ? `설비 '${a.name || ""}'을 할 일대로 이었습니다` : null),
+  gxw_unit_setup: (a) => (a.apply ? "설비를 목적대로 맞췄습니다(조립 · 옮겨 싣기 · 벨트 · 연속 투입)" : null),
+  gxw_station: (a) => (a.apply ? "조립 스테이션을 표준 순서(맞추기 → 부품 기다림 → 붙잡기 → 집어 얹기 → 풀고 내보내기)로 바꿨습니다" : null),
+  gxw_continuity: (a) => (a.fix ? "공장이 끊김 없이 돌게 고쳤습니다(연속 투입 · 흐르기만 하는 컨베이어는 늘 돎)" : null),
   gxw_fio_speed: () => "Factory IO 배속을 맞췄습니다", gxw_start: (a) => (a.from_beginning === false ? "공장을 다시 돌렸습니다" : "공장을 처음부터 다시 돌렸습니다"),
 };
 /* 지금 AI가 무엇을 하는지 — 크게, 구체적으로(사용자: "유저가 AI가 뭘 하고 있는지 모르니까 계속 뭔가 안 된다고 피드백을 주게 된다. 래더 수정 중이면 래더 수정 중이다 … 그래야 기다리든 뭘 하든 하지").
@@ -343,6 +348,7 @@ function qaAgentLog(l) {                                      // 파이썬이 �
   if (l.kind === "error" && /^도구가 거절·실패/.test(l.text)) { if (qaAgentDetail()) qaAgentLine("error", l.text, l.t); return; }
   if (l.kind === "info" && /도구를 부르는 대로/.test(l.text)) { qaAgentLine("info", "AI가 공장을 붙잡았습니다 — 찾은 것과 고친 것이 여기에 적힙니다", l.t); return; }
   if (l.kind === "say") AGENT.now = "";
+  if (l.kind === "say" || l.kind === "result") AGENT.lastText = String(l.text || "");
   qaAgentLine(l.kind, l.text, l.t);
 }
 function qaAgentPaint(a) {
@@ -360,6 +366,13 @@ function qaAgentPaint(a) {
   qaLogStick();                                               // 1초마다 한 번 더(위의 띠·상태 줄·단추 줄의 높이가 바뀌어 기록 창이 줄어든 경우)
   if (a?.model) $("#qaAgentState").insertAdjacentHTML("beforeend", ` <small class="qa-agent-model" title="이번에 답하는 AI 모델 — 바꾸려면 설정 → AI 연결 → 모델">${esc(a.model)}</small>`);
 }
+/* 끝난 일이 '찾기만 하고 고친 것 없음'인가: 고친 도구가 한 번도 없고(AGENT.fixes) · 마지막 말이 빠진 것·안 되는 것을 말하고 · 물어보기만 한 요청이 아니고 · 이 요청에 이미 한 번 이어서 시키지 않았을 때
+   (사용자: AI가 "턴테이블을 돌리는 단계와 꺾이는 컨베이어가 설계에 아예 없습니다"로 끝낸 화면 — "단계가 없으면 래더 수정해서 단계를 맞추겠다고까지 진행해야지 여기서 끝내는 게 맞냐") */
+function qaAgentDiagOnly(a) {
+  if (!a || a.state !== "done" || AGENT.fixes || !AGENT.lastText || AGENT.pushedFor === AGENT.goal || /^\(앱이 이어서\)/.test(AGENT.goal || "")) return false;   // 이어서 시킨 일은 다시 잇지 않는다
+  if (/[?？]\s*$|알려|뭐야|무엇|왜 |설명|고치지는 마|고치지 마|확인만/.test(AGENT.goal || "")) return false;
+  return /없습니다|없다|없어|없음|빠져|빠진|안 돕|안 돌|쓰지 않|안 씀|안 맞|멈춰|막혀|못 갑|못 감/.test(AGENT.lastText);
+}
 async function qaAgentTick() {
   clearTimeout(AGENT.timer);
   const r = await window.pywebview.api.qa_agent_poll(AGENT.n);
@@ -372,6 +385,13 @@ async function qaAgentTick() {
     toast(r.agent.state === "done" ? "AI가 끝냈습니다 — 보고를 보세요" : r.agent.error || "AI가 멈췄습니다", r.agent.state !== "done", 6000);
     if (typeof fixRefresh === "function") { try { await fixRefresh(); } catch (e) { /* 다음에 */ } }
     if (QA.notes.length && r.agent.state !== "stopped") { QA.typed = true; const n = QA.notes.splice(0); QA.pendingImgs = [...(QA.pendingImgs || []), ...qaNotesTakeImgs()]; qaNotesPaint(); qaAgentAsk(n.join("\n"), n.join(" / ")); }
+    else if (qaAgentDiagOnly(r.agent)) {                       // 진단만 하고 끝냄("○○ 단계가 없습니다")·고친 것 없음 → 앱이 한 번 이어서 시킨다
+      AGENT.pushedFor = AGENT.goal;
+      const found = AGENT.lastText.replace(/\s+/g, " ").slice(0, 600);
+      qaAgentLine("info", "앱: AI가 찾기만 하고 고치지 않아 이어서 고치게 합니다", Date.now() / 1000);
+      qaAgentAsk(`방금 찾은 것을 그대로 고쳐라 — 진단만 하고 끝내지 말 것. 찾은 것: "${found}". 빠진 단계·설비·컨베이어는 gxw_units로 그 설비의 할 일·센서·컨베이어를 보고 설계에 넣고(gxw_design_apply 또는 gxw_units apply · gxw_unit_setup), gxw_start로 돌려 확인한 뒤 보고할 것.`,
+        "(앱이 이어서) 찾은 것을 고치고 돌려 확인");
+    }
   }
 }
 /* QA 칸의 요청 하나(본 문제 · 래더 수정 · 조건 추가)를 도구를 쥔 AI에게 — 예전의 '수정안만 내는 AI'(design_fix)는 태그 잇기·실험을 못 해 "아무리 해달라고 해도 안 됐다"(사용자).
@@ -389,10 +409,12 @@ async function qaAgentAsk(goal, shown, full) {
   if (AGENT.on) { if (goal) qaNoteAdd(shown || goal); return; }
   if (!full && !goal) { toast("무엇을 할지 아래 칸에 적으세요 — 예: 초록 베이스는 푸셔 0으로 밀어 내 줘 / 컨베이어가 멈춰서 부품이 서 있다", true, 6000); $("#tutorInput").focus(); return; }
   AGENT.on = true; AGENT.n = 0;
-  Object.assign(AGENT, { now: "", seen: false, phase: "look", fixed: false, fixes: 0, goal: shown || goal || (full ? "공장 전체를 끝까지 돌게 맞추기" : "") });
+  Object.assign(AGENT, { now: "", seen: false, phase: "look", fixed: false, fixes: 0, lastText: "", goal: shown || goal || (full ? "공장 전체를 끝까지 돌게 맞추기" : "") });
   if (typeof mentionDetail === "function") {                  // 배치도에서 언급한 설비(@[이름]) → 그 설비의 종류·자리·장치를 글 끝에(mention.js)
     const md = mentionDetail(goal);
     if (md) { if (!shown) shown = goal; goal += md; }
+    const fl = typeof matFlowAttach === "function" && !goal.includes("[사용자가 배치도에서 정한 재료 흐름") ? matFlowAttach(goal) : "";
+    if (fl) { if (!shown) shown = goal; goal += fl; }          // "흐름도대로" 같은 말이면 화면의 흐름도 내용을 같이(matflow.js)
     setTimeout(mentionPaint, 0);
   }
   // 대기에 올려 둔 피드백에 붙어 있던 그림(QA.pendingImgs) + 입력칸에 붙여 둔 그림(paste.js) — AI가 gxw_user_images로 본다
@@ -794,7 +816,8 @@ function qaNoteAdd(text) {
    대기 줄에는 '전달됨 — 곧 읽습니다'로 남고, 읽히면(qa_agent_poll의 notes_read) 줄에서 빠져 기록에 '나'로 들어간다. AI가 읽기 전에 끝나면 그대로 남아 끝난 뒤에 이어서 시킨다(예전 방식). */
 async function qaNoteSend(text, imgs) {
   const mention = typeof mentionDetail === "function" ? mentionDetail(text) : "";
-  const r = await api("qa_agent_note", text + mention, imgs || []);
+  const flow = typeof matFlowAttach === "function" ? matFlowAttach(text) : "";       // "흐름도대로" 같은 말이면 화면의 흐름도 내용을 같이
+  const r = await api("qa_agent_note", text + mention + flow, imgs || []);
   const i = QA.notes.lastIndexOf(text.slice(0, 600));
   if (r?.ok && i >= 0) { QA.noteIds[i] = r.id; qaNotesPaint(); toast("AI에게 전달했습니다 — 하던 동작이 끝나는 대로(보통 30초 안) 읽고 반영합니다", false, 4000); }
   else toast("피드백을 대기에 올렸습니다 — AI가 지금 하는 일을 마치면 이것을 보고 고칩니다", false, 3500);
@@ -827,6 +850,15 @@ function qaItemsPaint(r) {                                   // 0.7초마다: �
   qaNotesFlush(r);
   qaPhasePaint(r);
   qaItemListPaint(items);
+  // 구조가 바뀌었다(설비를 옮김·넣음·뺌 — 장면 파일) → AI에게 흐름을 처음부터 다시 짜게(한 번만). AI가 일하는 중이면 끝난 뒤에.
+  // (사용자: "구조를 조금 바꾸니까 흐름도가 완전히 망가졌다 — QA에서 구조를 바꾸면 다시 흐름도를 AI가 짜도록")
+  if (r?.repair_note) { toast(r.repair_note, false, 8000); qaAgentLine("info", "앱: " + r.repair_note, Date.now() / 1000); }
+  const sc = r?.structure_changed;
+  if (sc && sc.id !== QA.structDone && !AGENT.on && !AGENT.started) {
+    QA.structDone = sc.id;
+    qaAgentLine("info", `앱: 공장 구조가 바뀌었습니다(설비 ${sc.n}개) — AI가 바뀐 배치로 흐름을 다시 짭니다`, Date.now() / 1000);
+    qaAgentAsk(sc.text, `구조가 바뀜(설비 ${sc.n}개) — 흐름을 처음부터 다시 짜기`);
+  }
   if (r?.run && r?.m0 && !r.agent_hold) qaItemAuto(items);     // 밖의 AI가 조작 중이면 자동 고치기는 쉰다
   if (r?.run && r?.m0 && typeof qaPaceAuto === "function") qaPaceAuto(r);      // 원료가 공정보다 빨라 아이템이 쌓이면 Emitter 간격을 스스로 맞춘다(trig.js)
   const cur = QA.item != null && items.find((it) => it.id === QA.item && !it.done);

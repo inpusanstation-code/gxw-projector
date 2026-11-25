@@ -423,7 +423,7 @@ def speed_applied(pid: int | None = None):
     return True if n >= 2 else False if n == 1 else None
 
 
-def send_key(vk: int, hold: float = 0.3, pid: int | None = None) -> None:
+def send_key(vk: int, hold: float = 0.3, pid: int | None = None, mods=()) -> None:
     """Factory IO 창에 키 하나를 누른다(진짜 키보드 입력 SendInput — 창 메시지(PostMessage)로 보낸 키는 Factory IO가 받지 않았다).
     잠깐 Factory IO 창을 앞으로 가져와 누르고, 앞에 있던 창으로 돌려놓는다. 이 PC에서 확인: B(배속 적용)는 0.06초 누르면 놓치고 0.3초면 먹는다."""
     import time
@@ -448,8 +448,9 @@ def send_key(vk: int, hold: float = 0.3, pid: int | None = None) -> None:
     class INPUT(ctypes.Structure):
         _fields_ = [("type", wt.DWORD), ("u", UN)]
 
-    def press(flags):
-        i = INPUT(1, UN(ki=KI(vk, u.MapVirtualKeyW(vk, 0), flags, 0, 0)))
+    def press(flags, key=None):
+        k = vk if key is None else key
+        i = INPUT(1, UN(ki=KI(k, u.MapVirtualKeyW(k, 0), flags, 0, 0)))
         u.SendInput(1, ctypes.byref(i), ctypes.sizeof(INPUT))
 
     u.GetForegroundWindow.restype = ctypes.c_void_p
@@ -473,9 +474,15 @@ def send_key(vk: int, hold: float = 0.3, pid: int | None = None) -> None:
         raise ViewError("Factory IO 창을 앞으로 가져오지 못해 키를 누르지 않았습니다 — Factory IO 창을 한 번 누른 뒤 다시 하세요")
     try:
         time.sleep(0.5)                                      # 창이 앞으로 온 직후의 키는 놓친다
+        for m in mods:                                       # 함께 누를 키(Alt = 0x12 …) — 먼저 누르고 나중에 뗀다
+            press(0, m)
+            time.sleep(0.05)
         press(0)
         time.sleep(hold)
         press(2)                                             # KEYEVENTF_KEYUP
+        for m in reversed(mods):
+            time.sleep(0.05)
+            press(2, m)
         time.sleep(0.15)
     finally:
         back = prev if prev and prev != hwnd else own_window()      # 누르기 전에 Factory IO가 앞이었으면 앱으로 돌아간다

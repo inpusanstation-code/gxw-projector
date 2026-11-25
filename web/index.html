@@ -664,7 +664,7 @@
     <div class="sc-mapbox" id="scMapBox" hidden>
       <div class="sc-mapbar"><b>배치도</b><span class="sp-hint">위에서 본 그림 · 휠 = 확대, 끌기 = 이동, 설비를 누르면 그 입출력만, 우클릭 = 그 자리에 카메라 추가</span><span class="grow"></span>
         <button class="sp-mini fio-refresh" data-fiorefresh title="Factory IO를 닫고 이 장면을 다시 연 뒤, Modbus 서버가 뜨면 앱 연결 → 실행(▶) → 연동 확인까지 한 번에 한다 — 장면 파일을 고친 뒤(제어 태그·카메라) 누르세요">⟳ Factory IO 새로 고침</button>
-        <button class="sp-mini" data-mapcams title="배치도의 카메라 표시: 흐리게(기본 — 흐름·설비를 가리지 않게) → 또렷이 → 숨김">카메라 흐리게</button><button class="sp-mini" id="scMapRot" title="배치도를 90° 돌린다 (Factory IO에서 보는 방향과 맞추기)">돌리기</button><button class="sp-mini" id="scMapFlip" title="좌우를 뒤집는다">뒤집기</button><button class="sp-mini" id="scMapFit" title="전체 보기">전체</button></div>
+        <button class="sp-mini map-tog" data-mfscene title="Emitter가 내는 재료마다 길을 배치도에 그립니다 — 집게(결합·싣기)·분류·창고(적재)를 고르고, [✏ 선 긋기]로 설비에서 설비로 끌어 길을 잇습니다">재료 흐름</button><button class="sp-mini" data-mapcams title="배치도의 카메라 표시: 흐리게(기본 — 흐름·설비를 가리지 않게) → 또렷이 → 숨김">카메라 흐리게</button><button class="sp-mini" id="scMapRot" title="배치도를 90° 돌린다 (Factory IO에서 보는 방향과 맞추기)">돌리기</button><button class="sp-mini" id="scMapFlip" title="좌우를 뒤집는다">뒤집기</button><button class="sp-mini" id="scMapFit" title="전체 보기">전체</button></div>
       <svg id="scMap" class="sc-map" xmlns="http://www.w3.org/2000/svg"></svg>
       <div class="sc-cambar" id="scCamBar"></div>
     </div>
@@ -687,6 +687,7 @@
         <div id="scAutoWhy" class="sc-autowhy" hidden></div>
         <div id="scBranches" class="sc-branches" hidden></div>
         <div id="scSpec"></div>
+        <div id="scCont" class="sc-autowhy sc-cont" hidden></div>
         <div class="sc-fix"><label>흐름 고치기 — 바꿀 점을 말로 적으면 AI가 위 설계를 고칩니다
           <textarea id="scFix" class="clearable" rows="2" placeholder="예: 불량(QC 무게가 500 미만)은 QC 분류기에서 리젝트 컨베이어로 보내 줘. 가공기는 부품이 들어오면 Start를 2초 켜고 끝날 때까지 기다려."></textarea></label>
           <button class="btn small" id="scFixBtn">AI로 흐름 고치기</button><button class="btn small" id="scFixUndo" hidden title="AI가 고치기 전의 설계로">고치기 전으로</button></div>
@@ -783,12 +784,15 @@
 <script src="opt.js"></script>
 <script src="moveflow.js"></script>
 <script src="flowedit.js"></script>
+<script src="matflow.js"></script>
+<script src="mapfloat.js"></script>
 <script src="mapfind.js"></script>
 <script src="stackerui.js"></script>
 <script src="tplui.js"></script>
 <script src="mention.js"></script>
 <script src="reflink.js"></script>
 <script src="qacompose.js"></script>
+<script src="scenelayout.js"></script>
 
 </body>
 </html>

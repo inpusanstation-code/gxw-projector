@@ -136,6 +136,26 @@ AGENT_TOOLS = [
     ("gxw_fio_speed", "setup", "Factory IO 배속: 지금 Time Scale 태그 값(실제로 도는 빠르기 — PC가 못 따라가면 정해 둔 배속보다 낮게 나온다)·설정 fio_speed·화면의 배속 단추가 켜져 있는지(speed_applied)를 읽는다. "
      "apply=true면 설정대로 맞춘다(필요하면 B 키 — Factory IO 창을 잠깐 앞으로 가져온다), value(1~4)를 주면 설정도 바꾼다. samples초 동안 Time Scale을 여러 번 읽어 평균·최소·최대도 준다.",
      {"apply": {"type": "boolean", "default": False}, "value": {"type": "integer"}, "samples": {"type": "number", "default": 5}}, ()),
+    ("gxw_flow_rebuild", "control", "**사용자가 처음부터 다시 짜 달라고 할 때만.** 구조가 조금 바뀐 것은 지금 설계를 고쳐 맞출 것(다듬은 분류·시간·단계를 버리지 않게). 바뀐 배치에서 흐름을 처음부터 다시 잡아 래더까지 만든다 — 앱이 잡은 흐름 + 설비 표준(조립·옮겨 싣기·창고·가공기·분류·RFID·턴테이블·벨트). "
+     "장면에 없어진 장치는 매핑·설계에서 먼저 치운다. 예전 단계·줄은 버리고(구조가 바뀌면 맞지 않는다) 시작/정지 단추·화면 설정만 물려받는다. 되돌리기에 쌓인다. 그 뒤 gxw_units로 확인 → gxw_start로 돌려 다듬는다.", {}, ()),
+    ("gxw_units", "control", "**설비·센서마다 할 일 — 공장을 맡으면 맨 먼저 읽을 것.** 설비마다: 종류(조립·옮겨 싣기·창고·푸셔·멈춤 날·리프트) · 할 일 · 제 출력/되돌림 신호 · "
+     "쓰는 센서(뜻: 받는 자리·얹을 자리·집는 자리·놓는 자리·도크 …) · 쓰는 컨베이어 · 표준 순서 · 지금 설계가 지키는가(status ok|fix|unused, issue). "
+     "센서마다: 놓인 벨트 · 어느 설비의 것 · 흐름이 여기서 부품을 세우는가(stop). name과 apply: true면 그 설비 하나를 표준대로 이어 래더 다시(조립·옮겨 싣기·창고; 푸셔·멈춤 날·리프트는 gxw_routine). "
+     "unused·fix인 설비는 그 할 일대로 이을 것 — 푸셔는 무엇을 밀지(불량 기준)를 정해 gxw_routine/gxw_sort로.",
+     {"name": {"type": "string"}, "apply": {"type": "boolean", "default": False}, "sensors": {"type": "boolean", "default": False}}, ()),
+    ("gxw_unit_setup", "control", "**설비의 목적대로 한 번에 맞추기 — 먼저 이것부터.** 앱이 장면에서 알아본 설비마다 정해진 일을 표준 순서로 잇는다(AI가 다시 짤 필요 없음): "
+     "조립 스테이션(받는 부품 붙잡기 → 얹을 부품 도착·붙잡기 → 집힘 확인 → 얹기 → 풀고 내보내기) · 옮겨 싣기(받침 한 장 부르기 → 옮길 부품 붙잡기(정렬) → 집힘 확인 → 놓을 자리 위 → 놓기 → 제자리) · "
+     "흐름의 벨트(서야 할 센서까지는 늘 돎) · 연속 투입. 인자 없이 = 무엇을 알아봤고 무엇을 바꿀지(바꾸지 않음), apply: true = 설계에 넣고 래더 다시. 그 뒤 gxw_start로 확인.",
+     {"apply": {"type": "boolean", "default": False}}, ()),
+    ("gxw_station", "control", "**조립 스테이션**(같은 이름의 집게 + 위치 결정기 + 자리 센서 — 앱이 알아본다): 받는 부품을 바에 붙여 붙잡고 → 얹을 부품이 올 때까지 기다려 붙잡고 → 집힌 것(Item detected)을 확인해 얹고 → 풀어 내보내는 것이 기본. "
+     "인자 없이 = 스테이션 목록·장치·표준 순서와 설계가 기본을 어기는 곳(두 줄이 나눠 맡음 · 기다리지 않는 신호). apply: true(name 없으면 어기는 스테이션 모두) = 설계에서 그 스테이션을 표준 조립 줄 하나로 바꾸고 래더를 다시 만든다"
+     "(받는 쪽 줄의 조립 부분을 바꾸고 뒤는 잇는다 · 얹을 부품을 나르는 줄은 자리가 비면 그 자리까지만). 그 뒤 gxw_start로 확인.",
+     {"apply": {"type": "boolean", "default": False}, "name": {"type": "string"}}, ()),
+    ("gxw_continuity", "control", "**끊김 점검 — 공장은 끊임없이 돈다.** 서도 되는 이유는 ① 공정(설비에서 일함) ② 병목(다음 자리가 참)뿐이다. "
+     "답: design(설계에서 이유 없이 서는 곳 — 연속 투입 꺼짐 · 흐르기만 하는 컨베이어가 단계에서만 켜짐 · 부품 하나만 따라가는 긴 줄) · "
+     "live(공장이 돌고 있으면 지금 서 있는 줄마다 이유 판정: bottleneck 다른 줄을 기다림 / process 설비 신호를 기다림 / idle 이유 없이 섬 — 부품을 옮길 설비가 꺼짐) · next(할 일). "
+     "fix: true면 AI 없이 고칠 수 있는 것(연속 투입 켜기 · 흐르기만 하는 컨베이어를 cont_outs에)을 설계에 넣고 래더를 다시 만든다 — 그 뒤 gxw_start로 확인. 긴 줄은 gxw_split_line.",
+     {"fix": {"type": "boolean", "default": False}, "stall": {"type": "number", "default": 10}}, ()),
     ("gxw_split_line", "control", "연속 투입용: 긴 줄 하나(line 0 = 본 흐름, n = 병렬 줄 n)를 구간으로 나눠 구간마다 따로 도는 순서 회로로 바꾸고 래더를 다시 만든다. "
      "순서 회로는 줄마다 부품 하나만 따라가서, 줄이 길면 그 앞의 롤러·컨베이어가 첫 부품만 보내고 한 바퀴 내내 선다 — 나누면 구간이 끝나는 대로 다음 부품을 받는다. "
      "at = 새 구간이 시작하는 단계 번호들(1부터; 그 앞 단계가 센서 켜짐을 기다려야 한다 — 그 센서가 새 구간의 시작 지점). 앞 구간은 부품을 넘기기 전에 다음 구간이 빌 때까지 기다린다. "
@@ -179,10 +199,10 @@ AGENT_TOOLS = [
      "한 번 된 것으로 '고쳤다'고 하지 말고 이것으로 몇 번 중 몇 번 되는지 볼 것(부품이 돌아 오는 정도처럼 실행마다 달라지는 것이 많다). shots=true면 실행마다 camera로 한 장씩 찍어 바둑판으로 돌려준다.",
      {"until": {"type": "object"}, "runs": {"type": "integer", "default": 3}, "wait": {"type": "number", "default": 120},
       "camera": {"type": "integer"}, "shots": {"type": "boolean", "default": False}}, ("until",)),
-    ("gxw_watch", "control", "seconds(많아야 90) 동안 지켜보며 바뀐 순간을 적어 돌려준다: 줄의 단계가 넘어간 때, 끝까지 간 횟수, devices에 적은 장치의 변화. "
+    ("gxw_watch", "control", "seconds(많아야 90) 동안 지켜보며 바뀐 순간을 적어 돌려준다: 줄의 단계가 넘어간 때, 끝까지 간 횟수, devices에 적은 장치의 변화. **문제가 보이면(줄이 센서를 기다리며 stall초(기본 15) 넘게 섬 · 아이템 멈춤/사라짐 · 헛도는 설비) 곧바로 돌아와 problem을 준다 — 그때는 더 지켜보지 말고 바로 고친다.** "
      "until{device, value}를 주면 그 값이 되는 즉시, stop_plc=true면 그때 PLC를 STOP에 두고 컨베이어 출력을 끈 뒤 돌아온다(제품을 그 자리에 세워 두고 손으로 실험할 때).",
      {"seconds": {"type": "number", "default": 30}, "devices": {"type": "array", "items": {"type": "string"}},
-      "until": {"type": "object"}, "stop_plc": {"type": "boolean", "default": False}}, ()),
+      "until": {"type": "object"}, "stop_plc": {"type": "boolean", "default": False}, "until_problem": {"type": "boolean", "default": True}, "stall": {"type": "number", "default": 15}}, ()),
     ("gxw_pulse", "control", "설비를 직접 움직여 본다: device를 value(기본 켬)로 seconds(기본 2) 동안 강제하고, 그동안과 푼 뒤 1초 동안 바뀐 센서를 돌려준다. keep=true면 풀지 않고 둔다(gxw_force로 푼다). "
      "PLC가 STOP이어도 된다(STOP에서는 래더가 방해하지 않는다 — 원인을 찾을 때는 STOP에서 하나씩).",
      {"device": {"type": "string"}, "value": {"type": ["boolean", "integer"], "default": True}, "seconds": {"type": "number", "default": 2}, "keep": {"type": "boolean", "default": False}}, ("device",)),
@@ -422,6 +442,14 @@ class AgentTools:
                "stackers": [{"path": f"stackers.{s}", "name": st["name"], "target": st["target"], "cells": st["cells"], "cols": st["cols"], "rows": st["rows"], "order": st["order"],
                              "zones": [{"name": z["name"], "slots": __import__("stacker").slots_text(z["slots"]), "when": z.get("when")} for z in st["zones"]],
                              "store": st.get("store"), "retrieve": st.get("retrieve")} for s, st in enumerate(norm.get("stackers") or [])]}
+        try:                                         # 끊김 점검(flowrules — 공정·병목 말고 이유 없이 서는 곳) — PLAYBOOK의 기본 원칙
+            import flowrules
+            c = flowrules.check(spec, self._lay())
+            out["unit_roles"] = flowrules.roles_text(self._lay())[:12000]          # 설비의 목적·표준 순서(이 장면의 장치 이름으로)
+            out["continuity"] = {"issues": [i["text"] for i in c["issues"]], "stops": c["stops"],
+                                 "fix": "AI 없이 고칠 것: feed_cont true + stops를 cont_outs에(gxw_design_apply) · 긴 줄은 gxw_split_line"} if c["issues"] else {"issues": []}
+        except Exception:  # noqa: BLE001
+            pass
         return out
 
     def gxw_ref(self, a):
@@ -1045,6 +1073,7 @@ class AgentTools:
         self._ok(api.apply_il(built["il"]), "적용")
         api.save_edit()
         api.scene_spec_save(scene, new)
+        api._clamp_line_steps(new)                    # 단계 수가 줄어든 줄이 없는 단계에서 서지 않게
         api._fix_undo.append({"il": now, "edited": was_edited, "values": {}, "summary": "AI 자율 QA: " + str(a.get("note") or "설계 고침")[:80], "spec": spec, "scene": scene})
         del api._fix_undo[:-10]
         api._part_cache = api._qa_cache = None
@@ -1165,9 +1194,12 @@ class AgentTools:
         if not a.get("apply"):
             return out
         scene = self._scene()
-        sets = factoryio.read_settings(scene)
+        import matflow
+        from pathlib import Path as _P
+        sets = matflow.mark_locked(factoryio.read_settings(scene), _P(__file__).resolve().parent / "data", scene)
         ids = set(a.get("emitters") or [])
-        ems = [it for it in sets["items"] if it["kind"] == "emitter" and (it["id"] in ids if ids else (it.get("parts") and str(it["values"].get("UpTo")) == "0"))]
+        ems = [it for it in sets["items"] if it["kind"] == "emitter" and (it["id"] in ids if ids else (it.get("parts") and str(it["values"].get("UpTo")) == "0" and not it.get("locked")))]
+        out["locked"] = [f"{it['id']} {it.get('name')} (사용자가 간격을 정함 — 건드리지 않음)" for it in sets["items"] if it.get("locked")]
         if not ems:
             raise ToolError("바꿀 원료 Emitter가 없습니다")
         ch = factoryio.clean_setting_changes(sets, [{"id": it["id"], "field": f, "value": interval} for it in ems for f in ("MinTimeToEmit", "MaxTimeToEmit")])
@@ -1314,6 +1346,135 @@ class AgentTools:
                    note="Time Scale 태그는 Factory IO가 실제로 도는 빠르기다 — 배속 단추가 켜져 있는데 설정보다 낮으면 PC(그래픽)가 그 배속을 못 따라가는 것")
         return out
 
+    def gxw_flow_rebuild(self, a):
+        """바뀐 배치에서 흐름을 처음부터(Api.design_rebuild)"""
+        import flowrules
+        from mcp_server import ToolError
+        self._need_project()
+        r = self.api.design_rebuild()
+        if not r.get("ok"):
+            raise ToolError(r.get("error") or "흐름을 다시 잡지 못했습니다")
+        scene, spec = self.api._design()
+        m = flowrules.unit_map(spec or {}, self._lay())
+        return {"done": r.get("did") or [], "units": [{"name": u["name"], "kind": u["kind"], "status": u["status"], "issue": u["issue"]} for u in m["units"]],
+                "next": "gxw_units로 unused·fix·ai인 설비를 할 일대로 잇고 → gxw_start로 처음부터 돌려 확인(문제가 보이면 그 자리부터 고침)"}
+
+    def gxw_units(self, a):
+        """설비·센서마다 할 일(flowrules.unit_map) / name + apply면 그 설비 하나를 표준대로"""
+        import flowrules
+        from mcp_server import ToolError
+        self._need_project()
+        scene, spec = self.api._design()
+        if not scene:
+            raise ToolError(spec)
+        lay = self._lay()
+        out = {}
+        if a.get("apply"):
+            if not a.get("name"):
+                raise ToolError("어느 설비를 이을지 name을 주세요(gxw_units의 units[].name)")
+            r = self.api.design_unit_apply(a["name"])
+            if not r.get("ok"):
+                raise ToolError(r.get("error") or "잇지 못했습니다")
+            out["done"] = r.get("did") or []
+            scene, spec = self.api._design()
+        m = flowrules.unit_map(spec, lay)
+        units = m["units"] if not a.get("name") else [u for u in m["units"] if u["name"] == a["name"]]
+        out["units"] = units
+        if a.get("sensors") or a.get("name"):
+            out["sensors"] = m["sensors"] if not a.get("name") else [s for s in m["sensors"] if s["unit"] == a["name"]]
+        else:
+            out["sensors_note"] = f"센서 {len(m['sensors'])}개 — sensors: true로 센서마다(벨트 · 설비 · 서는 자리) 본다"
+        return out
+
+    def gxw_unit_setup(self, a):
+        """설비의 목적대로 한 번에(flowrules.unit_setup) — 미리 보기 / apply"""
+        import flowrules
+        from mcp_server import ToolError
+        self._need_project()
+        scene, spec = self.api._design()
+        if not scene:
+            raise ToolError(spec)
+        lay = self._lay()
+        out = {"stations": [s["name"] for s in flowrules.stations(lay)],
+               "transfers": [{"name": t["name"], "pick": t["pick"]["place"], "clamp": t["pick"]["clamp"], "drop": t["drop"]["place"], "carrier": t["drop"]["carrier"]} for t in flowrules.transfers(lay)]}
+        if a.get("apply"):
+            r = self.api.design_units_apply()
+            if not r.get("ok"):
+                raise ToolError(r.get("error") or "맞추지 못했습니다")
+            out["done"] = r.get("did") or [r.get("note")]
+        else:
+            out["would_do"] = flowrules.unit_setup(spec, lay, float(self.api._settings.get().get("fio_speed", 4) or 1))[1] or ["바꿀 것 없음"]
+        return out
+
+    def gxw_station(self, a):
+        """조립 스테이션 목록·점검 / apply면 표준 조립 줄로 바꾸기(flowrules.apply_station)"""
+        import flowrules
+        from mcp_server import ToolError
+        self._need_project()
+        scene, spec = self.api._design()
+        if not scene:
+            raise ToolError(spec)
+        out = {}
+        if a.get("apply"):
+            r = self.api.design_station_apply(a.get("name") or None)
+            if not r.get("ok"):
+                raise ToolError(r.get("error") or "바꾸지 못했습니다")
+            out["done"] = r.get("did") or [r.get("note")]
+            scene, spec = self.api._design()
+        lay = self._lay()
+        out["stations"] = [{"name": s["name"], "devices": {k: s[k] for k in ("z", "x", "grab", "det", "mz", "mx", "leave")}, "recv": s["recv"], "pick": s["pick"],
+                            "standard": [x["name"] for x in flowrules.station_line(s)["steps"]]} for s in flowrules.stations(lay)]
+        out["issues"] = [i["text"] for i in flowrules.station_issues(spec, lay)] or ["모든 조립 스테이션이 기본 순서를 지킴"]
+        return out
+
+    def gxw_continuity(self, a):
+        """끊김 점검(flowrules) + 지금 서 있는 줄의 이유 판정 + (fix면) AI 없이 고치기"""
+        import flowrules
+        from mcp_server import ToolError
+        self._need_project()
+        scene, spec = self.api._design()
+        if not scene:
+            raise ToolError(spec)
+        out = {}
+        if a.get("fix"):
+            self._need_level("control") if hasattr(self, "_need_level") else None
+            r = self.api.design_continuous_apply()
+            if not r.get("ok"):
+                raise ToolError(r.get("error") or "고치지 못했습니다")
+            out["fixed"] = r.get("did") or [r.get("note") or "고칠 것 없음"]
+            scene, spec = self.api._design()
+        c = flowrules.check(spec, self._lay())
+        out["design"] = [i["text"] for i in c["issues"]] or ["설계에서 이유 없이 서는 곳은 찾지 못함"]
+        live = []
+        try:
+            st = self.api.qa_state()
+            stall = float(a.get("stall") or 10)
+            for l in st.get("lines") or [] if st.get("run") and st.get("m0") else []:
+                w = l.get("wait") or {}
+                if not (1 <= l.get("k", 0) <= l.get("n", 0)) or w.get("type") == "time" or l.get("secs", 0) < stall:
+                    continue
+                outs = l.get("outs") or []
+                dev = str(w.get("dev") or "").upper()
+                if w.get("type") == "cmp" and re.match(r"^D(2\d\d|3\d\d|4\d\d|5\d\d|6\d\d|7\d\d)$", dev):
+                    why, kind = "다른 줄(구간)이 비기를 기다림 — 병목. 그 줄이 오래 안 비면 그 줄을 고칠 것", "bottleneck"
+                elif not outs or not any(o.get("on") for o in outs):
+                    why, kind = "이 단계는 부품을 옮길 설비를 켜지 않았다(꺼짐) — 이유 없이 서 있다. outs에 그 구간 컨베이어를 넣거나 cont_outs로", "idle"
+                else:
+                    why, kind = f"설비 신호 {w.get('name') or ''} {dev}를 기다림 — 공정일 수 있다. 부품이 그 센서에 못 닿고 있으면 고장(화면·gxw_lost로 확인)", "process"
+                live.append({"line": l.get("name"), "step": f"{l['k']}/{l['n']} {l.get('step', '')}", "secs": int(l.get("secs", 0)), "kind": kind, "why": why})
+        except Exception:  # noqa: BLE001
+            pass
+        out["live"] = live or ["지금 이유 없이 오래 서 있는 줄 없음(또는 공장이 안 돎)"]
+        nxt = []
+        if c["stops"] or not spec.get("feed_cont"):
+            nxt.append("gxw_continuity fix: true")
+        if any(i["kind"] == "long" for i in c["issues"]):
+            nxt.append("긴 줄은 gxw_split_line으로 설비·구역마다 나눔")
+        if any(isinstance(x, dict) and x["kind"] == "idle" for x in live):
+            nxt.append("idle 줄: 그 단계의 outs/until을 gxw_design_apply로 고친 뒤 gxw_start")
+        out["next"] = nxt or ["끊김 없음 — gxw_watch로 끝까지 간 횟수가 느는지 확인"]
+        return out
+
     def gxw_split_line(self, a):
         import flowauto
         from mcp_server import ToolError
@@ -1396,6 +1557,14 @@ class AgentTools:
         devs = [str(d).upper() for d in a.get("devices") or []] + ([until[0]] if until else [])
         t0, last, log = time.time(), self._read(devs), []
         prev = None
+        # 문제가 보이면 곧바로 돌아온다(사용자: "공장을 지켜본다는데 대체 저 꼴 나고 있는 걸 왜 가만히 지켜본다는 건데") — 줄이 센서를 기다리며 stall초 넘게 섬 ·
+        # 아이템이 멈춤/사라짐 · 헛도는 설비. watch를 시작할 때 이미 서 있던 것은 처음 한 번은 바로 알린다(그것부터 고칠 것).
+        def _nm(x):
+            return x.get("name", "") if isinstance(x, dict) else str(x or "")
+        stall = max(5.0, float(a.get("stall") or 15))
+        watch_problems = a.get("until_problem", True)
+        problem = []
+        st = {}
         while time.time() - t0 < sec:
             st = api.qa_state()
             cur = [(l.get("k"), l.get("done")) for l in st.get("lines") or []] if st.get("ok") else []
@@ -1404,12 +1573,26 @@ class AgentTools:
                     if prev is None or q >= len(prev) or prev[q] != cur[q]:
                         log.append({"t": round(time.time() - t0, 1), "line": l.get("name"), "k": l.get("k"), "n": l.get("n"), "step": l.get("step"), "done": l.get("done")})
                 prev = cur
+            if watch_problems and st.get("ok"):
+                problem = [f"'{l.get('name')}' {l.get('k')}/{l.get('n')}단계 '{l.get('step', '')}'에서 {int(l.get('secs', 0))}초째 섬 — 기다리는 것: "
+                           f"{(l.get('wait') or {}).get('name') or ''} {(l.get('wait') or {}).get('dev') or ''}"
+                           for l in st.get("lines") or [] if 1 <= (l.get("k") or 0) <= (l.get("n") or 0)
+                           and (l.get("wait") or {}).get("type") not in (None, "time") and (l.get("secs") or 0) >= stall]
+                problem += [f"아이템 {it.get('id')} — {it.get('state')}: {it.get('lost_why') or ''} ({_nm(it.get('at'))} → {_nm(it.get('next'))})"
+                            for it in st.get("items") or [] if it.get("state") in ("stopped", "lost")][:6]
+                problem += [f"헛도는 설비: {t.get('text') or t}" for t in (st.get("timing") or [])[:4]]
+                if problem:
+                    break
             log += self._changes(0.25, last, names, t0, until)
             if until and last.get(until[0]) == until[1]:
                 break
             if self._note_waiting():                          # 사용자가 방금 피드백을 보냈다 — 더 기다리지 않고 돌아가 읽게 한다
                 break
         out = {"seconds": round(time.time() - t0, 1), "events": log[-160:], "reached": bool(until and last.get(until[0]) == until[1]) if until else None}
+        if problem:
+            out["problem"] = problem
+            out["next"] = ("문제가 보여 지켜보기를 멈추고 돌아왔다 — 더 지켜보지 말고 지금 고칠 것: gxw_units·gxw_lost로 그 자리의 설비·센서를 보고 → 설계를 고치고(gxw_design_apply) → gxw_start로 다시 돌려 확인. "
+                           "(지켜보기만 필요하면 until_problem: false)")
         if self._note_waiting():
             out["cut_short"] = "사용자의 새 피드백이 와서 일찍 돌아왔다(아래) — 읽고 나서 필요하면 다시 지켜볼 것"
         if a.get("stop_plc") and (not until or out["reached"]):

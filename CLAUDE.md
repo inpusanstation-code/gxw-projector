@@ -425,6 +425,21 @@
   붙이기 전 모양은 `data/fio_embed.json` → 앱이 갑자기 꺼지면 다음에 켤 때 `fioembed.recover`가 되돌린다(확인: 강제 종료 → 다시 켜기 → 테두리·최대화 복구). Factory IO가 전체 화면(테두리 없는 창)이면 붙이지 않는다.
   **이 PC에서 확인**: 붙이기 · 끄기 · 다시 켜기 · 창이 열리면 숨고 닫히면 돌아옴 · 앱이 다른 프로그램 뒤에 있어도 같이 붙어 있음. **사용자가 직접 마우스로 돌려 본 것은 아님**(창이 진짜 창이니 될 것). 붙어 있는 동안 그림 위의 앱 기능(눌러서 아이템 짚기 `qaVideoClick` · 끌어서 저장 카메라 넘기기)은 안 먹는다(진짜 창이 덮는다) — 그 기능이 필요하면 [진짜 화면]을 끈다.
   AI 도구 **gxw_camera_mouse**(`fioview.mouse_gesture` — 진짜 마우스로 rotate·pan·zoom 뒤 화면을 찍어 줌; 잠깐 Factory IO를 맨 위로 올리고 커서를 옮겼다 되돌린다 · 민감해서 dx 20~60부터). 영상의 목표 `fiostream.FPS` 30. gxw_app_view `open: fio|dock|embed_on|embed_off`. tests/test_embed.py.
+- **래더 만들기 창에도 진짜 화면**(2026-11-25, 사용자: "레더 생성 부분 화면도 qa처럼 factory io 앱 자체를 이식한 상태가 되게"): embed.js `embTarget` — `#sceneDlg`가 열려 있고 다른 창이 없으면 그 창의 `.sc-view`가 붙일 자리
+  (그 밖의 dialog가 열려 있으면 숨김, 예전처럼 Factory IO 화면 창 `.fv-body`는 창이 하나도 없을 때). 붙어 있는 동안 `body.sc-embedded` — `scLiveTick`이 찍기를 멈추고, 화면 칸을 52%로 키우고 저장 카메라 고르기·만들기를 숨긴다.
+  미리보기에서 가짜 fio_embed로 확인(열면 그 칸의 네모를 보냄 · 다른 창이 뜨면 null · 닫으면 null). **실제 앱에서 붙는 모습은 확인 전.**
+  주의: **미리보기에서 pywebview.api에 대입해도 가짜로 안 바뀐다**(api가 매번 새로 만들어지는 Proxy) — `window.pywebview = {api: new Proxy(…)}`로 통째로 바꿀 것. 안 그러면 미리보기의 Api가 진짜 Factory IO 창에 fio_embed를 부른다.
+  **Factory IO가 전체 화면(테두리 없는 1920×1080)이면 붙지 않았다**(사용자: "앱 자체를 이식했으면 마우스 컨트롤도 자유롭게 해줘야" — 찍은 영상만 보였다) →
+  `fioembed.Embed._attach`가 **Alt+Enter를 한 번** 진짜 키로 눌러 창 모드로 바꾼 뒤 붙인다(`fioview.send_key(…, mods=(0x12,))` — 이 PC에서 확인: 누르자 곧바로 창 모드가 되고 켜져 있던 앱이 래더 만들기 창에 붙임),
+  `saved.full`이면 뗄 때 다시 Alt+Enter로 전체 화면. 토글이라 Embed 하나에 한 번만 누른다.
+  **확인·알림 창(confirm·alert·prompt)이 진짜 창에 가려 잘렸다**(사용자: "메시지가 잘려 보이잖아" → 숨기는 안에 "factoryio 창을 앱 뒤로 숨기면 화면이 안 나오잖아"):
+  embed.js가 세 함수를 감싸 `embDodge` — 띄우기 직전에 메시지 자리(앱 위쪽 가운데 ±250 px, 높이 = 150 + 줄 수 × 21)와 겹치면 Factory IO 창의 **위쪽만 그 아래로 내린 네모**를 보내고 0.18초 기다린 뒤 띄운다
+  (pywebview의 api 호출은 postMessage로 바로 나가 confirm이 막아도 파이썬이 받는다), 닫히면 원래 자리로. 남는 높이가 120 px 미만일 때만 잠깐 뒤로. **실제 앱에서 메시지 창으로 확인 전.**
+- `web/scenelayout.js` — **래더 만들기 창 오른쪽을 흐름 위주로**(2026-11-25, 사용자: "레더 생성 단계도 좀 직관적으로 버튼 정리, 흐름 위주로 레더를 생성·조정할 수 있도록 메뉴를 정리"): 켤 때 요소를 옮긴다(id·처리기 그대로 — qacompose.js와 같은 방식).
+  맨 위(붙박이) = 장면 파일 + 걸음 띠 `[data-scxstep]`(① 흐름 잡기 → ② 흐름 고치기 → ③ 래더 만들기 → ④ 열고 QA — 설계·결과로 지금 걸음을 칠함, 누르면 그 자리로) + 탭 `[data-scxtab]`
+  흐름(자동으로 잡기 · 앱이 잡은 흐름 `#scAutoWhy` · 말로 고치기 `.sc-fix`(파랑 상자) · 접힌 'AI로 만들 때 덧붙일 말' `#scGoal` · 접힌 설명) / 단계 `#scSpec`(N줄·단계 수) / 분기·옮기는 설비 `#scBranches` / 입출력 / 만든 래더 `#scResult`(보이게 되면 저절로 이 탭).
+  아래 줄 = [③ 래더 만들기: AI로 채워서 만들기 · 설계 그대로 만들기] [④ 프로젝트로 열고 QA 시작 · 열기만] · 닫기. `#scSpecBox` details는 없어졌다. 탭은 `gx_sc_tab`.
+  미리보기에서 탱크 공장 장면으로 탭·걸음 띠·단계 탭 확인. **실제 앱에서는 다시 읽은 뒤 확인 전**(그때 AI가 래더를 쓰는 중이었다).
 - **지금 화면을 단추 하나로 AI 채팅에**(2026-11-25, 사용자: "유저가 화면을 조정해서 버튼을 누르면 그 화면이 곧바로 ai qa채팅창 입력창으로 … 윈도우 스크린샷 기능을 안 써도 되게"):
   Factory IO 화면 창의 **[📷 이 화면을 AI에게]** `#fvShotBtn`(영상 바로 위 줄 `.fv-hint`의 오른쪽 — 사용자: "factory io 화면 주변에 있는 게 맞다") → paste.js `shotFromFio` = `Api.fio_view(1600)`(진짜 화면으로 붙어 있어도 그 창을 그대로 찍는다)의 그림을 `SHOTS.list`에 → 해설 패널을 열고 입력칸에 커서.
   4장까지 이어 붙임(구도를 바꿔 가며), 그 뒤는 붙여넣은 그림과 같은 길(`qaAgentAsk`의 images → gxw_user_images). gxw_app_view `open: shot`. **이 PC에서 확인**: Twin-Cell 화면에서 두 번 → 입력칸 위에 그 화면 두 장.
@@ -600,6 +615,211 @@
   모양: 맨 위 한 줄(무엇을 하는 곳인지) + 세 걸음(저장 → 복사 → 고친 것 반영) + 예 → **저장한 공정** 카드(이름 · 한 줄 요약 · [복사할 곳 찾기], 줄·설비 목록은 접음 `details.tpl-more`)
   → 복사할 곳 목록("필요한 설비 N대를 모두 찾음" / "이미 다른 공정이 쓰는 설비" / "설비가 모자람 — 빠진 설비: …") → **복사해 쓴 곳** → **＋ 새로 저장하기**(`details.tpl-new` — 저장한 것이 없을 때만 펼침) → 아래 [N곳에 복사하기].
   **이 창에 새 글을 넣을 때도 안쪽 말(템플릿·가드·레지스터·판)을 화면에 쓰지 말 것.** 미리보기에서 사용자의 화면과 같은 내용으로 확인.
+- **래더 만들기 창의 배치도 = 지금 설계의 흐름**(2026-11-25, 사용자: "AI로 흐름 고치기 됐다는데 배치도에서는 변화가 반영이 안 된다"): 배치도의 주황 선은 `flowauto.suggest`가 장면 배치로 잡은 흐름(SC.route)이라 설계를 고쳐도 그대로였다.
+  `Api.scene_spec_flow(path, spec)`(= QA의 `flow_lines`와 같은 규칙 `_design_flow` — 줄마다 타고 가는 설비) → `scDesignFlow`(scRenderSpec이 0.4초 뒤 부름: AI 고치기 · 되돌리기 · 손으로 고친 설계 모두)가 `SCMAP.setFlow`로 줄마다 색 선,
+  `svg.has-flow`면 주황 선은 흐리게. 설계 검사에 걸리면 예전 선을 둔다. 미리보기에서 Twin-Cell 설계로 확인(단계를 줄이면 선이 줄어듦). **실제 AI 고치기 뒤의 모습은 확인 전.**
+- **흐름 고치기 AI가 크레인 둘 중 하나만 이었다**(2026-11-25, 사용자: "stacker 2중에 하나만 이었는데 저게 맞음?" → "유저가 기준을 제시 안 하면 AI가 임의의 기준으로 분류하고 나중에 유저가 바꿀 수 있게"):
+  AI는 "번갈아 보낼 카운터가 없다"며 Warehouse 2를 비워 두고 물었다 — `FLOW_REVISE_SYSTEM`에 start_when·sorts(D700)·all/any/bit·cmp ref·줄의 단계/완료 레지스터·add_done이 없었다.
+  지시문에 그것들 + "같은 일을 하는 설비 둘은 둘 다 쓴다(줄마다 + 분류 지점)" + **DECIDE, DO NOT ASK**(기준이 없으면 흔한 것으로 정하고 summary에 '임의로 정한 기준:' 줄)를 넣었다(VERSION 31).
+  `revise`는 AI가 빠뜨린 ui·stackers·hold_sets·cont_outs·feed_cont를 원래 설계에서 되살리고, `routines.with_sort_ui`로 AI가 넣은 sorts를 **ui.sorts**(설비 설정 → 여러 곳으로 나누기가 고치는 모양)로 바꿔 둔다
+  (`sort_cfg_from_design` — 보낼 곳 = start_when에 `D70s = 번호`가 든 줄, 규칙은 idle·fewer로 알아보고 나머지는 kind "raw"(when + 글) — `sort_ops`·`sort_text`·equip.js가 'AI가 정한 조건'으로 그대로 다룬다). `_sort_cfgs`도 ui.sorts가 없으면 이것으로.
+  화면: 흐름 고치기 결과에 'AI가 임의로 정한 기준' 상자 + 바꾸는 곳 안내. tests/test_sortui.py(바꾸고 다시 넣으면 같은 설계). **실제 AI가 이 지시문으로 크레인 둘을 다 잇는지는 확인 전.**
+- **진짜 화면을 켰는데 카메라 줄이 보였다**(2026-11-25, 사용자: "qa에서 진짜화면 켰는데 왜 카메라 타령이냐" — Factory IO 화면 창이 앱 창 아래로 넘쳐 있었고, 정보 줄은 '영상 · 초당 15장'):
+  `embRect`가 화면 칸의 귀퉁이를 찍어 '덮였는지' 봤는데 앱 창 밖 귀퉁이는 elementFromPoint가 null이라 '덮였다'로 보고 붙이지 않았다 → 화면 칸을 **앱 창 안으로 잘라** 보이는 부분에 붙인다.
+  카메라 옵션 숨기기는 `body.fv-embed-on`(= [진짜 화면]을 켜 둠 — 잠깐 못 붙어 있어도)으로, 못 붙은 동안은 `#fvInfo`에 이유(`EMB.why`). 미리보기에서 가짜 fio_embed로 넘친 창이 붙는 것 확인. **실제 앱에서는 확인 전.**
+- `flowrules.py` — **공장은 끊임없이 돈다(기본 원칙)**(2026-11-25, 사용자: "흐름까지 다 그려놨는데 뜬금없이 컨베이어가 멈추는 일은 기본적으로 없게", "공정상 필요해서 멈추거나 병목으로 자동으로 멈추는 것 외에 이유 없이 멈춰 가만히 있게 하지 말라",
+  "필요하면 추가 AI 도구 작성해서"): 서도 되는 이유는 ① 공정(설비에서 일함) ② 병목(다음 자리가 참)뿐. `PRINCIPLE`(영문) = DESIGN_FILL·DESIGN_FIX·FLOW_REVISE 지시문 끝에 붙는다(prompts.py 맨 아래, VERSION 32) + qaagent.PLAYBOOK 첫머리.
+  `transport(layout)` = 흐르기만 하는 컨베이어(벨트 둘레 1.1 m에 `STATION` 설비가 없고 나가는 끝 1.6 m에 가공기·턴테이블·리프트·크레인(`FEEDS`)이 없음) · `check(spec, layout)` = 연속 투입 꺼짐(feed) · 흐르기만 하는 컨베이어가 단계에서만 켜짐(stop) · 단계 12개 넘는 줄(long)
+  → 글이 fill_design head · fix_design · revise의 user 글에 붙는다 · `continuous_ops` = AI 없이 feed_cont + 그 컨베이어를 cont_outs에(긴 줄은 AI·split_line 몫). `flowauto.suggest`는 처음부터 feed_cont + cont_outs.
+  화면: 래더 만들기 창 흐름 탭의 `#scCont`(scContPaint — scene_spec_flow의 cont, 설계 검사에 걸려도 보임) [끊김 없이 돌게 고치기](`scene_spec_continuous`, [고치기 전으로]로 되돌림) · [긴 줄을 AI에게 나누게].
+  API `design_continuous_apply`(열린 프로젝트) · AI 도구 **gxw_continuity**(control — 설계 점검 · 지금 서 있는 줄마다 bottleneck/process/idle 판정 · fix) · gxw_design_get의 `continuity`. tests/test_flowrules.py.
+  미리보기에서 Twin-Cell: 흐르기만 하는 컨베이어 17개가 단계에서만 켜짐 + 긴 줄 5개 → 고치기로 17개가 cont_outs로. **cont_outs로 늘 도는 컨베이어 끝에서 부품이 다음 벨트에 줄 서는 모습(병목)은 Factory IO로 확인 전.**
+- **기본 흐름 잇기 · 설비의 목적 · 조립 스테이션을 앱이 스스로**(2026-11-25, 사용자: "흐름도까지 이어 줬는데 컨베이어가 멈추고 아이템이 도착도 안 했는데 팔레트를 보낸다", "기본적인 흐름도 정도는 이을 수 있게 가이드를 이식",
+  "pallet gantry나 clamper, positioner는 설비 자체가 목적성이 뚜렷한데 그거에 맞춰서 흐름을 이어 주는 역할을", "조립 설비는 위치를 맞추고 필요한 부품들을 기다리고 위치가 틀어지지 않게 맞추는 게 기본 — 앱 자체적으로"):
+  Twin-Cell에서 잰 원인: ① 빈 팔레트 Emitter(Y49·YDE)가 팔레트 줄의 start_outs → feed_cont(M998)로 늘 켜져 제품 없이 팔레트가 나옴 ② 갠트리 집기가 시간(1.5초)으로만 ③ 조립을 뚜껑 줄(집게·뚜껑 클램프)과 셀 조립 줄(베이스 클램프 + `D260 >= 15`로 뚜껑 줄 단계 번호를 기다림)이 나눠 맡아 서로 기다리다 섬.
+  `flowrules`: PRINCIPLE에 BASIC FLOW CONNECTIONS(받침은 제품이 왔을 때 그 줄이 한 장만 · 집기·클램프는 되돌림 신호로 · 이동은 도착 센서로 · 먼저 보내지 않기) ·
+  `carriers`(이름에 pallet·base인 Emitter)를 늘·대기 출력에 두면 check의 carrier · `blind_steps`(집기·클램프를 **시작하는** 단계가 되돌림 신호가 있는데 시간으로만) ·
+  `roles`/`roles_text`(집게·위치 결정기/클램프·푸셔·멈춤 날·리프트마다 하는 일·표준 순서·제 장치·곁의 센서 — fill/fix/revise의 글, gxw_design_get의 `unit_roles`) ·
+  **조립 스테이션** `stations`(같은 이름의 Move Z·Move X·Grab·Item detected + 자리 센서 'at place' 둘(위 lid/top/뚜껑 · 아래 base/body/베이스) — Twin-Cell의 Assembly·Assembly 2 맞게 알아봄)
+  · `station_line`(받는 부품 바에 붙이기 0.5초 → 붙잡기(Clamped) → 얹을 부품 도착 → 붙이기 → 붙잡기 → 내려 집기(Item detected) → 풀고 올림 → 위로 → 내려 얹기 → 놓기(Item detected 꺼짐) → 제자리 → 풀어 내보내기(Part leaving))
+  · `station_issues`(안 씀 · 두 줄이 나눠 맡음 · 기다리지 않는 신호) · `apply_station`(받는 쪽 줄의 조립 부분을 표준으로 바꾸고 뒤는 잇기 · 얹을 부품 줄은 '자리가 빌 때까지' 넣고 그 자리까지만).
+  `flowauto.suggest`가 스테이션을 처음부터 표준 줄로. API `scene_spec_station` · `design_station_apply`, AI 도구 **gxw_station**, 래더 만들기 창 `#scCont`의 [조립 스테이션을 표준 순서로]. tests/test_flowrules.py.
+  **라이브 Twin-Cell에 넣은 것**: 두 팔레트 줄 — start_outs에서 팔레트 Emitter 빼고, 첫 단계 '받침 한 장 부르기'(자리 센서 X23/X84가 꺼져 있을 때만 Emitter, 켜질 때까지 Y48/YDF) · 로더 클램프는 Lid clamped(X38/X8C)까지 · 갠트리 잡기는 Item detected(X34/X88)까지.
+  **조립 스테이션 바꾸기는 라이브에 아직 안 넣음**(마른 실행으로 설계 검사·래더 통과만) — 그때 앱의 QA 자동 고치기가 같은 설계를 동시에 고치고 있었다(D260 >= 13 → 15, 셀 1 줄에 단계가 생김). Factory IO에서 표준 조립 순서가 실제로 도는지는 확인 전.
+- **설비의 목적대로가 기본 → 그다음 미세 조정**(같은 날 이어서, 사용자: "clamper, positioner, pickandplace는 아이템 고정시키고 정렬해서 잡아서 옮기고 합치는 용도 … 앱 자체에서 미리 AI 도구로",
+  "그건 기본으로 되게 하고 그다음에 앱이 타이밍이나 각도 같은 거 설비 위치 미세 조정", "팔레트나 박스에 아이템 놓을 때는 당연히 중간에 맞춰 놓는 게 기본", "흐름에 명확히 있는 컨베이어는 왜 아무 이유 없이 멈추냐"):
+  `flowrules` 추가 — **흐름의 벨트** `belt_rules`(단계에서만 켜지는 벨트마다 '그 벨트 위에서 흐름이 부품을 세우는 센서가 모두 비면 돎' rules; 센서는 가장 가까운 벨트 하나에만(길이 없는 저울·곡선 포함) · 들어가는 끝 0.3 m 안·설비 위치 센서(`POSN` low/high/limit …)는 뺌)
+  · **옮겨 싣기** `transfers`(조립 스테이션이 아닌 집게 + 3 m 안 위치 결정기(Clamped 먼저, 없으면 at limit) + 그 곁 부품 센서 = 집는 자리 + 집게 3 m 안 다른 벨트의 부품 센서 = 놓는 자리 + 그 벨트 8 m 안 받침 Emitter)
+  · `transfer_steps`(받침 한 장 부르기 → **받침을 집게 아래 가운데로**(센서는 앞 끝을 본다 — `center_m` = 집게 자리를 벨트 축에 내린 점 − (센서 − 받침 길이/2), `CARRIER_LEN` 팔레트 1.0 · 박스 0.5 m 어림, 시간 = 거리 ÷ (벨트 0.6 · 롤러 0.45 × 배속 `fio_speed`))
+  → 붙잡기(Clamped) → 집기(Item detected) → … → 놓기(Item detected 꺼짐)). **집게 방향은 배치로**: 몸체에 가까운 자리 = 쉬는 자리(`x_to_drop`) — Twin-Cell Pallet gantry는 쉬는 자리가 팔레트 위(X 켜기 = 제품 쪽, 공장에서 확인한 것과 같음).
+  · `unit_setup`(조립 스테이션 → 옮겨 싣기 → continuous_ops(연속 투입 · 흐르기만 하는 벨트 · 흐름의 벨트 규칙)) — **기본**: `flowauto.suggest` · `scenegen`(AI가 채운 뒤) · `qa_start`(`design_units_apply`, steps에 "설비의 목적대로 맞추기") · AI 도구 **gxw_unit_setup**(PLAYBOOK의 [먼저 할 일]; 그다음은 미세 조정만 — gxw_pace·takt · gxw_align·fit_part·scene_move · gxw_burst).
+  PRINCIPLE에 UNIT WIRING IS THE APP'S STANDARD · PUT IT IN THE MIDDLE · A BELT IN THE FLOW RUNS UNTIL… 래더 만들기 창 `#scCont` 단추 [설비 목적대로 맞추기] = `scene_spec_station`(name 없으면 unit_setup).
+  **라이브 Twin-Cell**: 조립 스테이션 둘을 표준 줄로 바꿔 넣고(마른 실행 → 적용) · 흐름의 벨트 13개 규칙 넣고 → 처음부터 돌려 3분: 두 조립이 끝까지 돌고 · 두 팔레트 줄이 싣고 내보내 · Warehouse 1이 받기 시작(그 사이 60초쯤에 앱의 QA가 공장 전체를 다시 시작함).
+  그 뒤 앱의 QA AI가 팔레트 줄을 '빈 팔레트 하나 부르기 → 가운데로 → 클램프 → X 내밀기 …'로 다시 썼고, unit_setup은 지금 설계에서 바꿀 것이 없다. **조립 스테이션의 X 방향은 아직 '얹을 부품 쪽이 쉬는 자리'로 가정**(Twin-Cell은 맞음) · 가운데 거리의 받침 길이는 어림 — 화면으로 미세 조정.
+  쉘 heredoc 안에 백슬래시(\b 등)를 넣으면 도구가 바꿔 버린다 — 정규식이 든 코드는 파일 편집으로 넣을 것(flowrules.py에 \x08이 들어갔었다).
+- **창고(스태커) 표준 · 어떤 설계에도 · 설비·센서마다 할 일**(같은 날 이어서, 사용자: "stacker는 센서랑 컨베이어 벨트랑 연계해서 신호가 오면 적재하고 특정 조건에서 출하", "지금 설계뿐만 아니라 그 어떤 설계가 와도",
+  "설비마다 센서마다 AI 도구 붙여서 자기가 해야 할 역할이 뭔지, 연계된 센서와 컨베이어들을 어떻게 이용해야 하는지부터 AI와 설정하게"):
+  예전 창고 줄 = 한 줄이 넣고 → 주문(X4B)을 기다리며 크레인을 붙잡고 → 같은 팔레트를 꺼냄(그동안 못 넣음, 크레인 1은 늘 1번 칸).
+  `flowrules.apply_crane` = **넣는 줄**(원래 줄의 앞부분(도크까지) + 쉬는 자리 → 포크 도크 쪽 → 들기 → 거두기 → 칸 표의 빈 칸(base+61) → 포크 랙 쪽 → 내려놓기 → 거두기 → 쉬는 자리; 시작 = 원래 시작 + 꺼내는 줄 0단계 + 빈 칸 있음)
+  + **꺼내는 줄**(오래된 칸(base+63) → … → 도크에 내려놓기 → 원래 줄의 출하 길; 시작 = 주문 단추(이름·단계 이름에 order·주문·출고)가 있으면 그것 + 꺼낼 칸 있음 + 넣는 줄 0단계 + 도크 비어 있음, 없으면 임의 기준 `min_count` 3) + stackers 칸 표(store/retrieve lock·put·take).
+  **배치만으로**(설계가 크레인을 안 쓸 때 `crane_geom`): 제 랙(옆으로 1.6 m 안 — 옆 크레인 랙은 뺌)의 반대편 0.5~2 m의 컨베이어(LoadingConveyor 먼저) = 도크, 태그 into/from = 들이기/내보내기, 그 벨트 센서 → 없으면 1 m 안 부품 센서 → 크레인의 At Load = 도크 신호,
+  **도크 쪽 포크 = 랙 반대쪽**(Twin-Cell 두 크레인 모두 Forks Right — 쓰던 줄과 같음). 도크로 들이는 벨트는 규칙(도크 빔 · 꺼내는 줄 0단계). `transfer_unused`/`add_transfer_line`·`crane_unused` — 안 쓰던 집게·창고도 표준 줄로.
+  `unit_setup`에 크레인 · 안 쓰는 집게, `check`에 그 이슈. 빈 설계(본 흐름 한 단계)로 Twin-Cell에서 조립 둘 · 갠트리 둘 · 창고 둘 · 벨트 7을 배치만으로 잇고 래더 검사 통과.
+  **`unit_map`**(설비마다 종류·할 일·제 신호·쓰는 센서(뜻)·컨베이어·표준 순서·status ok|fix|unused / 센서마다 벨트·설비·서는 자리) · `apply_unit`(설비 하나) → AI 도구 **gxw_units**(PLAYBOOK 맨 먼저), API `design_unit_apply`.
+  Twin-Cell에서 **QC 푸셔 둘을 설계가 안 쓴다**(unused) — 무엇을 밀지(불량 기준)는 AI·[설비 설정]에서.
+  **단계 수가 줄면 줄이 없는 단계에서 섰다**(라이브: 'Warehouse 1 적재' 14/12) → `Api._clamp_line_steps`(_design_commit · gxw_design_apply · design_fix_apply 뒤 — 단계 레지스터가 단계 수보다 크면 0).
+  **라이브 Twin-Cell에 창고 표준을 넣었다**(주문 X4B · 칸 표). 그 뒤 앱 QA가 공장을 다시 시작했고 2분 동안 팔레트가 창고까지 오지 않아 **넣기·꺼내기가 실제로 도는 것은 아직 못 봄**.
+  주의: MCP 도구를 밖에서 부르면 앱이 **앱 AI에게 줄 사용자 피드백(#번호)**을 그 도구의 답에 붙여 넘긴다 — 밖에서 부른 쪽이 받아 버리면 앱 AI는 못 받는다(이번에 #2 '푸셔로 조립 불량 치우기'를 내가 받음).
+- **창고 둘레까지 배치에서 — 어떤 설계에도**(2026-11-25, 사용자: "stacker도 주변 컨베이어랑 센서랑 warehouse 위치랑 기본적으로 연계해서 움직임을 완성", "지금 설계뿐만 아니라 어떤 설계에서도"):
+  `crane_geom` 추가: `dock_part` · **나가는 도크**(`out_dock` — 같은 자리 앞뒤 0.6 m · 랙 쪽 0.5~2 m의 로딩 컨베이어 + 1 m 안 센서(없으면 시간 3초) + 그 너머 출구 컨베이어) · `entry`(들어오는 도크 너머의 입구 컨베이어).
+  `dock_approach`(도크 축 2.2 m 안의 **턴테이블** — Factory IO 턴테이블: 0°면 굴림 축 = f, Turn = 90° 축 (−fz, fx), Load(roll) = + · Unload(reverse) = − (Twin-Cell WH Table의 쓰던 줄로 확인);
+  `turntable_move`(방향 → 돌림 여부·굴릴 출력) · 가운데 센서 · 붙은 길: 턴테이블 쪽으로 보내는 컨베이어 = 들어오는 길(그 끝 센서 = 넣는 줄 시작), 나머지 = 나가는 길) · `approach_steps`(들어오기: 들어오는 쪽 향함 → 받기 → 자리 잡기 → 도크 쪽으로 → 도크로 / 나가기: 도크 쪽 → 도크에서 받기 → 출하 쪽으로 → 내보내기)
+  · `rack_cols`(곁의 랙 모듈 × 3, 9까지). `apply_crane`이 배치에서 만들 때 이것들을 쓴다: 나가는 도크가 따로면 꺼내기는 쉬는 자리에서 **랙 쪽 포크**로 거기에 놓고 → 나가는 도크 + 출구 컨베이어로 내보냄.
+  기본 장면이 태그를 "Moving Z"처럼 신호 이름만 쓰면 설비 이름을 '집게 N' · '스태커 크레인 N'으로(stacker.cranes도).
+  **Factory IO 기본 장면 21개 + 이 PC 장면 2개를 빈 설계에서 unit_setup → 모두 래더 검사 통과**: Twin-Cell(조립 2 · 옮겨 싣기 2 · 창고 2 — 턴테이블 길 포함) · Automated Warehouse(창고: 들어오는 도크 X1 → 칸 / 꺼내 나가는 도크로) · 탱크 공장(창고 · 집게) · Pick & Place(Basic) · Assembler(옮겨 싣기).
+  **아직 앱이 알아보지 못하는 설비**: Palletizer · 3축 Pick & Place XYZ · Production Line의 로봇·가공기 셀 · 분류(푸셔·피벗 암 — 무엇을 밀지 기준이 필요) · 엘리베이터 — 그 장면들은 줄을 못 만든다. 기본 장면 창고가 Factory IO에서 실제로 도는지는 확인 전.
+- **남은 설비들도 태그의 원래 뜻(role)으로**(2026-11-25, 사용자: "Palletizer · 3축 · 로봇 셀 · 분류 · 엘리베이터도", "rfid도 분류·물품 확인을 위해 넣은 거니까 임의로 AI가 기준을 정해 분배하고 나중에 유저가 정하게"):
+  기본 장면 21개의 태그 role을 읽어 맞춤(scratchpad survey_units.py) — MachiningCenter start/isBusy/produceLids · Pusher Front/Back · PopUpWheelSorter Left/Right/Forward · ChainTransfer group_roll/divertleft/divertright · PivotArmSorter Turn/Rotate ·
+  Elevator Roll/Reverse/enterSensor/Platform · RFIDReader Execute/Command/Read data/Status(이름으로).
+  `machines`·`machine_line`(입구 센서('entry' 이름 먼저)에 원료 → Start + Produce Lids(이름에 base가 없으면) → Busy 켜짐 → **Busy 꺼질 때까지 Start 붙잡음** → 나감 센서) + 입구로 보내는 벨트는 입구가 빌 때(rules).
+  `diverters`·`diverter_rules`(설계가 안 쓰는 분류 설비 → rules: 앞의 부품 센서(1.8 m) + 기준 — 비전(3.5 m)이면 **색**(파랑 1~3 · 초록 4~6 · 금속 7~9, 설비마다 다른 색) / 없으면 라이트 커튼 '높음' / 없으면 6 m 안 **RFID 번호 짝수**; 휠·체인은 굴림도) — 모두 '임의로 정한 기준', [설비 설정]에서 바꿈(짝/홀은 routines의 even/odd).
+  `rfid_readers`·`rfid_line`·`rfid_setup`(물품이 리더 앞 센서에 서면 Command = 1(일련번호) → Execute 0.3초 → 떠날 때까지; Command는 hold_sets). `nostd_units`(엘리베이터 · 팔레타이저 · 아날로그 3축 집게 — 앱 표준 없음, unit_map status 'ai').
+  unit_setup · check · unit_map에 모두. **빈 설계에서**: Production Line 가공기 둘 · Separating Station 푸셔 둘(색) · Sorting by Height 체인(높이) · Twin-Cell 가공기 넷·RFID 넷·분류 · 탱크 공장 가공기 둘·푸셔 — 모두 래더 검사 통과.
+  남은 것: 기준 센서가 없는 분류(Converge Station 체인 · Sorting Station 피벗 암 · Sorting by Weight 휠 — 저울 값의 단위를 몰라 기준을 못 정함) · 합류용 휠(Twin-Cell Feed merge 등)도 빈 설계에선 색 분류로 잡힌다(어림) · Factory IO로 돌려 본 것 없음.
+- **구조가 바뀌면 흐름을 처음부터 다시**(2026-11-25, 사용자: 직접 위치 보정으로 설비 42개를 옮기고 하나를 뺀 뒤 배치도 흐름 선이 엉키고 QA가 "공정 설계가 없어" — "QA에서 구조를 바꾸면 다시 흐름도를 AI가 짜도록"):
+  원인 = 예전 설계가 뺀 장치(Y20)를 '늘 켜 둠'에 갖고 있어 설계 검사에 걸림(그래서 '설계 없음') + 흐름 선은 예전 단계 그대로.
+  `flowauto.rebuild(scene, layout, old, ts)` = suggest(+ unit_setup — `suggest`에 ts 인자) → 예전 설계에서 시작/정지 단추·stop_nc·ui(flows·sorts·routines·templates 빼고)만 물려받음.
+  `Api.design_rebuild`(_heal_scene → rebuild → _design_commit(새 열쇠 set · 사라진 열쇠는 비움), 되돌리기) · AI 도구 **gxw_flow_rebuild** · PLAYBOOK [구조가 바뀌면].
+  **스스로 알아챔**: `Api._struct_check`(qa_state가 3초에 한 번 — 매핑 장면 파일 시각이 바뀌면 `layout_diff`) → `qa_state.structure_changed {id, n, text}` → 화면(items.js)이 AI가 쉬면 한 번 `qaAgentAsk`("구조가 바뀜 — 흐름을 처음부터 다시 짜기").
+  직접 위치 보정 끝(`manual_fix_end`)·배치도 설비 옮기기(`layout_move_apply`)는 제 글로 AI에게 가므로 `_struct_seen`으로 겹치지 않게 하고, 그 글에도 '⓪ 먼저 gxw_flow_rebuild'.
+  사용자가 바꾼 Twin-Cell 장면으로 마른 실행: 예전 설계 무효(Y20) → rebuild 본 흐름 13단계 + 줄 18개, 래더 통과 · 조립2·옮겨싣기2·창고2·가공기4·분류7 ok. **라이브에는 안 넣음**(앱 AI가 일하는 중).
+  **이어서(같은 날)**: 사용자가 다시 켜도 "저장된 설계를 읽지 못했습니다: 늘 켜 둘 설비 Y20이 이 장면에 없습니다"(`_part_ctx`) — 설계를 읽는 곳은 오류만 냈다(치우기는 qa_start에서만).
+  → `Api._design_repair`(`_design()`·`_part_ctx`가 설계를 읽을 때마다): 지금 장면으로 normalize가 안 되면 ① `_heal_scene` ② 그래도 안 되면 `design_rebuild` — 같은 장면 시각·설계에는 한 번만(`_repair_key`, `_repairing`으로 되풀이 막음),
+  `qa_state.repair_note` → 화면 알림 + QA 기록 '앱: …'. tests/test_designfix.py. **라이브에서 확인**: 앱을 다시 켜고 설계를 읽자 Y20만 치워선 안 맞아 흐름을 처음부터(본 흐름 13단계 + 줄 18개) 다시 잡았고 저장된 설계가 맞게 됐다.
+  **잘못(같은 날)**: `_design_repair`가 치워도 안 맞으면 `design_rebuild`로 처음부터 다시 짜게 했더니, 앱을 다시 켤 때 Twin-Cell의 다듬은 설계(분류·시간·손본 단계)를 버리고 자동 흐름으로 바꿔
+  **첫 분류도 못 했다**(사용자: "지금 구조 바꾸고 제대로 첫 번째 분류도 못 하고 있는데 무슨 정지됐다고 뜨냐"). → 이제 고치기는 **치우기(_heal_scene)까지만**, 그래도 안 맞으면 설계는 그대로 두고 앱 AI에게 '그 부분만'(_struct_pending).
+  AI 글·PLAYBOOK·gxw_flow_rebuild 설명도 '지금 설계를 바뀐 배치에 맞춘다 · 처음부터는 사용자가 원할 때만'. **예전 설계는 앱 메모리의 되돌리기에만 남아 있었다**(설계 파일은 덮였고 백업이 없다) —
+  교훈: 설계를 통째로 바꾸는 일은 설계 파일을 먼저 백업할 것(scene_spec_save에 백업 없음).
+- **벨트가 이유 없이 서는 것은 누가 고쳐도 앱이 막는다**(2026-11-25, 사용자: "진짜 컨베이어 무지성으로 멈추는 건 알아서 수정하게 못 하냐?"): `scenegen.enforce` =
+  flowrules.continuous_ops(연속 투입 · 흐르기만 하는 벨트 · 흐름의 벨트 규칙) + turntable_guard를 **`scenegen.from_spec`(설계 → 래더를 만드는 모든 길 — 10곳)과 `Api.scene_spec_save`** 앞에서 늘 입힌다.
+  예전엔 QA를 켤 때만(unit_setup) 입혀서, 그 뒤 앱 AI·설계 고치기·사용자가 고친 설계에서 다시 빠질 수 있었다. 설정 `enforce_flow` False로 끈다. 실패하면 설계 그대로.
+  Twin-Cell 설계에서 벨트 규칙을 지우고 연속 투입을 꺼 본 설계 → enforce 뒤 끊김 0, 두 번 해도 같음.
+- **QA가 넋 놓고 있던 원인 = 조작 도구의 10분 쉬기가 앱 자기 AI에도 걸렸다**(2026-11-25, 사용자: "QA에서도 넋 놓고 있다는 거잖아"): mcp_server.call이 control 도구를 부를 때마다 `_agent_hold` 10분 →
+  화면의 자동 고치기(`qaItemAuto`)·단계 넘기기가 쉰다. 앱 자기 AI(qaagent·apiagent)도 같은 창구를 써서 **그 AI가 끝난 뒤 10분 동안 QA가 아무것도 안 했다**(밖에서 내가 부른 것도 같음).
+  고침: 앱 자기 AI가 도는 중(`_agent.state` starting/running)에 부른 것과 보기만 하는 도구(`HOLD_FREE`: app_view·screenshot·burst·views·flow_state·cameras)는 쉬기를 걸지 않는다. 앱을 다시 켜야 적용 — 그때 앱 AI가 일하는 중이라 다시 켜지 않았다.
+- **지켜보기만 하지 않기**(2026-11-25, 사용자: 앱 AI가 '공장을 지켜보는 중(길어야 90초)'인 화면 — "공장을 지켜본다는데 대체 저 꼴 나고 있는 걸 왜 가만히 지켜본다는 건데"):
+  `gxw_watch`가 **문제가 보이면 곧바로** 돌아온다(`until_problem` 기본 켬): 줄이 센서를 기다리며 `stall`(15)초 넘게 섬 · 아이템 stopped/lost · 헛도는 설비(timing) → `problem` + `next`("더 지켜보지 말고 지금 고칠 것").
+  PLAYBOOK '보기만 하지 않는다'. 가짜 상태로 0.1초 만에 돌아오는 것 확인. **턴테이블 가드는 라이브 Twin-Cell에 넣었다**(4곳, 사용자 승인) — 그 뒤 내가 공장을 처음부터 다시 돌려 지켜보는 동안 앱 AI도 같은 공장을 고치고 있었다:
+  **앱 AI가 일하는 동안 밖에서 gxw_start·리셋을 하지 말 것**(서로의 실험을 깬다).
+- **턴테이블은 가운데에서 멈춘 뒤에만 돌린다**(2026-11-25, 사용자: "물체가 중앙에 올 때까지 기다렸다가 돌리게 — 안 그러면 각도가 어그러지고 엎어진다, 앱 자체 기본으로"):
+  `flowrules.turntables`(role turn · roll/reverse · limitSwitch0/90 · frontLimit/backLimit + 0.45 m 안 가운데 센서) · `turntable_guard` = 모든 줄에서 돌림 출력이 바뀌는 단계마다:
+  그 단계의 굴림을 끄고(돌리는 동안 안 굴림), 앞 단계가 **받는 중**(그 턴테이블의 가운데·끝 센서를 기다림, 또는 그 뒤의 시간 '안착')이었으면 '멈춰 자리 잡기(가운데)' `SETTLE` 0.5초(굴림 없음)를 끼운다 — 내보내던 중(다른 센서를 기다림)이면 비어 있으니 안 끼움.
+  끼우면 `shift_steps`가 그 줄의 단계 번호를 보던 곳(다른 줄의 cmp · rules · sorts · 창고 칸 표 lock/put/take)을 민다. unit_setup(마지막에) · check · PRINCIPLE.
+  `approach_steps`의 자리 잡기도 굴림 없이 SETTLE. 라이브 Twin-Cell 설계를 마른 실행: 4곳(WH Table 2·3 받은 뒤)에 끼우고 래더 통과 — **라이브에는 아직 안 넣음**(앱을 다시 켜고 QA를 켜면 design_units_apply가 넣는다).
+  처음 판은 '내보낸 뒤'에도 '가운데에 올 때까지'를 끼워(빈 턴테이블에서 영영 기다림) 마른 실행에서 잡아 고침.
+- **진단에서 끝내지 않기**(2026-11-25, 사용자: 앱 AI가 "턴테이블을 돌리는 단계와 꺾이는 컨베이어가 설계에 아예 없습니다"로 끝낸 화면 — "단계가 없으면 래더 수정해서 단계를 맞추겠다고까지 진행해야지 여기서 끝내는 게 맞냐"):
+  PLAYBOOK의 [사용자의 요청을 받았을 때]에 '진단에서 끝내지 않는다'(빠진 단계·설비·컨베이어 = 할 일 → gxw_units → 설계에 넣기 → gxw_start로 확인, "없습니다"로 끝나면 실패).
+  화면 `qaAgentDiagOnly`(items.js): 끝난 일이 고친 도구 0번(AGENT.fixes) · 마지막 말(`AGENT.lastText`)에 없습니다·빠진·안 돌·쓰지 않 … · 물어본 요청 아님 · 이 요청에 아직 안 이음이면 앱이 **한 번** `qaAgentAsk`("방금 찾은 것을 그대로 고쳐라 …")로 이어서 시킨다(그 일은 다시 잇지 않음).
+  미리보기에서 판정 다섯 경우(진단만 · 고침 · 질문 · 이어서 시킨 일 · 정상) 확인. `flowrules.ROLES`에 턴테이블(받기 → 돌림(Limit) → 내보내기 → 되돌림).
+- **앱을 켜면 Factory IO 전체 화면이 앱을 덮었다**(2026-11-25, 사용자: "자꾸 앱 켰는데 factoryio 전체화면이 뜬다 제대로 앱 안에 이식해라"): `Embed`가 Alt+Enter를 **앱을 켠 뒤 한 번만** 눌러
+  새로 고침·다시 켜진 Factory IO는 전체 화면으로 남았고, 떼면(앱 끌 때) 다시 Alt+Enter로 전체 화면으로 돌려놓아 다음 시작이 또 전체 화면이었다.
+  고침(fioembed.py): Alt+Enter는 **창(hwnd)마다 3번까지 3초 간격** · 뗄 때 전체 화면으로 되돌리지 않음(테두리 있는 최대화). tests/test_embedfull.py. **Factory IO를 다시 켜서 바로 붙는지는 확인 전.**
+  **PC 설정(레지스트리 등)은 건드리지 말 것** — 처음엔 Factory IO의 Unity 화면 설정(레지스트리)을 창 모드로 바꾸게 했다가 사용자: "왜 pc 레지스트리를 쳐 건드리냐. 앱을 고치라니까" → 코드를 빼고 값을 원래(1)로 되돌렸다.
+- `matflow.py` + `web/matflow.js` — **재료 흐름 = 배치도 흐름 선의 기본**(2026-11-25, 사용자: "흐름만들기를 … 선으로 그어서 이을수 있게", "배치도 흐름선을 emit에서 나오는 재료를 기준으로 … pickandplace에서는 결합이나 이동(pallete, box등)을 선택, pusher나 blade 등에서는 분류여부를 선택, stacker에서는 적재 표시, 결합되면 결합된 재료의 흐름선과 같이 이어서", "qa랑 처음에 factoryio 파일 불러와서 레더 구성할떄 둘다", "출하라인은 적재소(warehouse, stacker 등)를 시작점으로 경유 장비·컨베이어를 걸쳐서 도착지를 또다른 적재소나 remover, 또다른 컨베이어로"):
+  배치만으로(AI 없이) `build(layout, read_settings, cfg)` = Emitter마다 재료 줄(이름은 Emitter의 Parts/Bases — 원료·베이스·뚜껑·상자·팔레트, 받침만 내면 carrier) → flowauto._walk로 따라가기 · 분류 설비(푸셔·멈춤 날·휠·턴테이블 …)는 sort|pass(분류함이면 갈래 줄 = 같은 재료의 점선 줄, 세 겹까지)
+  · 집게(PickNPlace·Gantry …)는 3.2 m 안에 닿는 재료 줄 둘 → 받는 쪽(받침 우선, 없으면 더 멀리 가는 줄) · 놓는 쪽 → combine(결합)|move(싣기)|none — 놓는 줄은 거기서 끊기고(cut) 받는 줄 곁에 나란히 끝까지(merge, 받는 줄이 또 실리면 그다음까지)
+  · 창고(StackerCrane, 도크 = flowrules.crane_geom)는 store|pass · **출하 라인** `cfg.ships[{from 창고, to 도착(창고·Remover·컨베이어)}]` = 창고에서 그은 선(없으면 곁의 로딩 컨베이어를 창고 반대쪽으로 뒤집어) → 따라가기 → 도착지에서 끊음
+  · **그은 선** `cfg.links[{a, b}]`(설비 key) = 길이 a에 닿으면 b로(Emitter·창고에서 그으면 거기서 시작, b가 컨베이어가 아니면 그리로 들어가 끝). 설정은 `data/mflow/<장면>.json`. API `mat_flow(path)`·`mat_flow_set(path, cfg)`, `text` = AI에게 줄 글.
+  화면: 두 배치도(SCMAP·FVMAP)에 같은 그림(`.mflow` — LayoutMap.render를 감싸 다시 입힘). 동그라미(결·싣·집·분·–·적)를 누르면 고르기 메뉴, [✏ 선 긋기] = 설비에서 설비로 끌기(캡처 단계에서 LayoutMap의 끌기보다 먼저) · 그은 선을 누르면 지움,
+  [이 흐름대로 래더 맞추기] = 래더 만들기 창은 [흐름 고치기](scene_spec_revise)에 글을 넣어 누름 / QA는 qaAgentAsk. 래더 만들기 창은 배치도 머리의 [재료 흐름](`gx_sc_mf`, 기본 켬) + 떠 있는 판 `#scMfPanel`(접기 `gx_sc_mf_fold`),
+  QA는 [흐름] 사이드바 머리의 [재료 | 래더 줄](`MV.kind`, `gx_flow_kind` 기본 mat — 래더 줄은 예전 설계 줄 보기·고치기 그대로). 함수 이름은 `mat*`(mapfind.js가 `mf*`를 이미 씀 — 처음에 mfPaint가 겹쳐 안 그려졌다).
+  **어떤 재료인지 보이게**(사용자: 같은 청록 선이 여러 갈래로 겹친 화면 — "어떤재료의 흐름인지 알수가 없잖아 이러면"): 재료·갈래·출하 줄마다 다른 색 10가지(c0~c9 · 목록 점 mc0~9) · 이름 = 재료 + **가는 곳**
+  (갈래 = 지나가는 가공기·창고 → 끝 Remover → 마지막 설비의 태그 이름 `_dest` — '원료 → Base CNC', '원료 → QC Reject conveyor'; 본 줄은 via) · 줄 위 이름표(12칸마다, 많아야 4개) · 실려 가는 선에도 '원료 → Lid CNC 실림' ·
+  선을 누르면(끌지 않고) 그 재료만(받는 재료도 같이 밝게), 목록도 그 줄로.
+  **재료 이름 = Emitter에 고른 아이템 그대로 + 가는 동안 바뀌는 이름**(사용자: "'원료'라고만 쳐 써놓으면 … 내가 이미 emit에서 설정해놓은 emit재료들이 이미 있는데"): `material_of`가 Parts/Bases를 묶어 '원료 파랑·초록·금속' · '상자 중' · '팔레트',
+  `_stages` = 줄을 따라 이름이 바뀌는 곳 stages[{at, name}] + 한 일 story — 가공기(설비 이름 Lid/Base → 뚜껑·베이스, 노드 kind machine으로 흐름도에서 바꿈 base|lid) · 결합 → '제품(베이스+뚜껑)' · 싣기 → '팔레트 + 제품(…)' · 창고 적재 · Remover,
+  갈래는 갈라진 자리의 부모 이름에서 시작(결합 뒤 QC 불량 갈래 = 제품), 출하 줄 = 그 창고에 넣는 것 + ' 출하'. title = 처음 → 마지막. 배치도 이름표는 구간마다 그 구간의 이름.
+  **Emitter를 골라 세부 조정**(사용자: "특정 emitter를 기준으로 … 재료도 흐름도 상에서 변경", "여러개의 emitter가 있으면 여러개를 기준으로", "유저가 특정 emitter를 선택해서 세부조정하게"): 판 위 'Emitter' 목록 —
+  체크 = 배치도에 그림(여럿, 기본 전부, `gx_mf_off_<장면>`), 이름(또는 배치도의 Emitter 동그라미)을 누르면 그 하나만(`focusEm`) + 세부 카드: 내보내는 부품·받침 체크(누르면 cfg.items에 두고 흐름도에 바로 — '바꿈') · 간격 최소/최대 · 총 개수 · 자리/방향 무작위
+  · 이 재료가 지나가는 곳(가공·결합·분류·적재 고르기) · [Factory IO 장면에 넣기] = `Api.mat_emitter_apply(path, key, values)`(clean_setting_changes → write_settings, 백업) → 새로 고침을 물음.
+  **판 = Emitter별 나무 목록**(사용자: "emitter많으면 계속 쳐 내리고 올리고를 반복하란거냐"): Emitter마다 두 줄(이름 · 재료), 누른 것 하나만 펼쳐 [재료 바꾸기](체크 목록은 이때만) · [위치] · [장면에 넣기] · 간격/개수 · 무작위
+  · 그 Emitter의 재료 줄(한 줄씩 '무엇이 되어 · 어디로', 누르면 한 일·지나가는 설비 고르기). 출하 라인 · 그은 선 · 직접 그린 흐름은 접힌 무리. 판은 배치도 왼쪽 250 px, 스크롤은 목록 하나.
+  **직접 그리기**(사용자: "유저가 임의로 선을 긋거나 이을수 있게 … 시스템이 멋대로 그려놓은거 말고 편집을 입맛대로"): 재료 줄의 [✎ 직접 편집](또는 배치도에서 줄을 두 번 누름) · [＋ 새 흐름 그리기] → 편집 판(차례 목록 ↑↓✕ · 새 흐름은 이름·재료) —
+  배치도에서 설비를 누르면 고른 점 뒤에, 설비에서 설비로 끌면 둘을 잇고, 번호를 누르면 그 점, Delete = 빼기, [저장]. 저장 = cfg.routes{재료 id: [key…]}(자동 길 대신) · cfg.custom[{name, items, parts}](id u0…; Emitter에서 시작하고 재료를 안 고르면 그 Emitter의 재료)
+  · cfg.hidden(자동 줄 숨기기) · [자동으로](routes 지움). 첫 점이 Emitter면 거기서 시작, 마지막이 Remover면 끝(`_manual`). 예전 '선 긋기'는 [↪ 길 돌리기](자동 길을 한 곳만 돌림)로 이름을 바꿔 남김.
+  **이름은 Factory IO 화면의 이름 그대로**(사용자가 Part to Emit · Base to Emit 메뉴를 보내며 "이렇게 이름이 다 있는데. 자꾸 뭉뚱그려서"): `FIO_NAME`(Blue Raw Material · Box (M) · Pallet · Square Pallet · Stackable Box …),
+  아이템마다 따로 · 단계가 아이템 목록을 따라간다(`stages[{at, items, name}]`): 가공기 = 같은 색 Raw Material → Product Base/Lid(`_machine`), 결합 = 같은 색끼리 'Blue Product Base + Blue Product Lid'(`_combine`, Base가 먼저),
+  싣기 = 'Pallet + (…)', 출하 = '출하: …'. 재료 고르기 칸도 같은 이름(`item_names` → `MAT_NAMES`). 가공기 동그라미는 B/L.
+  **Emitter는 배치도에서 고른다**(사용자: "emitter를 다 나열하는거면 아까전이랑 차이가 뭔대 … 배치도에서 emitter위치를 강조하고 유저가 거기를 누르면 거기만 상세 조정"): 모든 Emitter를 배치도에 큰 표시(`.mf-emk` — 색 점 + 점선 고리 + 이름표)로,
+  누르면 그 Emitter만(`focusEm`) — 왼쪽 판에는 그 Emitter의 세부 조정만(목록 없음), 아무것도 안 골랐으면 안내 한 줄 + 직접 그린 흐름 · 출하 라인 · 그은 선. 아이템 이름표는 Emitter나 재료를 골랐을 때만 그린다(배치도를 덮지 않게).
+  **Emitter 표시를 눌러도 안 열렸다**(사용자: "눌렀는데 뭐 어쩌라고 아무것도 안뜨잖아"): LayoutMap이 pointerdown에서 setPointerCapture를 해 click의 대상이 svg로 바뀌고, QA 설비 고르기(onPart)가 먼저 가져갔다 —
+  미리보기 시험은 click을 그 요소에 직접 보내 놓쳤다. → Emitter 표시는 **캡처 단계 pointerdown**에서 받고(stopPropagation), 줄 누르기는 pointerdown 때의 대상으로 판단, 재료 흐름이 켜져 있으면 QA 고리(.marks)는 누름을 받지 않음.
+  **배치도 클릭 기능은 진짜 마우스(신뢰된 이벤트)로 확인할 것** — 미리보기 창은 DPR 1.18이라 스크린샷 좌표 × 1.28 ≠ 화면 좌표(요소의 getBoundingClientRect ÷ 1.28로 눌러야 맞다).
+  **겹치지 않게**(같은 말: "버튼이 겹치면 좀 알아서 안겹치는 구성을"): 동그라미(분·결·B/L·적)는 `matSpread`로 서로·Emitter 표시에서 비켜 그리고 제자리까지 가는 가는 선, 이름표는 `matPlaceLabels`로 빈자리(위·아래·좌우)에만 · 없으면 뺀다(고른 재료 먼저).
+  **글을 걷어냄 · 재료 하나 · 선을 바로 고치기**(사용자: "재료 이름하나만 쓰고, 흐름만 선으로 보여주고 유저가 편집할수 있게", "재료 하나의 흐름을", "결합됐을때만 결합된 재료라 같이 가게", "직관적으로 유저가 고치게", "글을 저딴식으로 깔아놓는게 대체 무슨의미가"):
+  배치도에는 글 없음(선 · 동그라미 · Emitter 이름만 — `matPlaceLabels`는 남아 있지만 안 씀). Emitter를 누르면 그 재료 단추(Blue Raw Material / Green … — `s.item`)로 **하나**를 고르고, 줄 이름 = 그 재료 하나(`matPick` — 같은 색 아이템,
+  결합·싣기 뒤에만 'Blue Product Base + Blue Product Lid' · 'Pallet + …'). 줄 설명(story)·안내 상자 없음(설명은 title로만). 파이썬 `short_name`(색을 뗀 이름)은 남겨 둠.
+  **손잡이**: 고른 Emitter의 줄마다 점 ● = 끌어 다른 설비에 놓으면 바꾸기 · 우클릭 = 빼기, 사이 ＋ = 끌어 끼우기, 끝 ＋ = 늘이기 → 놓는 즉시 `matSaveRoute`(cfg.routes / custom). 편집 판([✎ 직접 편집])도 그대로 있다.
+  **미리보기로 손잡이를 확인하지 못했다**(사용자가 미리보기 다시 켜기를 막음) — 실제 앱에서 확인할 것.
+  **고른 재료 하나의 길**(사용자: "눌러놓은건 3개뿐인데 뭔 누르지도 않을걸 쳐 나열 … 정작 누른건 눌러도 아무런 차이도 없잖아. 그래서 정작 emit에서 나오는건 어디로 간다는건데"):
+  예전엔 Emitter 밑에 분류 갈래 줄 7개를 늘어놓았고(고른 재료가 아님), 재료를 바꿔도 길이 같았다. → `matRoute(D, Emitter, 재료, 선택)` = 본 줄을 따라가다
+  분류기(분류함·갈래가 있는 것)에서 **그 재료만** 갈래로 보낼지(cfg.item_routes[Emitter key][재료][분류기 key] = "branch", 기본 곧게) → 갈래 줄로, 결합·싣기로 끝나면 받는 줄로 넘어가 끝까지.
+  배치도: 그 길 하나만 굵게(`.mf-route`, 나머지 줄은 흐리게 `mf-routing`). 판: 일어나는 곳만 한 줄씩(`matStopsHTML` — ◉ 시작 · 분류 [곧게|갈래] · 가공 → Blue Product Lid · 결합 → Blue Product Base + Blue Product Lid · 실림 · 적재 · 끝), 누르면 배치도가 그 설비로.
+  Twin-Cell 데이터로 node에서 계산 확인: Blue(곧게) = Lid CNC → Assembly → Pallet gantry → Warehouse → WH Shipped pallet / Green(IN Route 갈래) = Base CNC → Assembly 결합 → …. 화면으로는 확인 전.
+  **세 재료가 같은 길 · 선 긋듯 고치기**(사용자: "3개 다 경로가 똑같잖아 … 직관적으로 유저가 선긋듯이 수정가능하게"): 기본 분류 = 가공기(CNC)로 갈라지는 분류기마다 재료 번호의 c번째 비트(곧게/갈래) +
+  곧게가 막다른 줄이면 갈래 → Twin-Cell: Blue = 1번 셀 Lid CNC · Green = 2번 셀 Base CNC 2 · Metal = 1번 셀 Base CNC(node로 계산 확인). 고르면 cfg.item_routes[…][분류기]가 이긴다.
+  **고치기**: 굵은 길(`.mf-route .hit`) 아무 데나 잡고 끌어 설비에 놓기 = 가장 가까운 길의 점까지 + 그 설비 + 그 설비가 있는 줄의 원래 길(`matSaveItemPath` → cfg.item_routes[Emitter][재료]["@path"] = 설비 key 차례, `matManualRoute`),
+  점 끌기 = 그 점부터 다시, 끝점 끌기 = 잇기, 점 우클릭 = 빼기, [자동 길로] = @path 지움. 끄는 동안 `mf-dragging`(흐름 그림이 누름을 안 받아 놓는 자리의 설비를 찾음). 예전 하얀 손잡이(matFull 기반)는 그리지 않는다.
+  **화면으로는 확인 전**(미리보기 다시 켜기가 막혀 있었다).
+  **고른 재료의 길을 바꾸는 세 가지**(사용자: "지금 이 창 상태에서 저기 할당된 위치를 바꿀수 있게", "바꾸고 싶고 직관적으로 선긋듯이"): ① 목록의 설비 칸 = 같은 종류의 장면 설비 고르기(`matAlts` — D.equip 전부,
+  `matVia` = 그 설비가 있는 줄 가운데 지금 길과 앞에서 만나는 것으로 이어 붙임, 못 찾으면 그 자리에 끼우고 끝) ② [✏ 길 그리기](`s.draw2`) = Emitter부터 배치도 설비를 차례로 누름 · 우클릭 = 한 칸 지우기 · [완료]
+  ③ 굵은 길·길 위 동그라미를 끌어 설비에 놓기(그 뒤는 `matChain` — 결합·싣기 뒤 줄까지). 모두 cfg.item_routes[…]["@path"]. 그은 길의 목록(`matManualRoute`)은 장면 설비(D.equip) 기준 — 길 위의 가공기, 길 곁 3.2 m(컨베이어 선분까지)의 집게·창고.
+  **미리보기에서 진짜 마우스로 확인**: Emitter 누르기 → 패널, 길 그리기(설비 다섯 번 누르기 → 완료 → 저장), 목록에서 Base CNC → Lid CNC 바꾸기, 길 위 분류기에서 끌어 Base machining feed에 놓기.
+  잡힌 것: 그리기 중 다른 흐름 선의 투명한 '누름 선'이 설비를 덮음(→ `mf-drawing`이면 흐름 그림 전체가 누름을 안 받음), 길 위의 동그라미가 점을 덮음(→ 동그라미에서 끌면 길 끌기, 그냥 누르면 메뉴).
+  미리보기와 앱이 같은 data/mflow 파일을 쓴다 — 시험 전에 백업하고 끝나면 되돌릴 것.
+  **길 목록의 고르기 단추 · 이어 고치기 · 적재 여부**(사용자: "결합점 같은 위치도 다 설정하게 … 다 어디갔는데", "완료해서 저장해도 나중에 거기부터 다시 이어쓰거나 특정부분만 지울수 있게", "이렇게 된건 적재가 된다는거냐 안된다는거냐"):
+  줄마다 단추(`MAT_OPTS` — 가공 Product Base로|Product Lid로 · 집게 결합|싣기|쓰지 않음 · 창고 적재|그냥 지나감) → cfg.ops[설비 key](D.equip에 key). 안 쓰는 집게·지나가는 창고도 줄로 남아 다시 켤 수 있다(kind picker · storeoff).
+  [✏ 길 고치기] = 지금 길을 불러옴(`draw2 {ids, at}`): 설비 누르기 = 고른 점 뒤에 끼우기, 길 위의 설비·번호 누르기 = 그 점부터 이어 쓰기, ✕·우클릭 = 그 점만 지우기, [처음부터].
+  배치도의 창고: 고른 재료의 길이 그 창고에 실제로 적재되면(길의 일에 store가 있으면) 도크 → 크레인이 굵은 실선 + '여기 적재', 아니면 '적' 표시가 흐려짐. 미리보기에서 단추·✕·이어 고치기·저장 확인.
+  **결합 가능 지점**(사용자: "positioner, pickandplace가 있는곳은 결합시킬수 있는곳이잖아 거기도 하이라이트해서 결합시키는 옵션 주고 뭐랑 결합시킬지 정하게"): 집게·위치 결정기(`POSITIONER` — Positioning·Positioner·Clamp, D.equip kind positioner)를
+  배치도에 보라 점선 고리 '결합'(`.mf-jn`, 정한 것은 실선 + '+ 재료')로, 누르면 `matJoinPop`(결합|싣기|안 씀 + 무엇과: Emitter가 내는 재료 · 직접 그린 흐름 · 가공된 것(각 원료 색의 Product Base/Lid)) → cfg.joins[설비 key] = {op, with: "출처|아이템"}.
+  고른 재료의 길이 그 지점을 지나면 이름에 붙는다(`matJoinWhat` — 결합 = '… + 그것', 싣기 = '그것 + …'), AI 글에 '결합 지점 …: 결합 — 함께 할 재료'. 미리보기에서 진짜 클릭으로 창 열기·적용 확인.
+  **간격·개수 칸이 적용 안 됨**(사용자: "저기서 숫자 설정해도 적용이 안되잖아"): 예전엔 [장면에 넣기]를 눌러야만 들어갔다 → 칸을 바꾸면(change) 곧바로 `mat_emitter_apply(path, key, {필드: 값})`로 장면 파일에(백업),
+  패널에 '장면 파일에 넣었습니다 · [Factory IO 다시 열기]'(`s.reopen` → fioRefresh). 장면 사본으로 확인(MinTimeToEmit 333 → 120, 원본 장면은 그대로).
+  **결합 상대를 길 목록에서**(사용자: "화면에 emit 되는 어떤 재료랑 결합되는지 정하게 해달라고 … 몇번을"): 결합·싣기 줄마다 [무엇과 ▾](`matJoinOpts` — 화면의 Emitter가 내는 재료 먼저 · 직접 그린 흐름 · 가공된 것, '자동' = 길에서 만나는 것)
+  → cfg.joins[그 집게 key]. 정한 곳부터 뒤 줄(결합·싣기)이 그 이름을 이어받는다(`forced`). 배치도의 결합 고리는 같은 이름·3 m 안의 집게·위치 결정기를 하나로(예전엔 스테이션마다 3개 겹침).
+  **배치도 크게 보기**(`web/mapfloat.js`, 사용자: "배치도는 따로 floating box로 떼어서 좀 더 넓게"): 배치도 머리 [⧉ 크게 보기] → #fvMapBox(머리·흐름 목록·배치도·아이템 목록)를 통째로 떠 있는 창 #mapFloat로 옮김(요소만 옮겨 처리기 그대로),
+  머리 끌기·오른쪽 아래 크기(비율로 `gx_map_float`), [제자리로]·✕ = 원래 자리. Esc로는 안 닫음(편집 중 Esc와 겹침).
+  **Emitter 재료 추가·빼기**(사용자: "여기서 emitter에서 배출하는 재료 추가도"): 재료 단추마다 ×, 줄 끝 [＋ 재료 추가 ▾](아직 안 내는 것, CNC 원료는 (CNC)) → `matEmitterItems` = cfg.items + 곧바로 장면 파일(`mat_emitter_apply`) + [Factory IO 다시 열기]. 장면 사본으로 확인.
+  **흐름도 → 래더 분류 자동**(사용자: 실제 공장이 "흐름도 개무하고 한쪽으로만 보내는데", "당연히 분류기들은 흐름도에 맞춰지게 레더를 자동으로 구성해야지"): 흐름도는 그림일 뿐 래더를 안 바꿨다 →
+  `matApplySorts` = 고른 Emitter의 재료마다 길(`matRoute`)을 따라 분류기에서 갈래로 가는 재료의 그 자리 이름 → 비전 값(`matVisionCode`: 파랑/초록/금속 × 원료 1·4·7 / 뚜껑 2·5·8 / 베이스 3·6·9)
+  → `Api.sort_set(분류기, {dev: 곁의 비전 센서, op: "=", values})`(설계가 쓰는 분류기면 래더를 다시 만들어 넣음 · 되돌리기). QA 배치도에서 흐름 설정을 저장할 때마다 0.6초 뒤 자동(같은 결과면 건너뜀 `sortSig`),
+  모두 곧게이고 원래 기준이 비전 센서가 아닌 분류기(QC 무게 불량 등)는 건드리지 않음. 설계가 안 쓰는 분류기는 판에 [AI에게 맡기기]. [분류 다시 맞추기] 단추.
+  **확인은 가짜 sort_info/sort_set으로만**(보내는 값 · 자동 · 건너뜀) — 실제 프로젝트를 미리보기에 열면 이 PC의 Factory IO에 붙을 수 있어 안 함. 실제 래더가 바뀌어 공장이 그대로 나누는지는 확인 전.
+  **크게 보기에서 흐름이 사라짐**(사용자: "크게만 쳐 만들고 emit 강조한거랑 지금까지 설정한거 다 날려버리면", "이 설정을 큰화면에서 하고 싶다는거"): 설정 파일은 그대로였고, 앱을 다시 켜거나 화면을 다시 읽은 뒤
+  재료 흐름이 스스로 켜지지 않았다(처음 읽는 일을 예전 '래더 줄' 코드만 함) → moveflow 1.5초 점검이 재료 모드에서 `matState(FVMAP)`가 꺼져 있거나 비었으면 `mvFlowLoad`.
+  고른 Emitter·재료는 장면마다 `gx_mf_focus_<장면 파일 이름>`에 기억해 다시 켜도 그대로. 미리보기에서 다시 읽기 → 저절로 켜짐 → 크게 보기에 Emitter 표시·길·판 그대로 · 다시 읽어도 Rework stock/Blue 그대로를 확인.
+  JS의 정규식에 백슬래시를 넣을 때는 셸 heredoc을 쓰지 말고 Edit로(`[\/]`가 `[\/]`로 바뀌었다).
+  **[이 흐름대로 래더 맞추기]가 적용 안 됨**(사용자: "왜 흐름도대로 레더 만들기 했는데 자꾸 적용이 안되냐고"): AI에게 보내던 글이 파이썬이 처음 자동으로 잡은 줄(`D.text`)이라 직접 그린 길·고른 분류·결합 상대가 안 갔다 →
+  `matFlowText` = Emitter마다 재료 하나씩 화면의 길(설비 차례) + 분류기 곧게/갈래 + 가공 + 결합(상대) + 적재 + 끝/끊김. `matApply`는 먼저 `matApplySorts`(앱이 분류 조건을 넣음) → 그 사실과 함께 AI에게.
+  직접 그린 길(@path)의 분류기: 앞 설비 → 분류기 → 다음 설비가 45° 넘게 꺾이면 '갈래'(`matManualRoute`의 sort 일), 판에는 '갈래로 (그린 길)'. 턴테이블은 색 분류 조건에서 뺌.
+  사용자 실제 저장 흐름으로 글·보낼 값 확인(가짜 sort_set) — 실제 AI가 그 글로 래더를 맞추는지는 확인 전.
+  **AI가 시험 중일 때 PLC STOP**(사용자: "plc 작성중이라 이러는거냐?"): AI가 gxw_try 등으로 PLC를 세워 설비를 켜 보는 동안은 빨간 'PLC가 STOP' 대신 'AI가 시험하느라 PLC를 세워 두었습니다'(AGENT.on) · [다시 붙이기] 누르지 말라고.
+  **흐름도를 말하면 흐름도 내용을 같이**: QA에 적은 말에 '흐름도·흐름대로'가 있으면 `matFlowAttach` = matFlowText를 붙여 보냄(하는 중인 AI에게 `qa_agent_note` · 새로 시키는 `qaAgentAsk` 둘 다) — 예전엔 그 문장만 갔다.
+  AI가 하는 중에 [이 흐름대로 래더 맞추기]를 누르면 대기에 '흐름대로…' 한 줄로 올라가는데, 그것도 보낼 때 흐름도 내용이 붙는다.
+  **흐름도 vs 래더 비교**(사용자: "plc 다해도 흐름도랑 완전히 다른데"): 실제 설계를 보니 2번 셀 입구 분류기(Pop Up Wheel Sorter 0)는 색과 상관없이 번갈아(D700 sorts), Feed merge·IN Route는 D27 1~6 + 본 흐름 단계 조건 —
+  흐름도는 래더에 들어간 적이 없었고, 자동 분류 맞추기는 '번갈아'·단계 조건이 섞인 분류기에 끼울 수 없었다. → `matCompare` = 분류기마다 흐름도(갈래/곧게 재료) vs 래더(sort_info의 text, D70x 섞임 표시) → 판 '래더와 다른 곳 N',
+  [이 흐름대로 래더 맞추기]가 `matCompareText`(다른 곳 + '번갈아 조건은 빼고 색으로')를 AI 글에 붙인다. 실제 설계의 sort_info로 확인(Feed merge · Pop Up Wheel Sorter 0 다름).
+  남은 것: 분류 조건이 '모두/또는'으로 묶여 simple 값이 없으면 같은지 판단이 느슨하다(QC가 '같음'으로 나옴). 래더를 흐름도대로 바꾸는 일은 여전히 AI 몫(앱이 직접 바꾸지 못함).
+  **흐름도의 벨트·분류기는 이유 없이 서지 않게**(사용자: "흐름도에 걸쳐있는 컨베이어나 분류기류들은 이유없이 멈추게 하지 말라고 천번은 이야기 했는데"): 예전 규칙(enforce)은 설계 단계에서 쓰는 벨트만 봤다 →
+  `matflow.flow_parts`(재료 줄 + 직접 그린 길 @path) · `keep_running_ops` = 흐름도 위 컨베이어 구동·분류기 구동(롤러·(+) — `DRIVE_T`) 가운데 늘 켜 둠·단계·규칙 어디에도 없는 것 → cont_outs(+ 연속 투입).
+  `scenegen.enforce`가 data/mflow 설정이 있으면 늘 입힘(래더를 만드는 모든 길) · `Api.mat_keep_running` = 지금 바로 래더 다시(화면: 흐름도 저장 0.6초 뒤 · [이 흐름대로 래더 맞추기] 먼저).
+  사용자 실제 데이터: 6개(Lid return bend 2 · Lid return belt 2 · Pallet loader 2 · QC·QC 2 구동)가 아무 데서도 안 켜지고 있었다. 실제 공장에서 도는지는 확인 전.
+  **직접 정한 Emitter 간격 잠금**(사용자: "여기 간격은 수정했는대 매번 재시작할때마다 ㅈ대로 바꿔놓는거"): QA를 켜면 `qaPaceAuto` → `pace_apply`(병목에 맞춤)와 AI 도구 gxw_takt가 원료 Emitter 간격을 덮어썼다 →
+  흐름도 판에서 간격을 바꾸면 cfg.locked에 그 Emitter key(`mat_emitter_apply`), `matflow.mark_locked`가 settings 항목에 locked → `pace.raw_emitters`·gxw_takt가 건너뜀(gxw_takt 답에 locked 목록).
+  판에 '🔒 간격을 직접 정함 [잠금 풀기]'. 이미 바뀐 값은 한 번 더 정해야 잠긴다.
+  Twin-Cell에서: 재료 4줄 + 분류 갈래 6 · 결합 2(Assembly·Assembly 2) · 싣기 2(Pallet gantry 1·2) · 적재 1(Warehouse) · 출하 Warehouse → WH Dock … Dispatch 4 → WH Shipped pallet. 미리보기에서 두 배치도·선 긋기·출하 라인 판을 확인, tests/test_matflow.py.
+  **확인 전**: 실제 앱(pywebview)에서 끌어 긋기 · [이 흐름대로 래더 맞추기]로 AI가 설계를 맞추는 것 · Warehouse 2(B pallet bypass로 빠져 적재가 안 잡힘 — 선을 그어야 함) · 집게의 결합/싣기 자동 판단은 어림(재료 이름·남은 길이).
 - 내비게이션·워치 창은 닫힌 것이 기본(`gx_nav_show`·`gx_watch_show` = "1"일 때만 연다).
 
 ## 구조 (스타터 키트에서 시작)

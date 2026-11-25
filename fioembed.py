@@ -95,6 +95,7 @@ class Embed:
         self.stopped = threading.Event()
         self.lock = threading.Lock()
         self.placed = None
+        self._alt = {}                                       # 창(hwnd)마다 Alt+Enter를 누른 횟수·때
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
 
@@ -121,7 +122,20 @@ class Embed:
         h = ctypes.c_void_p(win["hwnd"])
         style = u.GetWindowLongPtrW(h, GWL_STYLE)
         if not style & WS_CAPTION == WS_CAPTION and not style & WS_THICKFRAME:
-            self.error = "Factory IO가 전체 화면입니다 — Factory IO의 창 모드(Alt+Enter)에서만 붙일 수 있습니다"
+            # 전체 화면이면 앱이 Alt+Enter를 눌러 창 모드로 바꾼 뒤 붙인다(사용자: "앱 자체를 이식했으면 마우스 컨트롤도 자유롭게" — 전체 화면이라 붙이지 못하고 찍은 영상만 보였다).
+            # 이 PC에서 확인: 진짜 키 입력(SendInput) Alt+Enter로 Factory IO 2.5.10이 창 모드가 되고 곧바로 붙었다. 한 번만 누른다(토글이라 되풀이하면 되돌아간다).
+            # 창마다(새로 고침으로 Factory IO가 다시 켜지면 새 창) 3번까지, 3초 간격 — 예전엔 앱을 켠 뒤 한 번만 눌러, 다시 켜진 Factory IO는 전체 화면으로 앱을 덮은 채 남았다.
+            n, t0 = self._alt.get(win["hwnd"], (0, 0.0))
+            if n < 3 and time.monotonic() - t0 >= 3.0:
+                self._alt[win["hwnd"]] = (n + 1, time.monotonic())
+                try:
+                    fioview.send_key(0x0D, 0.15, self.get_pid(), mods=(0x12,))
+                    self.error = "Factory IO를 창 모드로 바꾸는 중…"
+                except Exception as e:  # noqa: BLE001
+                    self.error = f"Factory IO가 전체 화면입니다 — 창 모드(Alt+Enter)로 바꿔 주세요 ({e})"
+                return False
+            if n >= 3:
+                self.error = "Factory IO가 전체 화면입니다 — Factory IO 창에서 Alt+Enter를 눌러 창 모드로 바꿔 주세요"
             return False
         was_max = bool(u.IsZoomed(h))
         if u.IsIconic(h) or was_max:
@@ -142,6 +156,7 @@ class Embed:
     def _detach(self) -> None:
         if self.hwnd and self.saved:
             try:
+                # 떼면 테두리 있는 창(최대화)으로 — 전체 화면으로는 되돌리지 않는다(되돌리면 다음에 앱을 켤 때 전체 화면이 앱을 덮었다)
                 _restore(self.hwnd, self.saved["style"], self.saved["rect"], self.saved["max"])
             except Exception:  # noqa: BLE001
                 pass

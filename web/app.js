@@ -591,7 +591,7 @@ function scShowScene(r) {
   SC.layout = r.layout; SC.camBase = r.cam_base || 0; SC.camTag = r.cam_tag !== false; MAPVIEW.cam = -1; MAPVIEW.camWarned = false;
   scRenderMap();
   scMarkPicks(); scLiveTick();
-  SC.route = null; SC.specBefore = null; SCMAP.setRoute(null); $("#scBranches").hidden = true;
+  SC.route = null; SC.specBefore = null; SCMAP.setRoute(null); SCMAP.setFlow(null); SCMAP.svg?.classList.remove("has-flow"); $("#scBranches").hidden = true;
   $("#scAutoWhy").hidden = $("#scFixOut").hidden = $("#scFixUndo").hidden = true; $("#scAutoStart").innerHTML = ""; SC.stepCur = null; SC.alwaysOpen = undefined; SC.lineOpen = new Set();
   scAuto(null, !(r.spec && Array.isArray(r.spec.steps)));     // 저장해 둔 설계가 없으면 앱이 먼저 잡아 준다(있으면 경로만 그린다)
 }
@@ -800,7 +800,10 @@ $("#scFixBtn").addEventListener("click", async () => {
   SC.spec.always_on ||= []; SC.spec.rules ||= [];
   scRenderSpec(); scMarkPicks();
   $("#scFixUndo").hidden = false; $("#scFix").value = "";
-  out.innerHTML = `<b>AI가 고친 것</b><div style="white-space:pre-wrap">${esc(r.result.summary || "(설명 없음)")}</div><div class="sp-hint">위 설계에 반영했습니다. 더 고칠 점이 있으면 이어서 적으세요. 마음에 안 들면 [고치기 전으로].</div>`;
+  const sum = String(r.result.summary || "(설명 없음)").split("\n"), picked = sum.filter((l) => /^\s*임의로 정한 기준/.test(l));
+  out.innerHTML = `<b>AI가 고친 것</b><div style="white-space:pre-wrap">${esc(sum.filter((l) => !picked.includes(l)).join("\n"))}</div>`
+    + (picked.length ? `<div class="warn" style="white-space:pre-wrap"><b>AI가 임의로 정한 기준</b>\n${esc(picked.map((l) => l.replace(/^\s*임의로 정한 기준\s*[:：]\s*/, "· ")).join("\n"))}\n<small>바꾸려면 여기에 말로 적거나, 프로젝트로 연 뒤 [설비 설정 → 여러 곳으로 나누기]에서 고치세요.</small></div>` : "")
+    + `<div class="sp-hint">위 설계에 반영했습니다 — 배치도의 색 선이 고친 설계의 흐름입니다(줄마다 색, 주황 선은 처음 자동으로 잡은 흐름). 더 고칠 점이 있으면 이어서 적으세요. 마음에 안 들면 [고치기 전으로].</div>`;
 });
 $("#scFixUndo").addEventListener("click", () => {
   if (!SC.specBefore) return;
@@ -1602,6 +1605,7 @@ async function scLiveTick() {
       if (r?.ok) { scApplyLive(r.live); if (SCMAP.sel == null) $("#scLiveState").textContent = `● 실시간 (${r.server.host}:${r.server.port})`; }
       else { scApplyLive(null); $("#scLiveState").textContent = "지금 값을 못 읽음"; $("#scLiveState").title = r?.error || ""; }
       const img = $("#scImg"), msg = $("#scImgMsg"), box = $(".sc-view");
+      if (document.body.classList.contains("sc-embedded")) { fioStreamStop(img); img.hidden = true; msg.hidden = true; SC.liveOk = !!r?.ok; SC.liveTimer = setTimeout(scLiveTick, 600); return; }   // 진짜 창이 붙어 있다(embed.js) — 찍지 않는다
       const vw = Math.round(box.clientWidth * Math.min(2, devicePixelRatio || 1));
       const stream = await fioStreamSrc(img, vw);
       const v = stream ? await window.pywebview.api.fio_view_info() : await window.pywebview.api.fio_view(vw);
@@ -1685,9 +1689,54 @@ function spFill(sp) {                                        // 빠진 칸을 �
   for (const ln of sp.lines) { ln.steps ||= []; ln.steps.forEach(fix); if (ln.repeat == null) ln.repeat = true; }
   return sp;
 }
+/* 끊김 점검(파이썬 flowrules — 사용자: "공정상 필요해서 멈추거나 병목으로 자동으로 멈추는 것 외에 이유 없이 멈춰 가만히 있게 하지 말라"):
+   연속 투입이 꺼짐 · 흐르기만 하는 컨베이어가 단계에서만 켜짐 · 부품 하나만 따라가는 긴 줄 → 설계 칸 아래 상자 + [끊김 없이 돌게 고치기](AI 없이) / 긴 줄은 AI에게. */
+function scContPaint(c) {
+  const box = $("#scCont"); if (!box) return;
+  const iss = c?.issues || [];
+  box.hidden = !iss.length;
+  if (!iss.length) return;
+  const long = iss.some((i) => i.kind === "long");
+  box.innerHTML = `<b>⚠ 공장이 이유 없이 서는 곳 ${iss.length}가지</b> <span class="sp-hint">— 서도 되는 것은 설비에서 일할 때·다음 자리가 찼을 때(병목)뿐입니다</span>`
+    + `<ul>${iss.map((i) => `<li>${esc(i.text)}</li>`).join("")}</ul>`
+    + `<div class="cont-acts">${c.can_fix ? `<button class="btn small primary" data-contfix>끊김 없이 돌게 고치기</button><span class="sp-hint">연속 투입 켜기 · 흐르기만 하는 컨베이어는 늘 돌게 (AI 없이)</span>` : ""}`
+    + (iss.some((i) => ["station", "belt", "blind", "carrier"].includes(i.kind)) ? `<button class="btn small primary" data-contstation>설비 목적대로 맞추기</button>` : "")
+    + (long ? `<button class="btn small" data-contai>긴 줄을 AI에게 나누게</button>` : "") + `</div>`;
+}
+document.addEventListener("click", async (e) => {
+  if (e.target.closest("#scCont [data-contfix]")) {
+    const r = await api("scene_spec_continuous", SC.path, SC.spec);
+    if (!r?.ok) { toast(r?.error || "고치지 못했습니다", true); return; }
+    SC.specBefore = JSON.parse(JSON.stringify(SC.spec)); SC.spec = r.spec; $("#scFixUndo").hidden = false;
+    scRenderSpec(); toast((r.did || []).join(" · ") || "고칠 것이 없었습니다", false, 5000);
+  } else if (e.target.closest("#scCont [data-contstation]")) {
+    const r = await api("scene_spec_station", SC.path, SC.spec, null);
+    if (!r?.ok) { toast(r?.error || "바꾸지 못했습니다", true); return; }
+    SC.specBefore = JSON.parse(JSON.stringify(SC.spec)); SC.spec = r.spec; $("#scFixUndo").hidden = false;
+    scRenderSpec(); toast((r.did || []).join(" · ") || "바꿀 것이 없었습니다", false, 8000);
+  } else if (e.target.closest("#scCont [data-contai]")) {
+    $("#scFix").value = "한 줄이 부품을 하나씩만 따라가는 긴 줄을 설비·구역마다 모듈로 나눠서 여러 부품이 동시에 흐르게 해 줘. 모듈끼리는 다음 모듈이 비면 넘기고, 서는 곳은 설비에서 일할 때와 다음 자리가 찼을 때뿐이게.";
+    $("#scFixBtn").click();
+  }
+});
+/* 지금 설계(AI가 고친 것 포함)를 배치도에 줄마다 색 선으로 — 주황 선(자동으로 잡은 흐름)은 그 밑에 흐리게. 설계가 바뀔 때마다 0.4초 뒤 한 번. */
+function scDesignFlow() {
+  clearTimeout(SC.flowT);
+  SC.flowT = setTimeout(async () => {
+    const path = SC.path, spec = SC.spec; if (!path || !spec) return;
+    let r = null; try { r = await window.pywebview.api.scene_spec_flow(path, spec); } catch (e) { /* 예전 판의 파이썬 */ }
+    if (path !== SC.path || spec !== SC.spec) return;
+    if (r?.cont) scContPaint(r.cont);                          // 끊김 점검은 설계 검사에 걸려도 보인다
+    if (!r?.ok) return;                                        // 설계 검사에 걸리면(빈 칸 등) 예전 선을 그대로 둔다
+    const lines = r.lines;
+    SCMAP.setFlow(lines);
+    SCMAP.svg?.classList.toggle("has-flow", !!lines?.length);
+  }, 400);
+}
 function scRenderSpec() {
   const sp = SC.spec, box = $("#scSpec");
   if (!sp || !SC.tags) { box.innerHTML = ""; return; }
+  scDesignFlow();
   spFill(sp);
   const chk = (key, label, title = "") => `<label title="${title}"><input type="checkbox" data-sp="${key}" data-bool ${sp[key] ? "checked" : ""}> ${label}</label>`;
   const hasAnalog = (SC.tags.holding_registers || []).length > 0;
@@ -3143,6 +3192,7 @@ function qaNowHTML(r) {
       + `<div class="qa2-acts"><button class="btn primary" data-qapress>시작 버튼 눌러 주기</button><button class="btn small" data-qarestart>다시 붙이기 (연결 · RUN · ▶)</button></div>`);
   }
   if (r.run && r.m0 && typeof qaItemCard === "function") { const h = qaItemCard(r, box); if (h) return applied + h; }   // 아이템을 짚었거나 멈춘 아이템이 있다
+  if (!r.run && typeof AGENT !== "undefined" && AGENT.on) return applied + box("todo", "…", "AI가 시험하느라 PLC를 세워 두었습니다", `<div class="qa2-sub">설비를 하나씩 켜 보는 중입니다 — 끝나면 AI가 처음부터 다시 돌립니다. 그동안 [다시 붙이기]는 누르지 마세요(AI의 시험과 부딪힙니다).</div>`);   // 사용자: "plc 작성중이라 이러는거냐?"
   if (!r.run || !r.m0) return applied + box("bad", "!", r.run ? "운전 중이 아닙니다 (M0 꺼짐)" : "PLC가 STOP입니다", `<div class="qa2-acts"><button class="btn primary small" data-qarestart>다시 붙이기 (연결 · RUN · ▶)</button></div>`);
   if (off.length) return applied + box("todo", "①", `Emitter ${off.length}대가 꺼져 있어 부품이 나오지 않습니다`, `<div class="qa2-sub">${off.map((e) => esc((e.name || e.dev).split(" | ")[0])).join(", ")}</div><div class="qa2-acts"><button class="btn primary" data-qaemfix>AI에게 모두 켜게 고치게</button></div>`);
   const x = qaTargetZone(r);
@@ -3198,7 +3248,7 @@ function qaRestore() {
   else if (v.zone) { const l = QA.st.lines[v.zone.li], zi = (l?.zones || []).findIndex((z, n, a) => z.name === v.zone.name && a.filter((x) => x.name === z.name).indexOf(z) === (v.zone.occ || 0)); if (zi >= 0) { qaSetTarget(v.zone.li, zi, true); toast(`지난번 QA를 이어 갑니다 — ${l.name} · ${v.zone.name} 구역`, false, 6000); } }
 }
 function qaHealthText(r) {                                   // 머리 줄의 상태 — '돌아가는 중'은 정말 돌 때만(사용자: "정지 상태인데 정지 상태인지 인지도 못하고 있고")
-  if (!r.run) return "■ PLC가 STOP입니다";
+  if (!r.run) return typeof AGENT !== "undefined" && AGENT.on ? "■ AI가 시험 중 — PLC를 세워 둠" : "■ PLC가 STOP입니다";
   if (r.design && !r.m0) return "■ 운전이 꺼져 있습니다 (시작 버튼)";
   const stalls = (r.lines || []).filter(qaStalled), stuck = (r.items || []).filter((x) => x.stuck && !x.done && !x.lost).length;
   if (stalls.length && stalls.length === (r.lines || []).length) return `⏸ 멈춰 있습니다 — 줄 ${stalls.length}개 모두 ${Math.round(Math.max(...stalls.map((l) => l.secs)))}초째`;

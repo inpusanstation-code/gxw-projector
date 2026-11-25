@@ -209,3 +209,30 @@ def test_start_outs_run_only_while_the_line_waits_for_a_part(scene_path):
     assert il[at - 3:at] == ["LD= D200 K0", "OR M998", "AND M0"]                       # 0단계(시작 지점 대기) 또는 연속 투입(M998), 그리고 운전 중
     assert "기다리는 동안만" in flowgen.spec_text(norm, sc)
     assert flowgen.normalize({**SPEC, "start": "", "start_outs": ["Y20"]}, sc)["start_outs"] == []   # 시작 지점 센서가 없으면 쓰지 않는다(0단계가 바로 지나간다)
+
+
+def test_saved_design_with_a_removed_device_is_repaired_on_load(scene_path, tmp_path, monkeypatch):
+    import json
+    """설비를 빼서 저장된 설계에 없는 장치가 남아도 '읽지 못했습니다'로 멈추지 않고 앱이 그 자리에서 고친다(치우기 → 안 되면 처음부터)"""
+    app = pytest.importorskip("app")
+    monkeypatch.setattr(app, "DATA", tmp_path)
+    monkeypatch.setattr(app, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(app, "MAPS", tmp_path / "maps")
+    monkeypatch.setattr(app, "EDITS", tmp_path / "edits")
+    api = app.Api()
+    api._mcp.file = tmp_path / "mcp.json"
+    try:
+        from gxw_ladder import factoryio
+        sc = factoryio.read_scene(scene_path)
+        built = flowgen.build_il(flowgen.normalize(SPEC, sc), sc)
+        assert api.new_project("Line", built["il"], str(scene_path), built["names"])["ok"]
+        api.scene_spec_save(str(scene_path), SPEC)
+        bad = json.loads(json.dumps(api._spec_load(str(scene_path))))
+        bad["always_on"] = list(bad.get("always_on") or []) + ["Y7F"]              # 장면에 없는 장치(빼 버린 설비)
+        api._spec_file(str(scene_path)).write_text(json.dumps(bad, ensure_ascii=False), encoding="utf-8")
+        scene, spec = api._design()
+        assert scene and "Y7F" not in json.dumps(spec)                                   # 그 자리에서 고쳐졌다
+        flowgen.normalize(spec, sc)                                                      # 이제 맞는 설계
+        assert api.qa_state().get("repair_note")                                         # 화면에 한 번 알린다
+    finally:
+        api.shutdown()
