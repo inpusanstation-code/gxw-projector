@@ -512,16 +512,24 @@ def belt_rules(spec: dict, layout: dict) -> list[dict]:
     stepped = {str(d).upper() for _, sts in _seqs(spec) for st in sts for d in st.get("outs") or []}
     have = {(json_key(r.get("when")), tuple(sorted(str(d).upper() for d in r.get("outs") or []))) for r in spec.get("rules") or []}
     waited = _waited(spec)
+    # 두 줄 넘게 단계로 굴리는 벨트(입고·출고가 같이 쓰는 길 = 구간 잠금의 구간)는 단계에 맡긴다 — '센서가 비면 돈다'를 걸면 잠금이 세워 둔 물체를 밀어내고, 줄의 순서와 상관없이 흘러간다.
+    users = {}
+    for qi, (_nm, sts) in enumerate(_seqs(spec)):
+        for st in sts:
+            for d in st.get("outs") or []:
+                users.setdefault(str(d).upper(), set()).add(qi)
     out = []
     for q in _conveyors(layout):
         outs = [t for t in q.get("tags") or [] if str(t.get("device") or "").upper().startswith("Y")]
         if any(REVERSE.search(str(t.get("name") or "")) and str(t["device"]).upper() in stepped for t in outs):
             continue                                         # 거꾸로도 돌리는 벨트는 단계에 맡긴다
         dev = _drive(q)
-        if not dev or dev not in stepped or dev in steady:
+        if not dev or dev not in stepped or dev in steady or len(users.get(dev) or ()) > 1:
             continue
         ss = belt_sensors(layout, q)
-        stop = [x for x in ss if x[1] in waited] or ss[-1:]
+        # 흐름이 **실제로 기다리는** 센서만 — 아무 단계도 안 보는 센서(새로 놓은 구간 센서 · 남는 센서)로 '비면 돈다'를 만들면 그 벨트가 줄과 상관없이 돈다
+        # (이 PC에서 겪음: 구간 센서를 놓자 PL Loaded pallet · WH Dispatch link · WH Shipping bend가 제멋대로 돌아 공정이 망가졌다 — 사용자: "컨베이어랑 연계 못해서 계속 멈추고 공정 망가지잖아")
+        stop = [x for x in ss if x[1] in waited]
         if not stop:
             continue
         free = [{"type": "off" if pol == "on" else "on", "dev": d} for _, d, pol in stop]
@@ -751,7 +759,7 @@ def unit_setup(spec: dict, layout: dict, ts: float = 1.0) -> tuple[dict, list[st
         new = copy.deepcopy(new)
         new["rules"] = list(new.get("rules") or []) + dr
     did += d
-    new, d = turntable_guard(new, layout)                    # 턴테이블은 물건이 가운데에 와서 멈춘 뒤에만 돌린다(돌리는 동안 굴리지 않음)
+    new, d = turntable_guard(new, layout, ts if ts and ts > 1 else 4.0)      # 턴테이블은 물건이 가운데에 와서 멈춘 뒤에만 돌린다(돌리는 동안 굴리지 않음)
     did += d
     ops, d = continuous_ops(new, layout)
     if ops:
@@ -926,6 +934,855 @@ def apply_crane(spec: dict, layout: dict, name: str, inputs: dict | None = None)
     return new, did
 
 
+# ---- 크레인의 넣기·꺼내기는 정해진 순서다 — AI가 매번 다시 찾지 않게 앱이 그 순서를 내주고(crane_standard), 지금 줄과 견주고(crane_check), 크레인 부분만 갈아 끼운다(crane_restep)
+# 사용자: "stacker crane에서 적재물을 넣고 빼는 것도 사실 이미 과정은 정해져 있는 거 아닌가 … 앱 자체에 넣고 빼는 crane의 step by step 순서 정도는 앱이 기본으로 구현하게 가이드(AI 도구)를"
+N_STORE, N_RETR = 9, 8                                       # apply_crane이 만드는 크레인 동작 단계 수(넣기 · 꺼내기)
+
+
+def _crane_named(layout: dict, name: str) -> dict:
+    import stacker
+    c = next((x for x in stacker.cranes(layout) if x["name"] == name), None)
+    if not c or not c.get("target"):
+        raise ValueError(f"크레인 '{name}'을 찾지 못했습니다")
+    return c
+
+
+def _crane_flip(c: dict, steps: list) -> list:
+    """표준 단계의 포크 방향을 뒤집는다(Left ↔ Right, 그 Limit도) — 배치로 어림한 도크 쪽이 실제와 반대일 때"""
+    sw = {c.get("left"): c.get("right"), c.get("right"): c.get("left"), c.get("at_left"): c.get("at_right"), c.get("at_right"): c.get("at_left")}
+    sw = {k: v for k, v in sw.items() if k and v}
+
+    def flip(x):
+        if isinstance(x, dict):
+            return {k: (sw.get(v, v) if k == "dev" else flip(v)) for k, v in x.items()}
+        if isinstance(x, list):
+            return [sw.get(v, v) if isinstance(v, str) else flip(v) for v in x]
+        return x
+    return [{**s, "outs": flip(s["outs"]), "until": flip(s["until"])} for s in steps]
+
+
+def crane_dock_fork(spec: dict, layout: dict, name: str):
+    """지금 설계가 도크에서 쓰는 포크(쉬는 자리(55)에서 처음 내미는 쪽) — 돌려서 맞춘 설계가 배치 어림보다 믿을 만하다. 넣기 줄이 없으면 None"""
+    import stacker
+    c = _crane_named(layout, name)
+    tg = str(c["target"]).upper()
+    for _, sts in _seqs(spec or {}):
+        r = _crane_range(sts, c)
+        if not r:
+            continue
+        for s in sts[r[0]:r[1] + 1]:
+            v = _sets_target(s, tg) or {}
+            f = next((str(d).upper() for d in s.get("outs") or [] if str(d).upper() in (c.get("left"), c.get("right"))), None)
+            if f:
+                if v.get("value") == stacker.REST and not v.get("from"):
+                    return f
+                break                                        # 이 줄은 랙에서 먼저 포크를 쓴다(꺼내기) — 다음 줄
+    return None
+
+
+def crane_standard(layout: dict, name: str, si: int = 0, fork: str | None = None) -> dict:
+    """그 크레인의 **표준 넣기 · 꺼내기 순서**(이 장면의 장치로, 칸 표는 si번) — 배치만으로(apply_crane을 빈 설계에 입힌 것).
+    → {store[단계…](크레인 동작 9단계), retrieve[…](8단계), approach[도크까지 들이는 단계], tail[꺼낸 뒤 내보내는 단계], dock, fork(도크 쪽 포크), did}"""
+    base = {"steps": [{"name": "-", "outs": [], "sets": [], "sort": [], "until": {"type": "time", "sec": 1.0}}], "lines": [],
+            "stackers": [{"name": f"(자리 {i})", "target": f"D{9990 - i}"} for i in range(si)]}
+    new, did = apply_crane(base, layout, name)
+    st, rt = new["lines"][-2]["steps"], new["lines"][-1]["steps"]
+    g = crane_geom(layout, _crane_named(layout, name)) or {}
+    c = _crane_named(layout, name)
+    out = {"store": st[-N_STORE:], "approach": st[:-N_STORE], "retrieve": rt[:N_RETR], "tail": rt[N_RETR:], "dock": g.get("dock") or "", "fork": g.get("fork") or "", "fork_from": "배치(어림 — 돌려서 확인할 것)", "did": did}
+    guess = next((d for d in out["store"][1]["outs"] if d in (c.get("left"), c.get("right"))), None)
+    if fork and guess and fork != guess:                      # 지금 설계가 쓰는 도크 쪽 포크가 배치 어림과 반대 → 설계를 따른다
+        out["store"], out["retrieve"] = _crane_flip(c, out["store"]), _crane_flip(c, out["retrieve"])
+    if fork:
+        out["fork"], out["fork_from"] = fork, "지금 설계(돌려서 맞춘 것)"
+    return out
+
+
+def _crane_range(sts: list, c: dict):
+    tg, devs = str(c["target"]).upper(), _crane_devs(c)
+    use = [k for k, s in enumerate(sts) if _sets_target(s, tg) or any(str(d).upper() in devs for d in s.get("outs") or [])]
+    return (use[0], use[-1]) if use else None
+
+
+def crane_lines(spec: dict, layout: dict, name: str) -> list[dict]:
+    """그 크레인을 움직이는 줄 → [{q(줄 번호 0 = 본 흐름), name, a, b(0부터 — 크레인을 쓰는 단계 범위), kind store|retrieve|both|?}]"""
+    import stacker
+    c = _crane_named(layout, name)
+    tg = str(c["target"]).upper()
+    st = next((x for x in spec.get("stackers") or [] if str(x.get("target") or "").upper() == tg), None) or {}
+    out = []
+    for q, (nm, sts) in enumerate(_seqs(spec)):
+        r = _crane_range(sts, c)
+        if not r:
+            continue
+        kind = "store" if (st.get("store") or {}).get("line") == q else "retrieve" if (st.get("retrieve") or {}).get("line") == q else "?"
+        if kind == "?":                                      # 칸 표가 없으면 처음 쉬는 자리(55)에서 포크를 쓰는가(= 도크에서 집음 = 넣기)로 어림
+            first = next((s for s in sts[r[0]:r[1] + 1] if any(str(d).upper() in (c.get("left"), c.get("right")) for d in s.get("outs") or [])), None)
+            v = (_sets_target(first, tg) or {}) if first else {}
+            kind = "store" if v.get("value") == stacker.REST and not v.get("from") else "retrieve"
+        out.append({"q": q, "name": nm, "a": r[0], "b": r[1], "kind": kind})
+    return out
+
+
+def _sig(s: dict, c: dict):
+    import stacker
+    tg, devs = str(c["target"]).upper(), _crane_devs(c)
+    t = _sets_target(s, tg) or {}
+    return (frozenset(str(d).upper() for d in s.get("outs") or [] if str(d).upper() in devs), "rest" if (t.get("value") == stacker.REST and not t.get("from")) else "slot")
+
+
+def crane_check(spec: dict, layout: dict, name: str) -> dict:
+    """지금 설계의 크레인 줄을 표준과 견준다 → {lines[{name, kind, steps(수), standard(수), issues[글]}], ok}
+    보는 것: 표준에 있는 동작이 빠짐 · 표준에 없는 동작 · 포크/이동을 되돌림 신호(포크 Limit · Moving X/Z 꺼짐)가 있는데 시간으로만 넘김 · 칸을 칸 표가 아니라 고정 번호로."""
+    import stacker
+    c = _crane_named(layout, name)
+    tg = str(c["target"]).upper()
+    si = next((i for i, x in enumerate(spec.get("stackers") or []) if str(x.get("target") or "").upper() == tg), None)
+    std = crane_standard(layout, name, si or 0, crane_dock_fork(spec, layout, name))
+    seqs = [spec.get("steps") or []] + [l.get("steps") or [] for l in spec.get("lines") or []]
+    out = []
+    for ln in crane_lines(spec, layout, name):
+        sts = seqs[ln["q"]][ln["a"]:ln["b"] + 1]
+        want = std["store"] if ln["kind"] == "store" else std["retrieve"]
+        ws, hs = [_sig(s, c) for s in want], [_sig(s, c) for s in sts]
+        issues = []
+        if si is None:
+            issues.append("칸 표(창고 칸 번호)가 없습니다 — 칸을 고정 번호로 씁니다")
+        for k, s in enumerate(want):
+            if ws[k] not in hs:
+                issues.append(f"표준의 '{s['name'].split(': ')[-1]}' 동작이 없습니다")
+        for k, s in enumerate(sts):
+            nm = f"{ln['a'] + k + 1}단계 '{str(s.get('name') or '').split(': ')[-1]}'"
+            if hs[k] not in ws and hs[k][0]:
+                issues.append(f"{nm}: 표준에 없는 동작입니다")
+                continue
+            w = next((x for x, g2 in zip(want, ws) if g2 == hs[k]), None)
+            u = s.get("until") or {}
+            if w and u.get("type") == "time" and (w.get("until") or {}).get("type") != "time":
+                issues.append(f"{nm}: 시간({u.get('sec')}초)으로만 넘어갑니다 — 표준은 되돌림 신호({', '.join(x.get('dev', '') for x in _conds(w['until']) if x.get('dev'))})를 기다립니다")
+            t = _sets_target(s, tg) or {}
+            if si is not None and t and hs[k][1] == "slot" and not t.get("from"):
+                issues.append(f"{nm}: 칸을 고정 값({t.get('value')})으로 씁니다 — 칸 표가 고른 칸을 써야 합니다")
+        out.append({"line": ln["q"], "name": ln["name"], "kind": {"store": "넣기", "retrieve": "꺼내기"}.get(ln["kind"], ln["kind"]), "steps": len(sts), "standard": len(want), "issues": issues})
+    return {"lines": out, "ok": bool(out) and not any(x["issues"] for x in out), "unused": not out, "fork": std["fork"], "fork_from": std["fork_from"]}
+
+
+def crane_restep(spec: dict, layout: dict, name: str) -> tuple[dict, list[str]]:
+    """넣기·꺼내기 줄의 **크레인을 쓰는 단계만** 표준 순서로 갈아 끼운다 → (새 설계, 한 일). 그 앞(도크까지 들이기)·뒤(내보내기)·시작 조건은 그대로.
+    도크 쪽 포크는 지금 줄이 쓰던 쪽을 따른다(배치로 어림한 것과 다르면). 단계 수가 바뀌면 그 줄의 단계 번호를 보던 곳(다른 줄의 조건 · 칸 표의 lock/put/take)을 민다.
+    칸 표가 없거나 한 줄이 넣고 꺼내기를 다 하면 apply_crane(줄을 둘로 나누고 칸 표를 만든다)."""
+    import copy
+
+    import stacker
+    c = _crane_named(layout, name)
+    tg = str(c["target"]).upper()
+    si = next((i for i, x in enumerate(spec.get("stackers") or []) if str(x.get("target") or "").upper() == tg), None)
+    lines = crane_lines(spec, layout, name)
+    kinds = sorted(l["kind"] for l in lines)
+    if si is None or not lines or kinds != ["retrieve", "store"]:
+        return apply_crane(spec, layout, name)
+    new, did = copy.deepcopy(spec), []
+    used = crane_dock_fork(spec, layout, name)
+    std = crane_standard(layout, name, si, used)
+    seqs = [new] + list(new.get("lines") or [])
+    stk = new["stackers"][si]
+    for ln in sorted(lines, key=lambda l: -l["q"]):           # 뒤 줄부터(단계 번호를 밀어도 앞 줄의 범위가 안 바뀌게)
+        q, a, b = ln["q"], ln["a"], ln["b"]
+        owner = seqs[q]
+        core = copy.deepcopy(std["store"] if ln["kind"] == "store" else std["retrieve"])
+        delta = len(core) - (b - a + 1)
+        owner["steps"] = owner["steps"][:a] + core + owner["steps"][b + 1:]
+        if delta:
+            shift_steps(new, q, b + 1, delta)
+        if ln["kind"] == "store":
+            stk["store"] = {**(stk.get("store") or {"code": 1}), "line": q, "lock": a + 5, "put": a + 8}
+        else:
+            stk["retrieve"] = {**(stk.get("retrieve") or {"order": "oldest"}), "line": q, "lock": a + 1, "take": a + 4}
+        did.append(f"'{name}' {'넣기' if ln['kind'] == 'store' else '꺼내기'} 줄 '{ln['name']}'의 크레인 동작({b - a + 1}단계 → 표준 {len(core)}단계): " + " → ".join(s["name"].split(": ")[-1] for s in core))
+    did.append(f"도크 쪽 포크 = {std['fork']} ({std['fork_from']})")
+    return new, did
+
+# ---- 팔레트를 설비에서 설비로 옮기는 단계(컨베이어 · 턴테이블) — 출하 길·창고로 가는 길을 AI가 계산하지 않게 앱이 배치에서 만든다
+# 사용자: "출하 과정을 지금 앱이 감을 못 잡고 있다 — 컨베이어와 센서, 턴테이블이랑 연계해야 하는데 그걸 계산 중인 거 같다"
+def _pname(p: dict) -> str:
+    return str((p.get("tags") or [{}])[0].get("name") or p.get("prefab") or "").split(" | ")[0]
+
+
+def _is_tt(p: dict) -> bool:
+    return "Turntable" in str(p.get("prefab") or "")
+
+
+def _roll_dev(p: dict, d: tuple):
+    """설비 p가 방향 d로 부품을 보내려면 → (돌림을 켜는가, 굴릴 출력) | None(그 방향으로는 못 보낸다)"""
+    if _is_tt(p):
+        return turntable_move(p, d)
+    outs = [t for t in p.get("tags") or [] if str(t.get("device") or "").upper().startswith("Y")]
+    isrev = lambda t: str(t.get("role") or "").lower() in ("reverse", "backward") or (not t.get("role") and bool(REVERSE.search(str(t.get("name") or ""))))      # noqa: E731 — 태그의 원래 뜻(role)이 먼저(이름은 사용자가 바꾼다: "Aisle 2 link | East")
+    fw = [str(t["device"]).upper() for t in outs if not isrev(t)]
+    rv = [str(t["device"]).upper() for t in outs if isrev(t)]
+    if not p.get("len"):                                     # 곡선·저울처럼 축을 모르는 것: 앞으로 도는 출력
+        return (False, fw[0]) if fw else None
+    dot = (p.get("fx") or 0) * d[0] + (p.get("fz") or 0) * d[1]
+    if dot > 0.3:
+        return (False, fw[0]) if fw else None
+    if dot < -0.3:
+        return (False, rv[0]) if rv else None
+    return (False, fw[0]) if fw else None                    # 옆에서 들어오는 것(T자) — 벨트는 제 방향으로 돈다
+
+
+def _arrive(layout: dict, p: dict, d: tuple):
+    """부품이 방향 d로 p에 들어와 '다 왔다'는 조건 — 턴테이블 = 가운데 센서, 컨베이어 = 그 벨트의 센서 가운데 가는 쪽으로 가장 먼 것. 없으면 None"""
+    if _is_tt(p):
+        cen = _near_pres(layout, p, 0.45)
+        return _pres(cen[0][1]) if cen else None
+    if not p.get("len"):
+        return None
+    ss = belt_sensors(layout, p)
+    if not ss:
+        return None
+    fwd = (p.get("fx") or 0) * d[0] + (p.get("fz") or 0) * d[1] >= 0
+    _, dev, val = ss[-1] if fwd else ss[0]
+    return {"type": val, "dev": dev}
+
+
+def route_steps(layout: dict, ids: list[int], label: str = "", end: dict | None = None, drive: dict | None = None) -> dict:
+    """설비 번호 차례(ids — 맞닿은 컨베이어·턴테이블)를 따라 팔레트 하나를 옮기는 **표준 단계** → {steps, path[이름], notes[확인할 것]}.
+    drive = {설비 번호: 굴릴 출력} — 방향을 태그 이름으로 알 수 없는 설비(도크의 Into/From)를 정해 준다. 도착 센서가 없는 컨베이어는 그다음 설비까지 한 단계로 묶어 같이 굴린다.
+    한 칸씩: (받는 쪽이 턴테이블이면 들어오는 쪽을 향하게 돌림) → 보내는 설비 + 받는 설비를 같이 굴림(받는 쪽의 도착 센서까지) → (턴테이블이면 가운데에서 멈춰 자리 잡기 0.5초 → 나가는 쪽으로 돌림).
+    턴테이블은 팔레트가 위에 있는 동안 돌림(Turn) 출력을 그 자세대로 붙잡는다. 도착 센서가 없는 설비는 시간(어림)으로 — notes에 적는다. end = 마지막 설비 뒤의 Remover(있으면 '내보내기' 한 단계 더)."""
+    P = layout.get("parts") or []
+    ps = [P[i] for i in ids]
+    steps, notes = [], []
+    pre = f"{label}: " if label else ""
+
+    def S(nm, outs, until):
+        steps.append({"name": pre + nm, "outs": list(dict.fromkeys(d for d in outs if d)), "sets": [], "sort": [], "until": until})
+
+    def unit(a, b):
+        dx, dz = b["x"] - a["x"], b["z"] - a["z"]
+        n = math.hypot(dx, dz) or 1
+        return dx / n, dz / n
+
+    def face(tt, turned):
+        dev = _tdev(tt, "limitSwitch90", "at unload position") if turned else _tdev(tt, "limitSwitch0", "at load position")
+        return {"type": "on", "dev": dev} if dev else {"type": "time", "sec": 1.2}
+    hold = {}                                                # 턴테이블 번호 → 지금 붙잡고 있는 돌림(True/False)
+    turn_of = lambda p: _tdev(p, "turn", "turn")             # noqa: E731
+    fixed = {int(k): v for k, v in (drive or {}).items() if v}
+    roll = lambda p, d: (False, fixed[p["i"]]) if p["i"] in fixed else _roll_dev(p, d)      # noqa: E731
+    leaving = []
+    carry, first = [], None                                  # 도착 센서가 없는 컨베이어를 지나는 동안 같이 굴릴 출력 · 그 묶음의 첫 설비
+    for k in range(len(ps) - 1):
+        a, b = ps[k], ps[k + 1]
+        d = unit(a, b)
+        ma, mb = roll(a, d), roll(b, d)
+        if ma is None:
+            notes.append(f"{_pname(a)}는 {_pname(b)} 쪽으로 굴릴 출력이 없습니다(방향·태그 확인)")
+        if mb is None:
+            notes.append(f"{_pname(b)}는 {_pname(a)}에서 오는 방향으로 받을 출력이 없습니다(방향·태그 확인)")
+        ta, ra = ma or (False, "")
+        tb, rb = mb or (False, "")
+        keep = lambda: [turn_of(P[i]) for i, on in hold.items() if on]      # noqa: E731
+        if _is_tt(a) and hold.get(a["i"], False) != ta:      # 나가는 쪽으로 돌린다(위에 팔레트가 가만히 있을 때만 — 앞 단계가 자리 잡기)
+            hold[a["i"]] = ta
+            S(f"{_pname(a)}를 {_pname(b)} 쪽으로 돌림", keep(), face(a, ta))
+        if _is_tt(b) and hold.get(b["i"], False) != tb:      # 받는 쪽을 향하게(비어 있을 때)
+            hold[b["i"]] = tb
+            S(f"{_pname(b)}가 {_pname(a)} 쪽을 향함", keep(), face(b, tb))
+        arr = _arrive(layout, b, d)
+        if arr is None and not _is_tt(b) and k + 2 < len(ps):   # 센서 없는 컨베이어: 서지 않고 그다음 설비까지 한 단계로(같이 굴린다)
+            first = first or a
+            carry += [ra, rb]
+            if _is_tt(a):
+                leaving.append(a["i"])
+            continue
+        if arr is None:
+            sec = round(max(1.0, ((a.get("len") or 1.0) / 2 + (b.get("len") or 1.0) / 2) / ROLLER_V), 1)
+            notes.append(f"{_pname(b)}에 도착을 알리는 센서가 없어 {sec}초(어림 — 배속에 맞춰 줄일 것)로 넘깁니다")
+            arr = {"type": "time", "sec": sec}
+        S(f"{_pname(first or a)} → {_pname(b)}", keep() + carry + [ra, rb], arr)
+        carry, first = [], None
+        for i in leaving:                                    # 묶음의 앞에서 떠난 턴테이블 — 이제 돌림을 놓는다
+            hold.pop(i, None)
+        leaving.clear()
+        if _is_tt(b):
+            S(f"{_pname(b)} 위 자리 잡기(가운데에서 멈춤)", keep(), {"type": "time", "sec": SETTLE})
+        if _is_tt(a):
+            hold.pop(a["i"], None)                           # 떠났다 — 돌림을 놓으면 제자리(0°)로 돌아온다
+    last = ps[-1]
+    if end is not None and len(ps) >= 1:
+        d = unit(last, end) if (end["x"], end["z"]) != (last["x"], last["z"]) else (last.get("fx") or 1, last.get("fz") or 0)
+        m = roll(last, d)
+        if _is_tt(last) and m and hold.get(last["i"], False) != m[0]:
+            hold[last["i"]] = m[0]
+            S(f"{_pname(last)}를 {_pname(end)} 쪽으로 돌림", [turn_of(P[i]) for i, on in hold.items() if on], face(last, m[0]))
+        arr = _arrive(layout, last, d) if not _is_tt(last) else None
+        gone = {"type": "off" if arr["type"] == "on" else "on", "dev": arr["dev"]} if arr and arr.get("dev") else None
+        S(f"{_pname(last)} → {_pname(end)}(내보내기)", [turn_of(P[i]) for i, on in hold.items() if on] + [(m or (False, ""))[1]] + [str(t["device"]).upper() for t in end.get("tags") or [] if str(t.get("device") or "").upper().startswith("Y")][:1],
+          _wait({"type": "time", "sec": 1.5}, gone))
+    return {"steps": steps, "path": [_pname(p) for p in ps] + ([_pname(end)] if end is not None else []), "notes": list(dict.fromkeys(notes))}
+
+
+def ship_path(layout: dict, name: str, dest: str = "") -> dict:
+    """그 크레인의 출하 길 — 도크(나가는 도크가 따로 있으면 그것)에서 **맞닿은 컨베이어·턴테이블을 따라** Remover까지(matflow.carrier_graph 위의 가장 짧은 길).
+    dest = Remover 이름(여럿일 때). 들어오는 길로 거슬러 가지 않게, 도크로 팔레트를 들이는 컨베이어는 길에서 뺀다. → {ids, end(Remover 설비), from}"""
+    import collections
+
+    import matflow
+    c = _crane_named(layout, name)
+    g = crane_geom(layout, c)
+    if not g or g.get("dock_part") is None:
+        raise ValueError(f"'{name}'의 도크를 배치에서 찾지 못했습니다")
+    P = layout.get("parts") or []
+    od = g.get("out_dock") or {}
+    start = (od.get("part") or {}).get("i") if isinstance(od.get("part"), dict) else None
+    if start is None:
+        start = g["dock_part"]["i"]
+    adj = matflow.carrier_graph(layout)
+    rem = [p for p in P if p.get("prefab") == "Remover" and (not dest or dest.lower() in _pname(p).lower())]
+    if not rem:
+        raise ValueError("이 장면에 Remover가 없습니다" if not dest else f"Remover '{dest}'를 찾지 못했습니다")
+
+    def near_rem(i):
+        p = P[i]
+        h = (p.get("len") or 0) / 2
+        best = None
+        for r in rem:
+            t = max(-h, min(h, (r["x"] - p["x"]) * (p.get("fx") or 0) + (r["z"] - p["z"]) * (p.get("fz") or 0)))
+            dd = math.hypot(r["x"] - (p["x"] + t * (p.get("fx") or 0)), r["z"] - (p["z"] + t * (p.get("fz") or 0)))
+            if dd <= 1.6 and (best is None or dd < best[0]):
+                best = (dd, r)
+        return best and best[1]
+    prev, dq = {start: None}, collections.deque([start])
+    hit = None
+    while dq:
+        i = dq.popleft()
+        r = near_rem(i)
+        if r is not None and i != start:
+            hit = (i, r)
+            break
+        for j in adj.get(str(i), []):
+            if j not in prev and any(str(t.get("device") or "").upper().startswith("Y") for t in P[j].get("tags") or []):      # 굴릴 출력이 없는 설비로는 가지 않는다
+                prev[j] = i
+                dq.append(j)
+    if not hit:
+        raise ValueError(f"'{name}'의 도크에서 Remover까지 맞닿아 이어진 컨베이어·턴테이블을 찾지 못했습니다 — 설비를 놓거나 흐름도에서 길을 이어 주세요")
+    ids, i = [], hit[0]
+    while i is not None:
+        ids.append(i)
+        i = prev[i]
+    return {"ids": ids[::-1], "end": hit[1], "from": _pname(P[start]), "drive": {start: (od.get("drive") if od.get("part") is not None and start == od["part"]["i"] else g.get("out")) or ""}}
+
+
+def ship_standard(layout: dict, name: str, dest: str = "") -> dict:
+    """그 크레인의 **표준 출하 단계**(꺼내기 줄의 크레인 동작 뒤에 붙는 것) → {steps, path, notes}"""
+    sp = ship_path(layout, name, dest)
+    return route_steps(layout, sp["ids"], name, sp["end"], sp["drive"])
+
+
+def ship_apply(spec: dict, layout: dict, name: str, dest: str = "") -> tuple[dict, list[str]]:
+    """그 크레인의 꺼내기 줄에서 **크레인 동작 뒤(출하 길)** 를 표준 단계로 갈아 끼운다 → (새 설계, 한 일). 크레인 동작·시작 조건은 그대로."""
+    import copy
+    ln = next((l for l in crane_lines(spec, layout, name) if l["kind"] == "retrieve"), None)
+    if not ln or ln["q"] == 0:
+        raise ValueError(f"'{name}'의 꺼내기 줄이 설계에 없습니다 — 먼저 gxw_crane apply로 넣기·꺼내기 줄을 만드세요")
+    std = ship_standard(layout, name, dest)
+    new = copy.deepcopy(spec)
+    owner = new["lines"][ln["q"] - 1]
+    old = owner["steps"][ln["b"] + 1:]
+    keep = 0                                                 # 크레인 동작 바로 뒤의 '아무것도 안 켜고 기다리는' 단계(포크가 다 접힐 때까지 등)는 남긴다 — 출하 길은 그 뒤부터
+    while keep < len(old) and not (old[keep].get("outs") or []):
+        keep += 1
+    owner["steps"] = owner["steps"][:ln["b"] + 1 + keep] + copy.deepcopy(std["steps"])
+    old = old[keep:]
+    did = [f"'{name}' 꺼내기 줄 '{ln['name']}'의 출하 길({len(old)}단계 → 표준 {len(std['steps'])}단계): " + " → ".join(std["path"])]
+    return new, did + [f"확인할 것: {n}" for n in std["notes"]]
+
+
+# ---- 같은 설비를 두 줄이 쓴다(입고와 출고가 같은 컨베이어·턴테이블·센서를 지난다) → 서로 겹치지 않게 '구역 잠금'을 앱이 넣는다
+# 사용자: "출고와 입고를 같은 컨베이어·센서·턴테이블 안에서 처리하려니까 자꾸 충돌이 나는 거 같은데 이런 것도 가이드(AI 도구)를 앱에 미리 넣어 놓아서"
+# 구역 = 그 줄이 함께 쓰는 설비를 처음 켜는 단계 ~ 마지막으로 켜는 단계. 잠금 = 상대 줄이 제 구역 안에 있는 동안은 내 구역에 들어가지 않는다:
+#   구역이 1단계부터면 시작 조건에, 아니면 구역 바로 앞에 '길이 빌 때까지' 기다리는 단계(굴리는 출력은 끄고, 턴테이블의 돌림만 붙잡는다)를 끼운다.
+#   단계 레지스터는 그 스캔에 바로 바뀌므로(래더의 줄 차례) 둘이 같은 순간에 들어가려 해도 앞 줄만 들어간다.
+# 이미 서로의 단계를 보는 줄(넘겨받기 · 손으로 건 조건)은 건드리지 않는다 — 한쪽만 보면 알려만 준다.
+def _dev_part(layout: dict) -> dict:
+    return {str(t.get("device") or "").upper(): p["i"] for p in layout.get("parts") or [] for t in p.get("tags") or [] if t.get("device")}
+
+
+def _carrier_of_sensor(layout: dict, sp: dict):
+    """센서가 놓인 '부품이 타는 설비'(가장 가까운 컨베이어 축 0.7 m 안 · 턴테이블 가운데 0.6 m 안)"""
+    best = None
+    for q in layout.get("parts") or []:
+        if q is sp:
+            continue
+        if _is_tt(q):
+            dd = math.hypot(q["x"] - sp["x"], q["z"] - sp["z"])
+            lim = 0.6
+        elif q.get("kind") == "conveyor":
+            h = (q.get("len") or 0) / 2
+            t = max(-h, min(h, (sp["x"] - q["x"]) * (q.get("fx") or 0) + (sp["z"] - q["z"]) * (q.get("fz") or 0)))
+            dd = math.hypot(sp["x"] - (q["x"] + t * (q.get("fx") or 0)), sp["z"] - (q["z"] + t * (q.get("fz") or 0)))
+            lim = 0.7
+        else:
+            continue
+        if dd <= lim and (best is None or dd < best[0]):
+            best = (dd, q["i"])
+    return best and best[1]
+
+
+def line_use(spec: dict, layout: dict) -> list[dict]:
+    """줄마다 단계가 **움직이는 설비**(컨베이어·턴테이블 · 크레인·집게·푸셔 … — 출력을 켜거나 아날로그 값을 주는 것 모두; Emitter·Remover는 뺀다)
+    → [{q, name, steps[{설비 번호…}], start_part(시작 센서가 놓인 설비), refs{이 줄이 조건으로 보는 다른 줄 번호}}]"""
+    import flowgen
+    P = layout.get("parts") or []
+    dp = _dev_part(layout)
+    carr = {p["i"] for p in P if p.get("tags") and p.get("prefab") not in ("Emitter", "Remover")}      # 같이 쓰면 부딪치는 것 = 줄이 움직이는 설비 전부(크레인을 넣는 줄과 꺼내는 줄도 한 설비를 나눠 쓴다)
+    seqs = [spec] + list(spec.get("lines") or [])
+    reg = {}
+    for q in range(len(seqs)):
+        sd = flowgen.seq_devs(q)
+        reg[sd["step"]] = reg[sd["done"]] = q
+    out = []
+    for q, sq in enumerate(seqs):
+        sts = sq.get("steps") or []
+        use = [{dp[str(d).upper()] for d in list(s.get("outs") or []) + [x.get("dev") for x in s.get("sets") or []] if dp.get(str(d or "").upper()) in carr} for s in sts]
+        # 옮기는 설비(크레인·집게)가 곁(2.5 m)의 컨베이어에 싣고 내린다 → 그 설비를 쓰는 동안은 그 컨베이어도 차 있는 것으로 본다
+        # (크레인이 꺼낸 팔레트를 도크에 내려놓는 동안, 도크의 출력은 아직 안 켜졌어도 다른 줄이 도크로 밀어 넣으면 부딪친다)
+        allp = set().union(*use) if use else set()
+        ride = lambda i: P[i].get("kind") == "conveyor" or _is_tt(P[i])      # noqa: E731
+        for h in [i for i in allp if not ride(i)]:
+            dist = lambda c: math.hypot(P[c]["x"] - P[h]["x"], P[c]["z"] - P[h]["z"])      # noqa: E731
+            near = [c for c in allp if ride(c) and dist(c) <= 2.5]
+            if not near and "stacker" in str(P[h].get("prefab") or "").lower():      # 크레인은 몸체가 길어 도크가 2.5 m 밖일 수 있다 → 이 줄이 쓰는 가장 가까운 컨베이어(도크) 하나
+                cand = sorted((c for c in allp if ride(c) and dist(c) <= 6), key=dist)
+                near = cand[:1]
+            if near:
+                for u in use:
+                    if h in u:
+                        u.update(near)
+        # 아무것도 굴리지 않는 단계(자리 잡기 · 내보낼 때까지 붙잡기 · '길이 빌 때까지') = 물체가 **그 자리에 그대로 있다** → 그 설비는 여전히 차 있다.
+        # (예전엔 굴리는 단계만 점유로 봐서, 턴테이블 위에 팔레트가 멈춰 있는 동안 다른 줄이 그 턴테이블을 돌렸다 — 사용자: "물체가 중앙에 위치하기도 전에 돌아서 공정이 망가졌다")
+        # 있는 자리 = 마지막으로 도착을 기다린 센서가 놓인 설비(앞 단계가 굴리던 것 가운데), 모르면 앞 단계가 굴리던 설비 전부.
+        at, last, hold = None, set(), set()
+        turn_o = _turn_outs(layout)
+        for k, s in enumerate(sts):
+            # 굴리는 설비 = 돌림(Turn) 말고 다른 출력으로 움직이는 타는 설비. 턴테이블의 돌림만 붙잡은 단계('길이 빌 때까지' · 돌리기)는 물체를 옮기지 않는다 → 물체는 있던 자리에 그대로.
+            rides = {dp[str(d).upper()] for d in s.get("outs") or [] if str(d).upper() in dp and str(d).upper() not in turn_o and ride(dp[str(d).upper()]) and dp[str(d).upper()] in use[k]}
+            if not rides:
+                hold.add(k + 1)
+            if rides:
+                last = rides
+                at = None
+                for x in _conds(s.get("until")):
+                    d = str(x.get("dev") or "").upper()
+                    if x.get("type") == "on" and d in dp:
+                        c = dp[d] if ride(dp[d]) else _carrier_of_sensor(layout, P[dp[d]])      # 턴테이블 제 끝 센서(At front …)면 그 턴테이블
+                        if c in rides:
+                            at = c
+            elif last:
+                use[k] = use[k] | ({at} if at is not None else last)
+        refs = set()
+        for c in [sq.get("start_when") if q else None] + [s.get("until") for s in sts]:
+            for x in _conds(c):
+                if x.get("type") == "cmp":
+                    for d in (x.get("dev"), x.get("ref")):
+                        r = reg.get(str(d or "").upper())
+                        if r is not None and r != q:
+                            refs.add(r)
+        sdev = [str(sq.get("start") or "").upper()] + [str(x.get("dev") or "").upper() for x in _conds(sq.get("start_when") if q else None) if x.get("type") in ("on", "off")]
+        sp = next((_carrier_of_sensor(layout, P[dp[d]]) for d in sdev if d in dp), None)
+        out.append({"q": q, "name": "본 흐름" if q == 0 else (sq.get("name") or f"병렬 줄 {q}"), "steps": use, "start_part": sp, "refs": refs, "hold": hold})
+    # **넘겨받는 줄**: 줄 Y가 '줄 X가 v단계(아무것도 안 굴리고 붙잡고 있는 단계)일 때' 시작하면 Y가 X의 물체를 이어 옮긴다 → X는 그 단계에서 Y의 첫 걸음(붙잡은 설비를 떠나 처음 닿는 설비)도 필요로 한다.
+    # shared_zones가 쌍마다 '마주 오는 줄'에 대해서만 그것을 X의 점유에 얹는다(_reserve) — 안 그러면 X가 턴테이블에 올려 붙잡고 있는데 Y가 갈 도크를 마주 오는 줄이 차지하고, 그 줄은 또 턴테이블을 기다려 서로 영영 선다(교착).
+    ridep = lambda i: P[i].get("kind") == "conveyor" or _is_tt(P[i])      # noqa: E731
+    for U in out:
+        U["next"] = []
+    for Y in out:
+        sq = seqs[Y["q"]]
+        for x in _conds(sq.get("start_when") if Y["q"] else None):
+            r = reg.get(str(x.get("dev") or "").upper())
+            if x.get("type") == "cmp" and x.get("op") == "=" and r is not None and r != Y["q"] and str(x.get("dev") or "").upper() == flowgen.seq_devs(r)["step"]:
+                v = int(x.get("value") or 0)
+                if v in out[r]["hold"] and 1 <= v <= len(out[r]["steps"]):
+                    held = {i for i in out[r]["steps"][v - 1] if ridep(i)}
+                    hop = set()
+                    for s in Y["steps"]:
+                        rs = {i for i in s if ridep(i)}
+                        hop |= rs - held
+                        if rs - held:
+                            break
+                    if held and hop:
+                        out[r]["next"].append((v, held, hop))
+    return out
+
+
+LOCK_MARK = "길이 빌 때까지"                                  # 앱이 끼운 '기다림' 단계의 이름 표시
+
+
+def _flat_top(c) -> list:
+    return [] if not c else (list(c.get("conds") or []) if c.get("type") == "all" else [c])
+
+
+def _pair_blocks(A: dict, B: dict, sh: set) -> tuple[list[dict], str]:
+    """두 줄이 같이 쓰는 설비를 **구간(block)** 으로 — 가능한 한 잘게(동시에 많이 움직이게), 부딪치지 않을 만큼만 묶는다:
+    · 두 줄이 그 설비들을 **같은 차례**로 지나가면(같은 방향) 설비 하나하나가 구간 — 뒤 줄은 앞 줄을 한 칸 뒤에서 따라간다(철도의 폐색 구간).
+    · **반대 차례**(마주 본다)면 통째로 한 구간 — 한쪽이 다 빠져나간 뒤에 다른 쪽이 들어간다(안 그러면 가운데에서 마주쳐 둘 다 선다).
+    구간의 점유 = 그 줄이 그 설비를 처음 켜는 단계 ~ 마지막으로 켜는 단계(시작 센서가 그 설비 위면 1단계부터). → ([{parts, za[lo, hi], zb}], same|opposite|single)"""
+    def uses(U, p):
+        ks = [k for k, s in enumerate(U["steps"], 1) if p in s]
+        return ([1] if U["start_part"] == p else []) + ks
+    fa, fb = {p: uses(A, p) for p in sh}, {p: uses(B, p) for p in sh}
+    parts = [p for p in sh if fa[p] and fb[p]]
+    if not parts:
+        return [], "single"
+    oa = sorted(parts, key=lambda p: (min(fa[p]), p))
+    groups = []
+    for p in oa:                                             # 한 단계에서 같이 켜기 시작하는 설비(센서 없이 묶어 굴리는 것)는 한 구간
+        if groups and (min(fa[p]) == min(fa[groups[-1][-1]]) or min(fb[p]) == min(fb[groups[-1][-1]])):
+            groups[-1].append(p)
+        else:
+            groups.append([p])
+    kb = [min(min(fb[p]) for p in g) for g in groups]
+    la, lb = [max(max(fa[p]) for p in g) for g in groups], [max(max(fb[p]) for p in g) for g in groups]
+    inc = lambda v: v == sorted(v) and len(set(v)) == len(v)      # noqa: E731
+    # 같은 방향 = 들어가는 차례도 나가는 차례도 두 줄에서 같다. 하나라도 어긋나면(미리 돌려 두는 턴테이블 · 되돌아오는 길) 마주 보는 것으로 보고 통째로 잠근다 — 잘못 '같은 방향'으로 보면 가운데에서 마주친다
+    nondec = lambda v: v == sorted(v)                            # noqa: E731 — 나가는 차례는 같아도 된다(두 설비를 한 단계에서 같이 놓는 것 — 뒤 줄이 따라가는 데 지장 없다). 들어가는 차례는 엄격히
+    way = "single" if len(groups) == 1 else "same" if inc(kb) and nondec(lb) and nondec(la) else "opposite"
+    if way == "opposite":
+        groups = [parts]
+    return [{"parts": sorted(g), "za": [min(min(fa[p]) for p in g), max(max(fa[p]) for p in g)], "zb": [min(min(fb[p]) for p in g), max(max(fb[p]) for p in g)]} for g in groups], way
+
+
+def _reserve(X: dict, L: dict) -> dict:
+    """X가 붙잡고 있는 단계에, 넘겨받는 줄의 첫 걸음 가운데 **L이 마주 오는 길**(L이 그 설비를 X의 붙잡는 설비보다 먼저 쓴다 = 거기서 이쪽으로 온다)을 얹은 X → 그 쌍의 구간 계산에만 쓴다.
+    같은 쪽으로 가는 길(L이 붙잡는 설비를 지난 뒤에 쓰는 설비)은 얹지 않는다 — 뒤따라가면 되므로 미리 막을 까닭이 없다(입고·출고가 같이 움직이게)."""
+    if not X.get("next"):
+        return X
+    first = {}
+    for k, s in enumerate(L["steps"], 1):
+        for p in s:
+            first.setdefault(p, k)
+    steps = [set(s) for s in X["steps"]]
+    for v, held, hop in X["next"]:
+        hk = [first[h] for h in held if h in first]
+        if hk:
+            steps[v - 1] |= {p for p in hop if p in first and first[p] < min(hk)}
+    return {**X, "steps": steps}
+
+
+def _has_guard(sq: dict, lo: int, cond: dict) -> bool:
+    if lo <= 1:
+        return cond in _flat_top(sq.get("start_when"))
+    st = (sq.get("steps") or [])[lo - 2] if lo - 2 < len(sq.get("steps") or []) else None
+    return bool(st) and LOCK_MARK in str(st.get("name") or "") and cond in _flat_top(st.get("until"))
+
+
+def shared_zones(spec: dict, layout: dict) -> list[dict]:
+    """같은 설비를 쓰는 줄 쌍 → [{a, b(줄 번호), a_name, b_name, parts[설비 이름], way(same 같은 방향 | opposite 마주 봄 | single 설비 하나),
+    blocks[{parts[이름], za[lo, hi], zb, locked}](구간마다 줄의 점유 단계 · 잠금이 양쪽에 걸렸는가), alias(시작 센서가 상대의 길 위 = 헛 시작), risk high|low,
+    status: open(서로 안 본다 — 부딪칠 수 있다) | partial(앱 잠금이 일부만) | locked(앱 잠금 완료) | ok · half(손으로 건 조건 — 서로 본다 · 한쪽만: 앱이 안 건드린다)}]"""
+    P = layout.get("parts") or []
+    use = line_use(spec, layout)
+    mine = {tuple(x) for x in ((spec.get("ui") or {}).get("locks") or []) if isinstance(x, (list, tuple)) and len(x) == 2}
+    seqs = [spec] + list(spec.get("lines") or [])
+    out = []
+    for i, A in enumerate(use):
+        for B in use[i + 1:]:
+            A, B = _reserve(A, B), _reserve(B, A)
+            pa, pb = set().union(*A["steps"]) if A["steps"] else set(), set().union(*B["steps"]) if B["steps"] else set()
+            sh = pa & pb
+            alias = []
+            if A["start_part"] is not None and A["start_part"] in pb:
+                alias.append("a")
+                sh = sh | {A["start_part"]}
+            if B["start_part"] is not None and B["start_part"] in pa:
+                alias.append("b")
+                sh = sh | {B["start_part"]}
+            if not sh:
+                continue
+            blocks, way = _pair_blocks(A, B, sh)
+            if not blocks:
+                continue
+            na, nb = len(A["steps"]), len(B["steps"])
+            for b in blocks:
+                b["locked"] = bool(A["q"] and B["q"]) and _has_guard(seqs[A["q"]], b["za"][0], _zone_free(B["q"], b["zb"], nb)) and _has_guard(seqs[B["q"]], b["zb"][0], _zone_free(A["q"], b["za"], na))
+            ab, ba = B["q"] in A["refs"], A["q"] in B["refs"]
+            app = (A["name"], B["name"]) in mine
+            if not ab and not ba:
+                status = "open"
+            elif app:
+                status = "locked" if all(b["locked"] for b in blocks) else "partial"
+            else:
+                status = "ok" if ab and ba else "half"
+            allp = sorted({p for b in blocks for p in b["parts"]})
+            risk = "high" if any(_is_tt(P[x]) for x in allp) or len(allp) >= 2 else "low"
+            out.append({"a": A["q"], "b": B["q"], "a_name": A["name"], "b_name": B["name"], "parts": [_pname(P[x]) for x in allp], "way": way, "risk": risk,
+                        "blocks": [{"parts": [_pname(P[x]) for x in b["parts"]], "za": b["za"], "zb": b["zb"], "locked": b["locked"]} for b in blocks],
+                        "za": [min(b["za"][0] for b in blocks), max(b["za"][1] for b in blocks)], "zb": [min(b["zb"][0] for b in blocks), max(b["zb"][1] for b in blocks)],
+                        "a_refs_b": ab, "b_refs_a": ba, "alias": alias, "status": status, "na": na, "nb": nb})
+    return out
+
+
+def _zone_free(q: int, zone: list, n: int) -> dict:
+    """줄 q가 그 구간(zone — 단계 lo~hi) 밖에 있다는 조건"""
+    import flowgen
+    reg = flowgen.seq_devs(q)["step"]
+    lo, hi = zone
+    if lo <= 1 and hi >= n:
+        return {"type": "cmp", "dev": reg, "op": "=", "value": 0}
+    if hi >= n:
+        return {"type": "cmp", "dev": reg, "op": "<", "value": lo}
+    if lo <= 1:
+        return {"type": "any", "conds": [{"type": "cmp", "dev": reg, "op": "=", "value": 0}, {"type": "cmp", "dev": reg, "op": ">", "value": hi}]}
+    return {"type": "any", "conds": [{"type": "cmp", "dev": reg, "op": "<", "value": lo}, {"type": "cmp", "dev": reg, "op": ">", "value": hi}]}
+
+
+def _turn_outs(layout: dict) -> set:
+    return {str(t.get("device") or "").upper() for p in layout.get("parts") or [] if _is_tt(p) for t in p.get("tags") or []
+            if str(t.get("role") or "").lower() == "turn" or re.search(r"\bturn\b", str(t.get("name") or ""), re.I)}
+
+
+def shared_lock(spec: dict, layout: dict, pairs: list | None = None) -> tuple[dict, list[str]]:
+    """서로를 보지 않는(open) · 앱 잠금이 덜 걸린(partial) 쌍에 **구간 잠금**을 넣는다 → (새 설계, 한 일). 입고와 출고가 될 수 있는 한 같이 움직이게, 구간은 잘게(_pair_blocks):
+    구간에 들어가기 바로 앞에서 '상대가 그 구간 밖'을 기다린다 — 구간이 1단계부터면 시작 조건에, 아니면 '길이 빌 때까지' 단계(굴리는 출력은 끄고 턴테이블의 돌림만 붙잡는다 · 이미 있으면 조건만 더한다).
+    pairs = [(a, b)…]만 — 없으면 risk high(턴테이블이 끼었거나 설비 둘 이상)인 것 모두. 손으로 조건을 건 쌍(ok · half)과 본 흐름(0)은 건드리지 않는다. 넣은 쌍은 ui.locks에 적는다."""
+    import copy
+    new, did = copy.deepcopy(spec), []
+    turn = _turn_outs(layout)
+    want = {tuple(sorted(x)) for x in pairs} if pairs else None
+    done_pairs = {}
+    # '길이 빌 때까지' 단계가 붙잡는 턴테이블 돌림은 **다음 단계도 그 돌림을 쓸 때만**(물체가 아직 그 턴테이블 위) — 이미 떠난 턴테이블을 붙잡고 있으면
+    # 그 턴테이블이 계속 이 줄 것으로 보여 뒤따르는 줄이 못 들어오고, 구간도 '마주 봄'으로 굵어진다.
+    for sq in list(new.get("lines") or []):
+        sts = sq.get("steps") or []
+        for k, s in enumerate(sts[:-1]):
+            if LOCK_MARK in str(s.get("name") or ""):
+                nx = {str(d).upper() for d in sts[k + 1].get("outs") or []}
+                s["outs"] = [d for d in s.get("outs") or [] if str(d).upper() not in turn or str(d).upper() in nx]
+    for _ in range(120):                                     # 단계를 끼우면 번호가 밀리므로 하나 넣을 때마다 다시 읽는다
+        todo = None
+        for z in shared_zones(new, layout):
+            if z["status"] not in ("open", "partial") or not z["a"] or not z["b"] or not ((z["a"], z["b"]) in want if want is not None else z["risk"] == "high"):
+                continue
+            seqs = [new] + list(new.get("lines") or [])
+            for b in z["blocks"]:
+                for me, other, zm, zo, no in ((z["a"], z["b"], b["za"], b["zb"], z["nb"]), (z["b"], z["a"], b["zb"], b["za"], z["na"])):
+                    cond = _zone_free(other, zo, no)
+                    if not _has_guard(seqs[me], zm[0], cond):
+                        todo = (z, b, me, other, zm, cond)
+                        break
+                if todo:
+                    break
+            if todo:
+                break
+        if not todo:
+            break
+        z, b, me, other, zm, cond = todo
+        seqs = [new] + list(new.get("lines") or [])
+        sq = seqs[me]
+        ui = dict(new.get("ui") or {})
+        key = [z["a_name"], z["b_name"]]
+        if key not in (ui.get("locks") or []):
+            ui["locks"] = list(ui.get("locks") or []) + [key]
+            new["ui"] = ui
+        import flowgen
+        oreg = flowgen.seq_devs(other)["step"]
+        stale = lambda c: bool(_conds(c)) and all(x.get("type") == "cmp" and str(x.get("dev") or "").upper() == oreg for x in _conds(c))      # noqa: E731 — 그 줄에 대한 예전 잠금(구간이 늘어 낡은 것)은 새것으로 바꾼다
+        if zm[0] <= 1:                                       # 처음부터 그 구간 → 시작 조건에
+            sw = sq.get("start_when") or ({"type": "on", "dev": sq["start"]} if sq.get("start") else None)
+            mine_before = (z["a_name"], z["b_name"]) in {tuple(x) for x in (spec.get("ui") or {}).get("locks") or []} or z["status"] == "open"
+            sq["start_when"] = _wait(*[c for c in _flat_top(sw) if not (mine_before and stale(c))], cond)
+        else:
+            k = zm[0] - 1                                    # 0부터 센 자리(= 구간 첫 단계의 자리)
+            prev = sq["steps"][k - 1]
+            if LOCK_MARK in str(prev.get("name") or ""):     # 이미 그 자리에서 기다린다(다른 줄 때문에) → 조건만 더한다
+                prev["until"] = _wait(*[c for c in _flat_top(prev.get("until")) if not stale(c)], cond)
+            else:
+                nxo = {str(d).upper() for d in sq["steps"][k].get("outs") or []}
+                keep = [d for d in (prev.get("outs") or []) if str(d).upper() in turn and str(d).upper() in nxo]
+                sq["steps"].insert(k, {"name": f"{b['parts'][0]} {LOCK_MARK}", "outs": keep, "sets": [], "sort": [], "until": cond})
+                shift_steps(new, me, k, 1)
+        done_pairs[(z["a_name"], z["b_name"])] = z
+    for (an, bn), z in done_pairs.items():
+        n = len(z["blocks"])
+        how = {"same": f"같은 방향으로 지나가 설비마다 따로 잠갔습니다(구간 {n}개 — 뒤 줄이 한 칸 뒤에서 따라갑니다)", "opposite": "서로 마주 보고 지나가 통째로 한 구간으로 잠갔습니다(한쪽이 다 빠져나간 뒤 들어갑니다)",
+               "single": "그 설비 하나를 한 구간으로 잠갔습니다"}[z["way"]]
+        did.append(f"'{an}' ↔ '{bn}': {', '.join(z['parts'][:5])}{' …' if len(z['parts']) > 5 else ''} — {how}" + (" · 시작 센서가 상대의 길 위에 있어 헛 시작하던 것도 막음" if z["alias"] else ""))
+    return new, did
+
+
+def shared_refine(spec: dict, layout: dict, pairs: list | None = None) -> tuple[dict, list[str]]:
+    """손으로 건 **통째 잠금**('상대 줄이 0단계일 때만' — 상대가 다 끝나야 움직인다)을 구간 잠금으로 바꾼다 → (새 설계, 한 일).
+    사용자: "출고 라인이 완전히 마무리되지 않아도 입고가 남는 컨베이어나 센서·턴테이블을 거쳐 입고를 할 수 있는 상황이면 동시에 진행되어야 하는 게 핵심".
+    설비를 같이 쓰는 쌍(pairs — 없으면 모두, 본 흐름은 빼고)에서: 시작 조건·단계의 넘어가는 조건에 든 `상대 단계 = 0`을 빼고(그것뿐인 기다림 단계는 0.1초로), 그 쌍을 앱 잠금(ui.locks)으로 삼아
+    shared_lock이 같이 쓰는 설비의 구간마다 잠근다 — 상대가 **그 설비를 쓰는 동안만** 기다리고 나머지 구간에서는 같이 움직인다. 그 밖의 손 조건(`= 5`처럼 넘겨받는 단계 · 범위 비교)은 그대로 둔다."""
+    import copy
+
+    import flowgen
+    new = copy.deepcopy(spec)
+    seqs = [new] + list(new.get("lines") or [])
+    want = {tuple(sorted(x)) for x in pairs} if pairs else None
+    todo, n = [], 0
+    for z in shared_zones(new, layout):
+        if not z["a"] or not z["b"] or z["status"] not in ("ok", "half") or (want is not None and (z["a"], z["b"]) not in want):
+            continue
+        cut = 0
+        for me, other in ((z["a"], z["b"]), (z["b"], z["a"])):
+            reg = flowgen.seq_devs(other)["step"]
+            idle = lambda c: c.get("type") == "cmp" and str(c.get("dev") or "").upper() == reg and c.get("op", "=") == "=" and c.get("value") == 0 and not c.get("ref")      # noqa: E731
+            sq = seqs[me]
+            sw = _flat_top(sq.get("start_when"))
+            keep = [c for c in sw if not idle(c)]
+            if len(keep) != len(sw):
+                cut += len(sw) - len(keep)
+                if keep:
+                    sq["start_when"] = _wait(*keep)
+                else:
+                    sq.pop("start_when", None)
+            for st in sq.get("steps") or []:
+                cs = _flat_top(st.get("until"))
+                left = [c for c in cs if not idle(c)]
+                if len(left) != len(cs):
+                    cut += len(cs) - len(left)
+                    st["until"] = _wait(*left) if left else {"type": "time", "sec": 0.1}
+        if cut:
+            n += cut
+            ui = dict(new.get("ui") or {})
+            key = [z["a_name"], z["b_name"]]
+            if key not in (ui.get("locks") or []):
+                ui["locks"] = list(ui.get("locks") or []) + [key]
+            new["ui"] = ui
+            todo.append((z["a"], z["b"]))
+    # 설비를 하나도 같이 쓰지 않는 줄을 통째로 기다리는 조건(예: 입고 앞 구역이 '꺼내기 줄이 0단계일 때만') — 부딪칠 설비가 없으니 기다릴 이유가 없다.
+    # 그 줄이 쓰는 설비는 이미 구간 잠금이 지키므로(ui.locks에 든 줄), 멀리 앞에서 미리 세우지 않는다. 다음 줄로 넘겨주는 '<1'·범위 비교는 그대로 둔다.
+    zs0 = shared_zones(new, layout)
+    share = {(z["a"], z["b"]) for z in zs0}
+    nm_q = {("본 흐름" if q == 0 else (sq.get("name") or f"병렬 줄 {q}")): q for q, sq in enumerate(seqs)}
+    guarded = {nm_q[x] for pr in ((new.get("ui") or {}).get("locks") or []) for x in pr if x in nm_q} | {q for pr in todo for q in pr}
+    far = []
+    for q, sq in enumerate(seqs):
+        if q == 0:
+            continue
+        for o in sorted(guarded):
+            if o == q or (min(q, o), max(q, o)) in share:
+                continue
+            reg = flowgen.seq_devs(o)["step"]
+            idle = lambda c: c.get("type") == "cmp" and str(c.get("dev") or "").upper() == reg and c.get("op", "=") == "=" and c.get("value") == 0 and not c.get("ref")      # noqa: E731
+            hit = 0
+            sw = _flat_top(sq.get("start_when"))
+            keep = [c for c in sw if not idle(c)]
+            if len(keep) != len(sw):
+                hit += len(sw) - len(keep)
+                if keep:
+                    sq["start_when"] = _wait(*keep)
+                else:
+                    sq.pop("start_when", None)
+            for st in sq.get("steps") or []:
+                cs = _flat_top(st.get("until"))
+                left = [c for c in cs if not idle(c)]
+                if len(left) != len(cs):
+                    hit += len(cs) - len(left)
+                    st["until"] = _wait(*left) if left else {"type": "time", "sec": 0.1}
+            if hit:
+                far.append(f"'{sq.get('name') or q}'이 '{seqs[o].get('name') or o}'을 통째로 기다리던 조건 {hit}개를 뺐습니다 — 두 줄은 같이 쓰는 설비가 없습니다")
+    # (바꿀 것이 하나도 없으면 맨 끝에서 원래 설계를 돌려준다)
+    names = {(z["a"], z["b"]): (z["a_name"], z["b_name"]) for z in shared_zones(spec, layout)}
+    did = []
+    if todo:
+        new, did = shared_lock(new, layout, todo)
+        did = [f"통째 잠금('상대 줄이 0단계일 때만') {n}개를 빼고 {len(todo)}쌍을 구간 잠금으로 바꿨습니다 — 상대가 그 설비를 쓰는 동안만 기다립니다"] + did \
+            + [f"(구간 잠금으로 넘긴 쌍: '{names[p][0]}' ↔ '{names[p][1]}')" for p in todo if not any(names[p][0] in d and names[p][1] in d for d in did)]
+    # 구간 잠금이 다 걸린 쌍에 남은 **범위 비교**(`상대 단계 < 8`처럼 손으로 어림한 구역 대기)도 뺀다 — 같은 설비는 이미 구간 잠금이 지키므로 겹쳐 기다릴 뿐이다
+    # (Twin-Cell: 입고 구역 B가 '크레인 1 꺼내기 < 8단계'를 155초 기다렸다 — WH Table 앞의 구간 잠금으로 충분했다). `= 5` 같은 넘겨받기와 앱 잠금 조건은 그대로.
+    seqs = [new] + list(new.get("lines") or [])
+    rng = []
+    for z in shared_zones(new, layout):
+        if z["status"] != "locked":
+            continue
+        for me, other, zos, no in ((z["a"], z["b"], [b["zb"] for b in z["blocks"]], z["nb"]), (z["b"], z["a"], [b["za"] for b in z["blocks"]], z["na"])):
+            reg = flowgen.seq_devs(other)["step"]
+            mine = [_zone_free(other, zo, no) for zo in zos]
+            loose = lambda c: c.get("type") == "cmp" and str(c.get("dev") or "").upper() == reg and c.get("op") in ("<", "<=", ">", ">=") and not c.get("ref") and c not in mine      # noqa: E731
+            sq, hit = seqs[me], 0
+            sw = _flat_top(sq.get("start_when"))
+            keep = [c for c in sw if not loose(c)]
+            if len(keep) != len(sw) and keep:
+                hit += len(sw) - len(keep)
+                sq["start_when"] = _wait(*keep)
+            for st in sq.get("steps") or []:
+                if LOCK_MARK in str(st.get("name") or ""):
+                    continue
+                cs = _flat_top(st.get("until"))
+                left = [c for c in cs if not loose(c)]
+                if len(left) != len(cs) and left:
+                    hit += len(cs) - len(left)
+                    st["until"] = _wait(*left)
+            if hit:
+                rng.append(f"'{sq.get('name') or me}'이 '{seqs[other].get('name') or other}'의 단계 범위를 기다리던 조건 {hit}개를 뺐습니다 — 같이 쓰는 설비({', '.join(z['parts'][:3])})는 구간 잠금이 지킵니다")
+    return (new, did + far + rng) if (did or far or rng) else (spec, [])
+
+
+def shared_unlock(spec: dict, layout: dict, pairs: list) -> tuple[dict, list[str]]:
+    """앱이 넣은 구간 잠금을 뺀다(pairs = [(a, b)…]) — '길이 빌 때까지' 단계의 그 조건(조건이 그것뿐이면 단계째) · 시작 조건의 '상대 줄 단계' 비교 → (새 설계, 한 일)"""
+    import copy
+
+    import flowgen
+    new, did = copy.deepcopy(spec), []
+    seqs = [new] + list(new.get("lines") or [])
+    nm = lambda q: "본 흐름" if q == 0 else (seqs[q].get("name") or f"병렬 줄 {q}")      # noqa: E731
+    for a, b in [tuple(sorted(int(v) for v in x[:2])) for x in pairs or []]:
+        if not (0 < a < len(seqs) and 0 < b < len(seqs)):
+            continue
+        n = 0
+        for me, other in ((a, b), (b, a)):
+            reg = flowgen.seq_devs(other)["step"]
+            mine_ = lambda c: bool(_conds(c)) and all(x.get("type") == "cmp" and str(x.get("dev") or "").upper() == reg for x in _conds(c))      # noqa: E731
+            sq = seqs[me]
+            sw = _flat_top(sq.get("start_when"))
+            keep = [c for c in sw if not mine_(c)]
+            if len(keep) != len(sw):
+                n += len(sw) - len(keep)
+                if not keep:
+                    sq.pop("start_when", None)
+                elif len(keep) == 1 and keep[0].get("type") == "on" and str(keep[0].get("dev") or "").upper() == str(sq.get("start") or "").upper():
+                    sq.pop("start_when", None)
+                else:
+                    sq["start_when"] = _wait(*keep)
+            k = 0
+            while k < len(sq.get("steps") or []):
+                st = sq["steps"][k]
+                if LOCK_MARK in str(st.get("name") or ""):
+                    cs = _flat_top(st.get("until"))
+                    left = [c for c in cs if not mine_(c)]
+                    if len(left) != len(cs):
+                        n += len(cs) - len(left)
+                        if left:
+                            st["until"] = _wait(*left)
+                        else:
+                            del sq["steps"][k]
+                            shift_steps(new, me, k, -1)
+                            continue
+                k += 1
+        ui = dict(new.get("ui") or {})
+        ui["locks"] = [x for x in ui.get("locks") or [] if x != [nm(a), nm(b)]]
+        new["ui"] = ui
+        if n:
+            did.append(f"'{nm(a)}' ↔ '{nm(b)}': 앱 잠금 {n}개를 뺐습니다")
+    return new, did
+
+def crane_hold(spec: dict, layout: dict) -> tuple[dict, list[str]]:
+    """스태커 크레인의 목표 값(Target Position)은 단계가 값을 안 줄 때 0으로 떨어지면 안 된다 → hold_sets(마지막 값을 지킴)에 넣는다.
+    **Target = 0이면 크레인은 제자리에 있지만 Lift가 듣지 않는다**(2026-11-26 Twin-Cell에서 손으로 확인: 1번 칸에서 목표를 0으로 두고 포크 → Lift → 거두기를 하면 Moving Z가 안 바뀌고 팔레트를 못 든다 —
+    꺼내기 줄이 포크·들기 단계에 목표 값을 안 줘서 빈손으로 돌아와 출고가 영영 섰다). → (새 설계, 한 일)"""
+    import stacker
+    used = {str(x.get("dev") or "").upper() for _, sts in _seqs(spec) for s in sts for x in s.get("sets") or []}
+    tg = sorted({str(c["target"]).upper() for c in stacker.cranes(layout) if c.get("target")} & used)
+    add = [d for d in tg if d not in {str(x).upper() for x in spec.get("hold_sets") or []}]
+    if not add:
+        return spec, []
+    return {**spec, "hold_sets": sorted({str(x).upper() for x in spec.get("hold_sets") or []} | set(add))}, [f"크레인 목표 값 {', '.join(add)}: 단계가 값을 안 줄 때도 마지막 값을 지킵니다(0이면 Lift가 듣지 않아 팔레트를 못 듭니다)"]
+
+
 def crane_geom(layout: dict, c: dict) -> dict | None:
     """배치만으로 크레인의 도크: 랙이 있는 쪽의 반대편, 크레인 줄에서 옆으로 0.5~2 m(기본 장면 1.125 m)에 놓인 컨베이어(로딩 컨베이어 먼저) →
     {dock, into, out, ready(도크에 팔레트 있음), free, fork(도크 쪽 포크)}. 포크: 랙의 반대쪽을 향하는 포크가 도크 쪽(Twin-Cell 두 크레인에서 확인 — Forks Right)."""
@@ -977,7 +1834,7 @@ def crane_geom(layout: dict, c: dict) -> dict | None:
         pol = "off" if s0 is not None and RETRO.search(str(s0.get("prefab") or "")) else "on"
         exit_c = next((o for o in parts if o.get("kind") == "conveyor" and "Loading" not in str(o.get("prefab") or "") and abs(fwd(o) - fwd(od)) <= 0.6
                        and 0.8 <= rack_sign * (side(o) - side(od)) <= 2.5), None)
-        out_dock = {"name": str((od.get("tags") or [{}])[0].get("name") or "").split(" | ")[0], "drive": _drive(od) or next((str(t["device"]).upper() for t in od.get("tags") or [] if str(t.get("device") or "").upper().startswith("Y")), ""),
+        out_dock = {"part": od, "name": str((od.get("tags") or [{}])[0].get("name") or "").split(" | ")[0], "drive": _drive(od) or next((str(t["device"]).upper() for t in od.get("tags") or [] if str(t.get("device") or "").upper().startswith("Y")), ""),
                     "ready": {"type": pol, "dev": _x(s0)} if s0 is not None else None,
                     "free": {"type": "off" if pol == "on" else "on", "dev": _x(s0)} if s0 is not None else None, "exit": _drive(exit_c) if exit_c is not None else ""}
     entry_c = next((o for o in parts if o.get("kind") == "conveyor" and "Loading" not in str(o.get("prefab") or "") and abs(fwd(o) - fwd(dock)) <= 0.6
@@ -1439,7 +2296,12 @@ def _arrived(tt: dict, roll: str):
     return None
 
 
-def turntable_guard(spec: dict, layout: dict) -> tuple[dict, list[str]]:
+def tt_center_sec(ts: float = 4.0, length: float = 1.0) -> float:
+    """가운데 센서가 켜진 순간(물체의 **앞 끝**이 가운데에 닿음)부터 물체의 한가운데가 턴테이블 가운데에 올 때까지 더 굴릴 시간(초) = 길이의 반 ÷ (롤러 0.45 m/s × 배속)"""
+    return round(max(0.1, (length / 2) / (0.45 * max(0.1, float(ts or 1)))), 2)
+
+
+def turntable_guard(spec: dict, layout: dict, ts: float = 4.0) -> tuple[dict, list[str]]:
     """설계의 모든 줄에서: 턴테이블을 돌리기 시작하는(돌림 출력이 바뀌는) 단계 바로 앞 단계가 그 턴테이블로 물건을 받고 있었으면
     → '가운데에 올 때까지 받기' + '멈춰 자리 잡기'를 끼워 넣고, 돌리는 단계에서는 굴림을 끈다. 이미 그렇게 돼 있으면 그대로(다시 해도 같다)."""
     import copy
@@ -1449,6 +2311,28 @@ def turntable_guard(spec: dict, layout: dict) -> tuple[dict, list[str]]:
         return spec, []
     for qi, (nm, q) in enumerate([("본 흐름", new)] + [(ln.get("name") or f"병렬 줄 {i}", ln) for i, ln in enumerate(new.get("lines") or [], 1)]):
         sts = q.get("steps") or []
+        # ⓪ **턴테이블 위에 서는 물체는 정중앙에**(사용자: "턴테이블은 물체를 정중앙에 두는 게 기본 중의 기본 — 앱에 박아 넣어라"):
+        #    가운데 센서까지 받고 그 턴테이블 위에서 서는 단계(다음 단계가 그 턴테이블을 굴리지 않는다) → 센서는 물체의 앞 끝에서 켜지므로
+        #    '가운데까지 마저 올리기'(같은 출력으로 center_sec) → '멈춰 자리 잡기'(굴림 없음)를 끼운다. 그대로 굴려 지나가는 단계 · 이미 시간으로 마저 올리는 단계가 있으면 그대로.
+        k = 0
+        while k < len(sts) - 1:
+            s, nx = sts[k], sts[k + 1]
+            so = [str(d).upper() for d in s.get("outs") or []]
+            no = [str(d).upper() for d in nx.get("outs") or []]
+            tt = next((t for t in tts if t["center"] and any(r in so for r in t["rolls"])
+                       and any(c.get("type") == "on" and str(c.get("dev") or "").upper() == str(t["center"]["dev"]).upper() for c in _conds(s.get("until")))), None)
+            if not tt or (any(r in no for r in tt["rolls"]) and (tt["turn"] in so) == (tt["turn"] in no)):      # 그대로 굴려 지나가거나(돌림 그대로) 이미 시간으로 마저 올린다
+                k += 1
+                continue
+            keep_turn = [tt["turn"]] if tt["turn"] in so else []
+            ins = [{"name": f"{tt['name']}: 가운데까지 마저 올리기", "outs": list(s.get("outs") or []), "sets": [], "sort": [], "until": {"type": "time", "sec": tt_center_sec(ts)}}]
+            settled = (nx.get("until") or {}).get("type") == "time" and not [d for d in no if d != tt["turn"]]
+            if not settled:
+                ins.append({"name": f"{tt['name']}: 멈춰 자리 잡기(가운데)", "outs": keep_turn, "sets": [], "sort": [], "until": {"type": "time", "sec": SETTLE}})
+            sts[k + 1:k + 1] = ins
+            shift_steps(new, qi, k + 1, len(ins))
+            did.append(f"'{nm}' {k + 1}단계 뒤: {tt['name']} 가운데 센서({tt['center']['dev']})가 켜진 뒤 {tt_center_sec(ts)}초 더 올려 정중앙에 세움" + ("" if settled else " + 멈춰 자리 잡기"))
+            k += 1 + len(ins)
         k = 1
         while k < len(sts):
             prev, cur = sts[k - 1], sts[k]
@@ -1458,7 +2342,7 @@ def turntable_guard(spec: dict, layout: dict) -> tuple[dict, list[str]]:
                 if (tt["turn"] in po) == (tt["turn"] in co):
                     continue                                 # 이 단계에서 돌림이 바뀌지 않는다
                 roll = next((r for r in tt["rolls"] if r in po), "")
-                if roll and any(r in co for r in tt["rolls"]):
+                if (roll or tt["turn"] in co) and any(r in co for r in tt["rolls"]):      # 받은 직후 · 돌리기 시작하는 단계
                     cur["outs"] = [d for d in cur.get("outs") or [] if str(d).upper() not in tt["rolls"]]     # 돌리는 동안은 굴리지 않는다
                     did.append(f"'{nm}' {k + 1}단계: {tt['name']}를 돌리는 동안 굴림을 끔")
                 if not roll:

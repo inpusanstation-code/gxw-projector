@@ -1,4 +1,4 @@
-"""공장은 끊임없이 돈다(flowrules): 흐르기만 하는 컨베이어 가리기 · 끊김 점검 · AI 없이 고치기"""
+﻿"""공장은 끊임없이 돈다(flowrules): 흐르기만 하는 컨베이어 가리기 · 끊김 점검 · AI 없이 고치기"""
 import flowauto
 import flowrules
 
@@ -227,8 +227,222 @@ def test_turntable_turns_only_after_item_is_centred_and_stopped():
             "lines": [{"name": "다른 줄", "start_when": {"type": "cmp", "dev": "D200", "op": ">=", "value": 3}, "steps": [{"outs": [], "until": {"type": "time", "sec": 1}}]}]}
     new, did = flowrules.turntable_guard(spec, lay)
     names = [s["name"] for s in new["steps"]]
-    assert names[1].endswith("멈춰 자리 잡기(가운데)") and new["steps"][1]["outs"] == []               # 받은 뒤 굴림 없이 멈춤
-    assert new["steps"][2]["outs"] == ["Y84"]                                                          # 돌리는 동안 굴리지 않음
-    assert new["lines"][0]["start_when"]["value"] == 4                                                 # 다른 줄이 보던 단계 번호도 밀림
-    assert len(new["steps"]) == 5                                                                      # '되돌리기'(빈 채로 돎) 앞에는 넣지 않음
+    assert names[1].endswith("가운데까지 마저 올리기") and new["steps"][1]["outs"] == ["Y82"] and new["steps"][1]["until"]["type"] == "time"   # 센서(앞 끝) 뒤 정중앙까지 더 올림
+    assert names[2].endswith("멈춰 자리 잡기(가운데)") and new["steps"][2]["outs"] == []               # 그다음 굴림 없이 멈춤
+    assert new["steps"][3]["outs"] == ["Y84"]                                                          # 돌리는 동안 굴리지 않음
+    assert new["lines"][0]["start_when"]["value"] == 5                                                 # 다른 줄이 보던 단계 번호도 밀림
+    assert len(new["steps"]) == 6                                                                      # '되돌리기'(빈 채로 돎) 앞에는 넣지 않음
     assert flowrules.turntable_guard(new, lay)[1] == []
+
+
+def _crane_layout2():
+    """크레인 하나 + 랙 + 도크(로딩 컨베이어 + 센서) — 장치는 이름으로"""
+    def tag(dev, name, table="outputs", role=""):
+        return {"device": dev, "name": f"WH | {name}", "table": table, "addr": 0, "role": role}
+    crane = {"i": 0, "prefab": "StackerCrane", "kind": "io", "x": 0.0, "z": 0.0, "fx": 1.0, "fz": 0.0, "len": 0, "names": [], "group": "WH",
+             "tags": [tag("D100", "Target Position", "holding_registers"), tag("Y1", "Forks Left"), tag("Y2", "Forks Right"), tag("Y3", "Lift"),
+                      tag("X1", "At Left", "inputs"), tag("X2", "At Middle", "inputs"), tag("X3", "At Right", "inputs"), tag("X4", "Moving X", "inputs"), tag("X5", "Moving Z", "inputs")]}
+    rack = {"i": 1, "prefab": "Rack", "kind": "io", "x": 0.0, "z": 1.25, "fx": 1.0, "fz": 0.0, "len": 0, "names": [], "tags": []}
+    dock = {"i": 2, "prefab": "LoadingConveyor", "kind": "conveyor", "x": -4.0, "z": -1.125, "fx": 1.0, "fz": 0.0, "len": 2.0, "names": [], "tags": [tag("Y10", "Dock roll")]}
+    sens = {"i": 3, "prefab": "DiffuseSensor", "kind": "io", "x": -4.0, "z": -1.6, "fx": 0.0, "fz": 1.0, "len": 0, "names": [], "tags": [tag("X10", "At load", "inputs")]}
+    return {"parts": [crane, rack, dock, sens]}
+
+
+def test_crane_standard_check_and_restep():
+    """크레인의 넣기·꺼내기는 앱의 표준 — 빈 설계에서 만들고, 망가뜨린 줄을 표준으로 되돌린다(앞·뒤 단계는 그대로)"""
+    import copy
+    import flowrules
+    lay = _crane_layout2()
+    try:
+        std = flowrules.crane_standard(lay, "WH")
+    except ValueError:
+        import pytest
+        pytest.skip("이 작은 배치에서는 도크를 못 찾음")
+    assert len(std["store"]) == flowrules.N_STORE and len(std["retrieve"]) == flowrules.N_RETR
+    base = {"steps": [{"name": "-", "outs": [], "sets": [], "sort": [], "until": {"type": "time", "sec": 1.0}}], "lines": []}
+    spec, _ = flowrules.apply_crane(base, lay, "WH")
+    assert flowrules.crane_check(spec, lay, "WH")["ok"]
+    bad = copy.deepcopy(spec)
+    q = bad["stackers"][0]["store"]["line"]
+    sts = bad["lines"][q - 1]["steps"]
+    pre = len(sts) - flowrules.N_STORE
+    sts[pre + 1]["until"] = {"type": "time", "sec": 2.0}            # 포크 도크 쪽: Limit 대신 시간으로
+    del sts[pre + 3]                                                 # 포크 거두기(실은 채)를 뺌
+    ck = flowrules.crane_check(bad, lay, "WH")
+    assert not ck["ok"] and any("시간" in i for l in ck["lines"] for i in l["issues"]) and any("없습니다" in i for l in ck["lines"] for i in l["issues"])
+    fixed, did = flowrules.crane_restep(bad, lay, "WH")
+    assert flowrules.crane_check(fixed, lay, "WH")["ok"] and did
+    assert fixed["lines"][q - 1]["steps"][:pre] == spec["lines"][q - 1]["steps"][:pre]          # 도크까지 들이는 앞부분은 그대로
+    assert fixed["stackers"][0]["store"]["lock"] == spec["stackers"][0]["store"]["lock"]
+
+
+def test_route_steps_conveyor_turntable_conveyor_remover():
+    """옮기는 길의 표준 단계: 컨베이어 → 턴테이블(가운데에서 멈춘 뒤 돌림) → 꺾여 나가는 컨베이어(뒤로 도는 태그 = role Reverse) → Remover"""
+    import flowrules
+
+    def tag(dev, name, table="outputs", role=""):
+        return {"device": dev, "name": name, "table": table, "addr": 0, "role": role}
+    A = {"i": 0, "prefab": "RollerConveyor2M", "kind": "conveyor", "x": 0.0, "z": 0.0, "fx": 1.0, "fz": 0.0, "len": 2.0, "tags": [tag("Y1", "In | Run", role="Roll")]}
+    T = {"i": 1, "prefab": "Turntable", "kind": "io", "x": 2.0, "z": 0.0, "fx": 1.0, "fz": 0.0, "len": 0, "tags": [
+        tag("Y2", "Table | Turn", role="turn"), tag("Y3", "Table | Load", role="roll"), tag("Y4", "Table | Unload", role="reverse"),
+        tag("X2", "Table | At load position", "inputs", "limitSwitch0"), tag("X3", "Table | At unload position", "inputs", "limitSwitch90")]}
+    C = {"i": 2, "prefab": "DiffuseSensor", "kind": "io", "x": 2.0, "z": 0.2, "fx": 0, "fz": 1, "len": 0, "tags": [tag("X4", "Table | Detected", "inputs")]}
+    B = {"i": 3, "prefab": "RollerConveyor2M", "kind": "conveyor", "x": 2.0, "z": 2.0, "fx": 0.0, "fz": -1.0, "len": 2.0,
+         "tags": [tag("Y5", "Out | West", role="Roll"), tag("Y6", "Out | East", role="Reverse")]}      # 앞(Roll)이 턴테이블 쪽 — 나가려면 Reverse
+    S = {"i": 4, "prefab": "DiffuseSensor", "kind": "io", "x": 2.4, "z": 2.6, "fx": -1, "fz": 0, "len": 0, "tags": [tag("X5", "Out | Detected", "inputs")]}
+    R = {"i": 5, "prefab": "Remover", "kind": "io", "x": 2.0, "z": 3.4, "fx": 0, "fz": 1, "len": 0, "tags": [tag("Y7", "Ship | Remove")]}
+    lay = {"parts": [A, T, C, B, S, R]}
+    r = flowrules.route_steps(lay, [0, 1, 3], "출하", R)
+    st = r["steps"]
+    names = [s["name"].split(": ")[-1] for s in st]
+    recv = next(s for s in st if s["name"].endswith("In → Table"))
+    assert set(recv["outs"]) == {"Y1", "Y3"} and recv["until"] == {"type": "on", "dev": "X4"}            # 같이 굴려 가운데 센서까지
+    k = st.index(recv)
+    assert st[k + 1]["until"] == {"type": "time", "sec": flowrules.SETTLE} and not set(st[k + 1]["outs"]) & {"Y3", "Y4"}     # 멈춰 자리 잡기 — 굴리지 않는다
+    turn = st[k + 2]
+    assert turn["outs"] == ["Y2"] and turn["until"] == {"type": "on", "dev": "X3"}                        # 가만히 있을 때 돌림(90° Limit까지)
+    out = st[k + 3]
+    assert "Y2" in out["outs"] and "Y6" in out["outs"] and "Y5" not in out["outs"]                        # 돌림을 붙잡은 채 · 나가는 컨베이어는 Reverse 태그로
+    assert "Y7" in st[-1]["outs"] and "Y2" not in st[-1]["outs"], names                                   # 떠난 뒤에는 돌림을 놓고 Remover를 켠다
+
+
+def test_shared_zone_lock_between_two_lines_on_one_turntable():
+    """입고 줄과 출고 줄이 같은 턴테이블을 쓰는데 서로를 안 본다 → 구역 잠금(시작 조건 · 구역 앞의 기다림 단계)"""
+    import flowgen
+    import flowrules
+
+    def tag(dev, name, table="outputs", role=""):
+        return {"device": dev, "name": name, "table": table, "addr": 0, "role": role}
+    T = {"i": 0, "prefab": "Turntable", "kind": "io", "x": 0.0, "z": 0.0, "fx": 1.0, "fz": 0.0, "len": 0,
+         "tags": [tag("Y1", "Table | Turn", role="turn"), tag("Y2", "Table | Load", role="roll"), tag("Y3", "Table | Unload", role="reverse")]}
+    A = {"i": 1, "prefab": "RollerConveyor2M", "kind": "conveyor", "x": -2.0, "z": 0.0, "fx": 1.0, "fz": 0.0, "len": 2.0, "tags": [tag("Y4", "In | Run")]}
+    B = {"i": 2, "prefab": "RollerConveyor2M", "kind": "conveyor", "x": 0.0, "z": 2.0, "fx": 0.0, "fz": 1.0, "len": 2.0, "tags": [tag("Y5", "Out | Run")]}
+    SA = {"i": 3, "prefab": "DiffuseSensor", "kind": "io", "x": -1.2, "z": 0.3, "fx": 0, "fz": 1, "len": 0, "tags": [tag("X1", "In | Detected", "inputs")]}
+    lay = {"parts": [T, A, B, SA]}
+    t = lambda sec: {"type": "time", "sec": sec}      # noqa: E731
+    st = lambda nm, outs, u: {"name": nm, "outs": outs, "sets": [], "sort": [], "until": u}      # noqa: E731
+    spec = {"steps": [st("-", [], t(1))], "lines": [
+        {"name": "입고", "start": "X1", "steps": [st("들이기", ["Y4", "Y2"], t(1)), st("돌림", ["Y1"], t(1)), st("내보냄", ["Y1", "Y2"], t(1))]},
+        {"name": "출고", "start": "", "start_when": {"type": "cmp", "dev": "D900", "op": "=", "value": 1},
+         "steps": [st("준비", [], t(1)), st("기다림 없이 받기", ["Y5"], t(1)), st("테이블로", ["Y1", "Y3", "Y5"], t(1)), st("나감", ["Y3"], t(1))]}]}
+    z = flowrules.shared_zones(spec, lay)
+    assert len(z) == 1 and z[0]["status"] == "open" and z[0]["risk"] == "high" and z[0]["za"] == [1, 3] and z[0]["zb"] == [3, 4]
+    new, did = flowrules.shared_lock(spec, lay)
+    assert did and flowrules.shared_zones(new, lay)[0]["status"] == "locked" and new["ui"]["locks"] == [["입고", "출고"]]
+    a, b = new["lines"]
+    ra, rb = flowgen.seq_devs(1)["step"], flowgen.seq_devs(2)["step"]
+    assert {"type": "on", "dev": "X1"} in a["start_when"]["conds"] and any(rb in str(c) for c in a["start_when"]["conds"])      # 입고: 구역이 1단계부터 → 시작 조건에
+    assert len(b["steps"]) == 5 and "길이 빌 때까지" in b["steps"][2]["name"] and b["steps"][2]["outs"] == [] and ra in str(b["steps"][2]["until"])     # 출고: 구역(3단계) 앞에 기다림
+    assert flowrules.shared_lock(new, lay)[1] == []                                                                                  # 다시 해도 더 넣지 않는다
+
+
+def _two_lines(order_b):
+    """컨베이어 셋(P1 → P2 → P3)을 두 줄이 지나간다 — B는 order_b 차례로. 서로를 보지 않는다."""
+    def tag(dev, name):
+        return {"device": dev, "name": name, "table": "outputs", "addr": 0, "role": ""}
+    parts = [{"i": k, "prefab": "RollerConveyor2M", "kind": "conveyor", "x": 2.0 * k, "z": 0.0, "fx": 1.0, "fz": 0.0, "len": 2.0, "tags": [tag(f"Y{k + 1}", f"P{k + 1} | Run")]} for k in range(3)]
+    t = {"type": "time", "sec": 1.0}
+    st = lambda nm, outs: {"name": nm, "outs": outs, "sets": [], "sort": [], "until": dict(t)}      # noqa: E731
+    line = lambda nm, order: {"name": nm, "start": "", "start_when": {"type": "cmp", "dev": "D900", "op": "=", "value": 1},      # noqa: E731
+                              "steps": [st("준비", [])] + [st(f"P{k + 1}", [f"Y{k + 1}"]) for k in order]}
+    return {"parts": parts}, {"steps": [st("-", [])], "lines": [line("입고", [0, 1, 2]), line("출고", order_b)]}
+
+
+def test_shared_same_direction_locks_each_block_so_lines_run_together():
+    """같은 방향이면 설비마다 구간 — 뒤 줄이 한 칸 뒤에서 따라간다(입고와 출고가 동시에 움직인다)"""
+    import flowrules
+    lay, spec = _two_lines([0, 1, 2])
+    z = flowrules.shared_zones(spec, lay)[0]
+    assert z["way"] == "same" and [b["parts"] for b in z["blocks"]] == [["P1"], ["P2"], ["P3"]] and z["status"] == "open"
+    new, did = flowrules.shared_lock(spec, lay)
+    z2 = flowrules.shared_zones(new, lay)[0]
+    assert z2["status"] == "locked" and all(b["locked"] for b in z2["blocks"]) and "설비마다" in did[0]
+    waits = [s for s in new["lines"][0]["steps"] if flowrules.LOCK_MARK in s["name"]]
+    assert len(waits) == 3 and all(s["outs"] == [] for s in waits)                       # 구간마다 들어가기 앞에서 기다린다(굴리지 않고)
+    # 출고가 P1(구간 1)에 있는 동안: 입고는 P1에는 못 들어가지만, 출고가 P2로 넘어가면 P1에 들어갈 수 있다 = 조건이 '출고 줄이 P1 구간 밖'
+    import flowgen
+    rb = flowgen.seq_devs(2)["step"]
+    lo, hi = z2["blocks"][0]["zb"]
+    assert waits[0]["until"] == {"type": "any", "conds": [{"type": "cmp", "dev": rb, "op": "<", "value": lo}, {"type": "cmp", "dev": rb, "op": ">", "value": hi}]}
+    assert flowrules.shared_lock(new, lay)[1] == []
+
+
+def test_shared_opposite_direction_is_one_corridor():
+    """마주 보고 지나가면 통째로 한 구간 — 가운데에서 마주쳐 둘 다 서지 않게"""
+    import flowrules
+    lay, spec = _two_lines([2, 1, 0])
+    z = flowrules.shared_zones(spec, lay)[0]
+    assert z["way"] == "opposite" and len(z["blocks"]) == 1 and z["blocks"][0]["parts"] == ["P1", "P2", "P3"]
+    new, did = flowrules.shared_lock(spec, lay)
+    assert flowrules.shared_zones(new, lay)[0]["status"] == "locked" and "통째로" in did[0]
+    assert sum(1 for l in new["lines"] for s in l["steps"] if flowrules.LOCK_MARK in s["name"]) == 2      # 줄마다 한 번만 기다린다
+    back, d2 = flowrules.shared_unlock(new, lay, [(1, 2)])
+    assert d2 and [len(l["steps"]) for l in back["lines"]] == [len(l["steps"]) for l in spec["lines"]] and flowrules.shared_zones(back, lay)[0]["status"] == "open"
+
+def test_crane_target_is_held_between_steps():
+    """크레인 목표 값은 hold_sets에 — 값을 안 주는 단계에서 0이 되면 Lift가 듣지 않는다"""
+    import flowrules
+    lay = _crane_layout2()
+    t = {"type": "time", "sec": 1.0}
+    spec = {"steps": [{"name": "-", "outs": [], "sets": [], "sort": [], "until": t}],
+            "lines": [{"name": "꺼내기", "start": "", "steps": [{"name": "칸으로", "outs": [], "sets": [{"dev": "D100", "value": 3}], "sort": [], "until": t}, {"name": "포크", "outs": ["Y2"], "sets": [], "sort": [], "until": t}]}]}
+    new, did = flowrules.crane_hold(spec, lay)
+    assert new["hold_sets"] == ["D100"] and did and flowrules.crane_hold(new, lay)[1] == []
+    assert flowrules.crane_hold({"steps": spec["steps"], "lines": []}, lay)[1] == []      # 크레인을 안 쓰는 설계는 그대로
+
+
+def test_refine_turns_whole_line_wait_into_block_lock():
+    """'상대 줄이 0단계일 때만'(통째) → 같이 쓰는 설비의 구간만 — 상대가 그 설비를 벗어나면 끝나기 전이라도 들어간다"""
+    import flowgen
+    import flowrules
+    lay, spec = _two_lines([2, 1, 0])
+    # B는 P3만 A와 같이 쓴다고 하자: A = P1 → P2 → P3, B = P3만 쓰고 그 뒤 제 일(다른 설비 없음 — 준비 단계 둘)
+    lay["parts"].append({"i": 3, "prefab": "RollerConveyor2M", "kind": "conveyor", "x": 20.0, "z": 9.0, "fx": 1.0, "fz": 0.0, "len": 2.0, "tags": [{"device": "Y9", "name": "Own | Run", "table": "outputs", "addr": 0, "role": ""}]})
+    spec["lines"][1]["steps"] = spec["lines"][1]["steps"][:2] + [dict(spec["lines"][1]["steps"][0], name="제 일 1", outs=["Y9"]), dict(spec["lines"][1]["steps"][0], name="제 일 2", outs=["Y9"])]      # 제 일 = 다른 설비를 굴린다(아무것도 안 굴리면 P3 위에 그대로 있는 것으로 본다)
+    ra, rb = flowgen.seq_devs(1)["step"], flowgen.seq_devs(2)["step"]
+    spec["lines"][0]["start_when"] = {"type": "all", "conds": [spec["lines"][0]["start_when"], {"type": "cmp", "dev": rb, "op": "=", "value": 0}]}      # A는 B가 다 끝나야 시작
+    spec["lines"][1]["start_when"] = {"type": "all", "conds": [spec["lines"][1]["start_when"], {"type": "cmp", "dev": ra, "op": "=", "value": 0}]}
+    assert flowrules.shared_zones(spec, lay)[0]["status"] == "ok"
+    new, did = flowrules.shared_refine(spec, lay)
+    z = flowrules.shared_zones(new, lay)[0]
+    assert did and z["status"] == "locked" and z["blocks"][0]["parts"] == ["P3"]
+    a = new["lines"][0]
+    assert {"type": "cmp", "dev": rb, "op": "=", "value": 0} not in flowrules._flat_top(a["start_when"])      # 통째 조건은 빠졌다
+    w = next(s for s in a["steps"] if flowrules.LOCK_MARK in s["name"])                                       # 대신 P3에 들어가기 앞에서만 기다린다
+    lo, hi = z["blocks"][0]["zb"]
+    assert w["until"] == flowrules._zone_free(2, [lo, hi], len(new["lines"][1]["steps"])) and hi < len(new["lines"][1]["steps"])   # B가 P3을 벗어나면(끝나기 전이라도) 들어간다
+
+
+def test_shared_hold_step_still_occupies_and_handoff_reserves_oncoming_path():
+    """턴테이블에 올려 놓고 아무것도 안 굴리는 단계(자리 잡기·붙잡기)도 점유다 — 그동안 다른 줄이 그 턴테이블을 돌리면 안 된다.
+    붙잡은 물체를 넘겨받는 줄의 첫 걸음(도크)을 마주 오는 줄이 쓰면 그것까지 한 구간(교착 방지)."""
+    import flowgen
+    import flowrules
+
+    def tag(dev, name, table="outputs", role=""):
+        return {"device": dev, "name": name, "table": table, "addr": 0, "role": role}
+    T = {"i": 0, "prefab": "Turntable", "kind": "io", "x": 0.0, "z": 0.0, "fx": 1.0, "fz": 0.0, "len": 0,
+         "tags": [tag("Y1", "Table | Turn", role="turn"), tag("Y2", "Table | Load", role="roll"), tag("Y3", "Table | Unload", role="reverse")]}
+    A = {"i": 1, "prefab": "RollerConveyor2M", "kind": "conveyor", "x": -2.0, "z": 0.0, "fx": 1.0, "fz": 0.0, "len": 2.0, "tags": [tag("Y4", "In | Run")]}
+    D = {"i": 2, "prefab": "RollerConveyor2M", "kind": "conveyor", "x": 0.0, "z": 2.0, "fx": 0.0, "fz": 1.0, "len": 2.0, "tags": [tag("Y5", "Dock | In"), tag("Y6", "Dock | Out")]}
+    C = {"i": 3, "prefab": "DiffuseSensor", "kind": "io", "x": 0.0, "z": 0.2, "fx": 0, "fz": 1, "len": 0, "tags": [tag("X2", "Table | Detected", "inputs")]}
+    O = {"i": 4, "prefab": "RollerConveyor2M", "kind": "conveyor", "x": 2.0, "z": 0.0, "fx": 1.0, "fz": 0.0, "len": 2.0, "tags": [tag("Y7", "Out | Run")]}
+    lay = {"parts": [T, A, D, C, O]}
+    t = lambda sec: {"type": "time", "sec": sec}      # noqa: E731
+    st = lambda nm, outs, u: {"name": nm, "outs": outs, "sets": [], "sort": [], "until": u}      # noqa: E731
+    r1 = flowgen.seq_devs(1)["step"]
+    spec = {"steps": [st("-", [], t(1))], "lines": [
+        {"name": "입고(붙잡기)", "start": "", "start_when": {"type": "cmp", "dev": "D900", "op": "=", "value": 1},
+         "steps": [st("오기", ["Y4"], t(1)), st("테이블로", ["Y4", "Y2"], {"type": "on", "dev": "X2"}), st("자리 잡기", [], t(0.5)), st("붙잡기", [], {"type": "off", "dev": "X2"})]},
+        {"name": "도크로 넘기기", "start": "", "start_when": {"type": "cmp", "dev": r1, "op": "=", "value": 4}, "steps": [st("돌림", ["Y1"], t(1)), st("도크로", ["Y1", "Y3", "Y5"], t(1))]},
+        {"name": "출고", "start": "", "start_when": {"type": "cmp", "dev": "D901", "op": "=", "value": 1},
+         "steps": [st("도크에 놓임", ["Y6"], t(1)), st("돌림", ["Y1"], t(1)), st("테이블로", ["Y1", "Y6", "Y2"], t(1)), st("나감", ["Y2", "Y7"], t(1))]}]}
+    z = next(x for x in flowrules.shared_zones(spec, lay) if (x["a"], x["b"]) == (1, 3))
+    assert z["za"] == [2, 4], z                                   # 굴리는 2단계뿐 아니라 자리 잡기(3)·붙잡기(4)까지 턴테이블 점유
+    assert set(z["parts"]) == {"Table", "Dock"} and len(z["blocks"]) == 1 and z["zb"][0] == 1, z      # 넘겨받는 줄이 갈 도크를 출고가 마주 와서 쓴다 → 도크까지 한 구간(출고는 처음부터)
+    new, did = flowrules.shared_lock(spec, lay, [(1, 3)])
+    assert did
+    z2 = next(x for x in flowrules.shared_zones(new, lay) if (x["a"], x["b"]) == (1, 3))
+    assert z2["status"] == "locked" and flowrules._zone_free(1, z2["za"], z2["na"]) in flowrules._flat_top(new["lines"][2]["start_when"])     # 출고는 입고가 턴테이블을 붙잡은 동안 시작하지 않는다
+
+

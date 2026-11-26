@@ -388,9 +388,12 @@ def _has_time(c: dict) -> float | None:
 
 def main_cond(c: dict | None) -> dict | None:
     """'모두(all)' 조건의 대표 하나 — 센서 하나를 기다린다고 보는 곳(아이템 추적·구역·상황판)이 쓴다: 켜짐/꺼짐 → 값 비교 → 시간 순."""
-    if not c or c.get("type") != "all":
+    if not c or c.get("type") not in ("all", "any"):
         return c
-    subs = c.get("conds") or []
+
+    def flat(x):                                             # '또는'·그 안의 '모두'까지 펼친 낱 조건들 — 대표는 늘 장치(또는 시간)가 있는 낱 조건이다
+        return [y for s in x.get("conds") or [] for y in flat(s)] if x.get("type") in ("all", "any") else [x]
+    subs = flat(c)                                           # (예전엔 '모두'만 풀어, 넘어가는 조건이 '또는'이면 dev가 없는 조건을 돌려줘 상황판이 KeyError로 죽었다)
     for kinds in (("on", "off"), ("cmp",), ("time",)):
         for x in subs:
             if x.get("type") in kinds and not (x.get("type") == "cmp" and str(x.get("dev", "")).upper() in _INTERNAL):

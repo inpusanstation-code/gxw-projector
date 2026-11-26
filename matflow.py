@@ -268,6 +268,45 @@ def walk(layout: dict, start: dict, d0, links: dict) -> dict:
     return {"parts": route, "end": end, "stop": stop, "alts": alts, "used": used}
 
 
+CARRIER_PT = re.compile(r"Turntable|Sorter|Transfer|Elevator|RollerStop|Scale", re.I)      # 길이 없는 '부품이 타는 설비'
+
+
+def carrier_graph(layout: dict) -> dict:
+    """부품이 타는 설비(컨베이어 · 턴테이블 · 분류기 …)끼리 **맞닿아 있는가** → {설비 번호(글): [이웃 번호 …]} — 방향은 따지지 않는다.
+    사용자가 길에서 떨어진 창고를 골랐을 때 흐름도가 그 도크까지 실제 설비를 따라가는 길을 찾는 데 쓴다(사용자: "저렇게 그냥 선만 이어놓으면 알아서 되나?").
+    맞닿음 = 두 설비의 축 선분(길이 없는 것은 점) 사이 거리 ≤ 반지름 합 + 0.6 m. 반지름: 곧은 컨베이어 0 · 턴테이블·곡선 1.35 · 그 밖의 점 설비 0.9. **어림이다.**"""
+    parts = layout.get("parts") or []
+    cs = [p for p in parts if _is_conv(p) or p.get("prefab") in PASS or CARRIER_PT.search(p.get("prefab") or "")]
+    cs = [p for p in cs if "MachiningCenter" not in (p.get("prefab") or "")]
+
+    def seg(p):
+        h = (p.get("len") or 0) / 2
+        return (p["x"] - p.get("fx", 0) * h, p["z"] - p.get("fz", 0) * h), (p["x"] + p.get("fx", 0) * h, p["z"] + p.get("fz", 0) * h)
+
+    def rad(p):
+        if p.get("len"):
+            return 0.0
+        return 1.35 if re.search(r"Turntable|Curved", p.get("prefab") or "", re.I) else 0.9
+
+    def pt_seg(q, a, b):
+        dx, dz = b[0] - a[0], b[1] - a[1]
+        L2 = dx * dx + dz * dz
+        t = 0 if not L2 else max(0.0, min(1.0, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dz) / L2))
+        return math.hypot(q[0] - (a[0] + t * dx), q[1] - (a[1] + t * dz))
+
+    out: dict = {}
+    segs = [(p, seg(p), rad(p)) for p in cs]
+    for n, (p, (a, b), r) in enumerate(segs):
+        for q, (c, d), r2 in segs[n + 1:]:
+            if abs((p.get("y") or 0) - (q.get("y") or 0)) > 0.6:                 # 다른 층
+                continue
+            dist = min(pt_seg(a, c, d), pt_seg(b, c, d), pt_seg(c, a, b), pt_seg(d, a, b))
+            if dist <= r + r2 + 0.6:
+                out.setdefault(str(p["i"]), []).append(q["i"])
+                out.setdefault(str(q["i"]), []).append(p["i"])
+    return out
+
+
 def ship_start(layout: dict, crane: dict):
     """창고에서 나가는 첫 컨베이어(그은 선이 없을 때): 크레인 곁의 로딩 컨베이어(도크 — 양쪽으로 도는 것) → 없으면 flowrules.crane_geom의 도크 →
     없으면 4 m 안의 길이 있는 컨베이어. 나가는 끝이 크레인 쪽이면 방향을 뒤집은 사본을 준다(도크는 들일 때·내보낼 때 거꾸로 돈다)."""
@@ -541,7 +580,7 @@ def build(layout: dict, settings: dict | None = None, cfg: dict | None = None) -
         op = ops.get(q.get("key") or "", "store")
         if op not in OPS["store"]:
             op = "store"
-        nodes.append({"part": q["i"], "key": q.get("key"), "kind": "store", "label": "창고", "name": _pname(q), "op": op, "auto": "store", "options": list(OPS["store"]), "mats": touch[:4], "dock": dock})
+        nodes.append({"part": q["i"], "key": q.get("key"), "kind": "store", "label": "창고", "name": _pname(q), "op": op, "auto": "store", "options": list(OPS["store"]), "mats": touch[:12], "dock": dock})      # 예전엔 4줄까지 — 셀 2의 팔레트 줄이 잘려 그 길에 '적재'가 안 떴다
 
     # 결합·싣기 → 놓는 재료는 그 자리에서 끝(cut)나고 받는 재료의 줄에 '실려' 이어진다(merge)
     by = {m["id"]: m for m in mats}
@@ -571,6 +610,15 @@ def build(layout: dict, settings: dict | None = None, cfg: dict | None = None) -
             m["dest"] = _dest(parts, m["parts"][: (m["cut"] + 1) if m["cut"] is not None else None], m["end"])
     places = [{"i": p["i"], "key": p.get("key"), "name": _pname(p), "kind": "store" if CRANE.search(p["prefab"]) else "remover"}
               for p in parts if p.get("key") and (CRANE.search(p["prefab"]) or p["prefab"] == "Remover")]
+    for pl in places:                                         # 창고마다 도크(팔레트를 받는 컨베이어) — 흐름도가 그 창고까지 **실제 설비를 따라** 가는 길을 찾는다(carrier_graph)
+        if pl["kind"] != "store":
+            continue
+        try:
+            import flowrules
+            g = flowrules.crane_geom(layout, {"part": pl["i"]})
+            pl["dock"] = g["dock_part"]["i"] if g and g.get("dock_part") is not None else None
+        except Exception:  # noqa: BLE001
+            pl["dock"] = None
     ems = []
     for em in [p for p in parts if p["prefab"] == "Emitter"]:
         mt = material_of(em, settings, (cfg.get("items") or {}).get(em.get("key") or ""))
@@ -579,7 +627,7 @@ def build(layout: dict, settings: dict | None = None, cfg: dict | None = None) -
     equip = [{"i": p["i"], "key": p.get("key"), "name": _pname(p), "kind": "machine" if re.search(r"MachiningCenter", p["prefab"]) else "picker" if PICKER.search(p["prefab"]) else "positioner" if POSITIONER.search(p["prefab"]) else "store" if CRANE.search(p["prefab"])
               else "sorter" if SORTER.search(p["prefab"]) else "end"} for p in parts
              if re.search(r"MachiningCenter|Remover", p["prefab"]) or PICKER.search(p["prefab"]) or POSITIONER.search(p["prefab"]) or CRANE.search(p["prefab"]) or SORTER.search(p["prefab"])]
-    res = {"materials": mats, "nodes": nodes, "links": out_links, "places": places, "emitters": ems, "equip": equip,
+    res = {"materials": mats, "nodes": nodes, "links": out_links, "places": places, "emitters": ems, "equip": equip, "adj": carrier_graph(layout),
            "item_names": {k: fio(k) for k in list((settings or {}).get("part_names") or []) + list((settings or {}).get("base_names") or [])},
            "part_names": list((settings or {}).get("part_names") or []), "base_names": list((settings or {}).get("base_names") or [])}
     res["cfg"] = cfg
@@ -696,7 +744,11 @@ def save_cfg(data_dir: Path, scene: str, cfg: dict) -> None:
              "hidden": [str(x) for x in cfg.get("hidden") or []],
              "joins": {str(k): {"op": str((v or {}).get("op") or "combine"), "with": str((v or {}).get("with") or "")} for k, v in (cfg.get("joins") or {}).items() if isinstance(v, dict)},
              "locked": [str(x) for x in cfg.get("locked") or []],
-             "item_routes": {str(ek): {str(it): {str(k): ([str(x) for x in v] if k == "@path" and isinstance(v, list) else "branch" if v == "branch" else "main") for k, v in (ch or {}).items()} for it, ch in (iv or {}).items() if isinstance(ch, dict)}
+             # "@path" = 그린 길(설비 key 차례) · "@store" = 이 재료를 적재할 창고 key | "none" — 그 밖의 열쇠는 분류기 key → 곧게/갈래
+             # (예전엔 "@" 열쇠를 "@path"만 알아 "@store"를 "main"으로 바꿔 저장했다 → 창고를 골라도 저장되지 않았다 — 사용자: "warehouse2를 선택하고 공정에 적용 눌러도 변화가 없다")
+             "item_routes": {str(ek): {str(it): {str(k): ([str(x) for x in v] if k == "@path" and isinstance(v, list) else str(v) if str(k).startswith("@") else "branch" if v == "branch" else "main")
+                                                 for k, v in (ch or {}).items() if not (str(k).startswith("@") and k != "@path" and v in ("main", "", None))}
+                                       for it, ch in (iv or {}).items() if isinstance(ch, dict)}
                              for ek, iv in (cfg.get("item_routes") or {}).items() if isinstance(iv, dict)},
              "items": {str(k): {"parts": [str(x) for x in (v or {}).get("parts") or []], "bases": [str(x) for x in (v or {}).get("bases") or []]}
                        for k, v in (cfg.get("items") or {}).items() if isinstance(v, dict)},

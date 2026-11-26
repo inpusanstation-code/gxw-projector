@@ -142,7 +142,9 @@ def enforce(api, scene_path: str, scene: dict | None, spec):
         lay = factoryio.read_layout(scene_path, scene or load_scene(scene_path))
         ops, _ = flowrules.continuous_ops(spec, lay)
         new = flowauto.apply_ops(spec, ops) if ops else spec
-        new, _ = flowrules.turntable_guard(new, lay)
+        ts = float((api._settings.get().get("fio_speed", 4) if api is not None and getattr(api, "_settings", None) else 4) or 4)
+        new, _ = flowrules.turntable_guard(new, lay, ts)      # 턴테이블: 정중앙까지 올리고 → 멈춘 뒤에만 돌린다
+        new, _ = flowrules.crane_hold(new, lay)               # 크레인 목표 값은 0으로 떨어지지 않게(0이면 Lift가 안 먹는다)
         try:                                                  # 흐름도(배치도에서 정한 재료 흐름)에 걸친 컨베이어·분류기 구동도 이유 없이 서지 않게 — matflow
             import matflow
             from pathlib import Path as _P

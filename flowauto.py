@@ -79,7 +79,8 @@ def _walk(layout: dict, start: dict, d0, main: set | None = None) -> dict:
         out = e[1] if e else (cur["x"], cur["z"])
         if e:
             d = (cur["fx"], cur["fz"])
-        reach = 1.7 if e else PASS.get(cur["prefab"], 2.2)
+        # 곡선 롤러 컨베이어는 가운데에서 나가는 끝까지가 멀다 — 그 끝에 붙은 턴테이블이 2.4 m쯤 떨어져 있어 길이 거기서 끊겼다(사용자: "턴테이블 부분에서 흐름도가 끊기는 이유가 뭔데")
+        reach = 1.7 if e else PASS.get(cur["prefab"], 2.7 if "CurvedRoller" in cur["prefab"] else 2.2)
         if main:                           # 본 흐름의 설비 옆구리로 들어가는 것도 합류다(들어가는 끝이 아니어도) — Remover보다 먼저 본다
             near = min(main, key=lambda i: _seg_dist(out, parts[i]))
             if _seg_dist(out, parts[near]) < 1.3:

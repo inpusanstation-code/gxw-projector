@@ -22,6 +22,7 @@ import collections
 import json
 import os
 import re
+import shutil
 import sys
 import threading
 import time
@@ -51,12 +52,14 @@ import flowauto
 import fixer
 import scenegen
 import trial
+import worksave
 from webview2 import require_webview2
 
 APP_NAME = "GXW Ladder"
 _FD = getattr(webview, "FileDialog", None)                       # pywebview 5.3+ (예전 이름 OPEN_DIALOG는 경고가 뜸)
 OPEN_DLG = _FD.OPEN if _FD else webview.OPEN_DIALOG
 SAVE_DLG = _FD.SAVE if _FD else webview.SAVE_DIALOG
+FOLDER_DLG = _FD.FOLDER if _FD else webview.FOLDER_DIALOG
 BASE = Path(__file__).resolve().parent
 DATA = BASE / "data"
 SETTINGS_FILE = DATA / "settings.json"
@@ -94,7 +97,8 @@ DEFAULTS = {
     "last_view": "home",
     # PLC / Factory IO
     "recent": [],                               # 최근 연 파일 [{"path", "title", "at"}]
-    "reopen_last": True,                        # 켤 때 마지막 파일 다시 열기
+    "saves": [],                                # 앱의 세이브 폴더 밖에 저장한 작업 세이브 파일(.gxwsave) 경로들 — 불러오기 목록에 같이 보인다
+    "reopen_last": True,                       # 켤 때 마지막 파일 다시 열기
     "autosave": True,                           # 고친 프로그램(편집본)을 고칠 때마다 앱 데이터에 저장 — 다시 켜도 이어진다
     "fio_host": "127.0.0.1",
     "fio_port": 502,
@@ -107,7 +111,6 @@ DEFAULTS = {
     "fio_speed": 4,                             # Factory IO 재생 배속(1~4) — 사용자: "기본은 4배속으로"
     "fio_cam_first": 0,                         # 저장된 카메라의 첫 번호 — 0이 맞다(사용자 PC의 두 화면으로 확인: 5를 보내면 파일의 여섯째 카메라). 예전 열쇠 fio_cam_base(1로 잘못 맞춰 둔 값)는 버린다
     "fix_auto": False,                          # 문제 고치기: AI의 수정안을 확인 없이 바로 적용(기본은 확인 후 적용)
-    "expert": False,                            # 전문가 모드 — GX Works2 모양의 메뉴·도구 모음·내비게이션·워치를 다 보인다(기본은 단계 막대만)
     "ai_enabled": False,                        # AI 도우미(질문 창) — 이 앱은 조작·제어 도구라 기본은 숨김
     "open_autorun": False,                      # 파일을 열면 바로 RUN
     "open_autoconnect": "none",                 # 파일을 열면 연결: none | modbus | opc | both
@@ -736,9 +739,41 @@ class Api:
         from gxw_ladder import factoryio
         s = self._settings.get()
         try:
-            return {"ok": True, "state": factoryio.read_control_state(c["server"]["host"], c["server"]["port"], int(s["fio_unit"]), c["ctl"])}
+            st = factoryio.read_control_state(c["server"]["host"], c["server"]["port"], int(s["fio_unit"]), c["ctl"])
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"{type(e).__name__}: {e}", "state": None}
+        self._speed_watch(st)
+        return {"ok": True, "state": st}
+
+    def _speed_watch(self, st):
+        """실행 중인데 배속이 1배로 읽히면(설정은 2~4배) 앱이 스스로 B 키로 적용한다 — 어떤 길로 실행했든(손으로 ▶ · 다시 붙이기 · 다른 파일을 연 뒤).
+        예전엔 [자동으로 연결하기]·새 로 고침 뒤에만 맞춰서, 그 밖의 길로 돌리면 "배속 적용도 안 된다"(사용자). 실행 한 번에 3번까지, 15초 간격.
+        사용자가 [배속 켜기/끄기]로 끈 것은 다시 켜지 않는다(_speed_user_off — 배속을 다시 고르면 풀린다)."""
+        try:
+            ts, run = (st or {}).get("time_scale"), (st or {}).get("running", (st or {}).get("run"))
+            if ts is None or not run or ts == 0:
+                self._speed_tries = 0
+                return
+            if ts > 100:
+                self._speed_tries = 0
+                return
+            if int(s_ := self._settings.get().get("fio_speed", 4)) <= 1 or getattr(self, "_speed_user_off", False):
+                return
+            now = time.time()
+            if getattr(self, "_speed_busy", False) or getattr(self, "_speed_tries", 0) >= 3 or now - getattr(self, "_speed_at", 0) < 15:
+                return
+            if self._refresh and self._refresh.state == "running":
+                return
+            self._speed_busy, self._speed_at, self._speed_tries = True, now, getattr(self, "_speed_tries", 0) + 1
+
+            def go():
+                try:
+                    self.fio_speed(None, True)
+                finally:
+                    self._speed_busy = False
+            threading.Thread(target=go, daemon=True).start()
+        except Exception:  # noqa: BLE001
+            pass
 
     # ---------- Factory IO 재생 배속 ----------
     # Factory IO에는 배속을 쓰는 태그가 없다(FACTORY I/O (Time Scale)은 읽기만: 정지 0 · 슬로 0.1 · 보통 1 · 빨리 2/3/4 — 설명서 /manual/tags).
@@ -767,6 +802,7 @@ class Api:
             except (TypeError, ValueError):
                 return {"ok": False, "error": "배속은 1~4입니다"}
             self._settings.update(fio_speed=v)
+            self._speed_user_off = False
             try:
                 fiorefresh.set_time_scale(fiorefresh.Ops().auto_cfg(), v)
             except OSError:
@@ -820,7 +856,9 @@ class Api:
         except fioview.ViewError as e:
             return {"ok": False, "error": str(e)}
         time.sleep(0.8)
-        return {"ok": True, "now": self._fio_time_scale(), "want": int(self._settings.get().get("fio_speed", 4))}
+        now = self._fio_time_scale()
+        self._speed_user_off = bool(now is not None and 0 < now <= 1)       # 사용자가 배속을 껐다 — 앱이 도로 켜지 않는다
+        return {"ok": True, "now": now, "want": int(self._settings.get().get("fio_speed", 4))}
 
     def _speed_auto(self):
         """연결·실행 뒤에 설정한 배속으로 맞춘다 — 읽을 수 있을 때만, 조용히"""
@@ -1055,9 +1093,71 @@ class Api:
             return None, "이 프로젝트에 이어진 Factory IO 장면이 없습니다 — [Factory IO 장면에서 래더 만들기]로 만든 프로젝트에서 쓸 수 있습니다"
         spec = self._spec_load(scene)
         if not spec or not isinstance(spec.get("steps"), list):
+            spec = self._design_bootstrap(scene)             # 설계가 없는 장면(장면을 다른 이름으로 저장해 이은 것 등) → 비슷한 장면의 설계를 가져오거나 배치에서 잡는다
+        if not spec or not isinstance(spec.get("steps"), list):
             return None, "이 장면에 저장해 둔 공정 설계가 없습니다 — 공정 설계 창에서 설계를 만들어 [설계대로 래더 만들기]로 연 프로젝트에서 쓸 수 있습니다"
         spec = self._design_repair(scene, spec)
         return scene, spec
+
+    def _design_bootstrap(self, scene):
+        """이 장면에 공정 설계가 없을 때 — AI·QA·설비 설정이 모두 "설계가 없습니다"로 멈추지 않게 앱이 스스로 마련한다(장면마다 한 세션에 한 번).
+        (사용자: 장면을 다른 이름으로 저장해 이은 프로젝트에서 "다른 ai연결해봤더니 아예 작동을 안하잖아 레더도 수동으로 로드까지 시켰는데도")
+        ① 다른 장면의 설계 가운데 그 장치(X·Y)가 이 장면에 가장 많이 있는 것(60% 넘게)을 가져온다 — 흐름도 설정도 같이(없을 때만). 안 맞는 장치는 _design_repair가 치우고 AI가 그 부분만 고친다.
+        ② 그런 것이 없으면 배치에서 흐름을 잡는다(flowauto.suggest). 이미 설계가 있는 장면은 건드리지 않는다."""
+        import matflow
+        from gxw_ladder import factoryio
+        tried = self.__dict__.setdefault("_boot_tried", set())
+        key = os.path.normcase(os.path.abspath(str(scene)))
+        if key in tried:
+            return None
+        tried.add(key)
+        try:
+            sc = factoryio.read_scene(scene)
+            have = {str(t.get("device") or "").upper() for ts in (sc.get("tags") or {}).values() for t in ts}
+            best = None
+            seen = set()
+            for mf in sorted(MAPS.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:80]:
+                try:
+                    other = str(json.loads(mf.read_text(encoding="utf-8")).get("scene") or "")
+                except (OSError, ValueError):
+                    continue
+                ok_ = os.path.normcase(os.path.abspath(other)) if other else ""
+                if not other or ok_ == key or ok_ in seen:
+                    continue
+                seen.add(ok_)
+                f = self._spec_file(other)
+                if not f.exists():
+                    continue
+                txt = f.read_text(encoding="utf-8")
+                devs = set(re.findall(r'"([XY][0-9A-F]{1,4})"', txt))
+                if len(devs) < 2:
+                    continue
+                score = len(devs & have) / len(devs)
+                if not best or score > best[0]:
+                    best = (score, other, txt, len(devs), len(devs & have))
+            if best and best[0] >= 0.6:
+                score, other, txt, n, hit = best
+                f = self._spec_file(scene)
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(txt, encoding="utf-8")
+                src, dst = matflow.cfg_path(DATA, other), matflow.cfg_path(DATA, scene)
+                flow = False
+                if src.exists() and not dst.exists():
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(src, dst)
+                    flow = True
+                self._repair_note = (f"이 장면({Path(scene).stem})에는 공정 설계가 없어 '{Path(other).stem}'의 설계" + ("·흐름도" if flow else "") +
+                                     f"를 가져왔습니다(장치 {n}개 가운데 {hit}개가 이 장면에 있음) — 안 맞는 곳은 AI가 그 부분만 고칩니다")
+                self._qa_cache = self._part_cache = None
+                return self._spec_load(scene)
+            r = self.scene_spec_suggest(scene)
+            if r.get("ok") and isinstance(r.get("spec"), dict) and self.scene_spec_save(scene, r["spec"]).get("ok"):
+                self._repair_note = f"이 장면({Path(scene).stem})에는 공정 설계가 없어 배치에서 흐름을 자동으로 잡았습니다 — QA에서 AI와 다듬으세요"
+                self._qa_cache = self._part_cache = None
+                return self._spec_load(scene)
+        except Exception:  # noqa: BLE001 — 못 마련하면 예전처럼 '설계 없음'
+            pass
+        return None
 
     def _design_repair(self, scene, spec):
         """저장된 설계가 지금 장면과 맞지 않으면(설비를 빼서 없는 장치가 남음) 그 자리에서 고친다 — ① 없는 장치를 매핑·설계에서 치우고(_heal_scene)
@@ -1830,6 +1930,10 @@ class Api:
             def wait_text(u):
                 if u["type"] == "all":
                     return " 그리고 ".join(wait_text(x) for x in u.get("conds") or [])
+                if u["type"] == "any":                           # 또는 — 구역 잠금의 '길이 빌 때까지'(상대 줄이 구역 앞이거나 뒤)
+                    return "(" + " 또는 ".join(wait_text(x) for x in u.get("conds") or []) + ")"
+                if u["type"] == "bit":
+                    return f"{nice(u['dev'])}.{u.get('bit', 0)} = {u.get('value', 1)}"
                 if u["type"] == "time":
                     return f"{u['sec']}초 뒤"
                 if u["type"] == "cmp":
@@ -1860,7 +1964,7 @@ class Api:
         used = set(norm.get("always_on") or [])
         feed = {}
         for q2, sq2 in enumerate([norm] + list(norm.get("lines") or [])):
-            for d in sq2.get("start_outs") or []:
+            for d in (sq2.get("start_outs") or []) + (sq2.get("idle_outs") or []):      # idle_outs = 그 줄이 쉬는 동안에만 켬 → 줄이 바쁘면 꺼져 있는 것이 정상
                 feed[d] = q2
             used |= {d for st2 in sq2.get("steps") or [] for d in st2.get("outs") or []} | {d for st2 in sq2.get("steps") or [] for so in st2.get("sort") or [] for d in so.get("outs") or []}
         used |= {d for r2 in norm.get("rules") or [] for d in r2.get("outs") or []}
@@ -1871,8 +1975,8 @@ class Api:
                 e["feed"] = True
                 e["bad"] = (waiting or cont) and not e["on"] and out["m0"] is not False and bool(rd(flowgen.M_RUN))      # 켜져야 할 때(대기 중 · 연속 투입)인데 꺼져 있다
             else:
-                e["bad"] = not e["on"] and (d in norm.get("always_on") or [] or d not in used)                            # 늘 켜야 하는데 꺼짐, 또는 설계가 아예 안 씀
-                e["unused"] = d not in used and d not in (norm.get("always_on") or [])
+                e["unused"] = d not in used and d not in (norm.get("always_on") or []) and d not in (norm.get("cont_outs") or [])
+                e["bad"] = not e["on"] and d in (norm.get("always_on") or [])                                             # 늘 켜야 하는데 꺼짐(설계가 안 쓰는 Emitter는 고장이 아니다 — unused로만 알림)
         nice2 = lambda d: names.get(d, d).replace(" | ", " · ")                 # noqa: E731
         def rule_text(w):                       # '모두'·'또는' 조건에는 dev가 없다(예전엔 여기서 KeyError로 상황판 전체가 멈췄다)
             if w.get("dev"):
@@ -2331,6 +2435,12 @@ class Api:
                     self._rt.plc.write(R["stamp"](n), 0)
                 for k in ("count", "seq", "store_lock", "pick_lock"):
                     self._rt.plc.write(R[k], 0)
+            # 일부러 비운 것이다 — 파일에서 되살리지 않는다(앱을 켠 뒤 처음 비우면 '_stacker_save'가 PLC가 빈 것을 보고 예전 칸 표를 되살렸다:
+            # 랙은 비었는데 칸 표에는 팔레트가 있어, 크레인이 빈 칸에서 '꺼내' 도크에 아무것도 없는 채 출고 줄이 영영 기다렸다 — 2026-11-26)
+            f = self._stacker_file()
+            if f:
+                self._stk_restored = str(f)
+            self._stk_last = None
             self._stacker_save(force=True)
         except Exception:  # noqa: BLE001
             pass
@@ -2450,9 +2560,7 @@ class Api:
         scene = (self._rt.mapping.get("scene") or "") if self._loaded and self._rt else ""
         if not scene or not Path(scene).is_file():
             return {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다"}
-        a = getattr(self, "_agent", None)
-        if a and a.state in ("starting", "running"):
-            return {"ok": False, "error": "AI가 공장을 붙잡고 있습니다 — [멈추기]를 누르거나 끝난 뒤에 하세요"}
+        halted = self._halt_agent()                           # 하는 중인 AI는 앱이 멈춘다(사용자: "직접 위치 보정 하면 알아서 멈추게 — 일일이 두 번 누르게 만들지 말고")
         try:
             snap = self._layout_snap(factoryio.read_layout(scene))
         except Exception as e:  # noqa: BLE001
@@ -2470,7 +2578,20 @@ class Api:
             focused = bool(w and fioview.focus(w["hwnd"]))
         except Exception:  # noqa: BLE001
             pass
-        return {"ok": True, "stopped": stopped, "focused": focused, "scene": Path(scene).name}
+        return {"ok": True, "stopped": stopped, "focused": focused, "scene": Path(scene).name, "halted": halted}
+
+    def _halt_agent(self):
+        """도구를 쥔 AI가 하는 중이면 멈춘다 → 멈췄으면 True(사용자가 공장을 직접 만지려 할 때 [멈추기]를 따로 누르지 않게)"""
+        a = getattr(self, "_agent", None)
+        if not a or a.state not in ("starting", "running"):
+            return False
+        try:
+            a.halt()
+        except Exception:  # noqa: BLE001
+            pass
+        if a.state in ("starting", "running"):
+            a.state = "stopped"
+        return True
 
     def manual_fix_end(self, force=False):
         """보정 끝 — 장면 파일을 다시 읽어 바뀐 설비를 알아낸다 → {ok, changes[...], text(AI에게 줄 글)} | {ok False, need_save}(Factory IO에서 저장을 안 했다).
@@ -2558,7 +2679,64 @@ class Api:
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"장면을 읽지 못했습니다: {e}"}
         cfg = matflow.load_cfg(DATA, path)
-        return {"ok": True, "path": str(path), **matflow.build(lay, st, cfg), "cfg": cfg, "stamp": self.mat_flow_stamp(path)}
+        res = matflow.build(lay, st, cfg)
+        wh = self._mat_wh(path, res)
+        return {"ok": True, "path": str(path), **res, "cfg": cfg, "stamp": self.mat_flow_stamp(path), "wh": wh and {k: v for k, v in wh.items() if k != "cfg"}}
+
+    def _mat_wh(self, path, res):
+        """설계의 창고 분류 지점(RFID 등으로 크레인을 나누는 곳 — whstore.info) — 열린 프로젝트의 장면일 때만. 없으면 None"""
+        import whstore
+        try:
+            if not (self._loaded and self._rt) or str(self._rt.mapping.get("scene") or "") != str(path):
+                return None
+            scene, spec = self._design()
+            ctx = self._part_ctx() if scene else None
+            if not scene or not ctx:
+                return None
+            parts = ctx["layout"]["parts"]
+            by = {p.get("key"): p for p in parts if p.get("key")}
+            cranes = [{"key": pl["key"], "name": pl["name"], "devs": {t.get("device") for t in (by.get(pl["key"]) or {}).get("tags") or [] if t.get("device")}}
+                      for pl in res.get("places") or [] if pl.get("kind") == "store"]
+            names = {t["device"]: t["name"] for x in parts for t in x.get("tags") or [] if t.get("device")}
+            return whstore.info(spec, cranes, names)
+        except Exception:  # noqa: BLE001 — 흐름도는 이것 없이도 그린다
+            return None
+
+    def mat_store_sync(self, path=None):
+        """흐름도에서 고른 '적재할 창고'를 설계의 창고 분류 지점(RFID로 크레인을 나누는 곳)에 앱이 바로 넣는다(whstore.plan — 래더 다시 · 되돌리기 가능).
+        (사용자: "중간에 rfid로 warehouse 적재위치를 다르게 하는 부분도 있는데 그것도 앱이 자동으로 처리하게")
+        → {ok, kind: "none"|"direct"|"ai", text | why·ask, flow(다시 읽은 흐름)}"""
+        import matflow
+        import whstore
+        from gxw_ladder import factoryio
+        path = self._mat_path(path)
+        if not (self._loaded and self._rt) or str(self._rt.mapping.get("scene") or "") != str(path):
+            return {"ok": False, "error": "이 장면의 프로젝트를 열어야 공정에 넣을 수 있습니다"}
+        a = getattr(self, "_agent", None)
+        if a and a.state in ("starting", "running"):
+            return {"ok": True, "kind": "ai", "why": "AI가 공장을 고치는 중이라 앱이 설계를 바로 바꾸지 않았습니다", "ask": "", "busy": True}
+        scene, spec = self._design()
+        if not scene:
+            return {"ok": False, "error": spec}
+        try:
+            res = matflow.build(factoryio.read_layout(path), factoryio.read_settings(path), matflow.load_cfg(DATA, path))
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"장면을 읽지 못했습니다: {e}"}
+        inf = self._mat_wh(path, res)
+        keys = {pl["key"] for pl in res.get("places") or [] if pl.get("kind") == "store"} | {"none"}
+        cfg = matflow.load_cfg(DATA, path)
+        wants = [{"color": (re.match(r"(Blue|Green|Metal) ", str(it)) or [None, None])[1], "want": ch["@store"]}      # 재료 이름의 색(비전 값 1~3 · 4~6 · 7~9) — 색 없는 재료(팔레트)는 None
+                 for iv in (cfg.get("item_routes") or {}).values() for it, ch in (iv or {}).items() if isinstance(ch, dict) and ch.get("@store") in keys]
+        try:
+            p = whstore.plan(spec, inf, wants)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        if p["kind"] != "direct":
+            return {"ok": True, **p}
+        r = self._design_commit(scene, spec, p["ops"], p["text"])
+        if not r.get("ok"):
+            return r
+        return {"ok": True, "kind": "direct", "text": p["text"], "flow": self.mat_flow(path)}
 
     def mat_keep_running(self, path=None):
         """흐름도에 걸친 컨베이어·분류기 구동 가운데 아무 데서도 켜지 않는 것을 늘 돌게(cont_outs) — 래더를 다시 만들어 넣는다(되돌리기 가능).
@@ -2765,6 +2943,124 @@ class Api:
         self._struct_pending = {"id": f"{int(mt)}", "n": len(changes), "text": text}
         return self._struct_pending
 
+    def design_crane_apply(self, name):
+        """스태커 크레인의 넣기·꺼내기 줄에서 크레인을 쓰는 단계만 표준 순서로(flowrules.crane_restep — 앞·뒤·시작 조건은 그대로, 래더 다시 · 되돌리기) — AI 도구 gxw_crane"""
+        import flowrules
+        scene, spec = self._design() if self._loaded and self._rt else (None, "먼저 프로젝트를 여세요")
+        if not scene:
+            return {"ok": False, "error": spec}
+        lay = (self._part_ctx() or {}).get("layout") or {"parts": []}
+        try:
+            new, did = flowrules.crane_restep(spec, lay, str(name))
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        ops = [{"op": "set", "path": k, "value": new.get(k)} for k in ("start", "steps", "lines", "rules", "stackers", "sorts") if new.get(k) != spec.get(k)]
+        if not ops:
+            return {"ok": True, "did": [], "note": "이미 표준 순서입니다"}
+        r = self._design_commit(scene, spec, ops, f"크레인 '{name}'의 넣기·꺼내기를 표준 순서로")
+        return {**r, "did": did}
+
+    def design_crane_ship_apply(self, name, dest=""):
+        """크레인 꺼내기 줄의 출하 길(크레인 동작 뒤)을 앱의 표준 단계로(flowrules.ship_apply — 도크에서 맞닿은 컨베이어·턴테이블을 따라 Remover까지) — AI 도구 gxw_crane ship"""
+        import flowrules
+        scene, spec = self._design() if self._loaded and self._rt else (None, "먼저 프로젝트를 여세요")
+        if not scene:
+            return {"ok": False, "error": spec}
+        lay = (self._part_ctx() or {}).get("layout") or {"parts": []}
+        try:
+            new, did = flowrules.ship_apply(spec, lay, str(name), str(dest or ""))
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        ops = [{"op": "set", "path": "lines", "value": new.get("lines")}] if new.get("lines") != spec.get("lines") else []
+        if not ops:
+            return {"ok": True, "did": [], "note": "이미 표준 단계입니다"}
+        r = self._design_commit(scene, spec, ops, f"크레인 '{name}'의 출하 길을 표준 단계로")
+        return {**r, "did": did}
+
+    def design_shared_lock(self, pairs=None, unlock=False):
+        """같은 설비를 쓰는데 서로를 보지 않는 줄 쌍에 구역 잠금을 넣고 래더를 다시 만든다(flowrules.shared_lock — 되돌리기 가능) — AI 도구 gxw_shared"""
+        import flowrules
+        scene, spec = self._design() if self._loaded and self._rt else (None, "먼저 프로젝트를 여세요")
+        if not scene:
+            return {"ok": False, "error": spec}
+        lay = (self._part_ctx() or {}).get("layout") or {"parts": []}
+        try:
+            ps = [tuple(int(v) for v in p[:2]) for p in pairs] if pairs else None
+            new, did = (flowrules.shared_refine(spec, lay, ps) if unlock == "refine" else flowrules.shared_unlock(spec, lay, ps or []) if unlock else flowrules.shared_lock(spec, lay, ps))
+        except (ValueError, TypeError) as e:
+            return {"ok": False, "error": str(e)}
+        ops = [{"op": "set", "path": k, "value": new.get(k)} for k in ("lines", "rules", "sorts", "stackers", "ui") if new.get(k) != spec.get(k)]
+        if not ops:
+            return {"ok": True, "did": [], "note": "넣을 잠금이 없습니다(같은 설비를 쓰는 줄은 이미 서로를 보거나, 설비 하나만 겹쳐 앱이 넣지 않았습니다 — pairs로 짚으세요)"}
+        r = self._design_commit(scene, spec, ops, ("통째 잠금을 구간 잠금으로: " if unlock == "refine" else "구간 잠금을 뺌: " if unlock else "같은 설비를 쓰는 줄 사이에 구간 잠금: ") + " / ".join(d.split(":")[0] for d in did))
+        return {**r, "did": did}
+
+    def design_block_sensors(self, req=None):
+        """구간 센서(blocksense — AI 도구 gxw_block_sensors): 입고·출고가 같은 길을 더 촘촘히 나눠 쓰게 센서를 더 놓고 · 옮기고 · 감지 거리를 맞춘다.
+        req = {} 찾기만 | {apply: true, ids?, test?}(장면 파일에 — test면 '(센서 조정 시험)' 사본에만; 원본이면 백업 + I/O 매핑에 새 장치 → need_reopen)
+        | {use: true}(이미 있는 센서로 단계를 나누고 구간 잠금을 다시 맞춤 — 래더 다시 · 되돌리기)."""
+        import shutil
+        import agenttools
+        import blocksense
+        import flowrules
+        from gxw_ladder import factoryio
+        req = req if isinstance(req, dict) else {}
+        scene, spec = self._design() if self._loaded and self._rt else (None, "먼저 프로젝트를 여세요")
+        if not scene:
+            return {"ok": False, "error": spec}
+        try:
+            lay = (self._part_ctx() or {}).get("layout") or factoryio.read_layout(scene)
+
+            found = blocksense.plan(spec, lay, factoryio.read_settings(scene))
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"센서를 살피지 못했습니다 ({type(e).__name__}: {e})"}
+        out = {"ok": True, "found": found, "text": blocksense.text(found)}
+        if req.get("apply"):
+            ops = blocksense.scene_ops(found, req.get("ids"))
+            if not (ops["add"] or ops["move"] or ops["range"]):
+                return {**out, "note": "앱이 넣을 수 있는 것이 없습니다", "skipped": ops["skipped"]}
+            if not req.get("test") and not self._settings.get().get("scene_install_ok", True):
+                return {"ok": False, "error": INSTALL_BLOCKED}
+            try:
+                path = scene
+                if req.get("test"):
+                    path = str(Path(scene).with_name(Path(scene).stem + " (센서 조정 시험).factoryio"))
+                    shutil.copyfile(scene, path)
+                done = {"added": [], "moved": 0, "ranged": 0, "path": path}
+                if ops["add"]:
+                    r = factoryio.add_parts(path, ops["add"])
+                    done["added"] = [{"name": (a.get("names") or [""])[0], "x": a.get("x"), "z": a.get("z"), "devices": [t.get("device") for t in a.get("tags") or []]} for a in r.get("added") or []]
+                    done["backup"] = r.get("backup")
+                if ops["move"]:
+                    done["moved"] = agenttools.move_parts(path, ops["move"]).get("changed", 0)
+                if ops["range"]:
+                    ch = factoryio.clean_setting_changes(factoryio.read_settings(path), ops["range"])
+                    done["ranged"] = len(factoryio.write_settings(path, ch).get("changed") or ch) if ch else 0
+            except (ValueError, OSError) as e:
+                return {"ok": False, "error": f"장면 파일을 고치지 못했습니다 ({e})"}
+            out["scene"] = done
+            out["skipped"] = ops["skipped"]
+            if req.get("test"):
+                out["note"] = "사본 장면에만 넣었습니다 — Factory IO에서 그 사본이 열리는지 본 뒤 test 없이 다시."
+                return out
+            m = self.project_set_scene(scene, True) if ops["add"] else {"ok": True}      # 새 센서를 이 프로젝트의 I/O에
+            self._qa_cache = self._part_cache = self._need_cache = self._missing_cache = None
+            out["need_reopen"] = True
+            out["note"] = ("장면 파일에 넣었습니다 — Factory IO를 다시 열어야 보입니다(gxw_fio_refresh). 그다음 use: true로 새 센서에서 단계를 나누고 구간 잠금을 다시 맞춥니다."
+                           + ("" if m.get("ok") else " I/O 매핑을 고치지 못했습니다: " + str(m.get("error") or "")))
+            return out
+        if req.get("use"):
+            lay = factoryio.read_layout(scene)
+            ctx = (self._part_ctx() or {}).get("layout")
+            lay = ctx or lay
+            new, did = blocksense.use_sensors(spec, lay)
+            new, d2 = flowrules.shared_lock(new, lay)
+            ops = [{"op": "set", "path": k, "value": new.get(k)} for k in ("steps", "lines", "rules", "sorts", "stackers", "ui") if new.get(k) != spec.get(k)]
+            if not ops:
+                return {**out, "did": [], "note": "나눌 단계가 없습니다(같이 쓰는 길의 센서를 이미 다 쓰고 있습니다)"}
+            r = self._design_commit(scene, spec, ops, "구간 센서로 단계를 나눔: " + " / ".join(d.split(" — ")[0] for d in did)[:160])
+            return {**out, **r, "did": did + d2}
+        return out
     def design_unit_apply(self, name):
         """설비 하나만 표준대로 잇고 래더를 다시 만든다(flowrules.apply_unit) — AI 도구 gxw_units"""
         import flowrules
@@ -2896,9 +3192,7 @@ class Api:
         scene = (self._rt.mapping.get("scene") or "") if self._loaded and self._rt else ""
         if not scene or not Path(scene).is_file():
             return {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다"}
-        a = getattr(self, "_agent", None)
-        if a and a.state in ("starting", "running"):
-            return {"ok": False, "error": "AI가 공장을 붙잡고 있습니다 — [멈추기]를 누르거나 끝난 뒤에 하세요"}
+        self._halt_agent()                                    # 하는 중인 AI는 앱이 멈춘다(끝나면 화면이 바뀐 배치로 다시 시킨다)
         mv = []
         for m in moves if isinstance(moves, list) else []:
             if not isinstance(m, dict) or not m.get("key"):
@@ -3994,7 +4288,16 @@ class Api:
         except Exception:  # noqa: BLE001
             cam_tag = False
         lay["top_h"] = factoryio.TOP_VIEW[1]                 # 위 카메라의 지금 기준 높이 — 장면에 든 것이 예전 높이면 화면이 다시 만들지 묻는다
-        return {"ok": True, "layout": lay, "name": Path(lay["path"]).stem, "cam_base": int(self._settings.get().get("fio_cam_first", 0)), "cam_tag": cam_tag}
+        return {"ok": True, "layout": lay, "name": Path(lay["path"]).stem, "cam_base": int(self._settings.get().get("fio_cam_first", 0)), "cam_tag": cam_tag,
+                "stamp": self.scene_stamp().get("stamp", 0)}
+
+    def scene_stamp(self):
+        """이어진 장면 파일의 저장 시각 — 화면이 3초마다 물어, 바뀌었으면(사용자가 Factory IO에서 구조를 바꿔 저장) 배치도·흐름을 다시 읽는다."""
+        scene = (self._rt.mapping.get("scene") or "") if self._rt else ""
+        try:
+            return {"ok": True, "stamp": Path(scene).stat().st_mtime if scene else 0}
+        except OSError:
+            return {"ok": True, "stamp": 0}
 
     def scene_wire_controls(self, path=None):
         """장면 파일에 Factory IO 제어 태그(Run·Pause·Reset·Camera Position·Running·Paused)를 빈 주소에 이어 준다 — 백업을 남기고 그 줄들만 고친다.
@@ -4216,6 +4519,9 @@ class Api:
             return {"ok": False, "error": f"읽지 못했습니다 ({type(e).__name__}: {e})"}
         if not loaded.instructions:
             return {"ok": False, "error": "프로그램(명령어)을 찾지 못했습니다"}
+        if not getattr(self, "_work_busy", False):
+            self._work_auto()                               # 떠나는 작업을 세이브 파일로(돌아올 수 있게)
+            self._work_conn(loaded)                         # 이 작업의 연결 방식(Modbus·OPC·주소)을 세이브에서 되살린다 — 설정은 앱에 하나라 다른 작업에서 바꾸면 달라져 있었다
         self._original = loaded.instructions
         self._edited = False
         ef = self._edit_file(loaded)
@@ -4250,6 +4556,245 @@ class Api:
         rec.insert(0, {"path": str(path), "title": loaded.title, "at": time.strftime("%Y-%m-%d %H:%M")})
         self._settings.update(recent=rec[:10])
         return {"ok": True, "project": self._project_json(), "settings": self._settings.get(), "auto": self._auto}
+
+    # ---------- 작업 세이브 파일 (worksave.py): 래더 · I/O 매핑 · 장면 · 설계 · 흐름도 · 연결 설정을 파일 하나로 ----------
+    def _work_auto(self):
+        """지금 작업을 앱의 세이브 폴더에 조용히 저장(바뀐 것이 있을 때만)"""
+        if not self._loaded or not self._rt or not self._settings.get().get("autosave", True):
+            return
+        if os.environ.get("PYTEST_CURRENT_TEST") and not getattr(self, "_work_test", False):   # 시험이 사용자의 세이브 폴더에 쓰지 않게
+            return
+        try:
+            worksave.save(self, None, getattr(self, "_work_ui", None), auto=True)
+        except Exception:  # noqa: BLE001 — 자동 저장이 실패해도 하던 일은 계속
+            pass
+
+    def _work_conn(self, loaded):
+        try:
+            f = worksave.default_path(DATA, loaded)
+            if not f.exists():
+                return
+            meta, _ = worksave.read(f)
+            if os.path.normcase(os.path.abspath(str(meta.get("source") or ""))) != os.path.normcase(os.path.abspath(str(loaded.path))):
+                return
+            s = self._settings.get()
+            patch = {k: v for k, v in (meta.get("conn") or {}).items() if k in worksave.CONN_KEYS and s.get(k) != v}
+            if patch:
+                self._settings.update(**patch)
+            self._work_ui = dict(meta.get("ui") or {})
+        except Exception:  # noqa: BLE001
+            pass
+
+    def work_autosave(self, ui=None):
+        """화면이 1분마다 부른다 — 화면 상태(localStorage의 이 작업 몫)를 받아 두고 자동 저장"""
+        if isinstance(ui, dict):
+            self._work_ui = {str(k): str(v) for k, v in ui.items()}
+        self._work_auto()
+        return {"ok": True}
+
+    def work_save(self, ui=None, ask=False):
+        """작업 저장. ask = 저장 창을 띄워 다른 곳·다른 이름으로(USB·다른 PC로 옮길 때)."""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        if isinstance(ui, dict):
+            self._work_ui = {str(k): str(v) for k, v in ui.items()}
+        out = None
+        if ask:
+            d = worksave.default_path(DATA, self._loaded)
+            d.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                r = self._window.create_file_dialog(SAVE_DLG, directory=str(d.parent), save_filename=d.name, file_types=(f"GXW Ladder 작업 세이브 (*{worksave.EXT})",))
+            except Exception as e:  # noqa: BLE001
+                return {"ok": False, "error": f"저장 창을 열지 못했습니다: {e}"}
+            if not r:
+                return {"ok": True, "cancel": True}
+            out = Path(r[0] if isinstance(r, (list, tuple)) else r)
+        try:
+            self._autosave_edit()
+            res = worksave.save(self, out, getattr(self, "_work_ui", None))
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"저장하지 못했습니다 ({type(e).__name__}: {e})"}
+        if res.get("ok") and out and Path(res["path"]).parent != worksave.saves_dir(DATA):
+            keep = [p for p in (self._settings.get().get("saves") or []) if p != res["path"]]
+            self._settings.update(saves=[res["path"]] + keep[:19])
+        return res
+
+    # 개별 파일로 내보내기 — 불러오기는 세이브 파일로 하더라도, 이 작업의 장면·래더·연결 설정을 따로따로 꺼내 쓸 수 있게
+    # (사용자: "해당 작업에 대해서 .factoryio gxw csv modbus opc 설정 저장 파일등 개별로 export 할수 있도록")
+    EXPORT_KINDS = (("scene", "Factory IO 장면 (.factoryio)"), ("gxw", "GX Works2 프로젝트 (.gxw)"), ("csv", "래더 CSV (GX Works2 '파일에서 읽기'용)"),
+                    ("il", "명령 목록 (.txt)"), ("ladder", "글자 래더 (.ladder.txt)"), ("py", "pymodbus 파이썬 코드 (.py)"),
+                    ("conn", "Modbus · OPC UA 연결 설정 + I/O 매핑 (.json)"), ("io", "I/O 표 (.csv — 장치 · 주소 · 이름)"),
+                    ("design", "공정 설계 (.json)"), ("flow", "흐름도 설정 (.json)"), ("save", "작업 세이브 (.gxwsave — 전부)"))
+
+    def work_export_info(self):
+        """내보낼 수 있는 것 [{kind, label, can, why}]"""
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 작업을 여세요"}
+        import matflow
+        scene = str(self._rt.mapping.get("scene") or "")
+        has_scene = bool(scene and Path(scene).is_file())
+        tpl = self._export_template()
+        can = {"scene": (has_scene, "이 작업에 이어진 장면 파일이 없습니다"), "gxw": (bool(tpl), "본으로 쓸 .gxw가 없습니다"),
+               "design": (has_scene and self._spec_file(scene).exists(), "저장된 공정 설계가 없습니다"),
+               "flow": (has_scene and matflow.cfg_path(DATA, scene).exists(), "흐름도를 고친 적이 없습니다(자동 흐름 그대로)")}
+        return {"ok": True, "name": Path(self._loaded.path).stem, "scene": scene,
+                "kinds": [{"kind": k, "label": lb, "can": can.get(k, (True, ""))[0], "why": "" if can.get(k, (True, ""))[0] else can[k][1]} for k, lb in self.EXPORT_KINDS]}
+
+    def _export_template(self):
+        """.gxw를 쓸 때의 본 파일: 연 파일이 .gxw면 그것, 아니면 기본 본 파일(Q02/Q02H)"""
+        if self._loaded and self._loaded.path.lower().endswith(".gxw") and Path(self._loaded.path).exists():
+            return self._loaded.path
+        return str(scenegen.DEFAULT_TEMPLATE) if scenegen.DEFAULT_TEMPLATE.exists() else ""
+
+    def work_export(self, kinds=None, folder=None):
+        """고른 것들을 한 폴더에 개별 파일로 쓴다 → {folder, files[{kind, label, ok, path, note}]}. folder가 없으면 폴더 고르기 창.
+        고른 폴더 안에 '<이름>_export_월일-시분' 폴더를 새로 만들어 넣는다(있던 파일을 덮어쓰지 않는다). 하나가 실패해도 나머지는 쓴다."""
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 작업을 여세요"}
+        import csv as _csv
+        import io as _io
+        import matflow
+        if not folder:
+            try:
+                r = self._window.create_file_dialog(FOLDER_DLG)
+            except Exception as e:  # noqa: BLE001
+                return {"ok": False, "error": f"폴더 창을 열지 못했습니다: {e}"}
+            if not r:
+                return {"ok": True, "cancel": True}
+            folder = r[0] if isinstance(r, (list, tuple)) else r
+        L, rt, s = self._loaded, self._rt, self._settings.get()
+        stem = Path(L.path).stem
+        astem = stem if stem.isascii() else "project"       # .gxw는 한글 이름을 GX Works2가 못 연 일이 있었다
+        out = Path(folder) / f"{worksave.safe(stem)}_export_{time.strftime('%m%d-%H%M')}"
+        try:
+            out.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            return {"ok": False, "error": f"폴더를 만들지 못했습니다: {e}"}
+        want = [k for k, _ in self.EXPORT_KINDS if not kinds or k in kinds]
+        labels = dict(self.EXPORT_KINDS)
+        scene = str(rt.mapping.get("scene") or "")
+        ins = self._opt_base_ins()
+        files = []
+
+        def put(kind, fn):
+            try:
+                p, note = fn()
+                files.append({"kind": kind, "label": labels[kind], "ok": True, "path": str(p), "note": note or ""})
+            except Exception as e:  # noqa: BLE001 — 하나가 안 돼도 나머지는
+                files.append({"kind": kind, "label": labels[kind], "ok": False, "path": "", "note": str(e) or type(e).__name__})
+
+        def w(name, data):
+            p = out / name
+            p.write_bytes(data) if isinstance(data, bytes) else p.write_text(data, encoding="utf-8", newline="")
+            return p
+
+        def f_scene():
+            if not scene or not Path(scene).is_file():
+                raise ValueError("이 작업에 이어진 장면 파일이 없습니다")
+            return shutil.copy2(scene, out / Path(scene).name), "Factory IO에서 저장한 마지막 상태(열려 있는 장면의 저장 안 한 변경은 없음)"
+
+        def f_gxw():
+            tpl = self._export_template()
+            if not tpl:
+                raise ValueError("본으로 쓸 .gxw가 없습니다")
+            r = self.export_gxw(tpl, self._program_name(), str(out / f"{astem}.gxw"))
+            if not r.get("ok"):
+                raise ValueError(r.get("error") or "쓰지 못했습니다")
+            return out / f"{astem}.gxw", f"본 파일 {Path(tpl).name}" + ("" if stem.isascii() else " · 한글 이름은 GX Works2가 못 열 수 있어 project.gxw로")
+
+        def f_conn():
+            m = rt.mapping or {}
+            opc = self._opc.status() if self._opc else None
+            d = {"작업": stem, "장면": scene, "스캔_ms": int(s["scan_ms"]), "열 때 자동 연결": s.get("open_autoconnect"),
+                 "modbus": {"역할": s.get("mb_role"), "마스터": {"방식": s.get("mb_master"), "host": s.get("fio_host"), "port": int(s.get("fio_port") or 0), "unit": int(s.get("fio_unit") or 1),
+                                                          "직렬 포트": s.get("mb_serial"), "baud": s.get("mb_baud"), "parity": s.get("mb_parity"), "stopbits": s.get("mb_stopbits")},
+                            "슬레이브": {"방식": s.get("mb_slave"), "host": s.get("mb_srv_host"), "port": s.get("mb_srv_port"), "unit": s.get("mb_srv_unit"), "직렬 포트": s.get("mb_serial_slave")},
+                            "표": {"inputs": "Discrete Input → X", "outputs": "Coil ← Y/M", "input_registers": "Input Register → D", "holding_registers": "Holding Register ← D"}},
+                 "opc_ua": {"host": s.get("opc_host"), "port": s.get("opc_port"), "endpoint": (opc or {}).get("endpoint") or f"opc.tcp://{s.get('opc_host')}:{s.get('opc_port')}", "켜짐": bool(opc)},
+                 "mapping": {t: m.get(t) or {} for t in ("inputs", "outputs", "input_registers", "holding_registers")}, "names": m.get("names") or {}}
+            return w(f"{stem}_연결설정.json", json.dumps(d, ensure_ascii=False, indent=2)), "Modbus 주소·역할 · OPC UA 끝점 · 장치 ↔ 주소 표"
+
+        def f_io():
+            m = rt.mapping or {}
+            buf = _io.StringIO()
+            wr = _csv.writer(buf, lineterminator="\r\n")
+            wr.writerow(["장치", "종류", "Modbus 표", "주소", "이름"])
+            kind = {"inputs": ("센서", "Discrete Input"), "outputs": ("액추에이터", "Coil"), "input_registers": ("아날로그 센서", "Input Register"), "holding_registers": ("아날로그 출력", "Holding Register")}
+            names = m.get("names") or {}
+            for t, (k, tb) in kind.items():
+                for dev, addr in sorted((m.get(t) or {}).items(), key=lambda x: x[1]):
+                    wr.writerow([dev, k, tb, addr, names.get(dev, "")])
+            return w(f"{stem}_IO.csv", ("﻿" + buf.getvalue()).encode("utf-8")), "엑셀에서 바로 열립니다"
+
+        def f_copy(src, name, why):
+            def go():
+                if not src or not Path(src).is_file():
+                    raise ValueError(why)
+                return shutil.copy2(src, out / name), ""
+            return go
+
+        todo = {"scene": f_scene, "gxw": f_gxw,
+                "csv": lambda: (w(f"{astem}.csv", gxw2_csv_bytes(ins, self._program_name(), L.cpu)), "GX Works2: 프로젝트 → 파일에서 읽기"),
+                "il": lambda: (w(f"{stem}.txt", to_il_text(ins)), ""), "ladder": lambda: (w(f"{stem}.ladder.txt", render_ascii(ins)), ""),
+                "py": lambda: (w(f"{astem}_pymodbus.py", self._pycode()["code"]), "이 래더와 똑같이 도는 독립 실행 코드"),
+                "conn": f_conn, "io": f_io,
+                "design": f_copy(self._spec_file(scene) if scene else None, f"{stem}_공정설계.json", "저장된 공정 설계가 없습니다"),
+                "flow": f_copy(matflow.cfg_path(DATA, scene) if scene else None, f"{stem}_흐름도.json", "흐름도를 고친 적이 없습니다"),
+                "save": lambda: (Path(worksave.save(self, out / f"{worksave.safe(stem)}{worksave.EXT}", getattr(self, "_work_ui", None))["path"]), "다른 PC의 GXW Ladder에서 이것 하나로 전부 불러옵니다")}
+        sig = getattr(self, "_work_sig", None)
+        for k in want:
+            put(k, todo[k])
+        self._work_sig = sig                                 # 내보낸 세이브는 자동 저장의 '마지막 저장'으로 치지 않는다
+        return {"ok": True, "folder": str(out), "files": files, "done": sum(1 for f in files if f["ok"]), "failed": sum(1 for f in files if not f["ok"])}
+
+    def open_folder(self, path):
+        """탐색기에서 그 폴더를 연다(앱이 만든 내보내기 폴더)"""
+        try:
+            p = Path(str(path))
+            if p.is_dir() and os.name == "nt":
+                os.startfile(str(p))  # noqa: S606
+                return {"ok": True}
+        except OSError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "폴더가 없습니다"}
+
+    def work_list(self):
+        try:
+            return {"ok": True, "saves": worksave.listing(self), "folder": str(worksave.saves_dir(DATA)), "open": bool(self._loaded)}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    def work_load(self, path=None, scene_mode=None):
+        """세이브 파일 불러오기 — 모두 되돌리고 그 프로젝트를 연다(Factory IO 다시 열기·연결·실행은 화면이 이어서). path가 없으면 파일 창."""
+        if not path:
+            d = worksave.saves_dir(DATA)
+            d.mkdir(parents=True, exist_ok=True)
+            try:
+                r = self._window.create_file_dialog(OPEN_DLG, directory=str(d), file_types=(f"GXW Ladder 작업 세이브 (*{worksave.EXT})", "모든 파일 (*.*)"))
+            except Exception as e:  # noqa: BLE001
+                return {"ok": False, "error": f"파일 창을 열지 못했습니다: {e}"}
+            if not r:
+                return {"ok": True, "cancel": True}
+            path = r[0] if isinstance(r, (list, tuple)) else r
+        try:
+            res = worksave.restore(self, path, scene_mode)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"불러오지 못했습니다 ({type(e).__name__}: {e})"}
+        if res.get("ok") and res.get("work") and Path(str(path)).parent != worksave.saves_dir(DATA) and Path(str(path)).parent.parent != worksave.saves_dir(DATA):
+            keep = [p for p in (self._settings.get().get("saves") or []) if p != str(path)]
+            self._settings.update(saves=[str(path)] + keep[:19])
+            res["settings"] = self._settings.get()
+        return res
+
+    def work_forget(self, path, delete=False):
+        """목록에서 빼기. delete = 앱 세이브 폴더의 파일이면 휴지통 폴더(data/saves/지움)로 옮긴다(바로 지우지 않는다)."""
+        p = Path(str(path))
+        self._settings.update(saves=[x for x in (self._settings.get().get("saves") or []) if x != str(path)])
+        if delete and p.is_file() and p.parent == worksave.saves_dir(DATA):
+            t = p.parent / "지움"
+            t.mkdir(parents=True, exist_ok=True)
+            os.replace(p, t / f"{p.stem}-{time.strftime('%Y%m%d-%H%M%S')}{p.suffix}")
+        return self.work_list()
 
     def _scene_project(self, scene_path):
         """이 장면에서 만들어 둔 프로젝트(가장 최근 것) → {path, name, edited} 또는 None — 공정 설계 창이 "하던 프로젝트 이어서 열기"를 보여 준다(매번 처음부터 만들지 않게)."""
@@ -4522,6 +5067,40 @@ class Api:
         ef.parent.mkdir(parents=True, exist_ok=True)
         ef.write_text("\n".join(str(i) for i in self._loaded.instructions) + "\n", encoding="utf-8")
         return {"ok": True, "project": self._project_json(), "path": str(ef)}
+
+    def save_as(self):
+        """다른 이름으로 저장 — 지금 프로그램(편집본 포함)을 고른 자리에 명령 목록 프로젝트(.txt)로 쓰고,
+        I/O 매핑·이름·이어진 Factory IO 장면(그래서 공정 설계·QA도)을 같이 옮긴 뒤 그 파일로 다시 연다. 원래 파일은 그대로."""
+        if not self._loaded:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        import newproject
+        stem = Path(self._loaded.path).stem
+        try:
+            r = self._window.create_file_dialog(SAVE_DLG, directory=str(DATA / "projects"), save_filename=f"{stem}_사본.txt",
+                                                file_types=("명령 목록 프로젝트 (*.txt)",))
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"저장 창을 열지 못했습니다: {e}"}
+        if not r:
+            return {"ok": True, "cancel": True}
+        out = Path(r[0] if isinstance(r, (list, tuple)) else r)
+        if out.suffix.lower() != ".txt":
+            out = out.with_suffix(".txt")
+        if out.resolve() == Path(self._loaded.path).resolve():
+            return self.save_edit()                       # 같은 파일 = 그냥 저장
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("\n".join(str(i) for i in self._loaded.instructions) + "\n", encoding="utf-8")
+        old_map = self._map_file(self._loaded)
+        new_map = MAPS / newproject.map_file_name(str(out), out.stem)
+        new_edit = EDITS / (new_map.stem + ".il.txt")
+        if new_edit.exists():                             # 같은 이름의 예전 편집본이 새것을 가리지 않게
+            new_edit.unlink()
+        if old_map.exists():
+            new_map.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(old_map, new_map)
+        res = self.open_project(str(out))
+        if res.get("ok"):
+            res["saved_as"] = str(out)
+        return res
 
     def _with_raw(self, ins):
         """글자로 다시 읽은 명령(편집본·편집기) 가운데 원래 파일에 똑같이 있던 것은 그 명령으로 바꾼다 —
@@ -4898,9 +5477,19 @@ class Api:
             try:                                   # 먼저 한 번 붙여 보고 결과를 바로 알려 준다
                 link.client.connect()
             except OSError as e:
+                # 실패해도 링크는 남긴다 — 스캔이 2초마다 다시 붙는다(사용자: Factory IO가 다시 열리는 중에 한 번 실패하고 영영 안 붙어,
+                # DRIVERS가 초록인데도 앱은 '연결 안 됨'이었다)
                 link.close()
-                return {"ok": False, "error": f"Factory IO({m['factoryio']['host']}:{m['factoryio']['port']})에 연결하지 못했습니다 — "
-                                              f"Factory IO에서 드라이버를 'Modbus TCP/IP Server'로 고르고 [시작]했는지 확인하세요. ({e})"}
+                link.error = f"{type(e).__name__}: {e}"
+                with self._rt_lock:
+                    self._rt.mapping = m
+                    if self._rt.link:
+                        self._rt.link.close()
+                    self._rt._next_retry = time.monotonic() + 2.0
+                    self._rt.link = link
+                return {"ok": False, "retrying": True,
+                        "error": f"Factory IO({m['factoryio']['host']}:{m['factoryio']['port']})에 아직 붙지 못했습니다 — 2초마다 다시 붙어 봅니다. "
+                                 f"Factory IO에서 드라이버가 'Modbus TCP/IP Server'로 CONNECT돼 있는지 확인하세요. ({e})"}
         with self._rt_lock:
             self._rt.mapping = m
             if self._rt.link:
@@ -5270,6 +5859,7 @@ class Api:
         return {"ok": True}
 
     def shutdown(self):
+        self._work_auto()                            # 끄기 전에 하던 작업을 세이브 파일로
         if getattr(self, "_agent", None):
             self._agent.halt()
         if self._trial:
@@ -5363,6 +5953,13 @@ def main():
     # "세션 사이에 아무것도 저장하지 않는다"(설명서). 사용자: "앱 껐다 키니까 화면 분할 배율 정해 놓은 게 계속 초기화된다"
     store = DATA / "webview"
     store.mkdir(parents=True, exist_ok=True)
+    # 그 대신 HTTP 캐시도 남아 **고친 화면 파일(js·css·html) 대신 예전 것을 띄웠다**(사용자: 없앤 [전문가 모드 끄기] 단추가 다시 켠 뒤에도 보임) →
+    # 화면 파일은 캐시하지 않고(WebView2 실행 인자), 켤 때 남은 캐시 폴더도 지운다. localStorage(Local Storage 폴더)는 그대로.
+    flags = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
+    if "--disable-http-cache" not in flags:
+        os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (flags + " --disable-http-cache").strip()
+    for sub in ("Cache", "Code Cache"):
+        shutil.rmtree(store / "EBWebView" / "Default" / sub, ignore_errors=True)
     webview.start(private_mode=False, storage_path=str(store))
     try:                                                      # 창이 닫혔다 — 남은 스레드(스캔·영상·조작 창구)가 프로세스를 붙잡아 Factory IO에 계속 붙어 있지 않게 확실히 끝낸다
         api.shutdown()

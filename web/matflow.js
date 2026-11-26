@@ -39,10 +39,57 @@ async function matLoad(map, force) {
     try { const k = JSON.parse(lsGet("gx_mf_focus_" + String(path).split(/[\\/]/).pop()) || "null"); if (k && s.data.emitters?.some((e) => e.key === k.em)) { s.focusEm = k.em; s.item = k.item || null; } } catch (e) { /* 없음 */ }
   }
   if (r && !r.ok && force) toast(r.error || "재료 흐름을 읽지 못했습니다", true, 5000);
+  // 기준이 아직 없으면 처음 읽은 흐름도를 기준으로(그 뒤 사용자가 바꾼 분류기만 래더에 넣는다)
+  if (map === FVMAP && s.data && map.L?.parts && !matSortBase(path)) { try { matSortBaseNow(map); } catch (e) { /* 다음에 */ } }
   matPaint(map);
+  // 설정 파일에 fit_ladder(밖에서 — AI 도구·앱 밖의 손질이 적어 둔 한 번짜리 부탁)가 있으면 흐름도를 지금 래더에 맞춘다(저장하면 그 표시는 지워진다)
+  if (map === FVMAP && s.data?.cfg?.fit_ladder && !s.fitting) { s.fitting = true; setTimeout(() => matFitToLadder(map).finally(() => { s.fitting = false; }), 800); }
 }
-async function matSave(map, cfg) {
+/* 흐름도를 고친 것이 공정(래더)을 바꿔야 하는 것인가 — 예전 설정과 견줘 바뀐 열쇠.
+   sort = 분류기의 곧게/갈래만 바뀜(앱이 비전 값 조건으로 바로 넣는다) · ai = 길·가공·결합·재료·출하가 바뀜(단계를 다시 짜야 해서 AI가) */
+const MAT_FLOW_KEYS = ["item_routes", "routes", "custom", "ops", "joins", "links", "ships", "items"];
+function matEditKind(a, b) {
+  const noStore = (c) => c && { ...c, item_routes: Object.fromEntries(Object.entries(c.item_routes || {}).map(([e, its]) => [e, Object.fromEntries(Object.entries(its || {}).map(([it, ch]) => { const { "@store": _s, ...rest } = ch || {}; return [it, rest]; }).filter(([, ch]) => Object.keys(ch).length))]).filter(([, its]) => Object.keys(its).length)) };
+  a = noStore(a); b = noStore(b);                               // 적재할 창고(@store)는 앱이 창고 분류 규칙으로 바로 넣는다(matStoreSet → mat_store_sync) — 여기서는 세지 않는다
+  const j = (v) => JSON.stringify(v ?? null);
+  const keys = MAT_FLOW_KEYS.filter((k) => j(a?.[k]) !== j(b?.[k]));
+  if (!keys.length) return null;
+  if (keys.some((k) => k !== "item_routes")) return "ai";
+  const paths = (c) => j(Object.entries(c?.item_routes || {}).map(([e, its]) => [e, Object.entries(its || {}).map(([it, ch]) => [it, ch?.["@path"] || null])]).filter(([, v]) => v.some(([, p]) => p)));
+  return paths(a) !== paths(b) ? "ai" : "sort";
+}
+const matAutoSync = () => lsGet("gx_mf_autosync") !== "0";
+/* 흐름도가 기준 — 사용자: "앞으로는 흐름도에 맞춰서 공정과정을 앱이 알아서 맞춰주도록".
+   흐름도를 고치면 잠깐 뒤(분류만 1.5초 · 길 등은 8초 — 이어서 고치면 다시 셈) 앱이 공정을 맞춘다: 늘 돌 벨트 → 분류 조건 → 그래도 다르거나 길이 바뀌었으면 AI에게. */
+function matSyncQueue(map, kind) {
   const s = matState(map);
+  matLadFirst(s.path, false);
+  const ai = kind === "ai" || !!s.sync?.ai;
+  clearTimeout(s.syncTimer);
+  s.sync = { ai, auto: matAutoSync(), running: false };
+  if (s.sync.auto) s.syncTimer = setTimeout(() => matSyncRun(map), ai ? 8000 : 1500);
+  matPanel(map);
+}
+async function matSyncRun(map) {
+  const s = matState(map), q = s.sync; if (!q || q.running) return;
+  clearTimeout(s.syncTimer);
+  if (s.draw2 || s.edit || s.busy) { s.syncTimer = setTimeout(() => matSyncRun(map), 3000); return; }      // 그리는 중이면 끝난 뒤에
+  q.running = true; matPanel(map);
+  try {
+    if (!q.ai) {
+      await matKeepRunning(map);
+      s.sortSig = null; await matApplySorts(map, true);
+      const cmp = await matCompare(map);
+      if (!(cmp || []).some((c) => !c.ok) && !s.sortAsk) { s.sync = null; matPanel(map); toast("흐름도대로 공정을 맞췄습니다 — 분류 조건을 래더에 넣었습니다", false, 5000); return; }
+    }
+    s.sync = null;
+    await matApply(map);                                       // 길이 바뀌었거나 앱이 못 넣은 분류 = AI가 단계를 다시 짠다(하는 중이면 대기에 올라감)
+  } catch (e) { s.sync = null; toast("공정을 흐름도에 맞추지 못했습니다 — [이 흐름대로 래더 맞추기]를 눌러 주세요", true, 6000); }
+  matPanel(map);
+}
+async function matSave(map, cfg, quiet = false) {
+  const s = matState(map);
+  const kind = quiet || map !== FVMAP ? null : matEditKind(s.data?.cfg, cfg);
   if (s.busy) return; s.busy = true;
   let r = null; try { r = await window.pywebview.api.mat_flow_set(s.path || matPathOf(map) || null, cfg); } finally { s.busy = false; }
   if (!r?.ok) { toast(r?.error || "저장하지 못했습니다", true, 5000); return; }
@@ -51,7 +98,70 @@ async function matSave(map, cfg) {
   // 같은 장면을 보는 다른 배치도(래더 만들기 창 ↔ QA)도 새 설정으로 — 안 그러면 그쪽이 들고 있던 예전 설정으로 저장해 방금 것을 지운다
   for (const other of [SCMAP, FVMAP]) { if (other === map || !other.mf?.data || other.mf.path !== s.path) continue; other.mf.data = r; matPaint(other); }
   // 흐름도를 바꾸면 래더의 분류기도 따라 — 사용자: "당연히 분류기들은 흐름도에 맞춰지게 레더를 자동으로 구성해야지"
-  if (map === FVMAP) { clearTimeout(s.sortTimer); s.sortTimer = setTimeout(() => matKeepRunning(map).then(() => s.focusEm ? matApplySorts(map, true) : null).catch(() => {}).then(() => s.focusEm ? matCompare(map) : null).catch(() => {}), 600); }
+  // 단, '흐름도를 지금 래더에 맞춤'(cfg.ladder_first) 뒤에는 흐름도가 래더를 바꾸지 않는다(비교만) — 사용자가 분류를 직접 바꾸면 풀린다
+  if (map === FVMAP) {
+    clearTimeout(s.sortTimer);
+    if (kind) matSyncQueue(map, kind);                         // 흐름도를 고쳤다 = 앱이 공정을 맞춘다
+    else s.sortTimer = setTimeout(() => (s.focusEm ? matCompare(map) : null)?.catch?.(() => {}), 600);
+  }
+}
+/* 흐름도를 지금 돌아가는 래더에 맞추기(사용자: "흐름도랑 다르게 돌아가는데 지금 공장 제대로 돌아가니까 흐름도를 지금 돌아가는 거에 맞춰") —
+   래더는 그대로. Emitter마다 재료마다: 손으로 그린 길(@path)을 지우고, 길 위의 분류기를 래더의 조건(Api.sort_info의 simple: 그 자리 Part ID·비전 값)으로
+   곧게/갈래를 정한다(래더가 안 쓰는 분류기 = 곧게, 조건을 재료로 판단할 수 없는 것(번갈아 D70x 등) = 앱의 기본 그대로).
+   흐름도에서만 바꿔 둔 Emitter 재료(cfg.items)도 장면(지금 공장) 것으로 되돌린다. 그 뒤로는 흐름도가 래더를 자동으로 바꾸지 않는다(cfg.ladder_first). */
+async function matFitToLadder(map) {
+  const s = matState(map); if (!s.data) return;
+  let info = null; try { info = await window.pywebview.api.sort_info(); } catch (e) { /* 없음 */ }
+  if (!info?.ok) { toast(info?.error || "래더의 분류 정보를 읽지 못했습니다(프로젝트를 여세요)", true, 5000); return; }
+  let c = matCfg(map);
+  matLadFirst(s.path, true);
+  if (c.items) for (const e of s.data.emitters || []) if (e.planned) delete c.items[e.key];     // 장면(지금 공장)이 내는 재료로
+  clearTimeout(s.syncTimer); s.sync = null;
+  await matSave(map, c, true);                                 // 재료가 바뀌면 줄도 바뀌므로 먼저 저장해 다시 읽는다
+  const D = matState(map).data; if (!D) return;
+  c = matCfg(map); c.item_routes = {};
+  const P = map.L?.parts || [], byPart = new Map(info.points.map((p) => [p.part, p]));
+  const want = (part, name) => {
+    const pt = byPart.get(part);
+    if (!pt || !pt.used) return "main";                        // 래더가 안 쓰는 분류기 = 그대로 지나감
+    const sm = pt.simple, code = matVisionCode(name);
+    if (!sm?.values?.length || code == null || /D7\d\d/.test((pt.text || "") + JSON.stringify(pt.extra_conds || []))) return null;
+    const v = sm.values.map(Number), op = sm.op || "=";
+    const hit = op === "=" ? v.includes(code) : op === "<>" ? !v.includes(code) : op === "<" ? code < v[0] : op === "<=" ? code <= v[0] : op === ">" ? code > v[0] : op === ">=" ? code >= v[0] : null;
+    return hit == null ? null : hit ? "branch" : "main";
+  };
+  let n = 0, unsure = new Set();
+  for (const em of D.emitters || []) {
+    const items = D.materials.find((m) => matEmHas(m, em.i) && m.branch_of == null)?.stages?.[0]?.items || [];
+    for (const it of items) {
+      const ch = {};
+      for (let g = 0; g < 24; g++) {                           // 앞 분류기부터 하나씩 정하고 다시 따라간다(갈래로 가면 뒤 분류기가 바뀐다)
+        const R = matRoute(D, em, it, ch, items, P);
+        let cur = it, changed = false;
+        for (const st of R.stops) {
+          if (st.what && st.kind !== "sort") cur = st.what;
+          if (st.kind !== "sort" || st.key in ch) continue;
+          if (/Turntable/i.test(P[st.part]?.prefab || "")) { ch[st.key] = st.ch; continue; }
+          const w = want(st.part, cur);
+          if (w == null) unsure.add(st.name);
+          ch[st.key] = w || st.ch; changed = true; break;
+        }
+        if (!changed) break;
+      }
+      if (Object.keys(ch).length) { (c.item_routes[em.key] ||= {})[it] = ch; n++; }
+    }
+  }
+  await matSave(map, c, true);
+  matSortBaseNow(map);                                         // 지금 흐름도 = 지금 공정(기준)
+  s.cmpOpen = true; await matCompare(map).catch(() => {});
+  toast(`흐름도를 지금 래더에 맞췄습니다 — 재료 ${n}가지의 분류기 곧게/갈래를 래더 조건대로, 손으로 그린 길은 지움`
+    + (unsure.size ? ` · 래더 조건이 재료 색이 아니라(번갈아·단계 조건) 앱 기본으로 둔 분류기: ${[...unsure].join(", ")}` : "") + " · 래더는 바꾸지 않았습니다 · 이제부터 흐름도를 고치면 앱이 공정을 그대로 맞춥니다", false, 9000);
+}
+/* '래더가 기준'(흐름도를 지금 래더에 맞춘 뒤) — 장면마다 localStorage. 켜져 있으면 흐름도를 저장해도 래더를 자동으로 바꾸지 않는다 */
+function matLadFirst(path, on) {
+  const k = "gx_mf_ladfirst_" + String(path || "").split(/[\\/]/).pop();
+  if (on === undefined) return lsGet(k) === "1";
+  lsSet(k, on ? "1" : "0");
 }
 const matCfg = (map) => JSON.parse(JSON.stringify(matState(map).data?.cfg || { links: [], ops: {} }));
 
@@ -131,16 +241,65 @@ function matPick(items, color) {
   if (x) { const [head, rest = ""] = x.split(" + ("); const inner = rest.replace(/\)$/, "").split(" · ").find((z) => z.includes(color + " ")); return inner ? `${head} + ${inner}` : x; }
   return items[0];
 }
+/* 같은 컨베이어에서 같은 재료를 내는 Emitter들은 재료 줄 하나를 같이 쓴다(파이썬 matflow — m.emitters) → 'm.emitter === 그 Emitter'로 찾으면 둘째 Emitter는 제 재료를 못 찾았다
+   (재료 단추가 안 뜨고, 이미 내는 재료라 [재료 추가]에도 없음 — 사용자: "metal raw material은 왜 선택 못하나") */
+const matEmHas = (m, i) => (m.emitters || [m.emitter]).includes(i);
 const matColor = (item) => (/^(Blue|Green|Metal) /.exec(item || "") || [])[1] || "";
 
 /* 고른 재료 하나가 Emitter에서 나와 가는 길(사용자: "그래서 정작 emit에서 나오는건 어디로 간다는건데"):
    본 줄을 따라가다 — 분류기(분류함)에서 그 재료를 갈래로 보내기로 했으면(cfg.item_routes[Emitter][재료][분류기] = "branch") 갈래 줄로,
    결합·싣기로 끝나면 받는 줄로 넘어가 끝까지. → {segs[{m, from, to}], stops[{kind, part, name, …}]} */
-function matRoute(D, em, item, choices, items = [], P = []) {
+/* 어느 창고에 적재할지 — 재료마다 고른다(사용자: "warehouse (stacker) 가 2개인데 흐름도에서 어떤 warehouse에 적재 할지 선택, 변경하게").
+   cfg.item_routes[Emitter][재료]["@store"] = 창고(크레인) key | "none"(적재하지 않음) | 없음(자동 = 길이 지나가는 창고).
+   고른 창고가 길에서 떨어져 있어도(크레인 2처럼 어느 줄에도 안 닿는 것) 그 창고에 적재로 적는다 — 거기까지 보내는 길(턴테이블·도크)은 AI가 래더로 맞춘다. */
+/* 길에서 그 창고의 도크까지 **실제 설비를 따라** 가는 길(파이썬 carrier_graph = D.adj — 맞닿은 컨베이어·턴테이블) → 설비 번호 차례[길 위의 갈라지는 설비, …, 도크]
+   · [] = 길이 이미 그 도크를 지난다 · null = 이어진 길이 없다(설비를 놓거나 길을 그려야 한다). 길의 뒤쪽에서 갈라지는 것을 먼저(같은 걸음 수면). */
+function matStorePath(D, ids, w) {
+  const dock = w.dock; if (dock == null || !D.adj) return null;
+  if (ids.includes(dock)) return [];
+  const prev = new Map(), q = [];
+  [...ids].slice(1).reverse().forEach((i) => { if (D.adj[i]) { prev.set(i, null); q.push(i); } });
+  for (let h = 0; h < q.length; h++) {
+    const i = q[h];
+    if (i === dock) { const out = []; for (let c = i; c != null; c = prev.get(c)) out.push(c); return out.reverse(); }
+    (D.adj[i] || []).forEach((j) => { if (!prev.has(j)) { prev.set(j, i); q.push(j); } });
+  }
+  return null;
+}
+function matStoreApply(D, R, want, P = [], item = "") {
+  const stores = (D.places || []).filter((p) => p.kind === "store" && p.key);
+  R.stores = stores;
+  // 고르지 않았으면 **래더가 정하는 대로**(설계의 창고 분류 지점 — 파이썬 whstore.info = D.wh): 이 재료의 색을 어느 창고로 보내는지 · 모두 한 곳인지 · RFID처럼 재료와 상관없이 나누는지
+  const wh = D.wh, picked = !!want; let split = "";
+  if (!want && wh && R.stops.some((s) => s.kind === "store" || s.kind === "storeoff" || s.kind === "end")) {
+    const col = matColor(item), byc = wh.by_color || {}, uniq = [...new Set(Object.values(byc))];
+    const to = wh.uniform || (col ? byc[col] : uniq.length === 1 ? uniq[0] : null);
+    if (to && R.stops.some((s) => s.kind === "store" || s.kind === "storeoff")) want = to;
+    else if (wh.rules && R.stops.some((s) => s.kind === "store")) split = wh.text;
+  }
+  R.whText = wh?.text || "";
+  const isSt = (s) => s.kind === "store" || s.kind === "storeoff";
+  const at0 = R.stops.findIndex(isSt), endAt = R.stops.findIndex((s) => s.kind === "end" || s.kind === "stop");
+  if (want === "none") { R.stops.forEach((s) => { if (s.kind === "store") { s.kind = "storeoff"; s.picked = picked; s.ladder = !picked; } }); }
+  else if (want && stores.some((p) => p.key === want)) {
+    const w = stores.find((p) => p.key === want), at = at0 >= 0 ? at0 : endAt >= 0 ? endAt : R.stops.length;
+    const keep = R.stops.filter((s, k) => !isSt(s) || k < 0);
+    const spur = matStorePath(D, R.ids || [], w), nmOf = (i) => String(P[i]?.tags?.[0]?.name || P[i]?.prefab || "").split(" | ")[0];
+    keep.splice(Math.min(at, keep.length), 0, { kind: "store", part: w.i, name: w.name, key: w.key, picked, ladder: !picked, spur, via: (spur || []).map(nmOf), nopath: spur === null });
+    R.spur = spur && spur.length > 1 ? spur : null;
+    R.stops = keep;
+  }
+  if (split) R.stops.forEach((s) => { if (s.kind === "store") s.split = split; });      // 재료와 상관없이 나뉜다(RFID 번호 등) — 어느 창고일지는 그때그때
+  // 창고가 있는 장면인데 이 길에 적재 줄이 없으면(창고 곁을 안 지남) 고를 수 있게 '적재 안 함' 줄을 둔다(배치도에는 안 그린다)
+  if (stores.length && !R.stops.some(isSt) && R.stops.length > 1) { const k = R.stops.findIndex((s) => s.kind === "end" || s.kind === "stop"); R.stops.splice(k >= 0 ? k : R.stops.length, 0, { kind: "storeoff", part: stores[0].i, name: "창고", key: null, ghost: true }); }
+  return R;
+}
+function matRoute(D, em, item, choices, items = [], P = []) { return matStoreApply(D, matRoute0(D, em, item, choices, items, P), choices?.["@store"], P, item); }
+function matRoute0(D, em, item, choices, items = [], P = []) {
   if (choices?.["@path"]?.length) return matManualRoute(D, em, item, choices["@path"], P);
   const by = Object.fromEntries(D.materials.map((m) => [m.id, m])), col = matColor(item), ki = Math.max(0, items.indexOf(item));
   let cnc = 0;
-  let cur = D.materials.find((m) => m.emitter === em.i && m.branch_of == null && !m.ship), idx = 0, g = 0;
+  let cur = D.materials.find((m) => matEmHas(m, em.i) && m.branch_of == null && !m.ship), idx = 0, g = 0;
   const segs = [], stops = [];
   if (!cur) return { segs, stops };
   stops.push({ kind: "start", part: em.i, name: em.name, what: item });
@@ -208,6 +367,20 @@ function matManualRoute(D, em, item, keys, P) {
   const byKey = Object.fromEntries((P || []).filter((q) => q.key).map((q) => [q.key, q.i]));
   const ids = keys.map((k) => byKey[k]).filter((i) => i != null);
   const by = Object.fromEntries(D.materials.map((m) => [m.id, m]));
+  // 그린 길이 중간에서 끝나 있으면(구조를 바꿔 뒤쪽 설비가 사라졌거나, 끝까지 안 그림) 마지막 설비가 있는 자동 줄을 따라 끝까지 잇는다 — 사용자: "이건 왜 여기서 흐름도가 끊기는데"
+  // 끝 = Remover · 창고(크레인). 센서처럼 부품이 타지 않는 설비가 끝에 끼어 있으면 먼저 뗀다.
+  const carries = (i) => { const p = P[i]; return p && (p.kind === "conveyor" || /Emitter|Remover|Sorter|Turntable|Machining|Transfer|Stacker|Elevator/i.test(p.prefab || "")); };
+  while (ids.length > 1 && !carries(ids[ids.length - 1])) ids.pop();
+  for (let g = 0; g < 4 && ids.length; g++) {
+    const last = ids[ids.length - 1];
+    if (/Remover|Stacker/i.test(P[last]?.prefab || "")) break;
+    const m = D.materials.filter((x) => !x.ship && !x.hidden).map((x) => [x, matChain(D, x)]).filter(([, c]) => c.indexOf(last) >= 0 && c.indexOf(last) < c.length - 1)
+      .sort((a, b) => (b[0].emitter === em.i) - (a[0].emitter === em.i) || (b[1].length - b[1].indexOf(last)) - (a[1].length - a[1].indexOf(last)))[0];
+    if (!m) break;
+    const add = m[1].slice(m[1].indexOf(last) + 1).filter((i) => !ids.includes(i));
+    if (!add.length) break;
+    ids.push(...add);
+  }
   const pos = new Map(ids.map((i, k) => [i, k]));
   const at = [];                                              // [차례, 설비] — 장면의 설비 모두(자동 줄이 안 지나가는 것도): 길 위에 있거나 집게·창고는 길 곁 3 m 안
   const near = (q, r) => { let best = null; ids.forEach((i, k) => { const p = P[i]; if (!p || !k) return; const h = (p.len || 0) / 2, t = Math.max(-h, Math.min(h, (q.x - p.x) * (p.fx || 0) + (q.z - p.z) * (p.fz || 0))), d = Math.hypot(q.x - (p.x + t * (p.fx || 0)), q.z - (p.z + t * (p.fz || 0))); if (d <= r && (!best || d < best[0])) best = [d, k]; }); return best && best[1]; };
@@ -227,13 +400,22 @@ function matManualRoute(D, em, item, keys, P) {
     }
     if (e.kind === "positioner" && !D.cfg?.joins?.[e.key]?.with) return;        // 위치 결정기는 결합을 정했을 때만 길의 일로
     if (e.kind === "positioner") n = { ...n, kind: "picker", op: D.cfg.joins[e.key].op };
-    const k = pos.has(e.i) ? pos.get(e.i) : (e.kind === "picker" || e.kind === "store") && P[e.i] ? near(P[e.i], 3.2) : null;
-    if (k != null && k > 0) at.push([k, n]);
+    // 창고는 자동 길과 같은 잣대로: 크레인이 아니라 **도크**(크레인 곁의 로딩 컨베이어)가 길 위·길 곁 2.5 m면 그 창고를 지나는 것
+    // (예전엔 크레인 몸체에서 3.2 m만 봐서, 그린 길은 창고 앞을 지나도 '적재' 없이 출하로만 그려졌다 — 사용자: "이건 적재가 안된다는거임?")
+    let k = pos.has(e.i) ? pos.get(e.i) : null;
+    if (k == null && e.kind === "store" && n.dock != null && P[n.dock]) k = pos.has(n.dock) ? pos.get(n.dock) : near(P[n.dock], 2.5);
+    if (k == null && (e.kind === "picker" || e.kind === "store") && P[e.i]) k = near(P[e.i], 3.2);
+    if (k != null && k > 0) at.push([k, n, pos.has(e.i)]);
   });
   at.sort((a2, b2) => a2[0] - b2[0]);
   let name = item;
   const stops = [{ kind: "start", part: em.i, name: em.name, what: item }];
-  at.forEach(([, n]) => {
+  let loaded = false, joined = false;                          // 이미 실렸거나 결합된 재료를, 길 곁을 스치기만 하는 다른 셀의 집게가 또 싣거나 결합하지 않는다
+  at.forEach(([, n, onPath]) => {
+    if (n.kind === "picker" && n.op !== "none" && !onPath && !D.cfg?.joins?.[n.key]?.with && !D.cfg?.ops?.[n.key]) {
+      if (n.op === "move" ? loaded : joined) return;
+    }
+    if (n.kind === "picker" && n.op === "move") loaded = true; else if (n.kind === "picker" && n.op === "combine") joined = true;
     if (n.kind === "sorter") { stops.push({ kind: "sort", part: n.part, name: n.name, key: n.key, ch: n.ch, can: true, drawn: true }); return; }
     const o = { key: n.key, op: n.op, opts: MAT_OPTS[n.kind] };
     if (n.kind === "machine") { name = name.replace("Raw Material", n.op === "lid" ? "Product Lid" : "Product Base"); stops.push({ kind: "machine", part: n.part, name: n.name, what: name, ...o }); }
@@ -317,8 +499,10 @@ function matPaint(map) {
     }
   });
   // 고른 재료의 길(있으면): 창고 표시를 '이 길이 실제로 여기서 적재되는가'로 — 사용자: "이렇게 된건 적재가 된다는거냐 안된다는거냐"
+  // 고른 Emitter의 재료가 아직 없으면(다른 Emitter로 막 넘어옴) 첫 재료로 — 안 그러면 그 재료의 길 하나가 아니라 갈래 줄(점선)까지 다 같은 굵기로 그려져 어디로 가는지 알 수 없다
+  if (foc) { const its = D.materials.find((m) => matEmHas(m, foc.i) && m.branch_of == null)?.stages?.[0]?.items || []; if (!its.includes(s.item)) s.item = its[0] || null; }
   const RR = foc && s.item && !s.edit ? (s.draw2 ? matManualRoute(D, foc, s.item, s.draw2.ids.map((i) => map.L.parts[i]?.key).filter(Boolean), map.L.parts)
-    : matRoute(D, foc, s.item, D.cfg?.item_routes?.[foc.key]?.[s.item], D.materials.find((m) => m.emitter === foc.i && m.branch_of == null)?.stages?.[0]?.items || [], map.L.parts)) : null;
+    : matRoute(D, foc, s.item, D.cfg?.item_routes?.[foc.key]?.[s.item], D.materials.find((m) => matEmHas(m, foc.i) && m.branch_of == null)?.stages?.[0]?.items || [], map.L.parts)) : null;
   const storedHere = (n) => !!RR?.stops?.some((st) => st.part === n.part && st.kind === "store");
   const vis = D.nodes.map((n) => n.mats.some((t) => shown.has(t.mat) || ctx.has(t.mat)) && matXY(map, n.part));
   const fixed = (D.emitters || []).map((e) => matXY(map, e.i)).filter(Boolean);
@@ -333,7 +517,7 @@ function matPaint(map) {
     const tip = `${n.label} ${n.name} — 지금: ${MAT_OPKO[n.op]}${n.kind === "picker" && n.pick ? ` ('${matLabel(by[n.pick] || { name: "" })}' → '${matLabel(by[n.onto] || { name: "" })}')` : ""} · 누르면 바꿉니다`;
     const offRoute = RR && n.kind === "store" && !storedHere(n);
     return `${extra}${lead}<g class="mfn ${n.kind} op-${n.op}${offRoute ? " offroute" : ""}${RR && storedHere(n) ? " stored" : ""}" data-mfn="${k}"><title>${esc(tip)}</title><circle cx="${p[0]}" cy="${p[1]}" r="0.7"/><text x="${p[0]}" y="${p[1] + 0.27}">${MAT_LETTER[n.op]}</text>`
-      + (n.kind === "store" && n.op === "store" && (!RR || storedHere(n)) ? `<text class="mf-tag" x="${p[0] + 0.85}" y="${p[1] - 0.55}">${RR ? "여기 적재" : "적재"}</text>` : "") + `</g>`;
+      + (n.kind === "store" && n.op === "store" && !RR ? `<text class="mf-tag" x="${p[0] + 0.85}" y="${p[1] - 0.55}">적재</text>` : "") + `</g>`;
   }).join("");
   const links = D.links.map((l, k) => { const a = matXY(map, l.ai), b = matXY(map, l.bi); if (!a || !b) return "";
     return `<g class="mfl${l.used ? "" : " unused"}" data-mfl="${k}"><title>그은 선 — 누르면 지웁니다${l.used ? "" : " (어느 재료의 길에도 닿지 않아 쓰이지 않음)"}</title><line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"/><circle cx="${b[0]}" cy="${b[1]}" r="0.3"/></g>`; }).join("");
@@ -349,11 +533,17 @@ function matPaint(map) {
     return `<g class="mf-jn${set ? " set" : ""}${RR && !RR.stops?.some((st) => g.all.some((x) => x.i === st.part)) ? " dim" : ""}" data-mfjoin="${(g.all.find((x) => x.key === e.key) || e).i}"><title>${esc(e.name)} — 결합 가능 지점${set ? ` · ${MAT_OPKO[j.op]}: ${what}` : ""} · 누르면 무엇과 결합할지 정합니다</title>`
       + `<circle cx="${p[0]}" cy="${p[1]}" r="1.25"/><text x="${p[0]}" y="${p[1] + 1.95}">${set ? "+ " + esc(what.length > 22 ? what.slice(0, 21) + "…" : what) : "결합"}</text></g>`; }).join("");
   // Emitter 표시: 모든 Emitter를 크게(이름표 · 고른 것은 굵은 테) — 누르면 그 Emitter만 세부 조정
-  const emk = (D.emitters || []).map((e) => { const p = matXY(map, e.i); if (!p) return "";
-    const f = s.focusEm === e.key, dim = s.focusEm && !f, col = D.materials.find((m) => m.emitter === e.i && m.branch_of == null)?.color ?? 0;
-    return `<g class="mf-emk c${col}${f ? " on" : ""}${dim ? " dim" : ""}" data-mfem="${esc(e.key)}"><title>${esc(e.name)} — ${esc(e.title)}\n누르면 이 Emitter만 세부 조정</title>`
+  // 한자리에 겹친 Emitter(원료·재작업이 같은 입구)는 **옆으로 벌려** 하나씩 따로 누르게 한다 — 예전엔 겹친 채 '누를 때마다 다음 것'이라
+  // 둘이 같은 재료를 내면 눌러도 그대로로 보였고, 겹친 둘 사이만 돌아 선택 해제가 안 됐다(사용자: "다른 emitter눌러도 옮겨가거나 선택 해제가 안되잖아")
+  const emAt = {}, emGroups = [];
+  (D.emitters || []).forEach((e) => { const p = matXY(map, e.i); if (!p) return; const g = emGroups.find((q) => Math.hypot(q.c[0] - p[0], q.c[1] - p[1]) < 1.8); if (g) g.all.push([e, p]); else emGroups.push({ c: p, all: [[e, p]] }); });
+  emGroups.forEach((g) => g.all.forEach(([e, p], k) => { emAt[e.key] = g.all.length > 1 ? { p: [g.c[0] + (k - (g.all.length - 1) / 2) * 2.7, g.c[1]], from: p, low: k % 2 === 1 } : { p }; }));
+  const emk = (D.emitters || []).map((e) => { const a = emAt[e.key]; if (!a) return ""; const p = a.p;
+    const f = s.focusEm === e.key, dim = s.focusEm && !f, col = D.materials.find((m) => matEmHas(m, e.i) && m.branch_of == null)?.color ?? 0;
+    return `<g class="mf-emk c${col}${f ? " on" : ""}${dim ? " dim" : ""}" data-mfem="${esc(e.key)}"><title>${esc(e.name)} — ${esc(e.title)}\n누르면 이 Emitter만 세부 조정 · 다시 누르면 모든 흐름 보기</title>`
+      + (a.from ? `<line class="lead" x1="${a.from[0]}" y1="${a.from[1]}" x2="${p[0]}" y2="${p[1]}"/>` : "")
       + `<circle class="ring" cx="${p[0]}" cy="${p[1]}" r="1.15"/><circle class="core" cx="${p[0]}" cy="${p[1]}" r="0.7"/>`
-      + `<text class="nm" x="${p[0]}" y="${p[1] - 1.45}">${esc(e.name)}</text></g>`; }).join("");
+      + `<text class="nm" x="${p[0]}" y="${a.low ? p[1] + 2.05 : p[1] - 1.45}">${esc(e.name)}</text></g>`; }).join("");
   let ed = "";
   if (s.edit) {                                                // 직접 편집 중인 길: 굵은 점선 + 차례 번호(누르면 그 점을 고름)
     const ps = s.edit.parts.filter((i) => map.L.parts[i]);
@@ -370,17 +560,38 @@ function matPaint(map) {
   // 손잡이(고른 Emitter의 줄): ● 끌어 다른 설비에 놓기 = 바꾸기 · 사이 ＋ = 끼우기 · 끝 ＋ = 늘이기 · ● 우클릭 = 빼기
   let route = "";
   if (foc && s.item && !s.edit) {
-    const items0 = D.materials.find((m) => m.emitter === foc.i && m.branch_of == null)?.stages?.[0]?.items || [];
+    const items0 = D.materials.find((m) => matEmHas(m, foc.i) && m.branch_of == null)?.stages?.[0]?.items || [];
     const R = s.draw2 ? matManualRoute(D, foc, s.item, s.draw2.ids.map((i) => map.L.parts[i]?.key).filter(Boolean), map.L.parts)
       : matRoute(D, foc, s.item, D.cfg?.item_routes?.[foc.key]?.[s.item], items0, map.L.parts);
     s.route = R;
-    const col = D.materials.find((m) => m.emitter === foc.i && m.branch_of == null)?.color ?? 0;
+    const col = D.materials.find((m) => matEmHas(m, foc.i) && m.branch_of == null)?.color ?? 0;
     const q = matPts(map, R.ids), dots = R.ids.map((i) => matXY(map, i));
     if (q.length >= 2) {
       const pts = q.map((v) => v.join(",")).join(" "), L2 = dots.length - 1;
       route = `<g class="mf-route c${col}"><polyline class="hit" data-mfrline points="${pts}"><title>길을 잡고 끌어 다른 설비에 놓으면 거기서부터 그쪽으로 갑니다</title></polyline><polyline points="${pts}"/>${matArrows(q, 2.2)}`
         + dots.map((p, k) => p && k ? `<circle class="mfrp${k === L2 ? " end" : ""}${s.draw2 && k === s.draw2.at ? " cur" : ""}" data-mfrp="${k}" cx="${p[0]}" cy="${p[1]}" r="${k === L2 ? 0.5 : 0.3}"><title>${k === L2 ? "끌어서 설비에 놓으면 길을 잇습니다" : "끌어서 다른 설비로 · 우클릭 = 빼기"}</title></circle>` : "").join("") + `</g>`;
     }
+    // 적재 · 출하 표시(사용자: "흐름도에서 어디서 적재가 되는지 여부랑 출하 되는 위치도 표기, 변경되게") — 고른 재료의 길에서: 창고마다 '적재'/'적재 안 함', 길의 끝에 '출하'. 누르면 바꾸는 메뉴(matBadgeMenu)
+    s.badges = [];
+    if (!s.draw2) R.stops.forEach((st) => {
+      const kind = st.kind === "store" ? "store" : st.kind === "storeoff" ? "storeoff" : st.kind === "end" ? "ship" : st.kind === "stop" ? "stop" : null;
+      const p = kind && !st.ghost && matXY(map, st.part); if (!p) return;
+      const txt = { store: "📥 적재", storeoff: "적재 안 함", ship: "📤 출하", stop: "길이 여기서 끝" }[kind];
+      s.badges.push({ kind, st });
+      if (kind === "store" && !D.nodes.some((n) => n.part === st.part && n.dock != null && n.mats.length)) {      // 길에서 떨어진 창고(고른 것) — 길의 가장 가까운 점에서 창고까지 이어 보인다
+        if (st.spur?.length > 1) {                               // 도크까지 실제 설비를 따라가는 길(턴테이블·컨베이어) + 도크 → 크레인
+          const sp = matPts(map, st.spur), dk = sp[sp.length - 1];
+          route += `<g class="mf-route c${col} mf-spur"><polyline points="${sp.map((v) => v.join(",")).join(" ")}"/>${matArrows(sp, 1.6)}`
+            + st.spur.slice(1).map((i) => { const q2 = matXY(map, i); return q2 ? `<circle class="mfsp" cx="${q2[0]}" cy="${q2[1]}" r="0.3"><title>${esc(String(map.L.parts[i]?.tags?.[0]?.name || map.L.parts[i]?.prefab || "").split(" | ")[0])} — ${esc(st.name)}(으)로 가는 길</title></circle>` : ""; }).join("") + `</g>`
+            + (dk ? `<line class="mf-store in" x1="${dk[0]}" y1="${dk[1]}" x2="${p[0]}" y2="${p[1]}"/>` : "");
+        } else if (st.nopath) {                                  // 이어진 설비가 없다 — 곧은 점선은 '길이 아직 없음'
+          let best = null; R.ids.forEach((i) => { const q2 = matXY(map, i); if (!q2) return; const d = Math.hypot(q2[0] - p[0], q2[1] - p[1]); if (!best || d < best[0]) best = [d, q2]; });
+          if (best) route += `<line class="mf-store in far" x1="${best[1][0]}" y1="${best[1][1]}" x2="${p[0]}" y2="${p[1]}"/><text class="mf-nopath" x="${(best[1][0] + p[0]) / 2}" y="${(best[1][1] + p[1]) / 2 - 0.4}">이어진 길 없음</text>`;
+        }
+      }
+      route += `<g class="mf-badge ${kind}" data-mfbadge="${s.badges.length - 1}"><title>${esc(st.name)} — ${esc(txt)} · 누르면 바꿉니다</title>`
+        + `<circle cx="${p[0]}" cy="${p[1]}" r="0.95"/><text class="t" x="${p[0]}" y="${p[1] - 1.25}">${esc(txt)}</text><text class="n" x="${p[0]}" y="${p[1] + 1.75}">${esc(String(st.name).split(" | ")[0])}</text></g>`;
+    });
     svg.classList.add("mf-routing"); svg.classList.toggle("mf-drawing", !!s.draw2);
   } else { svg.classList.remove("mf-routing", "mf-drawing"); s.route = null; }
   let hd = "";
@@ -407,6 +618,19 @@ function matNodeMenu(map, k, x, y) {
   const what = n.kind === "picker" && n.pick ? `'${matLabel(by[n.pick] || { name: "" })}' → '${matLabel(by[n.onto] || { name: "" })}'` : "";
   const items = [{ note: `${n.label} ${n.name}${what ? " · " + what : ""}` }];
   n.options.forEach((o) => items.push({ label: (o === n.op ? "● " : "○ ") + MAT_OPKO[o] + (o === n.auto ? " (기본)" : "") + (o === "move" ? " — 팔레트·상자에 싣기" : o === "combine" ? " — 두 부품을 합치기" : ""), run: () => { const c = matCfg(map); c.ops ||= {}; if (n.key) c.ops[n.key] = o; matSave(map, c); } }));
+  if (n.kind === "picker" && n.op !== "none") {              // 무엇과 결합·싣는지 — 보여 주고, 여기서 바로 고른다(사용자: "결합부에서 어떤 재료랑 결합하는지도 정하거나, 보여주도록")
+    const D = matState(map).data, jw = n.key ? D.cfg?.joins?.[n.key]?.with || "" : "";
+    const cur = jw ? jw.split("|").slice(1).join("|") : n.pick ? matLabel(by[n.pick] || { name: "" }) : "";
+    const verb = n.op === "move" ? "싣는 것" : "결합 상대";
+    items.push({ note: `${verb}: ${cur || "정하지 않음"}${jw ? " (직접 정함)" : cur ? " (자동 — 길에서 만나는 것)" : ""}` });
+    if (n.key) {
+      const setWith = (w) => { const c = matCfg(map); c.joins ||= {}; if (w) c.joins[n.key] = { op: n.op, with: w }; else delete c.joins[n.key]; matSave(map, c); };
+      const opts = matJoinOpts(D);
+      opts.slice(0, 8).forEach(([v, t]) => items.push({ label: (v === jw ? "● " : "○ ") + t, run: () => setWith(v) }));
+      if (opts.length > 8) items.push({ label: `다른 재료 고르기… (${opts.length - 8}개 더)`, run: () => matJoinPop(map, n.part, x, y) });
+      if (jw) items.push({ label: "자동으로 (길에서 만나는 것)", run: () => setWith("") });
+    }
+  }
   const s9 = matState(map), k9 = s9.route?.ids?.indexOf(n.part) ?? -1;
   if (k9 >= 0 && !s9.edit) items.push({ label: "여기서 다른 쪽으로 잇기…", run: () => { s9.pickFrom = { k: k9 }; toast("이어질 설비(컨베이어)를 누르세요", false, 3000); matPaint(map); } });
   items.push({ label: "배치도에서 이 설비 고르기", run: () => map.select?.(n.part, true) });
@@ -471,10 +695,22 @@ function matBind(map) {
       ln = { el, i: -1, hd: { id, k: +k, mid: !!hh.dataset.mfmid } }; try { svg.setPointerCapture(e.pointerId); } catch (x) { /* 없음 */ }
       return;
     }
+    const bq = !s.edit && !s.draw2 && e.target.closest?.("[data-mfbadge]");
+    if (bq) { e.stopPropagation(); e.preventDefault(); matBadgeMenu(map, s.badges?.[+bq.dataset.mfbadge], e.clientX, e.clientY); return; }
     const jq = !s.edit && !s.draw2 && e.target.closest?.("[data-mfjoin]");
     if (jq) { e.stopPropagation(); e.preventDefault(); matJoinPop(map, +jq.dataset.mfjoin, e.clientX, e.clientY); return; }
     const ek = !s.edit && e.target.closest?.("[data-mfem]");
-    if (ek && !s.draw2) { e.stopPropagation(); e.preventDefault(); s.focusEm = s.focusEm === ek.dataset.mfem ? null : ek.dataset.mfem; s.sel = null; s.itemsOpen = false; matPaint(map); if (s.focusEm && map === FVMAP) matCompare(map).catch(() => {}); return; }
+    if (ek && !s.draw2) {
+      e.stopPropagation(); e.preventDefault();
+      // Emitter들이 한자리에 겹쳐 있으면(원료·재작업·금속이 같은 입구) 맨 위 것만 눌려 다른 Emitter로 못 넘어갔다 — 사용자: "다른 emitter를 누르면 거기로 전환이 되어야"
+      // 누른 자리 곁(표시 반지름 안)의 Emitter를 모두 모아, 지금 고른 것 다음 것으로 넘어간다(하나뿐이면 예전처럼 켜고 끄기)
+      // 누른 그 Emitter로(겹친 것은 벌려 그리므로 하나씩 눌린다) · 고른 것을 다시 누르면 선택 해제(모든 흐름)
+      const next = s.focusEm === ek.dataset.mfem ? null : ek.dataset.mfem;
+      s.item = null; s.draw2 = null;
+      s.focusEm = next; s.sel = null; s.itemsOpen = false; matPaint(map);
+      if (s.focusEm && map === FVMAP) matCompare(map).catch(() => {});
+      return;
+    }
     const nd = e.target.closest?.(".mfn[data-mfn]");
     if (nd) {
       e.stopPropagation(); e.preventDefault();
@@ -584,11 +820,23 @@ function matBind(map) {
   }, true);
 }
 
-/* 목록 판(재료마다 한 줄 · 고른 재료의 집게·분류·창고 · 그은 선) — QA는 배치도 왼쪽 사이드바(#mvFlowBar), 래더 만들기 창은 배치도 위에 떠 있는 판 */
+/* 적용 띠 — 판 맨 위에 늘 보이는 큰 단추(사용자: "흐름 바꿨으면 적용할수 있게 하는 버튼이 있어야 할거 아니냐" — 예전엔 고친 직후 잠깐 뜨는 작은 글과
+   접힌 '래더와 다른 곳' 안에만 있었다). 흐름도를 고쳤거나(s.sync) 지금 래더와 다르면(s.compare) 뜬다. 누르면 앱이 분류 조건을 먼저 넣고, 그래도 다르면 AI가 단계를 다시 짠다. */
+function matApplyBarHTML(map) {
+  if (map !== FVMAP) return "";
+  const s = matState(map), q = s.sync, n = (s.compare || []).filter((c) => !c.ok).length + (s.sortAsk?.length || 0);
+  if (q?.running) return `<div class="mf-applybar run"><b>흐름을 공정에 적용하는 중…</b></div>`;
+  if (!q && !n) return "";
+  const why = q?.why ? esc(q.why) : q ? (q.auto ? `흐름을 바꿨습니다 — 잠시 뒤 자동으로 적용됩니다` : `흐름을 바꿨습니다 — 공정은 아직 예전 그대로입니다`) : `흐름도가 지금 공정과 다릅니다 — ${n}곳`;
+  return `<div class="mf-applybar"><span>${why}</span><button class="btn primary" data-mfapplynow title="이 흐름대로 공정(래더)을 바꿉니다 — 분류 조건은 앱이 바로 넣고, 길·가공·결합이 바뀌었으면 AI가 단계를 다시 짜고 돌려서 확인합니다">✔ 이 흐름을 공정에 적용</button>`
+    + (q ? `<button class="sp-mini" data-mfsyncx title="이번에 고친 것은 공정에 넣지 않습니다(흐름도는 그대로 남습니다)">적용 안 함</button>` : "") + `</div>`;
+}
+/* 목록 판(재료마다 한 줄· 고른 재료의 집게·분류·창고 · 그은 선) — QA는 배치도 왼쪽 사이드바(#mvFlowBar), 래더 만들기 창은 배치도 위에 떠 있는 판 */
 function matPanelHTML(map, head = "") {
   const s = matState(map), D = s.data;
   const tools = `<div class="mf-tools"><button class="sp-mini primary" data-mfnew title="재료를 정하고 배치도에서 설비를 차례로 누르거나 끌어 흐름을 처음부터 직접 그립니다">＋ 새 흐름 그리기</button><button class="sp-mini${s.draw ? " on" : ""}" data-mfdraw title="자동으로 잡은 길을 한 곳만 돌립니다 — 켜고 설비에서 설비로 끌면 재료가 거기서 그쪽으로 갑니다 · 그은 선을 누르면 지웁니다">↪ 길 돌리기</button>`
-    + `<button class="sp-mini" data-mfapply title="이 재료 흐름(그은 선·결합·분류·적재)대로 AI가 설계·래더를 고칩니다">이 흐름대로 래더 맞추기</button></div>`;
+    + `<button class="sp-mini" data-mfapply title="이 재료 흐름(그은 선·결합·분류·적재)대로 AI가 설계·래더를 고칩니다">이 흐름대로 래더 맞추기</button></div>`
+    + matApplyBarHTML(map);
   if (!D) return head + tools + `<div class="mf-hint">${s.on ? "재료 흐름을 읽는 중…" : ""}</div>`;
   if (s.edit) return head + matEditHTML(map);
   const by = Object.fromEntries(D.materials.map((m) => [m.id, m]));
@@ -599,7 +847,7 @@ function matPanelHTML(map, head = "") {
   const nodeRow = ([n, k]) => `<div class="mf-node"><span class="mfk ${n.kind}">${n.label}</span><b title="${esc(n.name)}">${esc(n.name)}</b><span class="mf-ops">`
     + n.options.map((o) => `<button class="${o === n.op ? "on" : ""}" data-mfop="${k}:${o}" title="${o === n.auto ? "기본" : ""}">${MAT_OPKO[o]}</button>`).join("") + `</span></div>`;
   const fe0 = (D.emitters || []).find((e) => e.key === s.focusEm);
-  const items0 = fe0 ? (D.materials.find((m) => m.emitter === fe0.i && m.branch_of == null)?.stages?.[0]?.items || []) : [];
+  const items0 = fe0 ? (D.materials.find((m) => matEmHas(m, fe0.i) && m.branch_of == null)?.stages?.[0]?.items || []) : [];
   if (fe0 && !items0.includes(s.item)) s.item = items0[0];
   const col0 = matColor(s.item);
   const nameOf = (m) => fe0 && m.stages?.length ? matPick(m.stages[m.stages.length - 1].items, col0) : (m.short || m.name);
@@ -625,17 +873,19 @@ function matPanelHTML(map, head = "") {
       const chip = (n, kind) => `<label class="mf-item${cur.has(n) ? " on" : ""}"><input type="checkbox" data-mfitem="${kind}" value="${esc(n)}" ${cur.has(n) ? "checked" : ""}>${esc(matItemLabel(n, kind === "bases"))}</label>`;
       const num = (f, lab, step, hint) => `<label class="mf-num" title="${hint}">${lab}<input type="number" data-mfemval="${f}" value="${esc(v[f] ?? "")}" min="0" step="${step}"></label>`;
       const bool = (f, lab) => `<label class="mf-item"><input type="checkbox" data-mfemval="${f}" ${String(v[f]).toLowerCase() === "true" ? "checked" : ""}>${lab}</label>`;
-      inner = `<div class="mf-em-body">`
-        + `<div class="mf-line"><button class="sp-mini${s.itemsOpen ? " on" : ""}" data-mfitemsopen title="이 Emitter가 내보내는 부품·받침을 고릅니다">재료 바꾸기</button><button class="sp-mini" data-mfemgo="${e.i}" title="배치도에서 이 Emitter로">위치</button><button class="sp-mini primary" data-mfemapply="${esc(e.key)}" title="재료·간격·개수·무작위를 장면 파일의 이 Emitter에 넣고(백업) Factory IO를 다시 엽니다">장면에 넣기</button></div>`
+      /* 사용자: "uiux 좀 더 가독성 있고 직관적으로" — 세 묶음(내보내기 설정 · 이 재료의 길 · 래더와 비교)으로 나누고 묶음마다 제목 */
+      inner = `<div class="mf-em-body"><div class="mf-sec"><div class="mf-sec-h">내보내기 설정 <span>Factory IO의 이 Emitter</span></div>`
+        + `<div class="mf-line"><button class="sp-mini${s.itemsOpen ? " on" : ""}" data-mfitemsopen title="이 Emitter가 내보내는 부품·받침을 고릅니다">재료 바꾸기</button><button class="sp-mini" data-mfemgo="${e.i}" title="배치도에서 이 Emitter로">위치</button><button class="sp-mini" data-mfemapply="${esc(e.key)}" title="재료·간격·개수·무작위를 장면 파일의 이 Emitter에 넣고(백업) Factory IO를 다시 엽니다">장면에 넣기</button></div>`
         + (s.itemsOpen ? `<div class="mf-itembox"><div class="mf-items">${(D.part_names || []).map((n) => chip(n, "parts")).join("")}</div><div class="mf-items mf-bases">${(D.base_names || []).map((n) => chip(n, "bases")).join("")}</div></div>` : "")
         + (e.planned ? `<div class="mf-planned">흐름도에서만 바꿈 · 장면은 ${esc((e.scene.parts.length ? e.scene.parts : e.scene.bases).map(matItemKo).join("·") || "없음")} <button class="sp-mini" data-mfemreset="${esc(e.key)}">되돌리기</button></div>` : "")
         + ((D.cfg?.locked || []).includes(e.key) ? `<div class="mf-locked">🔒 간격을 직접 정함 — 앱의 자동 속도 맞추기·AI가 바꾸지 않습니다 <button class="sp-mini" data-mfunlock="${esc(e.key)}" title="잠금을 풀면 병목에 맞춰 앱이 다시 맞출 수 있습니다">잠금 풀기</button></div>` : "")
-        + `<div class="mf-line mf-nums">${num("MinTimeToEmit", "간격(초)", "0.5", "다음 것을 내보내기까지 최소 시간(초, Factory IO 장면 시간)")}<span>~</span>${num("MaxTimeToEmit", "", "0.5", "최대 시간(초) — 최소와 같으면 일정한 간격")}${num("UpTo", "개수", "1", "총 개수 — 0 = 계속")}</div>`
-        + `<div class="mf-line">${bool("RandomPartPosition", "자리 무작위")}${bool("RandomPartOrientation", "방향 무작위")}</div>`
+        + `<div class="mf-grid"><span>간격</span><span class="mf-range">${num("MinTimeToEmit", "", "0.5", "다음 것을 내보내기까지 최소 시간(초, Factory IO 장면 시간)")}<em>~</em>${num("MaxTimeToEmit", "", "0.5", "최대 시간(초) — 최소와 같으면 일정한 간격")}<em>초</em></span>`
+        + `<span>개수</span><span class="mf-range">${num("UpTo", "", "1", "총 개수 — 0 = 계속")}<em>${+v.UpTo ? "개까지" : "0 = 계속"}</em></span>`
+        + `<span>무작위</span><span class="mf-range">${bool("RandomPartPosition", "자리")}${bool("RandomPartOrientation", "방향")}</span></div>`
         + (s.reopen ? `<div class="mf-planned">장면 파일에 넣었습니다 · Factory IO에는 아직 <button class="sp-mini primary" data-mfreopen title="Factory IO를 닫고 이 장면을 다시 열어 바뀐 값을 쓰게 합니다(Factory IO에서 저장 안 한 것은 사라짐)">Factory IO 다시 열기</button></div>` : "")
-        + `<div class="mf-stops">${matStopsHTML(D, e, s)}</div></div>`;
+        + `</div>${matStopsHTML(D, e, s)}</div>`;
     }
-    return `<div class="mf-em open"><div class="mf-em-head"><span class="mf-em-dot">◉</span><div><b>${esc(e.name)}</b><span>${esc(s.item || "")}</span></div><button class="fs-fold" data-mfemfocus="${esc(e.key)}" title="닫기 — 모든 흐름 보기">✕</button></div>${matItemRow(D, e, s, items0)}${inner}</div>`;
+    return `<div class="mf-em open"><div class="mf-em-head"><span class="mf-em-dot">◉</span><div><b>${esc(e.name)}</b></div><button class="fs-fold" data-mfemfocus="${esc(e.key)}" title="닫기 — 모든 흐름 보기">✕</button></div>${matItemRow(D, e, s, items0)}${inner}</div>`;
   }).join("");
   const hint = s.focusEm ? "" : `<div class="mf-pickhint" title="배치도의 Emitter를 누르면 그 Emitter만 조정합니다">◉ Emitter를 누르세요</div>`;
   // 출하 라인 · 그은 선: 접힌 한 줄
@@ -669,12 +919,32 @@ function matStopsHTML(D, e, s) {
     ? `<div class="mf-drawbar"><b>길 고치는 중</b><span>설비를 누르면 고른 점 뒤에 이어집니다 · 길 위의 설비(또는 아래 번호)를 누르면 그 점부터 · ✕/우클릭 = 그 점만 지우기</span>`
       + `<div class="mf-d2list">${s.draw2.ids.map((i, k) => `<span class="mf-d2pt${k === s.draw2.at ? " on" : ""}" data-mfd2pt="${k}"><em>${k + 1}</em>${pn2(i)}${k ? `<button data-mfd2x="${k}" title="이 점만 지우기">✕</button>` : ""}</span>`).join("")}</div>`
       + `<div><button class="sp-mini" data-mfd2new title="Emitter만 남기고 처음부터">처음부터</button><span class="grow"></span><button class="sp-mini" data-mfd2cancel>취소</button><button class="sp-mini primary" data-mfd2done ${s.draw2.ids.length > 1 ? "" : "disabled"}>완료</button></div></div>`
-    : `<div class="mf-line"><button class="sp-mini primary" data-mfd2start title="지금 길을 불러와 고칩니다 — 배치도에서 설비를 누르면 이어지고, 점을 골라 그 점부터 이어 쓰거나 지울 수 있습니다">✏ 길 고치기</button>${R.manual ? `<button class="sp-mini" data-mfitemauto title="그린 길을 지우고 앱이 잡은 길로">자동 길로</button>` : ""}${(s.compare || []).length ? `<div class="mf-cmp"><b>래더와 ${s.compare.filter((c) => !c.ok).length ? `다른 곳 ${s.compare.filter((c) => !c.ok).length}` : "같음 ✓"}</b>${s.compare.filter((c) => !c.ok).map((c) => `<div class="mf-cmprow"><b>${esc(c.name)}</b><span>흐름도: 갈래 ${esc([...new Set(c.br)].join(", ") || "없음")}</span><span>래더: ${esc(c.lad)}</span></div>`).join("")}</div>` : ""}${s.sortAsk ? `<div class="mf-planned">분류기 ${s.sortAsk.length}개는 지금 래더가 쓰지 않아 앱이 바로 못 넣었습니다 <button class="sp-mini primary" data-mfsortai>AI에게 맡기기</button></div>` : ""}${s.sortBad ? `<div class="mf-planned">${esc(s.sortBad.join(" / "))}</div>` : ""}<button class="sp-mini" data-mfapplysort title="흐름도를 바꾸면 자동으로 맞춥니다 — 지금 흐름대로 한 번 더 맞추려면 누르세요(재료마다 분류기의 곧게/갈래 → 비전 센서 값 조건)">분류 다시 맞추기</button></div>`;
-  return bar + R.stops.map((st) => {
+    : `<div class="mf-line"><button class="sp-mini" data-mfd2start title="지금 길을 불러와 고칩니다 — 배치도에서 설비를 누르면 이어지고, 점을 골라 그 점부터 이어 쓰거나 지울 수 있습니다">✏ 길 고치기</button>${R.manual ? `<button class="sp-mini" data-mfitemauto title="그린 길을 지우고 앱이 잡은 길로">자동 길로</button>` : ""}</div>`;
+  /* 래더와 비교 — 길 아래 따로, 접어 둠(다르면 머리에 수만) */
+  const diff = (s.compare || []).filter((c) => !c.ok);
+  const cmp = (s.compare || []).length || s.sortAsk || s.sortBad
+    ? `<details class="mf-sec mf-cmp${diff.length ? " bad" : ""}"${s.cmpOpen ? " open" : ""} data-mfcmp><summary class="mf-sec-h">${diff.length ? `⚠ 래더와 다른 곳 <b>${diff.length}</b>` : "✓ 래더와 같음"}<span>흐름도 ↔ 지금 래더의 분류</span></summary>`
+      + diff.map((c) => `<div class="mf-cmprow"><b>${esc(c.name)}</b><span><i>흐름도</i>${esc([...new Set(c.br)].length ? "갈래로: " + [...new Set(c.br)].join(", ") : "모두 곧게")}</span><span title="${esc(c.lad)}"><i>래더</i>${esc(String(c.lad).split(" — ")[0])}</span></div>`).join("")
+      + (s.sortAsk ? `<div class="mf-planned">분류기 ${s.sortAsk.length}개는 지금 래더가 쓰지 않아 앱이 바로 못 넣었습니다 <button class="sp-mini primary" data-mfsortai>AI에게 맡기기</button></div>` : "")
+      + (s.sortBad ? `<div class="mf-planned">${esc(s.sortBad.join(" / "))}</div>` : "")
+      + `<div class="mf-line"><button class="sp-mini${diff.length ? " primary" : ""}" data-mffitlad title="래더는 그대로 두고, 흐름도의 분류(재료마다 곧게/갈래)를 지금 돌아가는 래더의 조건대로 맞춥니다 — 손으로 그린 길은 지웁니다">흐름도를 지금 래더에 맞추기</button>`
+      + `</div><div class="mf-line"><label class="mf-jw" title="켜 두면 흐름도(분류 · 길 · 가공 · 결합 · 재료)를 고칠 때마다 앱이 공정을 그 흐름에 맞춥니다 — 분류 조건은 앱이 바로, 길이 바뀌면 AI가 단계를 다시 짜고 돌려서 확인합니다"><input type="checkbox" data-mfautosync${matAutoSync() ? " checked" : ""}> 흐름도를 고치면 공정을 자동으로 맞추기</label></div>`
+      + `<div class="mf-line"><button class="sp-mini" data-mfapplysort title="재료마다 분류기의 곧게/갈래 → 비전 센서 값 조건(흐름도를 바꾸면 자동으로도 맞춥니다)">분류만 다시 맞추기</button>${diff.length ? `<button class="sp-mini" data-mfapply title="반대로 — 래더를 흐름도대로 AI가 고칩니다">이 흐름대로 래더 맞추기</button>` : ""}</div></details>`
+    : "";
+  return `<div class="mf-sec"><div class="mf-sec-h">이 재료의 길 <span>위에서 아래로 · 누르면 배치도가 그 설비로</span></div>` + bar + `<div class="mf-stops">` + R.stops.map((st) => {
     let tail = "";
     if (st.kind === "sort") tail = st.can ? `<span class="mf-ops"><button class="${st.ch === "main" ? "on" : ""}" data-mfsortch="${esc(st.key)}:main">곧게</button><button class="${st.ch === "branch" ? "on" : ""}" data-mfsortch="${esc(st.key)}:branch" title="${esc(st.dest ? "→ " + st.dest : "")}">갈래</button></span>` : "";
     else if (st.what) tail = `<span class="mf-what">${esc(st.what)}</span>`;
-    if (st.opts && st.key) tail = `<span class="mf-ops">${st.opts.map((o) => `<button class="${o === st.op ? "on" : ""}" data-mfopk="${esc(st.key)}:${o}">${MAT_OPKO[o]}</button>`).join("")}</span>` + tail;
+    if (st.kind === "store" || st.kind === "storeoff") {          // 어느 창고에 적재할지 — 이 재료만(창고가 여럿이면 고른다)
+      const cur = !st.picked ? "" : st.kind === "store" ? st.key : "none";
+      tail = `<select class="mf-storesel" data-mfstore title="이 재료를 어느 창고(스태커 크레인)에 적재할지 — 고르면 앱이 설계의 창고 분류 규칙(RFID·비전으로 크레인을 나누는 곳)을 바로 바꾸고 래더를 다시 만듭니다([되돌리기] 가능)">`
+        + `<option value=""${cur === "" ? " selected" : ""}>${R.whText ? "래더의 분류 기준대로" : "자동(길이 지나가는 창고)"}${cur === "" && !st.ghost && !st.split ? " — " + esc(st.kind === "store" ? st.name : "적재 안 함") : ""}</option>`
+        + (R.stores || []).map((p) => `<option value="${esc(p.key)}"${p.key === cur ? " selected" : ""}>${esc(p.name)}에 적재</option>`).join("")
+        + `<option value="none"${cur === "none" ? " selected" : ""}>적재하지 않음</option></select>`
+        + (st.via?.length > 1 ? `<span class="mf-stvia" title="배치에서 맞닿은 설비를 따라 찾은 길입니다 — [이 흐름을 공정에 적용]을 누르면 AI가 이 설비들의 단계(턴테이블 돌리기 · 도크 · 크레인)를 래더에 넣고 돌려서 확인합니다">가는 길: ${st.via.map(esc).join(" → ")}</span>`
+          : "") + (st.split ? `<span class="mf-stvia" title="설계의 창고 분류 지점이 이 기준으로 크레인을 나눕니다 — 재료와 상관없는 기준이면 어느 창고로 갈지는 팔레트마다 다릅니다">래더가 나누는 기준: ${esc(st.split)}</span>` : R.whText && !st.ghost ? `<span class="mf-stvia" title="설계의 창고 분류 지점(설비 설정 → 분류 → 여러 곳으로 나누기에서도 고칩니다)">창고 분류 기준: ${esc(R.whText)}</span>` : "") + (st.via?.length > 1 ? ""
+          : st.nopath ? `<span class="mf-stvia bad">이 창고의 도크까지 이어진 컨베이어·턴테이블을 찾지 못했습니다 — 설비를 놓거나 [길 고치기]로 이어 주세요</span>` : "");
+    } else if (st.opts && st.key) tail = `<span class="mf-ops">${st.opts.map((o) => `<button class="${o === st.op ? "on" : ""}" data-mfopk="${esc(st.key)}:${o}">${MAT_OPKO[o]}</button>`).join("")}</span>` + tail;
     if (st.key && ["combine", "join", "load", "picker"].includes(st.kind)) {        // 무엇과 결합·싣기 하는지 — 화면의 Emitter가 내는 재료에서 고른다
       const jw = D.cfg?.joins?.[st.key]?.with || "";
       tail += `<label class="mf-jw">무엇과 <select data-mfjwith="${esc(st.key)}"><option value="">자동(길에서 만나는 것)</option>${matJoinOpts(D).map(([v, t2]) => `<option value="${esc(v)}"${v === jw ? " selected" : ""}>${esc(t2)}</option>`).join("")}</select></label>`;
@@ -685,9 +955,10 @@ function matStopsHTML(D, e, s) {
     const nm = st.kind !== "start" && alts.length > 1
       ? `<select class="mf-via" data-mfvia="${st.part}" title="다른 ${MAT_STOP[st.kind]} 설비로 바꾸기">${alts.map((a) => `<option value="${a.i}"${a.i === st.part ? " selected" : ""}>${esc(a.name)}</option>`).join("")}</select>`
       : `<b>${esc(st.name)}</b>`;
-    return `<div class="mf-stop ${st.kind}" data-mfgo="${st.part}"><span class="mfk ${st.kind}">${MAT_STOP[st.kind]}</span>${nm}${tail}</div>`;
-  }).join("") + "";
+    return `<div class="mf-stop ${st.kind}" data-mfgo="${st.part}"><span class="mfk ${st.kind}">${MAT_STOP[st.kind]}</span><div class="mf-stop-b">${nm}${tail ? `<div class="mf-stop-t">${tail}</div>` : ""}</div></div>`;
+  }).join("") + `</div></div>` + cmp;
 }
+document.addEventListener("toggle", (e) => { const d = e.target; if (d?.matches?.("details[data-mfcmp]")) { const m = matMapOf(d); matState(m).cmpOpen = d.open; } }, true);
 
 /* 같은 종류의 설비들(가공기끼리 · 집게끼리 · 창고끼리 · 끝(Remover·창고)끼리 · 분류기끼리) */
 function matAlts(D, st) {
@@ -734,6 +1005,50 @@ function matVia(map, X, old) {
   matSaveItemPath(map, best.path.filter((v, k) => best.path.indexOf(v) === k));
 }
 /* 끝(도착지) 바꾸기: 마지막 점을 그 설비로 */
+/* 배치도의 적재 · 출하 표시를 누르면: 적재 = 적재함/그냥 지나감 · 다른 창고로 / 출하(길의 끝) = 다른 도착지(Remover·창고·컨베이어)로 · 가는 길의 창고에 적재 켜기 */
+function matStoreSet(map, key) {                              // 고른 Emitter의 고른 재료를 적재할 창고(key) · "none" · ""(자동)
+  const s = matState(map); if (!s.focusEm || !s.item) return;
+  const c = matCfg(map); c.item_routes ||= {}; const e = (c.item_routes[s.focusEm] ||= {}), it = (e[s.item] ||= {});
+  if (key) it["@store"] = key; else delete it["@store"];
+  matSave(map, c, true).then(() => matStoreSync(map));
+}
+/* 고른 창고를 공정에 — 앱이 설계의 창고 분류 지점(RFID·비전으로 크레인을 나누는 곳)을 바로 바꾼다(Api.mat_store_sync → whstore.plan).
+   (사용자: "중간에 rfid로 warehouse 적재위치를 다르게 하는 부분도 있는데 그것도 앱이 자동으로 처리하게")
+   앱이 못 넣는 경우(재료를 알 수 없는 기준으로 나누는데 재료마다 다르게 고름 · 그 창고로 가는 줄이 설계에 없음)만 적용 띠 → AI. */
+async function matStoreSync(map) {
+  const s = matState(map); if (map !== FVMAP) return;
+  let r = null; try { r = await window.pywebview.api.mat_store_sync(s.path || null); } catch (e) { return; }
+  if (!r?.ok) { if (r?.error) toast(r.error, true, 6000); return; }
+  if (r.kind === "direct") {
+    if (r.flow?.ok) { s.data = r.flow; matPaint(map); }
+    toast(`${r.text} — 래더를 다시 만들어 넣었습니다([되돌리기]로 취소)`, false, 8000);
+    if (typeof fixRefresh === "function") { try { await fixRefresh(); } catch (e) { /* 다음에 */ } }
+    if ($("#fixUndo")) $("#fixUndo").disabled = false;
+    if (typeof qaAgentLine === "function" && $("#qaAgentLog")) qaAgentLine("info", `앱: ${r.text}`, Date.now() / 1000);
+  } else if (r.kind === "ai") {
+    s.storeAsk = r.ask || ""; s.sync = { ai: true, auto: false, running: false, why: r.why }; matPanel(map);
+    toast(`${r.why} — [이 흐름을 공정에 적용]을 누르면 AI가 맞춥니다`, true, 9000);
+  } else if (r.text) toast(r.text, false, 4000);
+}
+function matBadgeMenu(map, b, x, y) {
+  if (!b || typeof ctxMenu !== "function") return;
+  const s = matState(map), D = s.data, st = b.st, items = [{ note: `${String(st.name).split(" | ")[0]} — ${b.kind === "ship" ? "출하(길의 끝)" : b.kind === "stop" ? "길이 여기서 끝남" : "창고"}` }];
+  const setOp = (key, op) => { const c = matCfg(map); c.ops ||= {}; c.ops[key] = op; matSave(map, c); };
+  if (b.kind === "store" || b.kind === "storeoff") {
+    items.push({ note: `${s.item || "이 재료"}를 어느 창고에 적재할지` });
+    (s.route?.stores || []).forEach((p) => items.push({ label: (b.kind === "store" && p.key === st.key ? "● " : "○ ") + `${p.name}에 적재`, run: () => matStoreSet(map, p.key) }));
+    items.push({ label: (b.kind === "storeoff" ? "● " : "○ ") + "적재하지 않음", run: () => matStoreSet(map, "none") });
+    if (D.cfg?.item_routes?.[s.focusEm]?.[s.item]?.["@store"]) items.push({ label: "자동으로 (길이 지나가는 창고)", run: () => matStoreSet(map, "") });
+  } else {
+    const places = matAlts(D, st).filter((a) => a.i !== st.part);
+    if (places.length) items.push({ note: "출하 위치 바꾸기" });
+    places.forEach((a) => items.push({ label: `→ ${a.name}`, run: () => matViaEnd(map, a.i) }));
+    const offs = (s.route?.stops || []).filter((q) => q.kind === "storeoff" && q.key);
+    offs.forEach((q) => items.push({ label: `가는 길의 창고에 적재 — ${String(q.name).split(" | ")[0]}`, run: () => setOp(q.key, "store") }));
+  }
+  if (items.length < 2) items.push({ note: "바꿀 수 있는 다른 곳이 없습니다" });
+  ctxMenu(x, y, items);
+}
 function matViaEnd(map, X) {
   const s = matState(map), ids = (s.route?.ids || []).slice();
   if (!ids.length) return;
@@ -759,7 +1074,7 @@ function matEditHTML(map) {
 /* 결합 창: 결합 | 싣기 | 안 씀 + 무엇과(장면의 Emitter가 내는 재료 · 직접 그린 흐름) — cfg.joins[설비 key] = {op, with: "Emitter key|아이템"} */
 function matJoinOpts(D) {                                   // 결합 상대: 화면의 Emitter가 내는 재료(먼저) · 직접 그린 흐름 · 가공된 것
   const opts = [];
-  (D.emitters || []).forEach((em) => { const items = D.materials.find((m) => m.emitter === em.i && m.branch_of == null)?.stages?.[0]?.items || [em.title];
+  (D.emitters || []).forEach((em) => { const items = D.materials.find((m) => matEmHas(m, em.i) && m.branch_of == null)?.stages?.[0]?.items || [em.title];
     items.forEach((it) => opts.push([`${em.key}|${it}`, `${it} — ${em.name}`])); });
   D.materials.filter((m) => m.custom != null).forEach((m) => opts.push([`custom:${m.custom}|${m.name}`, `${m.name} — 직접 그린 흐름`]));
   const made = new Set(); D.materials.forEach((m) => (m.stages || []).slice(1).forEach((st) => (st.items || []).forEach((it) => { if (!it.includes("+") && !opts.some(([, t]) => t.startsWith(it + " —"))) made.add(it); })));
@@ -827,23 +1142,40 @@ function matVisionCode(name) {
   if (c == null) return null;
   return c + (/Product Lid/.test(name) ? 2 : /Product Base/.test(name) ? 3 : 1);
 }
-async function matApplySorts(map, auto = false) {
-  const s = matState(map), D = s.data, em = (D.emitters || []).find((x) => x.key === s.focusEm); if (!em) return;
-  const items = D.materials.find((m) => m.emitter === em.i && m.branch_of == null)?.stages?.[0]?.items || [];
-  const per = new Map();                                       // 분류기 part → {name, branch:Set(값), seen}
-  items.forEach((it) => {
+/* '맞춰 둔 상태'(기준) — 분류기 key → 갈래로 보내는 비전 값들. 흐름도를 래더에 맞췄을 때 · 처음 읽었을 때 · 앱이 래더에 넣었을 때 적어 둔다.
+   기준과 같은 분류기는 래더를 건드리지 않는다(센서·단계 조건으로 잘 돌던 분류기를 색 조건으로 바꿔 버리지 않게) — 사용자가 흐름도에서 바꾼 분류기만 래더에 넣는다. */
+function matSortBase(path, v) {
+  const k = "gx_mf_sortbase_" + String(path || "").split(/[\\/]/).pop();
+  if (v === undefined) { try { return JSON.parse(lsGet(k) || "null"); } catch (e) { return null; } }
+  lsSet(k, JSON.stringify(v));
+}
+function matSortPlan(map) {
+  const D = matState(map).data, per = new Map();               // 분류기 part → {key, name, branch:Set(값), seen}
+  if (!D || !map.L?.parts) return per;
+  // 모든 Emitter의 재료를 같이 본다 — 한 분류기를 여러 Emitter의 재료가 지나간다(하나만 보면 다른 Emitter의 '갈래' 재료가 조건에서 빠진다)
+  (D.emitters || []).forEach((em) => {
+   const items = D.materials.find((m) => matEmHas(m, em.i) && m.branch_of == null)?.stages?.[0]?.items || [];
+   items.forEach((it) => {
     const R = matRoute(D, em, it, D.cfg?.item_routes?.[em.key]?.[it], items, map.L.parts);
     let cur = it;
     R.stops.forEach((st) => {
       if (st.what && st.kind !== "sort") cur = st.what;
       if (st.kind !== "sort") return;
-      const e = per.get(st.part) || { name: st.name, branch: new Set(), seen: [] };
+      const e = per.get(st.part) || { key: st.key || String(st.part), name: st.name, branch: new Set(), seen: [] };
       const code = matVisionCode(cur);
       e.seen.push(`${cur} → ${st.ch === "branch" ? "갈래" : "곧게"}`);
       if (st.ch === "branch" && code != null) e.branch.add(code);
       per.set(st.part, e);
     });
+   });
   });
+  return per;
+}
+const matSortWant = (e) => [...e.branch].sort((a, b) => a - b).join();
+function matSortBaseNow(map) { const b = {}; for (const e of matSortPlan(map).values()) b[e.key] = matSortWant(e); matSortBase(matState(map).path, b); return b; }
+async function matApplySorts(map, auto = false) {
+  const s = matState(map), D = s.data; if (!D) return;
+  const per = matSortPlan(map), base = matSortBase(s.path) || {}, nb = {};
   if (!per.size) { if (!auto) toast("이 재료들의 길에 분류기가 없습니다", true, 3000); return; }
   const sig = JSON.stringify([...per].map(([p2, e]) => [p2, [...e.branch].sort()]));
   if (auto && sig === s.sortSig) return;                       // 지난번에 넣은 것과 같으면 그대로
@@ -852,15 +1184,22 @@ async function matApplySorts(map, auto = false) {
   const done = [], ask = [], bad = [];
   for (const [part, e] of per) {
     if (/Turntable/i.test(map.L?.parts?.[part]?.prefab || "")) continue;     // 턴테이블은 색으로 나누는 설비가 아니다(돌리는 차례는 AI가 단계로)
+    const wantS = matSortWant(e);
+    if (auto && base[e.key] === wantS) continue;               // 맞춰 둔 그대로(사용자가 안 바꾼 분류기) — 래더를 건드리지 않는다
     const pt = info.points.find((p) => p.part === part);
     const vis = pt?.sensors?.find((x) => x.word && x.values);
-    if (!e.branch.size && (!vis || pt?.simple?.dev !== vis.dev)) continue;      // 모두 곧게 + 원래 기준이 색이 아님(무게로 불량 거르기 등) = 그대로 둔다
+    if (!e.branch.size && (!vis || pt?.simple?.dev !== vis.dev)) { nb[e.key] = wantS; continue; }      // 모두 곧게 + 원래 기준이 색이 아님(무게로 불량 거르기 등) = 그대로 둔다
     if (!pt || !vis) { bad.push(`${e.name}: 곁에 비전 센서가 없어 색으로 나눌 수 없습니다`); continue; }
+    const have = (pt.simple?.values || []).map(Number).sort((a, b) => a - b), want = [...e.branch].sort((a, b) => a - b);
+    if (pt.used && pt.simple?.dev === vis.dev && (pt.simple.op || "=") === "=" && have.join() === want.join() && !/D7\d\d/.test((pt.text || "") + JSON.stringify(pt.extra_conds || []))) { nb[e.key] = wantS; continue; }   // 래더가 이미 그대로 — 다시 만들지 않는다
+    // 지금 래더가 이 분류기를 색이 아닌 조건(센서·단계·번갈아)으로 움직이면 앱이 색 조건으로 덮어쓰지 않는다 — 그 단계를 아는 AI가 흐름도대로 고친다
+    if (auto && pt.used && pt.simple?.dev !== vis.dev) { ask.push(`${e.name} — ${e.seen.join(", ")}\n지금 래더: ${pt.text || "조건 없음"} (색 조건이 아니다 — 이 동작을 깨지 않으면서 위 재료만 갈래로 가게 고칠 것)`); continue; }
     const r = await window.pywebview.api.sort_set(part, { dev: vis.dev, op: "=", values: [...e.branch] });
-    if (r?.ok) done.push(`${e.name}: ${r.text}`);
+    if (r?.ok) { done.push(`${e.name}: ${r.text}`); nb[e.key] = wantS; }
     else if (r?.ask) ask.push(`${e.name} — ${e.seen.join(", ")}\n${r.ask}`);
     else bad.push(`${e.name}: ${r?.error || "실패"}`);
   }
+  if (Object.keys(nb).length) matSortBase(s.path, { ...base, ...nb });
   s.sortSig = sig; s.sortAsk = ask.length ? ask : null; s.sortBad = bad.length ? bad : null;
   if (done.length) toast(`흐름대로 래더의 분류 조건을 맞췄습니다 — ${done.join(" / ")}`, false, 6000);
   if (bad.length && !auto) toast(bad.join(" / "), true, 7000);
@@ -941,14 +1280,14 @@ async function matCompare(map) {
   const s = matState(map), D = s.data; if (!D || map !== FVMAP) return null;
   const per = new Map();
   (D.emitters || []).forEach((em) => {
-    const items = D.materials.find((m) => m.emitter === em.i && m.branch_of == null)?.stages?.[0]?.items || [];
+    const items = D.materials.find((m) => matEmHas(m, em.i) && m.branch_of == null)?.stages?.[0]?.items || [];
     items.forEach((it) => {
       const R = matRoute(D, em, it, D.cfg?.item_routes?.[em.key]?.[it], items, map.L.parts);
       let cur = it;
       R.stops.forEach((st) => {
         if (st.what && st.kind !== "sort") cur = st.what;
         if (st.kind !== "sort" || /Turntable/i.test(map.L.parts[st.part]?.prefab || "")) return;
-        const e = per.get(st.part) || { part: st.part, name: st.name, br: [], st: [], codes: new Set() };
+        const e = per.get(st.part) || { part: st.part, key: st.key || String(st.part), name: st.name, br: [], st: [], codes: new Set() };
         (st.ch === "branch" ? e.br : e.st).push(cur);
         if (st.ch === "branch") { const c = matVisionCode(cur); if (c != null) e.codes.add(c); }
         per.set(st.part, e);
@@ -956,14 +1295,15 @@ async function matCompare(map) {
     });
   });
   let info = null; try { info = await window.pywebview.api.sort_info(); } catch (e2) { /* 없음 */ }
-  const out = [];
+  const out = [], base = matSortBase(s.path) || {};
   for (const e of per.values()) {
     const pt = info?.ok ? info.points.find((p) => p.part === e.part) : null;
     const lad = !pt ? "(래더 정보를 못 읽음 — 프로젝트를 여세요)" : pt.used ? (pt.text || "조건 없음") + ` — ${pt.used.label}` : "래더가 이 분류기를 쓰지 않음";
     const vals = (pt?.simple?.values || []).map(Number).sort((a, b) => a - b), want = [...e.codes].sort((a, b) => a - b);
     const mixed = /D7\d\d/.test(JSON.stringify(pt?.extra_conds || [])) || /D7\d\d/.test(pt?.text || "");
-    const same = pt?.used && !mixed && want.length === vals.length && want.every((v, k) => v === vals[k]);
-    out.push({ ...e, lad, ok: !!same, mixed });
+    const kept = base[e.key] === want.join();                  // 래더에 맞춰 둔 그대로(조건이 색이 아니어도 지금 공정과 같다)
+    const same = kept || (pt?.used && !mixed && want.length === vals.length && want.every((v, k) => v === vals[k]));
+    out.push({ ...e, lad, ok: !!same, mixed: mixed && !kept });
   }
   s.compare = out; matPanel(map);
   return out;
@@ -980,7 +1320,7 @@ function matFlowText(map) {
   const pn = (i) => ((P[i]?.tags?.[0]?.name || P[i]?.prefab || "?").split(" | ")[0]);
   const rows = ["[사용자가 배치도에서 정한 재료 흐름 — 이대로 돌게 할 것]"];
   (D.emitters || []).forEach((em) => {
-    const items = D.materials.find((m) => m.emitter === em.i && m.branch_of == null)?.stages?.[0]?.items || [];
+    const items = D.materials.find((m) => matEmHas(m, em.i) && m.branch_of == null)?.stages?.[0]?.items || [];
     if (!items.length) return;
     rows.push(`\n■ Emitter '${em.name}' — 내보내는 재료: ${items.join(", ")}`);
     items.forEach((it) => {
@@ -994,7 +1334,9 @@ function matFlowText(map) {
         else if (st.kind === "machine") rows.push(`    · 가공기 ${st.name}: ${st.op === "lid" ? "Product Lid" : "Product Base"}로 가공${what}`);
         else if (["join", "combine", "load"].includes(st.kind)) { const j = D.cfg?.joins?.[st.key]; rows.push(`    · 집게 ${st.name}: ${st.kind === "load" ? "팔레트에 싣기" : "결합"}${j?.with ? ` — 함께 할 재료: ${j.with.split("|").slice(1).join("|")}` : ""}${what}`); }
         else if (st.kind === "picker") rows.push(`    · 집게 ${st.name}: 쓰지 않음`);
-        else if (st.kind === "store") rows.push(`    · 창고 ${st.name}: 적재`);
+        else if (st.kind === "store") rows.push(`    · 창고 ${st.name}: 적재${st.split ? ` (어느 창고일지는 창고 분류 지점이 정한다 — ${st.split})` : ""}${st.ladder ? " (지금 래더의 창고 분류 기준대로)" : ""}${st.picked ? " (사용자가 이 재료를 이 창고에 넣기로 정함 — 창고 분류 규칙은 앱이 이미 맞췄다)" + (st.via?.length > 1 ? ` — 가는 길(배치에서 맞닿은 설비를 따라 찾은 것, 차례대로): ${st.via.join(" → ")}. 이 설비들을 거치는 단계(받기 → 턴테이블이면 가운데에서 멈춘 뒤 돌리기 → 다음 설비로 → 도크 → 크레인이 칸에 넣기)를 gxw_units로 그 설비의 센서·출력을 보고 설계에 넣고, 다른 재료가 같은 턴테이블을 쓰는 줄과 겹치지 않게(한쪽이 쉬는 동안에만 시작) 맞춘 뒤 돌려서 확인할 것` : st.nopath ? " — **배치에서 그 창고의 도크까지 맞닿아 이어진 컨베이어·턴테이블을 찾지 못했다**: 억지로 짜지 말고 무엇을 어디에 놓아야 이어지는지 보고할 것" : " — 길이 이미 그 도크를 지난다") : ""}`);
+        else if (st.kind === "storeoff" && st.picked) rows.push(`    · 창고: 적재하지 않음 (사용자가 정함 — 이 재료는 창고에 넣지 않고 지나가게)`);
+        else if (st.ghost) { /* 창고 곁을 안 지나는 길 — 적을 것 없음 */ }
         else if (st.kind === "storeoff") rows.push(`    · 창고 ${st.name}: 그냥 지나감`);
         else if (st.kind === "end") rows.push(`    · 끝: ${st.name}(Remover)`);
         else if (st.kind === "stop") rows.push(`    · 길이 ${st.name}에서 끝남(이어질 곳을 사용자가 아직 안 그림)`);
@@ -1019,15 +1361,18 @@ async function matKeepRunning(map, quiet = true) {             // 흐름도의 �
 }
 async function matApply(map) {
   const s = matState(map); if (!s.data) return;
+  matLadFirst(s.path, false);                                  // 이제부터는 흐름도가 기준(사용자가 [이 흐름대로 래더 맞추기]를 눌렀다)
   let sorted = "";
   if (map === FVMAP) await matKeepRunning(map, false);        // 흐름도의 벨트·분류기 구동은 늘 돌게(앱이 먼저)
-  if (map === FVMAP && s.focusEm) {                           // 분류기는 앱이 먼저 래더에 넣는다(비전 값 조건)
+  if (map === FVMAP) {                                        // 분류기는 앱이 먼저 래더에 넣는다(비전 값 조건 — 모든 Emitter의 재료)
     s.sortSig = null;
     try { await matApplySorts(map, true); } catch (e) { /* 아래 AI가 */ }
     sorted = "\n\n(앱이 이미 넣은 것: 분류기 조건을 위 흐름대로 비전 센서 값으로 넣었다 — 바꾸지 말고 그대로 쓸 것)";
   }
   let cmpText = ""; try { cmpText = matCompareText(await matCompare(map)); } catch (e) { /* 없음 */ }
-  const goal = matFlowText(map) + cmpText + sorted + "\n(앱이 이미 한 것: 흐름도 위의 컨베이어·분류기 구동 가운데 아무 데서도 켜지 않던 것을 cont_outs에 넣어 늘 돌게 했다 — 흐름도 위의 벨트·분류기를 이유 없이 세우지 말 것. 서는 것은 공정(설비에서 일함)·병목(다음 자리가 참)일 때만)" + "\n\n할 일: 위 흐름대로 공장이 실제로 돌게 설계·래더를 고친다(gxw_design_get으로 지금 줄을 읽고 gxw_design_apply로 고침). "
+  if (s.sortAsk?.length) cmpText += "\n\n■ 앱이 바로 넣지 못한 분류기(지금 래더가 색이 아닌 조건으로 움직이거나 쓰지 않는다 — 흐름도대로 고칠 것):\n" + s.sortAsk.join("\n\n");
+  const storeAsk = s.storeAsk ? "\n\n■ 적재할 창고(앱이 창고 분류 규칙으로 바로 넣지 못한 것):\n" + s.storeAsk : ""; s.storeAsk = "";
+  const goal = matFlowText(map) + cmpText + storeAsk + sorted +"\n(앱이 이미 한 것: 흐름도 위의 컨베이어·분류기 구동 가운데 아무 데서도 켜지 않던 것을 cont_outs에 넣어 늘 돌게 했다 — 흐름도 위의 벨트·분류기를 이유 없이 세우지 말 것. 서는 것은 공정(설비에서 일함)·병목(다음 자리가 참)일 때만)" + "\n\n할 일: 위 흐름대로 공장이 실제로 돌게 설계·래더를 고친다(gxw_design_get으로 지금 줄을 읽고 gxw_design_apply로 고침). "
     + "재료마다 적힌 설비 차례대로 그 설비를 켜고 · 분류기는 적힌 대로(갈래로 보내는 재료만 그쪽으로) · 가공기는 적힌 것으로 · 결합 지점은 적힌 상대와 결합 · 창고는 적재 · 끝까지 가게. "
     + "사용자가 직접 그린 길은 사용자가 정한 것이니 그대로 따른다(설비가 이어져 있지 않아 못 가면 억지로 짜지 말고 무엇이 막는지 보고). 고친 뒤 gxw_start로 처음부터 돌려 재료가 적힌 대로 가는지 화면으로 확인하고 보고.";
   if (map === SCMAP) {
@@ -1049,7 +1394,11 @@ document.addEventListener("click", (e) => {
   if (t.closest("[data-mffold]")) { lsSet("gx_sc_mf_fold", lsGet("gx_sc_mf_fold") === "1" ? "0" : "1"); matPanel(map); return; }
   const sel = t.closest("[data-mfsel]"); if (sel) { const v = sel.dataset.mfsel || null; s.sel = s.sel === v ? null : v; matPaint(map); return; }
   if (t.closest("[data-mfdraw]")) { s.draw = !s.draw; matPaint(map); if (s.draw) toast("설비를 눌러 다른 설비까지 끌어 놓으면 선이 그어집니다(그은 선을 누르면 지움)", false, 4000); return; }
-  if (t.closest("[data-mfapply]")) { matApply(map); return; }
+  if (t.closest("[data-mfapplynow]")) { clearTimeout(s.syncTimer); s.sync = { ai: !!s.sync?.ai, auto: true, running: false }; matSyncRun(map); return; }
+  if (t.closest("[data-mfsyncnow]")) { if (s.sync) { s.sync.auto = true; matSyncRun(map); } return; }
+  if (t.closest("[data-mfsyncx]")) { clearTimeout(s.syncTimer); s.sync = null; matPanel(map); return; }
+  const as = t.closest("[data-mfautosync]"); if (as) { lsSet("gx_mf_autosync", as.checked ? "1" : "0"); if (s.sync && !s.sync.running) { clearTimeout(s.syncTimer); s.sync.auto = as.checked; if (as.checked) s.syncTimer = setTimeout(() => matSyncRun(map), 1500); } matPanel(map); return; }
+  if (t.closest("[data-mfapply]")) { clearTimeout(s.syncTimer); s.sync = null; matApply(map); return; }
   const op = t.closest("[data-mfop]"); if (op) { const [k, o] = op.dataset.mfop.split(":"); const n = s.data?.nodes[+k]; if (n?.key) { const c = matCfg(map); c.ops ||= {}; c.ops[n.key] = o; matSave(map, c); } return; }
   if (t.closest("[data-mfshipadd]")) { s.openGrp = "ship"; const st = (s.data?.places || []).find((x) => x.kind === "store"); if (!st) return; const c = matCfg(map); c.ships ||= [];
     const to = (s.data.places || []).find((x) => x.key !== st.key && x.kind === "remover") || (s.data.places || []).find((x) => x.key !== st.key);
@@ -1065,7 +1414,8 @@ document.addEventListener("click", (e) => {
   if (t.closest("[data-mfitemauto]")) { const c = matCfg(map); delete c.item_routes?.[s.focusEm]?.[s.item]?.["@path"]; matSave(map, c); return; }
   const ok2 = t.closest("[data-mfopk]"); if (ok2) { const [key, o] = ok2.dataset.mfopk.split(":"); const c = matCfg(map); c.ops ||= {}; c.ops[key] = o; matSave(map, c); return; }
   const sc = t.closest("[data-mfsortch]");
-  if (sc) { const [key, ch] = sc.dataset.mfsortch.split(":"), c = matCfg(map); c.item_routes ||= {}; const r0 = ((c.item_routes[s.focusEm] ||= {})[s.item] ||= {}); r0[key] = ch; matSave(map, c); return; }
+  if (t.closest("[data-mffitlad]")) { matFitToLadder(map); return; }
+  if (sc) { const [key, ch] = sc.dataset.mfsortch.split(":"), c = matCfg(map); matLadFirst(s.path, false); c.item_routes ||= {}; const r0 = ((c.item_routes[s.focusEm] ||= {})[s.item] ||= {}); r0[key] = ch; matSave(map, c); return; }
   const go = t.closest("[data-mfgo]"); if (go && !t.closest("button, select")) { map.select?.(+go.dataset.mfgo, true); return; }
   const di = t.closest("[data-mfdelitem]");
   if (di) { const e = (s.data.emitters || []).find((x) => x.key === s.focusEm), c0 = di.dataset.mfdelitem; if (e) { s.item = null; matEmitterItems(map, e.key, (e.parts || []).filter((x) => x !== c0), (e.bases || []).filter((x) => x !== c0)); } return; }
@@ -1131,6 +1481,7 @@ document.addEventListener("change", (e) => {
   if (matState(map).edit && t.matches("[data-mfeitem]")) { matState(map).edit.item = t.value; return; }
   const ai = t.closest("[data-mfadditem]");
   if (ai && ai.value) { const s = matState(map), e = (s.data.emitters || []).find((x) => x.key === ai.dataset.mfadditem); if (e) { const n = ai.value; s.item = (s.data.item_names || {})[n] || s.item; matEmitterItems(map, e.key, [...(e.parts || []), n], [...(e.bases || [])]); } return; }
+  if (t.matches("[data-mfstore]")) { matStoreSet(map, t.value); return; }
   const jw = t.closest("[data-mfjwith]");
   if (jw) { const c = matCfg(map), key = jw.dataset.mfjwith; c.joins ||= {};
     if (!jw.value) delete c.joins[key]; else c.joins[key] = { op: c.joins[key]?.op || c.ops?.[key] || ((matState(map).data.equip || []).find((q) => q.key === key) && /pallet|gantry/i.test((matState(map).data.equip || []).find((q) => q.key === key).name) ? "move" : "combine"), with: jw.value };

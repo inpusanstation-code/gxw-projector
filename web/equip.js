@@ -8,7 +8,22 @@
         align = 자리 맞추기(틈 · 중심 줄 어긋남 · 푸셔 같은 설비의 자리 — Api.align_plan / align_apply → Factory IO 다시 열기)
    색은 CSS 토큰만(app.css .eq-*). */
 const EQ = { tab: "trig", info: null, sets: {}, plan: null, multi: null };
-const EQ_TABS = [["trig", "움직이는 조건"], ["sort", "설비별 분류 · 동작"], ["multi", "여러 곳으로 나누기"], ["stk", "창고 칸"], ["tpl", "공정 복사"], ["scene", "Factory IO 설정"], ["align", "자리 맞추기"]];
+const EQ_TABS = [["trig", "설비마다"], ["sort", "설비마다"], ["multi", "여러 곳으로 나누기"], ["stk", "창고 칸"], ["pace", "투입 속도"], ["scene", "부품 · 센서"], ["align", "자리 맞추기"], ["tpl", "공정 복사"]];
+/* 위 탭은 하는 일 넷 + 가끔 쓰는 것 하나(사용자: "너무 난잡하고 가독성도 떨어지고 … 기능 카테고리 통합해서 필요한 주요 기능 위주로 정리") — 예전의 탭 일곱은 묶음 안의 작은 탭으로.
+   [묶음 이름, 한 줄 설명, 그 안의 탭들] — 탭 열쇠(EQ.tab · data-eqtab · data-eqpane)는 예전 그대로라 다른 파일·AI 도구(gxw_app_view open: equip)는 그대로 먹는다. */
+const EQ_GROUPS = [
+  ["동작 조건", "설비마다 무엇이 켜고 끄는지", ["trig"]],
+  ["분류", "무엇을 어디로 보낼지", ["sort", "multi"]],
+  ["창고", "칸 번호 · 넣기 · 꺼내기", ["stk"]],
+  ["Factory IO", "투입 속도 · 부품 · 설비 자리", ["pace", "scene", "align"]],
+  ["공정 복사", "잘 도는 공정을 다른 곳에", ["tpl"]],
+];
+const eqGroupOf = (tab) => EQ_GROUPS.find((g) => g[2].includes(tab)) || EQ_GROUPS[0];
+function eqNavHTML(tab) {
+  const cur = eqGroupOf(tab), name = Object.fromEntries(EQ_TABS);
+  return EQ_GROUPS.map((g) => `<button data-eqtab="${g === cur ? tab : (EQ.last?.[g[0]] || g[2][0])}" class="${g === cur ? "on" : ""}${g[0] === "공정 복사" ? " eq-minor" : ""}" title="${g[1]}">${g[0]}</button>`).join("")
+    + (cur[2].length > 1 ? `<div class="eq-seg">${cur[2].map((k) => `<button data-eqtab="${k}" class="${k === tab ? "on" : ""}">${name[k]}</button>`).join("")}<span>${cur[1]}</span></div>` : "");
+}
 const PART_KO = { BoxS: "상자 소", BoxM: "상자 중", BoxL: "상자 대", PalletizingBox: "적재 상자", RawMaterialBlue: "원료 파랑", RawMaterialGreen: "원료 초록", RawMaterialMetal: "원료 금속",
   ProductBaseBlue: "베이스 파랑", ProductBaseGreen: "베이스 초록", ProductBaseMetal: "베이스 금속", ProductLidBlue: "뚜껑 파랑", ProductLidGreen: "뚜껑 초록", ProductLidMetal: "뚜껑 금속",
   StackableBox: "쌓는 상자", Pallet: "팔레트", SquarePallet: "정사각 팔레트" };
@@ -16,7 +31,7 @@ const EQ_TEST = { bit: [["on", "켜지면"], ["off", "꺼지면"]], num: [["=", 
 const eqShort = (n) => String(n || "").split(" | ").pop();
 
 function eqTabsHTML() {
-  return `<nav class="eq-tabs">` + EQ_TABS.map(([k, t]) => `<button data-eqtab="${k}" class="${k === EQ.tab ? "on" : ""}">${t}</button>`).join("") + `</nav>`;
+  return `<nav class="eq-tabs">` + eqNavHTML(EQ.tab) + `</nav>`;
 }
 function eqPanesHTML() { return EQ_TABS.filter(([k]) => k !== "sort").map(([k]) => `<div class="eq-pane" data-eqpane="${k}" hidden></div>`).join(""); }
 async function eqInfo(force) {
@@ -26,15 +41,74 @@ async function eqInfo(force) {
 function eqAfter() { EQ.info = null; eqShow(EQ.tab); }            // sortOpen이 창을 다시 그린 뒤
 async function eqShow(tab) {
   const d = $("#sortDlg"); if (!d) return;
-  EQ.tab = tab;
-  $$("[data-eqtab]", d).forEach((b) => b.classList.toggle("on", b.dataset.eqtab === tab));
+  if (!EQ_TABS.some(([k]) => k === tab)) tab = "trig";
+  EQ.tab = tab; (EQ.last ||= {})[eqGroupOf(tab)[0]] = tab;      // 묶음마다 마지막에 보던 작은 탭을 기억
+  const nav = $(".eq-tabs", d); if (nav) nav.innerHTML = eqNavHTML(tab);
+  d.classList.toggle("eq-wide", tab === "trig" || tab === "sort");      // 동작 조건 · 분류 = 배치도 — 창을 넓고 높게
+  if (tab === "sort") await eqSortMap();
   $$("[data-eqpane]", d).forEach((p) => { p.hidden = p.dataset.eqpane !== tab; });
-  if (tab === "trig") await eqTrigRender();                     // trig.js — 설비마다 무엇이 켜고 끄는가 · 투입 속도
+  if (tab === "pace" && typeof eqPaceRender === "function") await eqPaceRender();      // trig.js — 투입 속도(원료 Emitter 간격)
+  if (tab === "trig") await eqTrigRender();                    // trig.js — 설비마다 무엇이 켜고 끄는가 · 투입 속도
   if (tab === "multi") await eqMultiRender();
   if (tab === "stk" && typeof stkRender === "function") await stkRender();       // stackerui.js — 창고 칸 번호 · 칸 표 · 구역 · 넣기/꺼내기
   if (tab === "tpl" && typeof tplRender === "function") await tplRender();       // tplui.js — 공정 템플릿: 배우기 · 입히기 · 키우기
   if (tab === "scene") await eqSceneRender();
   if (tab === "align") await eqAlignRender();
+}
+/* ───────── 분류 · 설비마다 = 배치도(사용자: 카드가 길게 늘어선 화면 — "여기도 배치도 구도 활용해서 직관적이게") ─────────
+   sortOpen(items.js)이 그린 카드들은 그대로 두고(달라진 카드 세기·[적용] 하나가 그것을 읽는다) 자리만 옮긴다: 왼쪽 배치도 · 오른쪽에는 고른 설비의 카드 하나(안 골랐으면 분류 설비 목록).
+   배치도: 분류 설비 = 파란 테(설계가 안 쓰면 빨간 점선) · 고른 설비의 기준 센서 = 보라 고리 '기준' · 고를 수 있는 센서 = 굵은 테 — **그 센서를 배치도에서 누르면 기준 센서가 바뀐다**. */
+const SORTM = { sel: null, svg: null, map: null, stamp: null };
+async function eqSortMap() {
+  const d = $("#sortDlg"), pane = d && $('[data-eqpane="sort"]', d), list = pane && $(".so-list", pane); if (!list || !SORT.pts?.length) return;
+  if (!$(".tg-wrap", pane)) {
+    const lay = await api("project_layout"); if (!lay?.ok || !lay.layout?.parts?.length || $(".tg-wrap", pane)) return;      // 배치가 없으면 예전 카드 목록 그대로
+    const wrap = document.createElement("div"); wrap.className = "tg-wrap so-wrap";
+    wrap.innerHTML = `<div class="tg-mapbox"><div class="tg-legend"><span class="lg eq">분류 설비</span><span class="lg bad">설계가 아직 안 씀</span><span class="lg cand">고를 수 있는 센서</span><span class="lg ask">지금 기준 센서</span>`
+      + `<span class="grow"></span><button class="pane-btn" data-sofit title="배치도 전체가 보이게">전체</button></div></div><aside class="tg-side so-side"><button class="pane-btn so-back" data-sopick="">← 분류 설비 목록</button><div class="so-index"></div></aside>`;
+    list.before(wrap); $(".so-side", wrap).append(list);
+    if (!SORTM.svg) {
+      SORTM.svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); SORTM.svg.setAttribute("class", "sc-map tg-map");
+      SORTM.map = new LayoutMap(SORTM.svg, { onPart: (i) => eqSortMapPick(i), onBlank: () => { SORTM.sel = null; eqSortPaint(); } });
+      const draw = SORTM.map.render.bind(SORTM.map); SORTM.map.render = () => { draw(); eqSortPaint(); };
+    }
+    $(".tg-mapbox", wrap).prepend(SORTM.svg);
+    pane.classList.add("tg-mapmode", "so-mapmode");
+    const w = $(".wh-desc", pane); if (w) w.innerHTML = `배치도에서 <b>분류 설비를 누르면</b> 그 설비의 기준이 오른쪽에 뜹니다. 기준 센서는 <b>배치도에서 눌러</b> 바꿀 수 있고, 다 바꾼 뒤 맨 아래 [적용] 하나로 넣습니다.`;
+    if (SORTM.stamp !== lay.stamp || SORTM.map.L?.parts?.length !== lay.layout.parts.length) { SORTM.stamp = lay.stamp; SORTM.map.set({ ...lay.layout, cameras: [] }); return; }      // set → render → eqSortPaint
+  }
+  eqSortPaint();
+}
+function eqSortMapPick(i) {
+  const pt = SORT.pts.find((p) => p.part === i);
+  if (pt) { SORTM.sel = i; eqSortPaint(); return; }
+  const cur = SORT.pts.find((p) => p.part === SORTM.sel), part = SORTM.map.L.parts[i];      // 고른 설비가 있으면: 누른 것이 그 설비의 센서 후보인가
+  const s = cur && cur.sensors.find((x) => part.tags.some((t) => t.device === x.dev));
+  if (!s) { if (cur && part.tags.some((t) => t.table === "inputs" || t.table === "input_registers")) toast("이 센서는 그 설비에서 5 m 넘게 떨어져 있어 기준으로 고를 수 없습니다", true, 3500); return; }
+  const sel = $(`#sortDlg .so-list [data-sopart="${cur.part}"] [data-sodev]`); if (!sel) return;
+  sel.value = s.dev; sel.dispatchEvent(new Event("change", { bubbles: true }));
+  toast(`기준 센서: ${s.name || s.dev}`, false, 2500);
+}
+function eqSortPaint() {
+  const d = $("#sortDlg"), pane = d && $('[data-eqpane="sort"].so-mapmode', d), map = SORTM.map; if (!pane || !map?.L) return;
+  if (!SORT.pts.some((p) => p.part === SORTM.sel)) SORTM.sel = null;
+  const cur = SORT.pts.find((p) => p.part === SORTM.sel), by = Object.fromEntries(SORT.pts.map((p) => [p.part, p]));
+  const card = (p) => $(`.so-list [data-sopart="${p.part}"]`, pane);
+  $$(".so-list [data-sopart]", pane).forEach((c) => c.classList.toggle("so-cur", +c.dataset.sopart === SORTM.sel));
+  $(".so-list", pane).hidden = !cur; $(".so-back", pane).hidden = !cur;
+  const idx = $(".so-index", pane); idx.hidden = !!cur;
+  if (!cur) idx.innerHTML = `<div class="tg-lh">분류 설비 ${SORT.pts.length}대<small>배치도나 아래 줄을 누르면 그 설비의 기준을 정합니다</small></div>` + SORT.pts.map((p) => {
+    const c = card(p), dirty = c && (sortSimpleDirty(c) || eqRtDirty(c)), off = p.unwired || !p.used;
+    return `<button class="tg-li${off ? " bad" : ""}" data-sopick="${p.part}"><b>${esc(p.name)}</b><em>${esc(p.kind)}</em>${dirty ? "<i>바꿈</i>" : SORT.applied?.[p.part] ? "<i>✔ 적용함</i>" : ""}<span>${esc(off ? "설계가 아직 이 설비를 쓰지 않습니다" : p.text || "조건 없음")}</span></button>`; }).join("");
+  const dev = cur && $("[data-sodev]", card(cur))?.value, cand = new Set(), foc = [], tx = [];
+  if (cur) cur.sensors.forEach((s) => { const q = map.partOf(s.dev); if (!q) return; cand.add(q.i); if (s.dev === dev && !foc.includes(q.i)) { foc.push(q.i); tx.push("기준"); } });
+  $$(".part", map.svg).forEach((el) => {
+    const i = +el.dataset.part, p = by[i];
+    el.classList.toggle("tg-eq", !!p && !(p.unwired || !p.used)); el.classList.toggle("tg-bad", !!p && (p.unwired || !p.used));
+    el.classList.toggle("tg-cand", cand.has(i)); el.classList.toggle("tg-dim", !p && !cand.has(i));
+  });
+  if (cur) map.select(cur.part); else map.clear();
+  map.setFocus(foc, tx);
 }
 async function eqOpen(tab) { EQ.tab = tab || EQ.tab; await sortOpen(); }
 
@@ -293,6 +367,8 @@ async function eqGoPart(i) {
 document.addEventListener("click", async (e) => {
   const d = e.target.closest("#sortDlg"); if (!d) return;
   const tab = e.target.closest("[data-eqtab]"); if (tab) { eqShow(tab.dataset.eqtab); return; }
+  const sp = e.target.closest("[data-sopick]"); if (sp) { SORTM.sel = sp.dataset.sopick === "" ? null : +sp.dataset.sopick; eqSortPaint(); if (SORTM.sel != null) SORTM.map?.select(SORTM.sel, true); return; }
+  if (e.target.closest("[data-sofit]")) { SORTM.map?.fit(); return; }
   const go = e.target.closest("[data-eqgo]"); if (go) { eqGoPart(+go.dataset.eqgo); return; }
   if (e.target.closest("[data-eqsetsave]")) { eqSetSave(); return; }
   if (e.target.closest("[data-alre]")) { eqAlignRender(); return; }
@@ -303,6 +379,8 @@ document.addEventListener("click", async (e) => {
   if (card && e.target.closest(".eq-rt")) eqRtClick(e, card);
 });
 document.addEventListener("change", (e) => {
+  // 기준 센서를 바꿨다 → 배치도의 고리도 · 바꾼 수도(그 select는 카드가 조건 칸을 다시 그리며 이미 떼어졌다 — 조상으로 찾지 않는다)
+  if (e.target.hasAttribute?.("data-sodev")) { setTimeout(() => { sortDirtyPaint(); eqSortPaint(); }, 0); return; }
   if (!e.target.closest("#sortDlg")) return;
   if (eqSetChange(e)) return;
   const w = e.target.closest("[data-wait]"); if (w) { eqWaitRead(w); return; }

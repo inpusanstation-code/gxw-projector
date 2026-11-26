@@ -2,7 +2,7 @@
    ① 가져오기 → ② 래더 → ③ 공장 연결 → ④ AI와 QA → ⑤ 완성·설명
    시작하는 길 셋(csv · gxw · scene)은 ①과 ②의 안내만 다르고 그 뒤는 같다.
    단계마다 화면 하나 + 안내 한 줄(#flowHint) + 파란 [다음] 하나. 지난 단계는 눌러서 돌아간다.
-   GX Works2 모양의 메뉴·도구 모음·내비게이션·워치는 '전문가 모드'(설정 expert)에서만 보인다 — 기능은 그대로다. */
+   화면은 하나 — GX Works2 모양의 메뉴·도구 모음도 늘 보인다(전문가 모드는 없앴다). */
 const FLOW = { step: 1, saved: { done: {} }, sig: "" };
 const FLOW_STEPS = [[1, "가져오기"], [2, "래더"], [3, "공장 연결"], [4, "AI와 QA"], [5, "완성 · 설명"]];
 const FLOW_VIEW = { 1: "home", 2: "ladder", 3: "link", 4: "ladder", 5: "done" };
@@ -49,7 +49,6 @@ function flowPaint() {
   const f = $("#flFile");
   f.textContent = has ? P.proj.title.split("/")[0].trim() : "";
   f.title = has ? P.proj.path : "";
-  $("#flExpert").classList.toggle("on", !!S.settings.expert);
   flowHint();
 }
 function flowHint() {
@@ -252,26 +251,9 @@ $(".dn-save").addEventListener("click", (e) => {
   if (b.dataset.dnsave === "gxw") $("#gxwExport").click(); else exportAs(b.dataset.dnsave);
 });
 
-/* ---------------- 전문가 모드: GX Works2 모양의 틀을 보이거나 숨긴다 ---------------- */
-const FL_MOVE = ["#runBtn", "#whSortTb", "#tutorBtn", "#updBtn", "#guideBtn", "#settingsBtn"];   // 단순 모드에서 단계 막대 오른쪽으로 옮겨 오는 단추
-function applyExpert() {
-  const ex = !!S.settings.expert;
-  document.body.classList.toggle("simple", !ex);
-  for (const sel of FL_MOVE) {
-    const el = $(sel); if (!el) continue;
-    if (!ex && el.parentElement.id !== "flRight") {
-      const ph = document.createComment("fl:" + sel); el.before(ph); el._flPh = ph; $("#flRight").append(el);
-    } else if (ex && el._flPh) { el._flPh.replaceWith(el); el._flPh = null; }
-  }
-  $("#flExpert").classList.toggle("on", ex);
-  $("#flExpert").textContent = ex ? "전문가 모드 끄기" : "전문가 모드";
-}
-$("#flExpert").addEventListener("click", async () => {
-  S.settings.expert = !S.settings.expert;
-  applyExpert();
-  await api("save_settings", { expert: S.settings.expert });
-  toast(S.settings.expert ? "전문가 모드 — 메뉴·도구 모음·내비게이션·워치를 모두 보입니다" : "단순 모드 — 단계 막대만 보입니다");
-});
+/* 화면은 하나(사용자: "전문가 모드 구분하는 거 의미 없으니까 없애고 하나로 통일") — 메뉴·도구 모음은 늘 보이고,
+   내비게이션·워치는 예전처럼 닫힌 것이 기본(gx_nav_show·gx_watch_show). 단순/전문가 전환·단추 옮기기는 없앴다. */
+function applyExpert() { document.body.classList.remove("simple"); }
 
 /* ---------------- 앱의 기존 함수에 단계를 잇는다 ---------------- */
 const flowShow = show;                                       // 단계를 바꾸지 않고 화면만

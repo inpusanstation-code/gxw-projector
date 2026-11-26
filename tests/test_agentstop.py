@@ -31,3 +31,23 @@ def test_halt_kills_the_whole_tree_and_stops_at_once(tmp_path):
     time.sleep(1.0)
     assert marker.read_text() == before                             # 밑의 일꾼도 멈췄다(예전 p.kill()은 cmd만 죽여 계속 돌았다)
     assert a.proc.poll() is not None
+
+
+def test_manual_fix_halts_the_running_agent_itself():
+    """직접 위치 보정·설비 옮기기는 하던 AI를 앱이 멈춘다(사용자가 [멈추기]를 따로 누르지 않게)"""
+    import types
+    import app
+
+    class Fake:
+        state = "running"
+        halted = 0
+
+        def halt(self):
+            self.halted += 1
+
+    a = Fake()
+    me = types.SimpleNamespace(_agent=a)
+    assert app.Api._halt_agent(me) is True
+    assert a.halted == 1 and a.state == "stopped"
+    assert app.Api._halt_agent(me) is False and a.halted == 1
+    assert app.Api._halt_agent(types.SimpleNamespace()) is False

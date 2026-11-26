@@ -226,3 +226,13 @@ def test_parallel_lines_run_their_own_step_counters_at_the_same_time(scene):
                       ({**spec, "lines": [{"steps": spec["steps"]}] * (flowgen.LINE_MAX + 1)}, f"{flowgen.LINE_MAX}개")):
         with pytest.raises(flowgen.SpecError, match=word):
             flowgen.normalize(bad, scene)
+
+
+def test_main_cond_always_returns_a_leaf():
+    """넘어가는 조건이 '또는'(구역 잠금의 '길이 빌 때까지')이어도 대표 조건에는 장치가 있다 — 상황판이 c["dev"]를 읽는다"""
+    import flowgen
+    a = {"type": "any", "conds": [{"type": "cmp", "dev": "D520", "op": "<", "value": 2}, {"type": "cmp", "dev": "D520", "op": ">", "value": 4}]}
+    assert flowgen.main_cond(a)["dev"] == "D520"
+    b = {"type": "all", "conds": [a, {"type": "on", "dev": "X1"}]}
+    assert flowgen.main_cond(b) == {"type": "on", "dev": "X1"}
+    assert flowgen.main_cond({"type": "time", "sec": 1}) == {"type": "time", "sec": 1} and flowgen.main_cond(None) is None

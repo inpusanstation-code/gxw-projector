@@ -58,7 +58,21 @@ function mapFloatDrag(w) {
 }
 
 document.addEventListener("click", (e) => {
-  if (e.target.closest("#fvMapPop2")) { mapFloat(!MAPF.on); return; }
-  if (e.target.closest("[data-mapfback]")) mapFloat(false);
+  if (e.target.closest("#fvMapPop2")) { const on = !MAPF.on; mapFloat(on); if (!on) mapFloatRestore(); return; }
+  if (e.target.closest("[data-mapfback]")) { mapFloat(false); mapFloatRestore(); return; }
+  /* 화면 머리 줄의 [⧉ 배치도 크게](사용자: "화면 전체보기 창에서 배치도 전체보기(floating box) 버튼도 나오게") —
+     배치도를 꺼 두고 화면만 크게 보고 있어도 바로 떠 있는 큰 배치도로. 닫으면 꺼 두었던 상태로 돌아간다. */
+  if (e.target.closest("#fvMapFloatBtn")) {
+    if (MAPF.on) { mapFloat(false); mapFloatRestore(); return; }
+    const box = $("#fvMapBox");
+    MAPF.wasHidden = !!box?.hidden;
+    if (MAPF.wasHidden && typeof fvMapToggle === "function") fvMapToggle(true);
+    mapFloat(true);
+  }
 });
+function mapFloatRestore() {                                   // 꺼 두었던 배치도는 제자리로 돌아온 뒤 다시 끈다
+  if (MAPF.wasHidden && typeof fvMapToggle === "function") fvMapToggle(false);
+  MAPF.wasHidden = false;
+}
+setInterval(() => { const b = $("#fvMapFloatBtn"); if (b) { b.classList.toggle("on", MAPF.on); b.textContent = MAPF.on ? "⧉ 배치도 제자리로" : "⧉ 배치도 크게"; } }, 500);
 setInterval(mapFloatBtn, 1000); mapFloatBtn();

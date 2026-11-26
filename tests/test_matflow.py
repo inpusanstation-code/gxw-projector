@@ -89,3 +89,13 @@ def test_locked_emitter_skipped_by_pace(tmp_path):
                     {"kind": "emitter", "key": "k6", "id": "E2", "parts": ["BoxM"], "values": {"UpTo": "0", "MinTimeToEmit": "10", "MaxTimeToEmit": "10"}}]}
     matflow.mark_locked(st, tmp_path, "S.factoryio")
     assert [e["id"] for e in pace.raw_emitters(st)] == ["E2"]      # 사용자가 정한 E1은 자동 맞추기에서 빠진다
+
+
+def test_store_choice_survives_save(tmp_path):
+    """재료마다 고른 창고(@store)가 저장 뒤에도 그대로 — 예전엔 "main"으로 바뀌어 사라졌다"""
+    import matflow
+    cfg = {"item_routes": {"em": {"Blue Raw Material": {"sorter": "branch", "@path": ["a", "b"], "@store": "crane2"}, "Green Raw Material": {"@store": "none", "@junk": "main"}}}}
+    matflow.save_cfg(tmp_path, "S.factoryio", cfg)
+    got = matflow.load_cfg(tmp_path, "S.factoryio")["item_routes"]["em"]
+    assert got["Blue Raw Material"] == {"sorter": "branch", "@path": ["a", "b"], "@store": "crane2"}
+    assert got["Green Raw Material"] == {"@store": "none"}

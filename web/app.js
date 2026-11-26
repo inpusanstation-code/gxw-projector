@@ -18,14 +18,14 @@ document.addEventListener("click", (e) => { if (e.target.closest("[data-ask]") &
 /* ---------------- 메뉴 막대 (GX Works2처럼: 프로젝트 · 편집 · 보기 · 온라인 · 디버그 · 도구 · 도움말) ---------------- */
 const MENUS = () => [
   ["프로젝트(P)", [
-    ["프로젝트 열기…", "Ctrl+O", () => openFile()],
-    ["Factory IO 장면에서 래더 만들기…", "", () => openSceneDlg()],
-    ["최근 파일", "", () => show("home")],
+    ["불러오기… (하던 작업 · 파일)", "Ctrl+O", () => workOpenList()],
+    ["작업 저장 (래더 · 연결 · 장면 · 설계 · 흐름도 한꺼번에)", "Ctrl+S", () => workSave(false), !P.proj],
+    ["다른 곳에 작업 저장… (USB · 다른 PC로)", "", () => workSave(true), !P.proj],
+    ["사본으로 새 작업 만들기…", "Ctrl+Shift+S", () => saveAs(), !P.proj],
     "-",
-    [".gxw로 저장… (실험)", "", () => $("#gxwExport").click(), !P.proj],
-    ["CSV로 저장 (GX Works2용)…", "", () => exportAs("csv"), !P.proj],
-    ["명령 목록 저장…", "", () => exportAs("txt"), !P.proj],
-    ["글자 래더 저장…", "", () => exportAs("ladder"), !P.proj],
+    ["새로 만들기 — Factory IO 장면에서 래더…", "", () => openSceneDlg()],
+    "-",
+    ["개별 파일로 내보내기… (장면 · .gxw · CSV · Modbus/OPC 설정 …)", "", () => workExportOpen(), !P.proj],
     "-",
     ["설정…", "", () => openSettings()],
   ]],
@@ -43,17 +43,10 @@ const MENUS = () => [
     ["줄 삭제", "Shift+Del", () => LK["shift+delete"](), L.mode !== "write"],
     ["칸 삽입", "Ctrl+Ins", () => LK["ctrl+insert"](), L.mode !== "write"],
     ["칸 삭제", "Ctrl+Del", () => LK["ctrl+delete"](), L.mode !== "write"],
-    ["회로 기호", "F5~F9 (도구 모음)", () => { show("ladder"); setLMode("write"); }, !P.proj],
     "-",
+    ["변환 — 고친 래더를 바로 적용", "F4", () => convertLadder(), !P.proj || !L.changed],
     ["명령어 편집 (글자)", "Ctrl+E", () => { show("il"); openEditor(); }, !P.proj],
     ["찾기", "Ctrl+F", () => findFocus(), !P.proj],
-    ["다음 찾기", "Enter", () => findGo(1), !FIND.q],
-    ["이전 찾기", "Shift+Enter", () => findGo(-1), !FIND.q],
-    ["디바이스 코멘트(I/O 이름)", "", () => show("io"), !P.proj],
-  ]],
-  ["변환(C)", [
-    ["변환 — 고친 래더를 바로 적용", "F4", () => convertLadder(), !P.proj || !L.changed],
-    ["편집본 저장", "Ctrl+S", () => saveLadder(), !P.proj],
   ]],
   ["보기(V)", [
     ["확대", "Ctrl+휠↑", () => setZoom(P.zoom + 0.1)],
@@ -62,11 +55,6 @@ const MENUS = () => [
     "-",
     ["Factory IO 화면 (작은 창)", "", () => fvToggle(), false, !$("#fioView").hidden],
     ["다크 모드", "", () => saveSettings({ theme: document.documentElement.dataset.theme === "dark" ? "light" : "dark" }), false, document.documentElement.dataset.theme === "dark"],
-    ["  · 따뜻한 숯", "", () => saveSettings({ theme: "dark", dark_style: "warm" }), false, document.documentElement.dataset.theme === "dark" && document.documentElement.dataset.dark === "warm"],
-    ["  · 부드러운 회색", "", () => saveSettings({ theme: "dark", dark_style: "gray" }), false, document.documentElement.dataset.theme === "dark" && document.documentElement.dataset.dark === "gray"],
-    ["  · 깊은 밤", "", () => saveSettings({ theme: "dark", dark_style: "navy" }), false, document.documentElement.dataset.theme === "dark" && document.documentElement.dataset.dark === "navy"],
-    ["  · 숲", "", () => saveSettings({ theme: "dark", dark_style: "forest" }), false, document.documentElement.dataset.theme === "dark" && document.documentElement.dataset.dark === "forest"],
-    ["  · 고대비", "", () => saveSettings({ theme: "dark", dark_style: "contrast" }), false, document.documentElement.dataset.theme === "dark" && document.documentElement.dataset.dark === "contrast"],
     ["pymodbus 코드 (래더 옆)", "Ctrl+Shift+P", () => codeToggle(), !P.proj, !$("#codePane").hidden],
     "-",
     ["내비게이션", "", () => togglePane("nav"), false, !$("#navPane").hidden],
@@ -76,14 +64,10 @@ const MENUS = () => [
     [P.state?.running ? "PLC STOP" : "PLC RUN", "F5 · Ctrl+F5", () => setRun(!P.state?.running), !P.proj],
     ["커서의 비트 ON/OFF", "Shift+Enter", () => toggleAtCursor(), !P.proj],
     ["장치 초기화", "", () => $("#resetBtn").click(), !P.proj],
-    "-",
-    ["Factory IO 연결 (Modbus TCP)…", "", () => { show("io"); connTab("modbus"); }],
-    ["OPC UA 서버…", "", () => { show("io"); connTab("opc"); }],
-  ]],
-  ["디버그(B)", [
     ["강제 모두 풀기", "", () => unforceAll(), !P.state?.forced?.length],
-    ["장치 초기화", "", () => $("#resetBtn").click(), !P.proj],
-    ...(S.settings.ai_enabled ? ["-", ["고른 회로 AI 질문", "Alt+Q", () => askRung(), P.sel == null], ["질문 창", "`", () => AskBox.open()]] : []),
+    "-",
+    ["Factory IO 다시 열어 연결 · 실행", "", () => fioRefresh(), !P.proj],
+    ["연결 설정 (Modbus · OPC UA · I/O)…", "", () => show("io")],
   ]],
   ["도구(T)", [
     ["자동 세팅… (연결·I/O 매핑)", "", () => openAutoSetup(), !P.proj],
@@ -93,11 +77,11 @@ const MENUS = () => [
     ["학습용 CSV 만들기…", "", () => $("#trainCsv").click()],
     "-",
     ["AI 연결…", "", () => openSettings("aiConnHead")],
-    ["업데이트 확인…", "", () => openUpdate()],
-    ["설정…", "", () => openSettings()],
   ]],
-  ["해설(L)", [
-    ["AI 해설 패널", "Shift+F1", () => ($("#tutorPane").hidden ? openTutor() : closeTutor()), false, !$("#tutorPane").hidden],
+  ["AI(L)", [
+    ["AI 패널 (해설 · 요청)", "Shift+F1", () => ($("#tutorPane").hidden ? openTutor() : closeTutor()), false, !$("#tutorPane").hidden],
+    ["QA 세션 — 공장을 돌리면서 AI와 고치기", "", () => (QA.on ? qaEnd() : qaStart()), !P.proj, QA.on],
+    ...(S.settings.ai_enabled ? [["고른 회로 AI 질문", "Alt+Q", () => askRung(), P.sel == null], ["질문 창", "`", () => AskBox.open()]] : []),
     "-",
     ["이 래더의 공정 전체", "", () => openTutor("process"), !P.proj],
     ["고른 회로 설명", "Alt+E", () => openTutor("rung"), P.sel == null],
@@ -110,14 +94,11 @@ const MENUS = () => [
     "-",
     ["이해 확인 문제", "", () => openTutor("quiz"), !P.proj],
     "-",
-    ["문제 고치기… (Factory IO에서 본 문제를 AI가 래더에서 고침)", "", async () => { await openTutor(); $("#tutorInput").focus(); }, !P.proj],
-    ["QA 세션 (Factory IO에 붙여 돌리면서 AI와 고치기)", "", () => (QA.on ? qaEnd() : qaStart()), !P.proj, QA.on],
-    ["자동 시운전… (돌려 보고 시작→끝이 될 때까지 AI가 고침)", "", () => trialOpen(), !P.proj],
     ["마지막 수정 되돌리기", "", () => $("#fixUndo").click(), $("#fixUndo").disabled],
   ]],
   ["도움말(H)", [
     ["사용법", "F1", () => $("#guideDlg").showModal()],
-    ["업데이트", "", () => openUpdate()],
+    ["업데이트 확인…", "", () => openUpdate()],
   ]],
 ];
 const MB = { open: null, el: null };
@@ -135,7 +116,10 @@ function openMenu(k) {
 function closeMenu() { MB.el?.remove(); MB.el = null; MB.open = null; $$("#menubar button").forEach((b) => b.classList.remove("open")); }
 $("#menubar").addEventListener("mousedown", (e) => { const b = e.target.closest("[data-mi]"); if (!b) return; e.preventDefault(); MB.open === +b.dataset.mi ? closeMenu() : openMenu(+b.dataset.mi); });
 $("#menubar").addEventListener("mouseover", (e) => { const b = e.target.closest("[data-mi]"); if (b && MB.open != null && MB.open !== +b.dataset.mi) openMenu(+b.dataset.mi); });
-document.addEventListener("mousedown", (e) => { if (MB.el && !e.target.closest(".menu") && !e.target.closest("#menubar")) closeMenu(); });
+// 바깥을 누르면 닫는다 — pointerdown을 캡처 단계에서(배치도 등은 pointerdown에서 preventDefault·stopPropagation을 해 mousedown이 오지 않았다),
+// 그리고 앱이 포커스를 잃을 때도(붙여 둔 Factory IO 진짜 창을 누르면 화면에는 아무 이벤트도 안 온다). 사용자: "바깥 부분을 누르면 자동으로 닫혀야"
+document.addEventListener("pointerdown", (e) => { if (MB.el && !e.target.closest(".menu") && !e.target.closest("#menubar")) closeMenu(); }, true);
+window.addEventListener("blur", () => { if (MB.el) closeMenu(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && MB.el) { closeMenu(); e.stopPropagation(); } }, true);
 
 /* 도구 모음 단추 */
@@ -145,6 +129,18 @@ document.addEventListener("click", (e) => {
   const x = e.target.closest(".toolbar [data-export]");
   if (x) exportAs(x.dataset.export);
 });
+async function saveAs() {                                    // 다른 이름으로 저장 — 지금 래더 + I/O 매핑 + 이어진 장면을 새 프로젝트 파일로, 그 파일로 다시 연다
+  if (!P.proj) { toast("먼저 프로젝트를 여세요", true); return; }
+  if (typeof L !== "undefined" && L.changed && typeof convertLadder === "function" && !(await convertLadder())) return;
+  const r = await api("save_as");
+  if (!r || r.cancel) return;
+  if (!r.ok) { toast(r.error || "저장하지 못했습니다", true, 6000); return; }
+  if (r.saved_as) { loadedProject(r); toast(`다른 이름으로 저장했습니다 — ${r.saved_as} (이제 이 파일로 작업합니다 · I/O 매핑·장면 연결도 같이 옮김)`, false, 7000); }
+  else if (r.project) { refreshProject(r.project); toast("같은 파일이라 편집본으로 저장했습니다"); }
+}
+document.addEventListener("keydown", (e) => {                 // Ctrl+Shift+S = 다른 이름으로 저장
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "s") { e.preventDefault(); e.stopPropagation(); saveAs(); }
+}, true);
 async function exportAs(fmt) {
   if (!P.proj) { toast("먼저 프로젝트를 여세요", true); return; }
   const r = await api("export_file", fmt, typeof optOn === "function" && optOn());     // 최적화 옵션(opt.js) — 켜 두면 저장할 때만 더 짧은 판으로
@@ -371,7 +367,18 @@ function connTab(which) { $(`#connTabs [data-conn="${which}"]`)?.click(); }
 
 /* ---------------- 위 막대: AI 연결·설명 수준 ---------------- */
 function renderTop(r) {
-  if (r?.ai_label) $("#aiLabel").textContent = r.ai_label;
+  if (r?.ai_label) {
+    /* AI 연결·모델을 바꾸면 보이는 곳 모두 그 자리에서(사용자: "ai 모델 바꾸면 좀 곧바로 적용된거 나오게") — 예전엔 상태 막대만 바뀌고
+       해설·QA 패널 머리(#tutorAi) · 래더 만들기 창(#scAi) · 완성 화면(#lsAi)은 패널을 다시 열 때까지 예전 이름이었다 */
+    const was = $("#aiLabel").textContent;
+    $("#aiLabel").textContent = r.ai_label;
+    for (const id of ["tutorAi", "scAi", "lsAi"]) { const el = $("#" + id); if (el) el.textContent = `— ${r.ai_label}`; }
+    if (was && was !== r.ai_label && was !== "-" && S.booted) {
+      const busy = typeof AGENT !== "undefined" && AGENT.on;
+      toast(`AI 연결: ${r.ai_label}` + (busy ? " — 지금 하는 일은 앞의 모델로 끝내고, 다음 요청부터 이 모델로 합니다" : " — 다음 요청부터 이 모델로 합니다"), false, busy ? 6000 : 3000);
+    }
+    S.booted = true;
+  }
   if (r && "ai_local" in r) $("#aiWhere").textContent = r.ai_local ? "로컬" : "클라우드";
   $("#levelLabel").textContent = LEVELS[S.settings.level] || "초급";
 }
@@ -851,8 +858,15 @@ function mapItemsShow(toggle) {
   const off = lsGet("gx_map_items") === "0";
   MAPVIEW.maps.forEach((m) => m.svg.classList.toggle("items-off", off));
   $$("[data-mapitems]").forEach((b) => { b.textContent = off ? "아이템 보이기" : "아이템 숨기기"; b.classList.toggle("on", off); });
+  // 센서 숨기기(사용자: "배치도에 센서 숨기기 버튼도") — 센서 동그라미만 숨긴다(고른 센서는 보임). 흐름·컨베이어를 볼 때 가리지 않게
+  const soff = lsGet("gx_map_sens") === "0";
+  MAPVIEW.maps.forEach((m) => m.svg.classList.toggle("sens-off", soff));
+  $$("[data-mapsens]").forEach((b) => { b.textContent = soff ? "센서 보이기" : "센서 숨기기"; b.classList.toggle("on", soff); });
 }
-document.addEventListener("click", (e) => { if (e.target.closest("[data-mapitems]")) mapItemsShow(true); });
+document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-mapitems]")) mapItemsShow(true);
+  else if (e.target.closest("[data-mapsens]")) { lsSet("gx_map_sens", lsGet("gx_map_sens") === "0" ? "1" : "0"); mapItemsShow(); }
+});
 try { const v = JSON.parse(lsGet("gx_map_view") || "[0,false]"); MAPVIEW.rot = v[0] | 0; MAPVIEW.flip = !!v[1]; } catch (e) { /* 처음 */ }
 function mapTurn(rot, flip) {
   if (rot) MAPVIEW.rot = (MAPVIEW.rot + 1) % 4;
@@ -2523,6 +2537,8 @@ async function fvLoadCtl() {
   FV.scenePath = r?.scene_path || "";
   fvPaintCtl(r?.state || {});
 }
+// '서버가 응답하지 않습니다'는 그 순간의 조사 결과 — 창이 열려 있으면 10초마다 다시 본다(Factory IO가 다시 열리는 중이었을 수 있다)
+setInterval(() => { const w = $("#fvWhy"); if (w && !w.hidden && /응답하지 않습니다/.test(w.textContent) && !$("#fioView")?.hidden) fvLoadCtl(); }, 10000);
 async function fvCtl(action, value) {
   const r = await api("fio_control", action, value);
   if (!r?.ok) { toast(r?.error || "Factory IO에 쓰지 못했습니다", true); return; }
@@ -2561,7 +2577,7 @@ const FV_PART_HINT = "설비를 누르면 그 입출력과, 래더에서 쓰이�
 async function fvMapLoad() {
   if ($("#fvMapBox").hidden) return;
   let r = null; try { r = await window.pywebview.api.project_layout(); } catch (e) { /* 아래 */ }
-  FV.layout = r?.ok ? r.layout : null;
+  FV.layout = r?.ok ? r.layout : null; FV.stamp = r?.stamp || 0;
   FVMAP.set(FV.layout);
   $("#fvMapName").textContent = r?.ok ? `배치도 — ${r.name}` : "배치도";
   $("#fvCamBar").innerHTML = FV.layout ? camBarHTML(FV.layout, r.cam_base, r.cam_tag !== false) : ""; camDirPaint();
@@ -2571,6 +2587,22 @@ async function fvMapLoad() {
   if (!r?.ok && P.proj) $("#fvPart").insertAdjacentHTML("beforeend", ` <button class="ask" data-fvscene title="이 프로젝트에 Factory IO 장면 파일(.factoryio)을 이어 준다 — 배치도·공정 설계·QA가 그 장면을 쓴다. 한 번 이으면 기억한다">장면 파일 잇기…</button>`);
   fvMapLive();
 }
+/* 장면 파일이 바뀌면(사용자가 Factory IO에서 설비를 옮기고·넣고·빼고 저장) 배치도와 흐름을 다시 읽는다 — 사용자: "유저가 직접 공장 구조 바꿨는데 배치도에 적용이 안됨"
+   (예전엔 배치도를 창을 열 때 한 번만 읽었다). 설비를 옮기는 중·흐름을 그리는 중이면 끝난 뒤에. */
+setInterval(async () => {
+  if (!FV.layout || !FV.stamp || FV.reloading || document.hidden || $("#fvMapBox")?.hidden) return;
+  if ((typeof MV !== "undefined" && (MV.edit || Object.keys(MV.moves || {}).length)) || FVMAP.mf?.draw2 || FVMAP.mf?.edit) return;
+  let r = null; try { r = await window.pywebview.api.scene_stamp(); } catch (e) { return; }
+  if (!r?.stamp || r.stamp === FV.stamp) return;
+  FV.reloading = true;
+  try {
+    const before = FV.layout.parts?.length || 0;
+    await fvMapLoad();
+    if (typeof mvFlowLoad === "function") { if (FVMAP.mf) FVMAP.mf.data = null; await mvFlowLoad(true); }
+    const n = (FV.layout?.parts?.length || 0) - before;
+    toast(`Factory IO 장면이 바뀌어 배치도를 다시 읽었습니다${n ? ` (설비 ${n > 0 ? "+" : ""}${n})` : ""}`, false, 5000);
+  } finally { FV.reloading = false; }
+}, 3000);
 function fvPart(i) {
   const box = $("#fvPart");
   if (i == null) { box.textContent = FV_PART_HINT; FV.part = null; return; }
@@ -3165,7 +3197,7 @@ function qaZoneProblem(l) {                                  // 한 번에 한 �
 function qaStalled(l) { return l.k >= 1 && l.k <= l.n && l.wait?.type !== "time" && l.secs >= QA.stallSec; }
 function qaSet(sel, html) { const el = $(sel, $("#qaBoard")); if (el && QA.html[sel] !== html) { QA.html[sel] = html; el.innerHTML = html; } }
 function qaNowHTML(r) {
-  const f = QA.fix, stalls = (r?.lines || []).filter(qaStalled), off = (r?.emitters || []).filter((e) => (e.bad ?? !e.on));   // 한 번에 하나씩 내는 Emitter는 줄이 바쁜 동안 꺼져 있는 것이 정상
+  const f = QA.fix, stalls = (r?.lines || []).filter(qaStalled), off = (r?.emitters || []).filter((e) => (e.bad ?? !e.on) && !e.unused);   // 설계가 아예 안 쓰는 Emitter(쓸지 말지는 사용자가 정한 것)는 고장이 아니다   // 한 번에 하나씩 내는 Emitter는 줄이 바쁜 동안 꺼져 있는 것이 정상
   const box = (cls, icon, title, body) => `<div class="qa2-card ${cls}"><div class="qa2-title"><span class="qa2-ic">${icon}</span><b>${title}</b></div>${body || ""}</div>`;
   if (f.state === "asking") return box("wait", `<span class="spin"></span>`, "AI가 기록을 보고 원인을 찾는 중입니다…", `<div class="qa2-sub">1~2분 걸릴 수 있습니다. 공장은 그대로 돌고 있습니다.</div><div class="qa2-q">${esc(f.shown || "")}</div>`);
   if (f.state === "error") return box("bad", "✖", "AI가 수정안을 내지 못했습니다", `<div class="qa2-sub">${esc(f.error || "")}</div><div class="qa2-acts"><button class="btn small" data-qafixall>다시 시도</button><button class="btn small" data-qafixdrop>닫기</button></div>`);
@@ -3250,6 +3282,8 @@ function qaRestore() {
 function qaHealthText(r) {                                   // 머리 줄의 상태 — '돌아가는 중'은 정말 돌 때만(사용자: "정지 상태인데 정지 상태인지 인지도 못하고 있고")
   if (!r.run) return typeof AGENT !== "undefined" && AGENT.on ? "■ AI가 시험 중 — PLC를 세워 둠" : "■ PLC가 STOP입니다";
   if (r.design && !r.m0) return "■ 운전이 꺼져 있습니다 (시작 버튼)";
+  const work = typeof qaAgentWork === "function" && qaAgentWork();        // AI가 고치는 중 = 멈춰 보여도 고장이 아니다
+  if (work) { const n = (r.lines || []).filter(qaStalled).length; return work[0] + (n ? ` (지금 서 있는 줄 ${n}개는 고치는 과정)` : ""); }
   const stalls = (r.lines || []).filter(qaStalled), stuck = (r.items || []).filter((x) => x.stuck && !x.done && !x.lost).length;
   if (stalls.length && stalls.length === (r.lines || []).length) return `⏸ 멈춰 있습니다 — 줄 ${stalls.length}개 모두 ${Math.round(Math.max(...stalls.map((l) => l.secs)))}초째`;
   if (stalls.length || stuck) return `⏸ 일부가 멈춰 있습니다 — 줄 ${stalls.length}개${stuck ? ` · 아이템 ${stuck}개` : ""}`;
@@ -3259,12 +3293,14 @@ function qaPaint() {
   const box = $("#qaBoard"), r = QA.st; box.hidden = !QA.on; $("#tutorPane").classList.toggle("qa-on", QA.on);
   if (!QA.on) return;
   if (!$(".qa2-head", box)) { box.innerHTML = `<div class="qa2-head"></div><div class="qa2-now"></div><details class="qa2-all"><summary></summary><div class="qa2-lines"></div></details>`; QA.html = {}; }
-  const bad = [...(QA.pre || []).filter((x) => !x.ok).map((x) => `${x.what}: ${x.note}`), ...(r && !r.linked ? ["Factory IO와 연결이 끊겼습니다"] : [])];
-  qaSet(".qa2-head", `<b class="qa2-name">QA 세션</b><span class="qa2-health ${bad.length || (r && !qaHealthText(r).startsWith("●")) ? "bad" : "ok"}">${bad.length ? "⚠ 확인 필요" : r ? qaHealthText(r) : "붙이는 중…"}</span><span class="grow"></span>
+  // QA를 켤 때의 '연결 실패'는 그 순간의 결과 — 지금 붙어 있으면 더 보이지 않는다(사용자: DRIVERS가 초록인데 '연결 실패'가 남아 있었다)
+  const bad = [...(QA.pre || []).filter((x) => !x.ok && !(r?.linked && /연결/.test(x.what))).map((x) => `${x.what}: ${x.note}`), ...(r && !r.linked ? ["Factory IO와 연결이 끊겼습니다"] : [])];
+  qaSet(".qa2-head", `<b class="qa2-name">QA 세션</b><span class="qa2-health ${!bad.length && r?.run && typeof qaAgentWork === "function" && qaAgentWork() ? "work" : bad.length || (r && !qaHealthText(r).startsWith("●")) ? "bad" : "ok"}">${bad.length ? "⚠ 확인 필요" : r ? qaHealthText(r) : "붙이는 중…"}</span><span class="grow"></span>
     <button class="pane-btn" data-qareset title="줄마다 단계를 0으로 돌리고 Factory IO를 껐다 켜서(장면이 처음 상태로) 처음부터 다시 돌린다">처음부터 다시</button><button class="pane-btn" data-qarestart title="연결 · PLC RUN · ▶를 다시 한다">다시 붙이기</button><button class="pane-btn" data-qaend>끝내기</button>
     <details class="qa2-set"><summary title="설정">⚙</summary><label>한 단계에 <input type="number" min="5" max="600" step="5" value="${QA.stallSec}" data-qastall>초 넘게 머물면 '멈춤'</label></details>`
     + (bad.length ? `<div class="qa2-badlist">${bad.map((t) => `<div>${esc(t)}</div>`).join("")}</div>` : ""));
-  qaSet(".qa2-now", qaNowHTML(r));
+  const work = typeof qaAgentWork === "function" && qaAgentWork();
+  qaSet(".qa2-now", (work ? `<div class="qa2-working">${qaAgentWorkHTML(work)}</div>` : "") + qaNowHTML(r));
   const rows = (r?.lines || []).map((l, i) => {
     const stall = qaStalled(l), idle = l.k === 0, done = l.k > l.n, pct = l.n ? Math.min(100, Math.round(100 * Math.min(l.k, l.n) / l.n)) : 0;
     return `<tr class="${stall ? "stall" : idle ? "idle" : "go"}" data-qaline="${i}" title="누르면 배치도와 화면이 기다리는 센서로${l.step ? " — " + esc(l.step) : ""}">
@@ -3441,7 +3477,7 @@ function qaBoardAct(e) {
   else if (e.target.closest("[data-qafixapply]")) qaFixApply();
   else if (e.target.closest("[data-qafixdrop]")) { QA.fix = { state: "idle" }; qaPaint(); }
   else if (e.target.closest("[data-qaundo]")) api("fix_undo").then(async (r) => { if (r?.ok) { await fixRefresh(); QA.fix = { state: "idle" }; qaPaint(); toast("방금 수정을 되돌렸습니다"); } });
-  else if (e.target.closest("[data-qaemfix]")) qaFixAsk(`운전 중인데 다음 Emitter가 꺼져 있어 부품이 나오지 않는다: ${QA.st.emitters.filter((x) => !x.on).map((x) => `${x.dev}(${x.name})`).join(", ")}. 이 Emitter들을 운전 중 늘 켜 둘 설비(always_on)에 넣어 줘.`, "꺼진 Emitter 켜기");
+  else if (e.target.closest("[data-qaemfix]")) qaFixAsk(`운전 중인데 다음 Emitter가 꺼져 있어 부품이 나오지 않는다: ${QA.st.emitters.filter((x) => (x.bad ?? !x.on) && !x.unused).map((x) => `${x.dev}(${x.name})`).join(", ")}. 이 Emitter들이 켜져야 할 때 켜지게 고쳐 줘(다른 Emitter의 내보내는 방식은 건드리지 말 것).`, "꺼진 Emitter 켜기");
   else if (ln) go(QA.st.lines[+ln.dataset.qaline]?.wait?.dev);
 }
 // 머리·'지금 할 일'의 단추는 보통의 click으로 받는다(예전엔 전부 pointerdown — 사용자 PC에서 "눌러도 작동을 안 함"). 계속 다시 그리는 줄 표(.qa2-lines)만 pointerdown.
@@ -4287,7 +4323,7 @@ Keys.on("*", "f1", () => $("#guideDlg").showModal());
 Keys.on("*", "shift+f1", () => ($("#tutorPane").hidden ? openTutor() : closeTutor()));
 Keys.on("ladder", "alt+e", () => openTutor("rung"));
 Keys.on("ladder", "alt+w", () => openTutor("why"));
-Keys.on("*", "ctrl+o", openFile);
+Keys.on("*", "ctrl+o", () => openFile());                    // 이름으로 부른다 — worksave.js가 '불러오기 창'으로 바꿔 끼운다
 Keys.on("*", "f5", () => P.proj && setRun(!P.state?.running));
 Keys.on("*", "alt+i", () => (AskBox.isOpen() ? AskBox.focusInput() : Keys.mode() === "ladder" ? findFocus() : AskBox.open()));
 Keys.on("ladder", "alt+q", askRung);

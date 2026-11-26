@@ -45,9 +45,7 @@
   <ol class="fl-steps" id="flSteps"></ol>
   <span class="fl-file" id="flFile" title=""></span>
   <span class="grow"></span>
-  <span class="fl-right" id="flRight"></span>
-  <button class="fl-expert" id="flExpert" title="GX Works2 모양의 메뉴·도구 모음·내비게이션·워치를 모두 보이거나 숨깁니다">전문가 모드</button>
-</div>
+  <span class="fl-right" id="flRight"></span></div>
 <div class="flowhint" id="flowHint" hidden><span class="fh-text" id="flHintText"></span><span class="grow"></span><span class="fh-acts" id="flHintActs"></span></div>
 <div class="gx-body">
   <aside class="nav" id="navPane">
@@ -74,7 +72,11 @@
   <section class="view view-scroll" id="view-home">
     <div class="startpage">
       <div class="sp-box">
-        <h1>무엇으로 시작할까요?</h1>
+        <h1>하던 작업 불러오기</h1>
+        <p>고르면 <b>래더 · I/O 매핑 · 공정 설계 · 흐름도 · 연결 설정</b>을 되돌리고, Factory IO를 그 장면으로 다시 열어 <b>연결 · 실행까지 한 번에</b> 합니다. 열어 둔 작업은 1분마다 자동 저장됩니다(Ctrl+S = 바로 저장).</p>
+        <ul class="wk-list" data-wklist><li class="wk-empty">읽는 중…</li></ul>
+        <div class="wk-bar"><button class="btn" data-wkact="file">세이브 파일 찾기… (.gxwsave)</button><button class="btn" data-wkact="save">지금 작업 저장</button><button class="btn" data-wkact="saveas">다른 곳에 저장… (USB · 다른 PC)</button><button class="btn" data-wkact="export">개별 파일로 내보내기… (장면 · .gxw · CSV · 연결 설정)</button></div>
+        <h1 class="sp-h2">새로 시작</h1>
         <p>어느 길로 시작해도 위쪽 단계 막대를 따라 <b>래더 → 공장 연결 → AI와 QA → 완성·설명</b>까지 갑니다.</p>
         <div class="start-cards">
           <button class="start-card" data-start="csv"><span class="sc-badge">CSV</span><b>CSV · 명령 목록에서</b><span>GX Works2에서 내보낸 CSV(또는 명령 목록)를 래더로 보고 <i>.gxw로 저장</i>한 뒤 공장에 붙입니다.</span></button>
@@ -82,7 +84,7 @@
           <button class="start-card" data-start="scene"><span class="sc-badge">FIO</span><b>Factory IO 장면에서</b><span>.factoryio 장면을 읽어 공장 배치대로 <i>흐름과 래더를 자동으로</i> 짭니다.</span></button>
         </div>
         <div class="cards" id="homeCards" hidden></div>
-        <h2 class="sub">하던 작업 이어서</h2>
+        <h2 class="sub">최근에 연 파일 (래더만 — 연결 · 장면까지 되돌리려면 위의 '하던 작업')</h2>
         <ul class="recent" id="recent"><li class="empty">아직 연 파일이 없습니다.</li></ul>
         <h2 class="sub" id="projInfoHead" hidden>프로젝트 정보</h2>
         <table class="pinfo" id="projInfo" hidden></table>
@@ -339,7 +341,7 @@
         <span class="qa-agent-state" id="qaAgentState"></span>
         <label class="qa-agent-detail" title="켜면 AI가 부른 도구 이름·인자와 거절된 호출까지 그대로 보입니다(문제를 따져 볼 때만). 끄면 AI의 말 · 한 일 · 보고만 보입니다"><input type="checkbox" id="qaAgentDetail"> 자세히</label>
         <span class="grow"></span>
-        <button class="btn small" id="manualFix" title="Factory IO에서 설비 자리를 직접 손으로 고칩니다: 누르면 Factory IO가 멈추고 그 창이 앞으로 옵니다 → 설비를 옮기고 Ctrl+S로 저장 → 앱으로 돌아와 이 단추를 다시 누르면 AI가 무엇이 바뀌었는지 읽고 확인·의논합니다">직접 위치 보정</button>
+        <button class="btn small" id="manualFix" title="Factory IO에서 설비 자리를 직접 손으로 고칩니다: 누르면 (하던 AI도 멈추고) Factory IO가 멈추고 그 창이 앞으로 옵니다 → 설비를 옮기고 Ctrl+S로 저장 → 앱으로 돌아와 이 단추를 다시 누르면 AI가 무엇이 바뀌었는지 읽고 확인·의논합니다">직접 위치 보정</button>
         <button class="btn small" id="qaUndo2" title="AI가 마지막으로 바꾼 래더·설계를 한 번 되돌린다(누를 때마다 하나씩)">되돌리기</button>
         <button class="btn small" id="qaRerun2" title="공장을 처음 상태로 돌려 다시 돌려 본다">↻ 처음부터 다시</button>
         <button class="btn small" id="qaAgent" title="공장 전체를 AI에게 맡긴다: 시작부터 끝까지 돌 때까지 스스로 실험하고 고친다(오래 걸리고 공장이 여러 번 다시 시작된다). 아래 칸에 적은 글도 같이 간다">공장 전체 맡기기</button>
@@ -399,12 +401,12 @@
     <button id="fvSpeedTgl" title="배속 적용 켜기/끄기 — Factory IO 창에 B 키를 한 번 누릅니다(잠깐 Factory IO 창이 앞으로 옵니다)">배속 켜기/끄기</button>
     <span class="fv-state" id="fvState"></span><span class="grow"></span>
     <label class="fv-mouse fv-x" title="이 창에서 한 클릭·끌기·휠을 Factory IO 창에 전달한다(실험). Factory IO가 받아 주지 않으면 아무 일도 안 일어난다 — 그때는 Factory IO 창에서 직접 조작"><input type="checkbox" id="fvMouse"> 마우스 조작(실험)</label>
-    <button id="fvEmbedBtn" class="on">진짜 화면</button><button id="fvVidBtn" class="on" title="Factory IO 화면(영상)을 보이기/숨기기 — 숨기면 배치도만 크게 본다">화면</button><button id="fvMapBtn" title="이 프로젝트에 이어진 장면의 배치도를 같이 본다 — 설비를 눌러 그 자리의 래더로 가거나 AI에게 그 설비에 대해 묻고 고친다">배치도</button>
+    <button id="fvEmbedBtn" class="on">진짜 화면</button><button id="fvVidBtn" class="on" title="Factory IO 화면(영상)을 보이기/숨기기 — 숨기면 배치도만 크게 본다">화면</button><button id="fvMapBtn" title="이 프로젝트에 이어진 장면의 배치도를 같이 본다 — 설비를 눌러 그 자리의 래더로 가거나 AI에게 그 설비에 대해 묻고 고친다">배치도</button><button id="fvMapFloatBtn" title="배치도를 떠 있는 큰 창으로 — 화면은 그대로 크게 두고 배치도·흐름을 넓게 봅니다(다시 누르면 제자리로)">⧉ 배치도 크게</button>
     <button id="fvReload" class="fv-x" title="제어 태그를 다시 조사 (장면·드라이버를 바꿨을 때)">↻</button>
   </div>
   <div class="fv-why" id="fvWhy" hidden></div>
   <div class="fv-mapbox" id="fvMapBox" hidden>
-    <div class="sc-mapbar"><b id="fvMapName">배치도</b><span class="map-main"><button class="sp-mini map-tog" data-mapflow title="공정 흐름을 배치도에 선으로 보입니다 — 설계의 줄마다 부품이 지나가는 차례(센서·컨베이어)를 잇습니다">흐름 보기</button><button class="sp-mini map-tog" data-mapmove title="설비·센서를 배치도에서 끌어 옮겨 공정 흐름을 바꿉니다(두 번 누르면 90° 돌리기). 다 옮긴 뒤 [적용]하면 장면에 넣고, AI가 바뀐 흐름에 맞춰 래더까지 다시 완성합니다">설비 옮기기</button><button class="sp-mini map-tog" id="fvMapBox2" title="누를 때마다: 끌어서 넣기 → 끌어서 빼기 → 끔. 켜 두면 배치도를 끌 때 화면이 움직이지 않고 네모가 그려져, 네모 안의 설비·센서를 QA 차례에 넣거나 뺀다 (켜지 않아도 Ctrl+끌기 = 넣기 · Alt+끌기 = 빼기)">끌어서 고르기</button><button class="sp-mini" id="fvSelClear" hidden title="QA 차례에 넣은 설비·센서를 모두 뺀다">선택 모두 해제</button></span><span class="grow"></span><details class="map-pop" id="fvMapPop"><summary class="sp-mini" title="배치도에 무엇을 어떻게 보일지 — 아이템 점 · 카메라 표시 · 방향(돌리기·뒤집기) · 카메라 더 깔기">보기 설정 ▾</summary><div class="map-popbox"><div><span>아이템 점</span><button class="sp-mini" data-mapitems title="배치도의 아이템 점을 숨기거나 다시 보입니다 — 점이 설비를 가려 누를 수 없을 때(오른쪽 아이템 목록은 그대로)">아이템 숨기기</button></div><div><span>카메라 표시</span><button class="sp-mini" data-mapcams title="배치도의 카메라 표시: 흐리게(기본 — 흐름·설비를 가리지 않게) → 또렷이 → 숨김">카메라 흐리게</button></div><div><span>배치도 방향</span><button class="sp-mini" id="fvMapRot" title="90° 돌리기">돌리기</button><button class="sp-mini" id="fvMapFlip" title="좌우 뒤집기">뒤집기</button></div><div><span>화면 카메라</span><button class="sp-mini" id="fvCamDense" title="설비 둘레를 2 m 간격으로 위 카메라를 촘촘히 깝니다 — 화면을 끌거나 WASD로 옮길 때 이어서 움직이는 것처럼 보입니다. 장면 파일에 넣고(원본 백업) Factory IO를 다시 엽니다">카메라 촘촘히</button></div></div></details><button class="sp-mini" id="fvMapFit" title="전체 보기">전체</button></div>
+    <div class="sc-mapbar"><b id="fvMapName">배치도</b><span class="map-main"><button class="sp-mini map-tog" data-mapflow title="공정 흐름을 배치도에 선으로 보입니다 — 설계의 줄마다 부품이 지나가는 차례(센서·컨베이어)를 잇습니다">흐름 보기</button><button class="sp-mini map-tog" data-mapmove title="설비·센서를 배치도에서 끌어 옮겨 공정 흐름을 바꿉니다(두 번 누르면 90° 돌리기). 다 옮긴 뒤 [적용]하면 장면에 넣고, AI가 바뀐 흐름에 맞춰 래더까지 다시 완성합니다">설비 옮기기</button><button class="sp-mini map-tog" id="fvMapBox2" title="누를 때마다: 끌어서 넣기 → 끌어서 빼기 → 끔. 켜 두면 배치도를 끌 때 화면이 움직이지 않고 네모가 그려져, 네모 안의 설비·센서를 QA 차례에 넣거나 뺀다 (켜지 않아도 Ctrl+끌기 = 넣기 · Alt+끌기 = 빼기)">끌어서 고르기</button><button class="sp-mini" id="fvSelClear" hidden title="QA 차례에 넣은 설비·센서를 모두 뺀다">선택 모두 해제</button></span><span class="grow"></span><details class="map-pop" id="fvMapPop"><summary class="sp-mini" title="배치도에 무엇을 어떻게 보일지 — 아이템 점 · 카메라 표시 · 방향(돌리기·뒤집기) · 카메라 더 깔기">보기 설정 ▾</summary><div class="map-popbox"><div><span>아이템 점</span><button class="sp-mini" data-mapitems title="배치도의 아이템 점을 숨기거나 다시 보입니다 — 점이 설비를 가려 누를 수 없을 때(오른쪽 아이템 목록은 그대로)">아이템 숨기기</button></div><div><span>센서</span><button class="sp-mini" data-mapsenstitle="배치도의 센서 동그라미를 숨기거나 다시 보입니다 — 흐름과 컨베이어를 볼 때 가리지 않게(고른 센서는 보입니다)">센서 숨기기</button></div><div><span>카메라 표시</span><button class="sp-mini" data-mapcams title="배치도의 카메라 표시: 흐리게(기본 — 흐름·설비를 가리지 않게) → 또렷이 → 숨김">카메라 흐리게</button></div><div><span>배치도 방향</span><button class="sp-mini" id="fvMapRot" title="90° 돌리기">돌리기</button><button class="sp-mini" id="fvMapFlip" title="좌우 뒤집기">뒤집기</button></div><div><span>화면 카메라</span><button class="sp-mini" id="fvCamDense" title="설비 둘레를 2 m 간격으로 위 카메라를 촘촘히 깝니다 — 화면을 끌거나 WASD로 옮길 때 이어서 움직이는 것처럼 보입니다. 장면 파일에 넣고(원본 백업) Factory IO를 다시 엽니다">카메라 촘촘히</button></div></div></details><button class="sp-mini" id="fvMapFit" title="전체 보기">전체</button></div>
     <svg id="fvMap" class="sc-map" xmlns="http://www.w3.org/2000/svg"></svg>
     <div class="fv-part" id="fvPart">설비를 누르면 그 입출력과, 래더에서 쓰이는 자리를 볼 수 있습니다.</div>
     <div class="sc-cambar" id="fvCamBar"></div>
@@ -785,6 +787,7 @@
 <script src="moveflow.js"></script>
 <script src="flowedit.js"></script>
 <script src="matflow.js"></script>
+<script src="sideresize.js"></script>
 <script src="mapfloat.js"></script>
 <script src="mapfind.js"></script>
 <script src="stackerui.js"></script>
@@ -793,6 +796,7 @@
 <script src="reflink.js"></script>
 <script src="qacompose.js"></script>
 <script src="scenelayout.js"></script>
+<script src="worksave.js"></script>
 
 </body>
 </html>

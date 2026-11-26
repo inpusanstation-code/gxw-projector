@@ -147,6 +147,39 @@ AGENT_TOOLS = [
      "조립 스테이션(받는 부품 붙잡기 → 얹을 부품 도착·붙잡기 → 집힘 확인 → 얹기 → 풀고 내보내기) · 옮겨 싣기(받침 한 장 부르기 → 옮길 부품 붙잡기(정렬) → 집힘 확인 → 놓을 자리 위 → 놓기 → 제자리) · "
      "흐름의 벨트(서야 할 센서까지는 늘 돎) · 연속 투입. 인자 없이 = 무엇을 알아봤고 무엇을 바꿀지(바꾸지 않음), apply: true = 설계에 넣고 래더 다시. 그 뒤 gxw_start로 확인.",
      {"apply": {"type": "boolean", "default": False}}, ()),
+    ("gxw_crane", "control", "**스태커 크레인(창고)의 넣기 · 꺼내기 순서 — 다시 찾지 말고 이것을 쓴다.** 크레인의 동작은 정해져 있다: "
+     "넣기 = 쉬는 자리(55)에서 멈춤(Moving X·Z 꺼짐) → 포크 도크 쪽(그쪽 Limit) → 들어 올림(Lift) → 포크 거두기(Middle Limit) → 칸 표가 고른 빈 칸으로(멈춤) → 포크 랙 쪽(Limit) → 내려놓기 → 포크 거두기 → 쉬는 자리. "
+     "꺼내기 = 꺼낼 칸으로 → 포크 랙 쪽 → 들어 올림 → 거두기 → 쉬는 자리 → 포크 도크 쪽 → 내려놓기 → 거두기. "
+     "인자 없이 = 크레인마다 장치 · 도크 · 도크 쪽 포크(지금 설계가 쓰는 쪽, 없으면 배치 어림) · **이 장면의 장치로 쓴 표준 단계**(standard.store / standard.retrieve — 그대로 설계에 쓸 수 있는 steps) · "
+     "지금 설계의 넣기/꺼내기 줄과 견준 것(check — 빠진 동작 · 표준에 없는 동작 · 되돌림 신호가 있는데 시간으로만 넘김 · 칸을 고정 번호로). "
+     "apply: true + name = 그 크레인의 줄에서 **크레인을 쓰는 단계만** 표준으로 갈아 끼우고 래더를 다시 만든다(도크까지 들이는 앞부분 · 내보내는 뒷부분 · 시작 조건은 그대로, 칸 표의 lock/put/take도 맞춤). "
+     "설계가 그 크레인을 아직 안 쓰거나 한 줄이 넣고 꺼내기를 다 하면 넣는 줄 + 꺼내는 줄 + 칸 표를 새로 만든다. 그 뒤 gxw_start로 돌려 확인하고, 고칠 것은 도크에서 팔레트가 서는 자리·들고 내리는 시간 같은 미세 조정뿐이다. 칸 번호·넣기/꺼내기 조건은 gxw_stacker. "
+     "**출하 길도 앱이 만든다**: cranes[].ship = 도크에서 맞닿은 컨베이어·턴테이블을 따라 Remover까지의 길(path)과 그 **표준 단계**(steps — 턴테이블: 받는 쪽을 향함 → 받기(가운데 센서) → 멈춰 자리 잡기 → 나가는 쪽으로 돌림 → 내보내기 · "
+     "컨베이어: 보내는 것과 받는 것을 같이 굴려 받는 쪽 센서까지 · 센서 없는 컨베이어는 다음 설비까지 한 단계로) · notes(확인할 것). ship: true + name(+ dest = Remover 이름) = 꺼내기 줄의 크레인 동작 뒤를 그 단계로 갈아 끼운다. "
+     "다른 구간(창고로 들어가는 길 등)의 단계는 gxw_route.",
+     {"name": {"type": "string"}, "apply": {"type": "boolean", "default": False}, "ship": {"type": "boolean", "default": False}, "dest": {"type": "string"}}, ()),
+    ("gxw_block_sensors", "control", "**구간 센서 — 입고·출고가 같은 길을 더 빠릿빠릿하게 같이 쓰도록 센서를 더 놓고 · 옮기고 · 감지 거리를 맞춘다.** 어느 공장에나 쓴다. 구간 잠금(gxw_shared)은 도착을 알 수 있는 곳마다 구간을 나누므로 센서가 모자라면 구간이 굵어진다. "
+     "인자 없이 = 찾기만 → found[{id, kind, name, why, fixable}]: add(같이 쓰는 컨베이어·턴테이블에 도착 센서가 없어 옆 설비와 한 단계로 묶여 굴림 → 센서를 놓으면 구간이 하나 더) · "
+     "move(물체가 서는 컨베이어의 도착 센서가 들어오는 끝에 너무 가까워 선 물체의 꼬리가 앞 설비에 걸침 → 가는 쪽으로 옮김) · range(확산형 센서의 감지 거리가 못 미치거나 옆 컨베이어까지 닿음). "
+     "apply: true(+ ids · test) = 장면 파일에 넣는다(백업, 새 센서는 I/O 매핑에도) — test: true면 사본 장면에만. 넣은 뒤 **gxw_fio_refresh로 Factory IO를 다시 열고**(사용자가 Factory IO에서 편집 중이면 저장했는지 먼저 묻는다) → "
+     "use: true = 새(또는 안 쓰던) 센서에서 단계를 나누고 구간 잠금을 다시 맞춘다(래더 다시) → gxw_start로 돌려 확인. 자리·거리는 배치에서 어림한 것이라 넣은 센서가 물체를 실제로 보는지 gxw_watch·gxw_burst로 확인하고, 아니면 gxw_scene_move로 조금 옮긴다. "
+     "위치 결정기 곁에는 놓지 않는다(클램프를 막는다).",
+     {"apply": {"type": "boolean", "default": False}, "ids": {"type": "array", "items": {"type": "integer"}}, "test": {"type": "boolean", "default": False}, "use": {"type": "boolean", "default": False}}, ()),
+    ("gxw_shared", "control", "**같은 설비를 두 줄이 쓰는 곳 — 입고와 출고(또는 두 셀)가 같은 컨베이어·턴테이블·센서를 지날 때, 될 수 있는 한 같이 움직이면서도 부딪치지 않게.** 어느 공장에나 쓴다(설비 이름이 아니라 줄이 켜는 출력으로 본다). "
+     "인자 없이 = 설비를 같이 쓰는 줄 쌍마다: 함께 쓰는 설비(parts) · 지나가는 방향(way: same 같은 차례 | opposite 마주 봄 | single 설비 하나) · **구간(blocks)**: 같은 방향이면 설비 하나하나가 구간(뒤 줄이 한 칸 뒤에서 따라간다), "
+     "마주 보면 통째로 한 구간(한쪽이 다 빠져나간 뒤 들어간다) — 구간마다 줄의 점유 단계(za·zb)와 잠금이 걸렸는가(locked) · alias(한 줄의 시작 센서가 상대의 길 위 = 상대의 팔레트로 헛 시작) · "
+     "status: open(서로 안 본다 = 부딪칠 수 있다) | partial · locked(앱 잠금) | ok · half(손으로 건 조건 — 앱이 안 건드린다) · risk(high = 턴테이블이 끼었거나 설비 둘 이상 · low = 설비 하나 — 넘겨주는 자리일 수 있다). "
+     "apply: true = open·partial 가운데 risk high인 쌍에 **구간 잠금**을 넣고 래더를 다시 만든다(pairs: [[a, b], …]로 짚으면 그 쌍만 — low도): 구간에 들어가기 바로 앞에서 '상대가 그 구간 밖'을 기다린다 "
+     "(1단계부터 구간이면 시작 조건에 · 아니면 '길이 빌 때까지' 단계 — 굴리는 출력은 끄고 턴테이블의 돌림만 붙잡는다). 같은 순간에 둘이 들어가려 하면 줄 번호가 앞선 쪽만 들어간다. "
+     "**refine: true(+ pairs) = 손으로 건 통째 잠금을 구간 잠금으로 바꾼다** — 시작 조건·넘어가는 조건의 `상대 줄 단계 = 0`(상대가 다 끝나야 움직임)을 빼고, 같이 쓰는 설비의 구간마다 잠가 상대가 그 설비를 쓰는 동안만 기다리게 한다(출고가 덜 끝났어도 입고가 남는 설비로 지나간다). `= 5` 같은 넘겨받기·범위 비교는 그대로 둔다. "
+     "unlock: true + pairs = 앱이 넣은 잠금을 뺀다(다시 짜기 전에). 줄의 단계를 고쳐 구간이 바뀌었으면 apply를 다시 부른다(낡은 잠금은 새것으로 바뀐다). "
+     "half·ok인 쌍은 사람이 건 조건이라 앱이 안 건드린다 — 통째로 막아 한쪽이 오래 기다린다면 그 조건을 빼고(gxw_design_apply) apply로 구간 잠금을 넣는 것이 더 많이 같이 움직인다. 넣은 뒤 gxw_start로 돌려 번갈아·같이 지나가는지, 서로 기다려 둘 다 서지 않는지 확인.",
+     {"apply": {"type": "boolean", "default": False}, "unlock": {"type": "boolean", "default": False}, "refine": {"type": "boolean", "default": False}, "pairs": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}}, "all": {"type": "boolean", "default": False}}, ()),
+    ("gxw_route", "control", "**설비에서 설비로 팔레트·부품을 옮기는 단계를 앱이 만든다 — 컨베이어·센서·턴테이블 연계를 직접 계산하지 말 것.** from · to = 설비 이름(gxw_layout의 이름 — 태그의 \"구역 |\" 앞). "
+     "배치에서 맞닿은 컨베이어·턴테이블을 따라 가장 짧은 길(path)을 찾고 그 표준 단계(steps: name · outs · until — gxw_design_apply에 그대로 쓸 수 있다)와 확인할 것(notes)을 준다. "
+     "턴테이블은 가운데에서 멈춘 뒤에만 돌리고 위에 있는 동안 돌림을 붙잡는다 · 방향은 태그의 원래 뜻(Roll/Reverse)으로 고른다 · 도착 센서가 없으면 다음 설비까지 한 단계로 묶는다. via = 꼭 지나갈 설비 이름들(차례대로). "
+     "길을 못 찾으면(설비가 안 이어짐) 그렇게 알려 준다 — 억지로 짜지 말고 사용자에게 무엇을 놓아야 하는지 말할 것.",
+     {"from": {"type": "string"}, "to": {"type": "string"}, "via": {"type": "array", "items": {"type": "string"}}, "label": {"type": "string"}}, ("from", "to")),
     ("gxw_station", "control", "**조립 스테이션**(같은 이름의 집게 + 위치 결정기 + 자리 센서 — 앱이 알아본다): 받는 부품을 바에 붙여 붙잡고 → 얹을 부품이 올 때까지 기다려 붙잡고 → 집힌 것(Item detected)을 확인해 얹고 → 풀어 내보내는 것이 기본. "
      "인자 없이 = 스테이션 목록·장치·표준 순서와 설계가 기본을 어기는 곳(두 줄이 나눠 맡음 · 기다리지 않는 신호). apply: true(name 없으면 어기는 스테이션 모두) = 설계에서 그 스테이션을 표준 조립 줄 하나로 바꾸고 래더를 다시 만든다"
      "(받는 쪽 줄의 조립 부분을 바꾸고 뒤는 잇는다 · 얹을 부품을 나르는 줄은 자리가 비면 그 자리까지만). 그 뒤 gxw_start로 확인.",
@@ -1405,6 +1438,169 @@ class AgentTools:
         else:
             out["would_do"] = flowrules.unit_setup(spec, lay, float(self.api._settings.get().get("fio_speed", 4) or 1))[1] or ["바꿀 것 없음"]
         return out
+
+    def gxw_crane(self, a):
+        """스태커 크레인의 표준 넣기·꺼내기 순서 · 지금 줄과 견주기 / apply면 크레인 동작 단계를 표준으로(flowrules.crane_standard · crane_check · crane_restep)"""
+        import flowrules
+        import stacker
+        from mcp_server import ToolError
+        self._need_project()
+        scene, spec = self.api._design()
+        if not scene:
+            raise ToolError(spec)
+        out = {}
+        if a.get("apply"):
+            if not a.get("name"):
+                raise ToolError("어느 크레인인지 name을 주세요(gxw_crane의 cranes[].name)")
+            r = self.api.design_crane_apply(a["name"])
+            if not r.get("ok"):
+                raise ToolError(r.get("error") or "바꾸지 못했습니다")
+            out["done"] = r.get("did") or [r.get("note")]
+            scene, spec = self.api._design()
+        if a.get("ship"):
+            if not a.get("name"):
+                raise ToolError("어느 크레인인지 name을 주세요")
+            r = self.api.design_crane_ship_apply(a["name"], a.get("dest") or "")
+            if not r.get("ok"):
+                raise ToolError(r.get("error") or "바꾸지 못했습니다")
+            out["ship_done"] = r.get("did") or []
+            scene, spec = self.api._design()
+        lay = self._lay()
+
+        def cond(u):
+            if not u:
+                return ""
+            if u.get("type") in ("all", "any"):
+                return ("모두: " if u["type"] == "all" else "하나라도: ") + " · ".join(cond(x) for x in u.get("conds") or [])
+            if u["type"] == "time":
+                return f"{u.get('sec')}초"
+            if u["type"] == "cmp":
+                return f"{u.get('dev')} {u.get('op')} {u.get('value', u.get('ref'))}"
+            return f"{u.get('dev')} {'켜짐' if u['type'] == 'on' else '꺼짐'}"
+        rows = []
+        for c in stacker.cranes(lay):
+            if a.get("name") and c["name"] != a["name"] or not c.get("target"):
+                continue
+            row = {"name": c["name"], "devices": {k: c.get(k) for k in ("target", "left", "right", "lift", "at_left", "at_middle", "at_right", "moving_x", "moving_z") if c.get(k)}}
+            try:
+                si = next((i for i, x in enumerate(spec.get("stackers") or []) if str(x.get("target") or "").upper() == str(c["target"]).upper()), None)
+                std = flowrules.crane_standard(lay, c["name"], si or 0, flowrules.crane_dock_fork(spec, lay, c["name"]))
+                row.update(dock=std["dock"], dock_fork=std["fork"], dock_fork_from=std["fork_from"],
+                           standard={k: [{"name": s["name"].split(": ")[-1], "outs": s["outs"], "sets": s["sets"], "until": s["until"], "until_text": cond(s["until"])} for s in std[k]] for k in ("store", "retrieve")},
+                           check=flowrules.crane_check(spec, lay, c["name"]))
+            except ValueError as e:
+                row["error"] = str(e)
+            try:
+                sh = flowrules.ship_standard(lay, c["name"], a.get("dest") or "")
+                row["ship"] = {"path": sh["path"], "steps": [{"name": s["name"].split(": ", 1)[-1], "outs": s["outs"], "until": s["until"], "until_text": cond(s["until"])} for s in sh["steps"]], "notes": sh["notes"]}
+            except ValueError as e:
+                row["ship"] = {"error": str(e)}
+            rows.append(row)
+        out["cranes"] = rows
+        out["how"] = ("넣기·꺼내기 순서는 standard 그대로다 — 직접 다시 찾지 말 것. check.lines[].issues가 있으면 apply: true로 크레인 동작 단계를 갈아 끼우고 gxw_start로 확인. "
+                      "dock_fork_from이 '배치(어림)'이면 처음 한 번 gxw_try로 그 포크가 도크 쪽인지(팔레트가 들리는지) 확인하고, 반대면 설계의 넣기 줄에서 포크를 바꾼 뒤 다시 apply.")
+        return out
+
+    def gxw_block_sensors(self, a):
+        """구간 센서: 찾기 · 장면에 넣기 · 단계 나누기(blocksense)"""
+        from mcp_server import ToolError
+        self._need_project()
+        r = self.api.design_block_sensors({k: a.get(k) for k in ("apply", "ids", "test", "use") if a.get(k)})
+        if not r.get("ok"):
+            raise ToolError(r.get("error") or "하지 못했습니다")
+        out = {"found": [{k: o.get(k) for k in ("id", "kind", "name", "why", "fixable", "x", "z", "old", "new") if o.get(k) is not None} for o in r.get("found") or []]}
+        for k in ("scene", "skipped", "need_reopen", "did", "note"):
+            if r.get(k):
+                out[k] = r[k]
+        out["how"] = ("found가 있으면 apply: true로 장면에 넣고 → gxw_fio_refresh → use: true → gxw_start로 확인. fixable false는 앱이 못 넣는 것(why에 까닭) — 사용자에게 한 줄로 알린다." if not (a.get("apply") or a.get("use"))
+                      else "넣었으면 Factory IO를 다시 열고 use: true, 나눴으면 gxw_start로 돌려 두 줄이 더 가까이 붙어 움직이는지 본다.")
+        return out
+    def gxw_shared(self, a):
+        """같은 설비를 쓰는 줄 쌍 · 구역 잠금(flowrules.shared_zones · shared_lock)"""
+        import flowrules
+        from mcp_server import ToolError
+        self._need_project()
+        scene, spec = self.api._design()
+        if not scene:
+            raise ToolError(spec)
+        out = {}
+        if a.get("unlock"):
+            if not a.get("pairs"):
+                raise ToolError("어느 쌍의 잠금을 뺄지 pairs: [[a, b], …]를 주세요")
+            r = self.api.design_shared_lock(a["pairs"], True)
+            if not r.get("ok"):
+                raise ToolError(r.get("error") or "빼지 못했습니다")
+            out["unlocked"] = r.get("did") or [r.get("note")]
+            scene, spec = self.api._design()
+        if a.get("refine"):
+            r = self.api.design_shared_lock(a.get("pairs") or None, "refine")
+            if not r.get("ok"):
+                raise ToolError(r.get("error") or "바꾸지 못했습니다")
+            out["refined"] = r.get("did") or [r.get("note")]
+            scene, spec = self.api._design()
+        if a.get("apply"):
+            r = self.api.design_shared_lock(a.get("pairs") or None)
+            if not r.get("ok"):
+                raise ToolError(r.get("error") or "넣지 못했습니다")
+            out["done"] = r.get("did") or [r.get("note")]
+            scene, spec = self.api._design()
+        zs = flowrules.shared_zones(spec, self._lay())
+        show = [z for z in zs if a.get("all") or z["status"] not in ("ok", "half") or z["alias"]]
+        out["pairs"] = [{"a": z["a"], "a_name": z["a_name"], "a_zone": f"{z['za'][0]}~{z['za'][1]}/{z['na']}단계", "b": z["b"], "b_name": z["b_name"], "b_zone": f"{z['zb'][0]}~{z['zb'][1]}/{z['nb']}단계",
+                         "parts": z["parts"], "way": z["way"], "blocks": z["blocks"], "status": z["status"], "risk": z["risk"], "a_refs_b": z["a_refs_b"], "b_refs_a": z["b_refs_a"],
+                         **({"alias": "a의 시작 센서가 b의 길 위" if z["alias"] == ["a"] else "b의 시작 센서가 a의 길 위" if z["alias"] == ["b"] else "서로의 시작 센서가 상대의 길 위"} if z["alias"] else {})} for z in show]
+        out["summary"] = {k: sum(1 for z in zs if z["status"] == k) for k in ("open", "partial", "locked", "ok", "half")}
+        out["how"] = ("open + risk high = 동시에 들어가 부딪칠 수 있는 곳 — apply: true로 구역 잠금. half = 한쪽 줄만 상대를 본다: 안 보는 쪽이 상대의 구역에 끼어들 수 있는지 보고 필요하면 그 줄에 조건을 더한다. "
+                      "alias가 있으면 그 줄은 상대의 팔레트로 헛 시작한다 — 시작 조건에 '상대가 구역 밖'을 걸어야 한다(apply가 넣는다).")
+        return out
+
+    def gxw_route(self, a):
+        """설비에서 설비로 옮기는 표준 단계(flowrules.route_steps) — 배치에서 맞닿은 컨베이어·턴테이블을 따라"""
+        import collections
+
+        import flowrules
+        import matflow
+        from mcp_server import ToolError
+        self._need_project()
+        lay = self._lay()
+        P = lay.get("parts") or []
+        carr = lambda p: p.get("kind") == "conveyor" or "Turntable" in str(p.get("prefab") or "") or p.get("prefab") == "Remover"      # noqa: E731
+
+        def find(nm):
+            n = str(nm or "").strip().lower()
+            hit = [p for p in P if carr(p) and any(str(t.get("name") or "").lower().split(" | ")[0] == n or str(t.get("name") or "").lower() == n for t in p.get("tags") or [])]
+            hit = hit or [p for p in P if carr(p) and any(n and n in str(t.get("name") or "").lower() for t in p.get("tags") or [])]
+            if not hit:
+                raise ToolError(f"'{nm}'이라는 컨베이어·턴테이블·Remover를 찾지 못했습니다 — gxw_layout의 이름을 쓰세요")
+            return hit[0]
+        adj = matflow.carrier_graph(lay)
+        stops = [find(a.get("from"))] + [find(v) for v in a.get("via") or []] + [find(a.get("to"))]
+        end = stops[-1] if stops[-1].get("prefab") == "Remover" else None
+        if end is not None:                                  # Remover = 그 곁(1.6 m)의 컨베이어까지 간 뒤 내보내기
+            near = sorted((p for p in P if p.get("kind") == "conveyor" and str(p["i"]) in adj), key=lambda p: (p["x"] - end["x"]) ** 2 + (p["z"] - end["z"]) ** 2)
+            if not near:
+                raise ToolError("그 Remover 곁에 컨베이어가 없습니다")
+            stops[-1] = near[0]
+        ids = [stops[0]["i"]]
+        for b in stops[1:]:
+            prev, dq = {ids[-1]: None}, collections.deque([ids[-1]])
+            while dq:
+                i = dq.popleft()
+                if i == b["i"]:
+                    break
+                for j in adj.get(str(i), []):
+                    if j not in prev and (j == b["i"] or any(str(t.get("device") or "").upper().startswith("Y") for t in P[j].get("tags") or [])) and j not in ids[:-1]:
+                        prev[j] = i
+                        dq.append(j)
+            if b["i"] not in prev:
+                raise ToolError(f"'{flowrules._pname(P[ids[-1]])}'에서 '{flowrules._pname(b)}'까지 맞닿아 이어진 컨베이어·턴테이블이 없습니다 — 설비가 떨어져 있습니다(무엇을 놓아야 하는지 사용자에게 알릴 것)")
+            seg, i = [], b["i"]
+            while i is not None:
+                seg.append(i)
+                i = prev[i]
+            ids += seg[::-1][1:]
+        r = flowrules.route_steps(lay, ids, str(a.get("label") or ""), end)
+        return {**r, "how": "steps를 그 줄의 알맞은 자리에 gxw_design_apply로 넣는다(다른 줄과 같은 턴테이블을 쓰면 시작 조건에 '그 줄 0단계'를 걸 것). notes의 것은 gxw_start로 돌려 보며 확인."}
 
     def gxw_station(self, a):
         """조립 스테이션 목록·점검 / apply면 표준 조립 줄로 바꾸기(flowrules.apply_station)"""
