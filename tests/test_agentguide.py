@@ -41,3 +41,30 @@ def test_tangled_factory_and_too_much_poking():
     assert guide(api3, "gxw_align", 4001, {"apply": True}) == "" and api3._guide["change"] == 4001
     assert guide(SimpleNamespace(_agent=None, _guide=None), "gxw_start", 1) == ""            # AI가 일하는 중이 아니면 아무것도 안 한다
     assert "[수습하지 말고 다시 시작" in qaagent.PLAYBOOK
+
+
+def test_looking_at_the_same_jam_again_and_again_is_told_to_fix():
+    """고친 것 없이 같은 막힘을 보기만 되풀이하면 네 번째에 '그만 보고 고칠 것'(사용자: "개선의 여지가 없는 상황에서 그냥 계속 넋놓고 지켜 보는데")"""
+    api, log = _api()
+    jam = {"lines": [{"name": "Lid line 2", "k": 6, "n": 16, "secs": 80, "wait": {"type": "on", "dev": "X6C"}}]}
+    out = [guide(api, n, 100 + 10 * i, state=jam) for i, n in enumerate(["gxw_watch", "gxw_burst", "gxw_watch", "gxw_screenshot"])]
+    assert out[:3] == ["", "", ""] and "그만 보고 고칠 것" in out[3] and "Lid line 2" in out[3]
+    assert any("같은 막힘" in t for _k, t in log)
+    assert guide(api, "gxw_watch", 150, state=jam) == ""                                     # 1분에 한 번만
+    assert guide(api, "gxw_design_apply", 160, {"ops": [1]}, state=jam) == ""                # 고치면 처음부터 다시 센다
+    assert [guide(api, "gxw_watch", 170 + i, state=jam) for i in range(3)] == ["", "", ""]
+
+
+def test_hopeless_watch_returns_at_once():
+    """움직이는 줄이 하나도 없으면(모두 센서를 기다리며 서 있고 센서도 조용) 지켜보는 도구가 곧바로 돌아온다 · 기다리는 센서에 부품이 못 닿을 때도"""
+    import time
+    import agenttools
+    T = getattr(agenttools, "AgentTools", None) or next(v for v in vars(agenttools).values() if isinstance(v, type) and hasattr(v, "_hopeless"))
+    me = SimpleNamespace(api=SimpleNamespace(_rec=SimpleNamespace(events=[(time.time() - 40, "X3", 1)])))
+    stuck = {"ok": True, "lines": [{"name": "A", "k": 2, "n": 5, "secs": 50, "step": "s", "wait": {"type": "on", "dev": "X9"}}, {"name": "쉼", "k": 0, "n": 3}]}
+    assert "움직이는 줄이 하나도 없다" in T._hopeless(me, stuck, 15.0)
+    assert "닿지 못하고" in T._hopeless(me, stuck, 15.0, "X9")
+    moving = {"ok": True, "lines": stuck["lines"] + [{"name": "B", "k": 1, "n": 4, "secs": 2, "wait": {"type": "on", "dev": "X1"}}]}
+    assert T._hopeless(me, moving, 15.0) == ""
+    me.api._rec.events.append((time.time() - 3, "X7", 1))                                    # 방금 센서가 바뀌었다 = 아직 움직인다
+    assert T._hopeless(me, stuck, 15.0) == ""

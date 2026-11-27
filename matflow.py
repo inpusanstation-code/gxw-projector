@@ -687,7 +687,8 @@ def keep_running_ops(spec: dict, layout: dict, ids: set) -> tuple[list[dict], li
     단계·규칙에서 켜는 벨트는 서는 이유(공정·병목)가 있으니 그대로(그런 벨트는 flowrules.belt_rules가 따로 맡는다). → (ops, 넣은 장치 글)"""
     import flowrules
     parts = layout.get("parts") or []
-    steady = {str(d).upper() for d in (spec.get("always_on") or []) + (spec.get("cont_outs") or []) + (spec.get("start_outs") or [])}
+    steady = {str(d).upper() for d in (spec.get("always_on") or []) + (spec.get("cont_outs") or []) + (spec.get("start_outs") or [])
+              + list((spec.get("ui") or {}).get("step_only") or [])}      # 단계에서만 켜는 출력(고장 때만 쓰는 연결 컨베이어 등)은 늘 돌리기에 넣지 않는다
     stepped = {str(d).upper() for _, sts in flowrules._seqs(spec) for st in sts for d in st.get("outs") or []}
     ruled = {str(d).upper() for r in spec.get("rules") or [] for d in r.get("outs") or []}
     add = []

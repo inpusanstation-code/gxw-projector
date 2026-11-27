@@ -236,3 +236,22 @@ def test_main_cond_always_returns_a_leaf():
     b = {"type": "all", "conds": [a, {"type": "on", "dev": "X1"}]}
     assert flowgen.main_cond(b) == {"type": "on", "dev": "X1"}
     assert flowgen.main_cond({"type": "time", "sec": 1}) == {"type": "time", "sec": 1} and flowgen.main_cond(None) is None
+
+
+def test_lines_beyond_24_use_the_second_register_block_and_run():
+    """25번 줄부터는 D1800~ — 분류(D700~)·창고 칸 표(D1000~D1799)와 안 겹치고, 그 줄도 제 순서대로 넘어간다"""
+    import flowgen
+    assert flowgen.seq_devs(24) == {"step": "D680", "copy": "D681", "done": "D690", "t": 2500}
+    assert flowgen.seq_devs(25)["step"] == "D1800" and flowgen.seq_devs(25)["done"] == "D1810" and flowgen.seq_devs(26)["step"] == "D1820"
+    regs = [flowgen.seq_devs(q)[k] for q in range(flowgen.LINE_MAX + 1) for k in ("step", "copy", "done")]
+    assert len(set(regs)) == len(regs) and not set(regs) & __import__("stacker").internal() and not set(regs) & {flowgen.sort_reg(s) for s in range(flowgen.SORT_MAX)}
+
+
+def test_step_only_keeps_the_app_from_running_a_bypass_belt():
+    """enforce가 더한 것을 보여 주고(enforce_diff), ui.step_only에 넣은 출력은 앱이 늘 켬·벨트 규칙에 스스로 더하지 않는다(고장 때만 쓰는 우회 컨베이어)"""
+    import scenegen
+    before = {"cont_outs": ["Y1"], "rules": [], "steps": [1], "lines": [{"name": "L", "steps": [1, 2]}]}
+    after = {"cont_outs": ["Y1", "Y9"], "rules": [{"when": {"type": "off", "dev": "X5"}, "outs": ["Y8"]}], "steps": [1], "lines": [{"name": "L", "steps": [1, 2, 3]}]}
+    d = scenegen.enforce_diff(before, after)
+    assert d["cont_outs_added"] == ["Y9"] and d["rules_added"][0]["outs"] == ["Y8"] and d["steps_inserted"][0]["steps"] == [2, 3] and "step_only" in d["why"]
+    assert scenegen.enforce_diff(before, before) == {}

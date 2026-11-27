@@ -156,9 +156,48 @@ def enforce(api, scene_path: str, scene: dict | None, spec):
                     new = flowauto.apply_ops(new, ops2)
         except Exception:  # noqa: BLE001
             pass
+        # ui.step_only = '단계에서만 켜는 출력' — 앱이 늘 켬(cont_outs)·벨트 규칙을 스스로 더하지 않는다. 고장 때만 쓰는 우회·연결 컨베이어처럼 평소엔 서 있어야 하는 것
+        # (앱 AI가 연결 컨베이어의 '늘 켜기'를 빼도 앱이 말없이 되살려 한 요청을 통째로 날렸다 — 마주 오는 줄의 원료를 반대로 밀어냈다).
+        pin = {str(d).upper() for d in ((spec.get("ui") or {}).get("step_only") or [])}
+        if pin and (new is not spec or any(str(d).upper() in pin for d in spec.get("cont_outs") or [])):
+            new = dict(new)
+            # 단계에서만 켜는 출력은 '늘 돌리기'에 이미 들어 있어도 뺀다 — 흐름도 맞추기(mat_keep_running)가 연결 컨베이어의 정방향을 다시 넣어
+            # 고장 때 역방향과 같이 켜져 벨트가 섰다(2026-11-27, 사용자: "belt conveyer4m가 멈춰서")
+            new["cont_outs"] = [d for d in new.get("cont_outs") or [] if str(d).upper() not in pin]
+            old_rules = [json.dumps(r, sort_keys=True, ensure_ascii=False) for r in spec.get("rules") or []]
+            new["rules"] = [r for r in new.get("rules") or [] if json.dumps(r, sort_keys=True, ensure_ascii=False) in old_rules
+                            or not ({str(o).upper() for o in r.get("outs") or []} & pin)]
         return new
     except Exception:  # noqa: BLE001 — 지키기를 못 해도 래더는 만든다
         return spec
+
+
+def enforce_diff(before: dict, after: dict) -> dict:
+    """enforce가 설계에 스스로 더한 것(AI·사용자에게 보여 줄 것) — 늘 돌리는 출력 · 규칙 · 끼워 넣은 단계. 없으면 {}"""
+    out = {}
+    try:
+        b = {str(d).upper() for d in before.get("cont_outs") or []}
+        add = [d for d in after.get("cont_outs") or [] if str(d).upper() not in b]
+        if add:
+            out["cont_outs_added"] = add
+        old = [json.dumps(r, sort_keys=True, ensure_ascii=False) for r in before.get("rules") or []]
+        rs = [r for r in after.get("rules") or [] if json.dumps(r, sort_keys=True, ensure_ascii=False) not in old]
+        if rs:
+            out["rules_added"] = [{"outs": r.get("outs"), "when": r.get("when")} for r in rs[:8]]
+        ln = []
+        if len(after.get("steps") or []) != len(before.get("steps") or []):
+            ln.append({"line": "본 흐름", "steps": [len(before.get("steps") or []), len(after.get("steps") or [])]})
+        for q, (x, y) in enumerate(zip(before.get("lines") or [], after.get("lines") or [])):
+            if len(x.get("steps") or []) != len(y.get("steps") or []):
+                ln.append({"line": y.get("name") or f"lines.{q}", "steps": [len(x.get("steps") or []), len(y.get("steps") or [])]})
+        if ln:
+            out["steps_inserted"] = ln
+        if out:
+            out["why"] = ("앱이 래더를 만들 때 늘 지키는 것(흐름의 벨트는 이유 없이 서지 않게 · 턴테이블은 가운데에서 멈춘 뒤 돌림)으로 스스로 더한 것이다. "
+                          "평소엔 서 있어야 하는 출력(고장 때만 쓰는 우회·연결 컨베이어 등)이 여기 들어갔으면 설계의 ui.step_only(출력 목록)에 넣을 것 — 그러면 앱이 그 출력을 늘 켬·벨트 규칙에 더하지 않는다.")
+    except Exception:  # noqa: BLE001
+        return {}
+    return out
 
 
 def from_spec(api, scene_path: str, spec) -> dict:

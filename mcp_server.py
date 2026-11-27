@@ -351,7 +351,19 @@ class Control(agenttools.AgentTools):
         while time.time() < end:
             v = (self.api.fio_refresh_poll() or {}).get("refresh") or {}
             if v.get("state") != "running":
-                return {"state": v.get("state"), "summary": v.get("summary"), "steps": [{k: s.get(k) for k in ("title", "state", "note")} for s in v.get("steps") or []]}
+                out = {"state": v.get("state"), "summary": v.get("summary"), "steps": [{k: s.get(k) for k in ("title", "state", "note")} for s in v.get("steps") or []]}
+                ed = getattr(self.api, "_scene_edit", None)   # 방금 AI가 장면에 설비를 놓았다 → Factory IO가 그 장면을 실제로 열었는지 본다(못 열었으면 백업으로 되돌림)
+                if ed:
+                    self.api._scene_edit = None
+                    try:
+                        time.sleep(2.0)
+                        ck = self.api.scene_open_check(ed.get("scene"), ed.get("backup"))
+                        if ck.get("failed"):
+                            out["open_failed"] = {"error": ck.get("error"), "restored": ck.get("restored"),
+                                                  "next": "Factory IO가 고친 장면을 열지 못해 백업으로 되돌렸다 — 놓은 설비는 없던 일이 됐다. gxw_fio_refresh를 다시 부르고, 같은 방법으로 다시 놓지 말 것(사용자에게 그 설비를 Factory IO에서 놓아 달라고 보고)."}
+                    except Exception:  # noqa: BLE001
+                        pass
+                return out
             time.sleep(1.0)
         raise ToolError("새로 고침이 5분 안에 끝나지 않았습니다")
 

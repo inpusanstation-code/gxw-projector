@@ -464,7 +464,7 @@ def wire_controls(path: str | Path) -> dict:
             raise ValueError("고친 파일을 다시 읽었을 때 이어지지 않은 태그가 있어 저장하지 않았습니다: " + ", ".join(missing))
         backup = p.with_name(p.name + ".bak-" + _t.strftime("%Y%m%d-%H%M%S"))
         backup.write_bytes(raw)
-        tmp.replace(p)
+        _swap(tmp, p)
     finally:
         if tmp.exists():
             tmp.unlink()
@@ -616,7 +616,7 @@ def add_area_cameras(path: str | Path, radius: float = 5.0, dist: float = 1.0, v
             raise ValueError("고친 파일의 카메라 목록이 예상과 달라 저장하지 않았습니다 (원본은 그대로입니다)")
         backup = p.with_name(p.name + ".bak-" + _t.strftime("%Y%m%d-%H%M%S"))
         backup.write_bytes(raw)
-        tmp.replace(p)
+        _swap(tmp, p)
     finally:
         if tmp.exists():
             tmp.unlink()
@@ -659,7 +659,7 @@ def _camera_edit(path: str | Path, change) -> dict:
         else:
             backup = p.with_name(p.name + ".bak-" + _t.strftime("%Y%m%d-%H%M%S"))
             backup.write_bytes(raw)
-        tmp.replace(p)
+        _swap(tmp, p)
     finally:
         if tmp.exists():
             tmp.unlink()
@@ -696,6 +696,9 @@ def _wire_key(text: str, prefix: str, count_attr: str, key: str) -> tuple[str, i
         if not cm or not ind:
             raise ValueError("이 장면 파일의 드라이버 칸이 예상한 모양이 아니라 고치지 않았습니다")
         slot = int(cm.group(1))
+        if prefix in SLOT_MAX and slot >= SLOT_MAX[prefix]:
+            # 2026-11-27 Twin-Cell: 출력 칸 256개가 찬 장면에 Remover 여섯을 이었더니(칸 254~259) Factory IO가 256번부터를 버렸다 — 넷이 안 이어진 채 남음
+            raise ValueError(f"Factory IO의 Modbus 서버는 {prefix} 칸이 {SLOT_MAX[prefix]}개까지입니다(가득 참) — 래더가 안 쓰는 태그를 먼저 떼어(unwire) 칸을 비울 것")
         if re.search(rf"<{prefix}{slot} ", block):
             raise ValueError(f"{prefix}{slot} 칸이 개수와 맞지 않아 고치지 않았습니다")
         block = block.replace(cnt.group(0), cnt.group(0).replace(cm.group(0), f'{count_attr}="{slot + 1}"', 1), 1)
@@ -707,9 +710,11 @@ def _wire_key(text: str, prefix: str, count_attr: str, key: str) -> tuple[str, i
 # ---------------------------------------------------------------- 장면에 있지만 드라이버에 안 이어진 태그 잇기
 # 2026-11-24 test 장면: 푸셔 둘의 출력·2m 컨베이어·비전 센서 0이 Modbus 칸에 없어 래더가 쓸 수 없었고, 태그에 고장(OpenCircuit·ShortCircuit)·강제 값이 켜져 있었다.
 # 이은 뒤 Factory IO를 다시 열자 푸셔가 신호대로 움직였다(Front/Back Limit로 확인).
-_TAG_RE = r'<(Binary|Int|Float)(Input|Output) Name="([^"]*)"[^>]*?Key="([0-9a-fA-F-]{36})"[^>]*/>'
+_TAG_RE = r'<(Binary|Int|Float|Analogue)(Input|Output) Name="([^"]*)"[^>]*?Key="([0-9a-fA-F-]{36})"[^>]*/>'
 _TAG_PREFIX = {("Binary", "Input"): "BitInput", ("Binary", "Output"): "BitOutput", ("Int", "Input"): "NumericInput", ("Float", "Input"): "NumericInput",
-               ("Int", "Output"): "NumericOutput", ("Float", "Output"): "NumericOutput"}
+               ("Int", "Output"): "NumericOutput", ("Float", "Output"): "NumericOutput",
+               # Tank(아날로그 모드)의 수위계·유량계·밸브는 <AnalogueInput>·<AnalogueOutput>이다 — 이것을 몰라 "탱크에 신호가 없다"고 봤고, 복제해도 열쇠를 새로 안 줘 두 탱크가 한 신호를 나눠 썼다
+               ("Analogue", "Input"): "NumericInput", ("Analogue", "Output"): "NumericOutput"}
 _PREFIX_TABLE = {"BitInput": "inputs", "BitOutput": "outputs", "NumericInput": "input_registers", "NumericOutput": "holding_registers"}
 _FAULTS = ("OpenCircuit", "ShortCircuit", "UseForcedValue")
 
@@ -735,6 +740,107 @@ def unwired_tags(path: str | Path) -> dict:
         if bad:
             faults.append({"name": name, "what": bad})
     return {"unwired": un, "faults": faults}
+
+
+def _swap(tmp, p, tries: int = 8):
+    """고친 파일을 원래 자리로 — 장면 폴더가 OneDrive 안이면 동기화가 잠깐 붙잡아 PermissionError가 난다(연달아 고칠 때) → 조금씩 기다려 다시"""
+    import time as _t
+    for k in range(tries):
+        try:
+            tmp.replace(p)
+            return
+        except PermissionError:
+            if k == tries - 1:
+                raise
+            _t.sleep(0.4 + 0.3 * k)
+
+
+def make_reversible(path: str | Path, tag_name: str) -> dict:
+    """한 방향 벨트 컨베이어(BeltConveyor_OM_SingleBinary)를 **그 자리에서 양방향(DoubleBinary)**으로 바꾼다 — 설비를 새로 놓지 않는다.
+    있던 태그(tag_name)는 이름·주소·열쇠 그대로 정방향(Rotate)이 되고, '… | Reverse' 태그를 하나 더해 Modbus 서버 칸에 잇는다(백업 · 다시 읽어 확인).
+    (사용자: "고장났을때 번갈아서 방향을 바꾸는 컨베이어로 만들어서 쓰면 안되냐" — 기존 컨베이어만으로 우회 길을 만들 때. 장면의 양방향 벨트 Lid machining feed 2와 같은 모양으로 쓴다.)
+    → {reverse{name, table, addr, device}, backup} — 이미 양방향이면 {already: True}"""
+    import re
+    import time as _t
+    import uuid
+    p = Path(path)
+    raw, bom, text = _scene_text(p)
+    i = text.find(f'Name="{tag_name}"')
+    if i < 0:
+        raise ValueError(f"이 장면에 없는 태그: {tag_name}")
+    a, b = text.rfind("<Object", 0, i), text.find("</Object>", i) + len("</Object>")
+    blk = text[a:b]
+    if "_OM_DoubleBinary_" in blk:
+        return {"already": True}
+    if "$C_BeltConveyor_OM_SingleBinary_NAME" not in blk or blk.count("<BinaryOutput ") != 1:
+        raise ValueError("한 방향 벨트 컨베이어(BeltConveyor · SingleBinary)만 양방향으로 바꿀 수 있습니다")
+    m = re.search(r'([ \t]*)<GroupIO Description="Default">(\s*)(<BinaryOutput [^>]*/>)(\s*)</GroupIO>', blk)
+    if not m:
+        raise ValueError("이 컨베이어의 태그 칸을 읽지 못했습니다")
+    ind, s1, tag, s2 = m.groups()
+    nl = "\r\n" if "\r\n" in blk else "\n"
+    rname = (tag_name[:-len("| Run")] + "| Reverse") if tag_name.endswith("| Run") else tag_name + " | Reverse"
+    addr = max([int(x) for x in re.findall(r'<BinaryOutput [^>]*?Address="(\d+)"', text)] or [0]) + 1
+    key = str(uuid.uuid4())
+    rtag = re.sub(r'Name="[^"]*"', lambda _m: f'Name="{rname}"', tag, count=1)
+    rtag = re.sub(r'Address="\d+"', f'Address="{addr}"', rtag, count=1)
+    rtag = re.sub(r'Key="[^"]*"', f'Key="{key}"', rtag, count=1)
+    new = (f'{ind}<GroupIO Description="Rotate">{s1}{tag}{s2}</GroupIO>{nl}{ind}<GroupIO Description="Reverse">{s1}{rtag}{s2}</GroupIO>')
+    blk2 = blk[:m.start()] + new + blk[m.end():]
+    blk2 = blk2.replace("$C_BeltConveyor_OM_SingleBinary_NAME", "$C_BeltConveyor_OM_DoubleBinary_NAME")
+    blk2 = re.sub(r'(<ComponentIO [^>]*?CurrentOperatingMode=")0(")', r"\g<1>1\g<2>", blk2, count=1)
+    text2 = text[:a] + blk2 + text[b:]
+    text2, _slot = _wire_key(text2, "BitOutput", "BitOutputCount", key)
+    before = read_scene(p)
+    tmp = p.with_name(p.name + ".revtmp")
+    tmp.write_bytes((b"\xef\xbb\xbf" if bom else b"") + text2.encode("utf-8"))
+    try:
+        after = read_scene(tmp)
+        strip = lambda sc: {t: {(x["addr"], x["key"]) for x in sc["tags"][t]} for t in TABLES}  # noqa: E731
+        if any(not strip(before)[t] <= strip(after)[t] for t in TABLES):
+            raise ValueError("고친 파일에서 예전 태그가 달라져 저장하지 않았습니다 (원본은 그대로입니다)")
+        hit = [x for x in after["tags"]["outputs"] if x["key"] == key]
+        if not hit:
+            raise ValueError("고친 파일을 다시 읽었을 때 역방향 태그가 이어지지 않아 저장하지 않았습니다")
+        backup = p.with_name(p.name + ".bak-" + _t.strftime("%Y%m%d-%H%M%S"))
+        backup.write_bytes(raw)
+        _swap(tmp, p)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return {"reverse": {"name": rname, "table": "outputs", "addr": hit[0]["addr"], "device": hit[0]["device"]}, "backup": str(backup)}
+
+
+SLOT_MAX = {"BitOutput": 256, "BitInput": 256}
+
+
+def unwire_tags(path: str | Path, names: list) -> dict:
+    """names의 태그를 Modbus 서버 칸에서 뗀다(칸은 빈 칸으로 남아 다음에 잇는 태그가 쓴다 — 다른 칸의 번호는 그대로) → {removed[{name, table, addr, device}], backup}"""
+    import re
+    import time as _t
+    p = Path(path)
+    raw, bom, text = _scene_text(p)
+    before = read_scene(p)
+    want = {str(n) for n in names}
+    by_name = {x["name"]: (t, x) for t in TABLES for x in before["tags"][t]}
+    missing = want - set(by_name)
+    if missing:
+        raise ValueError("이어져 있지 않거나 없는 태그: " + ", ".join(sorted(missing)))
+    a, b = text.find("<ModbusTCPServer>"), text.find("</ModbusTCPServer>")
+    block = text[a:b]
+    removed = []
+    for n in sorted(want):
+        t, x = by_name[n]
+        block, k = re.subn(rf'(<\w+?\d+ PointIOKey="){re.escape(x["key"])}(" />)', rf"\g<1>{NO_KEY}\g<2>", block)
+        if k != 1:
+            raise ValueError(f"'{n}'의 칸을 찾지 못해 고치지 않았습니다")
+        removed.append({"name": n, "table": t, "addr": x["addr"], "device": x["device"]})
+    backup = p.with_name(p.name + ".bak-" + _t.strftime("%Y%m%d-%H%M%S"))
+    backup.write_bytes(raw)
+    tmp = p.with_name(p.name + ".wiretmp")
+    tmp.write_bytes((b"\xef\xbb\xbf" if bom else b"") + (text[:a] + block + text[b:]).encode("utf-8"))
+    _swap(tmp, p)
+    return {"removed": removed, "backup": str(backup)}
 
 
 def wire_tags(path: str | Path, names: list | None = None, unfault: bool = True) -> dict:
@@ -786,7 +892,7 @@ def wire_tags(path: str | Path, names: list | None = None, unfault: bool = True)
             x["addr"], x["device"] = by_key[x["key"]]["addr"], by_key[x["key"]]["device"]
         backup = p.with_name(p.name + ".bak-" + _t.strftime("%Y%m%d-%H%M%S"))
         backup.write_bytes(raw)
-        tmp.replace(p)
+        _swap(tmp, p)
     finally:
         if tmp.exists():
             tmp.unlink()
@@ -872,7 +978,23 @@ def _yaw(q, deg):
     return (aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz)
 
 
-def add_parts(path: str | Path, items: list, out: str | Path | None = None) -> dict:
+def prefab_blocks(path: str | Path) -> dict:
+    """장면 파일의 설비 종류(prefab) → 그 종류의 첫 <Object> 덩어리 글(본뜰 틀). 읽지 못하면 {}"""
+    import re
+    try:
+        raw = Path(path).read_bytes()
+        text = raw[3:].decode("utf-8") if raw[:3] == b"\xef\xbb\xbf" else raw.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return {}
+    out = {}
+    for m in re.finditer(r"[ \t]*<Object\b[^>]*>.*?</Object>(\r?\n)?", text, flags=re.S):
+        pf = re.search(r'<Proxy PrefabName="([^"]+)"', m.group(0))
+        if pf and pf.group(1) not in out:
+            out[pf.group(1)] = m.group(0)
+    return out
+
+
+def add_parts(path: str | Path, items: list, out: str | Path | None = None, library: list | None = None) -> dict:
     """설비 여러 대를 한 번에 장면에 넣는다 — 저마다 **장면에 있는 같은 종류(prefab)의 설비를 복제**해 자리·방향·열쇠·번호·이름만 바꾼다 → {added[{prefab, names, tags[{table, addr, device, name}], x, z}], backup, path}.
     items = [{prefab, x, z(미터), y(높이 m — 없으면 본뜬 것 그대로), turn(본뜬 것에서 세로축으로 더 돌릴 각도°), name(첫 태그 이름), like(본뜰 설비의 Proxy Key — 없으면 그 종류의 첫 것),
               emitter{base, parts, every}(Emitter일 때)}].
@@ -891,7 +1013,7 @@ def add_parts(path: str | Path, items: list, out: str | Path | None = None) -> d
     blocks = list(re.finditer(r"[ \t]*<Object\b[^>]*>.*?</Object>(\r?\n)?", text, flags=re.S))
     fmt = lambda v: f"{v:.4f}".rstrip("0").rstrip(".")  # noqa: E731
     nxt = {"idx": max([int(v) for v in re.findall(r'<ComponentIO Index="(\d+)"', text)] or [99])}
-    for kind in ("BinaryInput", "BinaryOutput", "IntInput", "IntOutput", "FloatInput", "FloatOutput"):
+    for kind in ("BinaryInput", "BinaryOutput", "IntInput", "IntOutput", "FloatInput", "FloatOutput", "AnalogueInput", "AnalogueOutput"):
         nxt[kind] = max([int(v) for v in re.findall(rf'<{kind}\b[^>]*\bAddress="(\d+)"', text)] or [-1])
     new_blocks, wires, added = [], [], []
     for it in items:
@@ -899,9 +1021,15 @@ def add_parts(path: str | Path, items: list, out: str | Path | None = None) -> d
         cands = [m for m in blocks if f'PrefabName="{prefab}"' in m.group(0)]
         if it.get("like"):
             cands = [m for m in cands if f'Key="{it["like"]}"' in m.group(0)] or cands
-        if not cands:
-            raise ValueError(f"이 장면에는 본뜰 {prefab}가 하나도 없어 만들지 못했습니다 — Factory IO에서 하나 놓고 저장한 뒤 다시 하세요")
-        new = cands[0].group(0)
+        donor = None
+        if not cands:                                         # 이 장면에 그 종류가 없다 → 설비 창고(library: Factory IO 기본 장면들)에서 틀을 빌린다
+            for lib in library or []:
+                donor = prefab_blocks(lib).get(prefab)
+                if donor:
+                    break
+            if not donor:
+                raise ValueError(f"이 장면에도 기본 장면에도 본뜰 {prefab}가 없어 만들지 못했습니다 — Factory IO에서 하나 놓고 저장한 뒤 다시 하세요")
+        new = (donor or cands[0].group(0)).replace("\r\n", "\n").replace("\n", nl)
         if not new.endswith("\n"):
             new += nl
         pos = re.search(r'<Position X="([^"]+)" Y="([^"]+)" Z="([^"]+)" />', new)
@@ -950,7 +1078,7 @@ def add_parts(path: str | Path, items: list, out: str | Path | None = None) -> d
             tags.append((kind, key, name))
             return f"<{kind}{attrs}"
 
-        new = re.sub(r"<((?:Binary|Int|Float)(?:Input|Output))(\s[^>]*\bKey=\"[^\"]+\"[^>]*)", retag, new)
+        new = re.sub(r"<((?:Binary|Int|Float|Analogue)(?:Input|Output))(\s[^>]*\bKey=\"[^\"]+\"[^>]*)", retag, new)
         em = it.get("emitter")
         if em and prefab == "Emitter":
             base = str(em.get("base") or "Pallet")
@@ -972,9 +1100,11 @@ def add_parts(path: str | Path, items: list, out: str | Path | None = None) -> d
     new_keys = {}
     for k, tags in enumerate(wires):
         for kind, key, name in tags:
-            if kind not in ("BinaryInput", "BinaryOutput"):
-                continue                                      # 숫자 태그는 잇지 않는다(필요하면 Factory IO에서)
-            prefix, table = ("BitInput", "inputs") if kind == "BinaryInput" else ("BitOutput", "outputs")
+            mk = re.fullmatch(r"(Binary|Int|Float|Analogue)(Input|Output)", kind)
+            if not mk:
+                continue
+            prefix = _TAG_PREFIX[(mk.group(1), mk.group(2))]      # 숫자 태그(Int·Float·Analogue — 탱크의 수위계·밸브 등)도 잇는다: 안 이으면 복제한 설비를 래더가 못 쓴다
+            table = _PREFIX_TABLE[prefix]
             text2, slot = _wire_key(text2, prefix, prefix + "Count", key)
             new_keys[key] = (table, slot)
             added[k]["tags"].append({"table": table, "addr": slot, "device": suggest_device(table, slot), "name": name})
@@ -994,7 +1124,7 @@ def add_parts(path: str | Path, items: list, out: str | Path | None = None) -> d
             b = p.with_name(p.name + ".bak-" + _t.strftime("%Y%m%d-%H%M%S"))
             b.write_bytes(raw)
             backup = str(b)
-        tmp.replace(target)
+        _swap(tmp, target)
     finally:
         if tmp.exists():
             tmp.unlink()
@@ -1307,7 +1437,7 @@ def write_settings(path: str | Path, changes: list[dict]) -> dict:
         backup = recent[-1] if recent else p.with_name(p.name + ".bak-" + _t.strftime("%Y%m%d-%H%M%S"))
         if not recent:
             backup.write_bytes(raw)
-        tmp.replace(p)
+        _swap(tmp, p)
     finally:
         if tmp.exists():
             tmp.unlink()

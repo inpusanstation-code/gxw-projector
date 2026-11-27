@@ -176,7 +176,7 @@ The design JSON:
 MORE DESIGN TOOLS (use them — never say a split or alternation is impossible):
 - Conditions may also be {"type": "all", "conds": [...]} (all true), {"type": "any", "conds": [...]} (one true, no time inside), {"type": "bit", "dev": analog sensor, "bit": 0-15, "value": 0|1} (e.g. RFID number even/odd = bit 0),
   and "cmp" may compare with another register instead of a value: {"type": "cmp", "dev": D…, "op": "<=", "ref": D…}.
-- Internal registers usable in "cmp": line n's current step = D(200+20n), its completed count = D(210+20n) (n = 0 is the main line, n = 1 is lines[0], n = 2 is lines[1] …; step 0 = waiting for its start), and sort results D700, D701 ….
+- Internal registers usable in "cmp": line n's current step = D(200+20n), its completed count = D(210+20n) for n <= 24 (lines 25..32 use D(1800+20(n-25)) and +10) (n = 0 is the main line, n = 1 is lines[0], n = 2 is lines[1] …; step 0 = waiting for its start), and sort results D700, D701 ….
 - A line may start on a condition instead of one sensor: "start_when": condition (e.g. {"type": "all", "conds": [{"type": "on", "dev": dock sensor}, {"type": "cmp", "dev": "D700", "op": "=", "value": 1}]}).
 - "sorts": [{"name": text, "default": n, "rules": [{"when": condition, "to": n}]}] — sort point s writes into D(700+s) the "to" of the FIRST rule that holds (else "default"). Each destination line starts with start_when containing {"type": "cmp", "dev": "D700", "op": "=", "value": its number}.
 - In "sets" an entry may have "add_done": true → value + that line's completed count (a stacker crane's slot: 1st pallet slot 1, 2nd slot 2 …).

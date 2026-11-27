@@ -224,7 +224,8 @@ class Tracker:
     # ---- 스레드: PLC에서 센서를 읽어 feed
     def start(self, read, alive=lambda: True, every: float = 0.04):
         devs = self.devices()
-        regs = [f"D{200 + 20 * q}" for q in range(len(self.cps))]      # 줄마다의 단계 레지스터(flowgen.seq_devs)
+        import flowgen as _fg
+        regs = [_fg.seq_devs(q)["step"] for q in range(len(self.cps))]      # 줄마다의 단계 레지스터(flowgen.seq_devs)
 
         def run():
             while not self.stop.is_set() and alive():

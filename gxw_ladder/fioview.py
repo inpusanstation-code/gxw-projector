@@ -87,6 +87,34 @@ def _api():
     return ctypes, wt, u, g
 
 
+def exe_name(pid: int) -> str:
+    """프로세스의 실행 파일 이름(소문자, 'factory io.exe') — 모르면 ''"""
+    if not WINDOWS or not pid:
+        return ""
+    import ctypes
+    from ctypes import wintypes as wt
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = ctypes.c_void_p
+    k32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+    k32.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, wt.DWORD, ctypes.c_wchar_p, ctypes.POINTER(wt.DWORD)]
+    k32.CloseHandle.argtypes = [ctypes.c_void_p]
+    h = k32.OpenProcess(0x1000, False, int(pid))            # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ""
+    try:
+        buf, n = ctypes.create_unicode_buffer(1024), wt.DWORD(1024)
+        if not k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+            return ""
+        return buf.value.replace("/", "\\").rsplit("\\", 1)[-1].lower()
+    finally:
+        k32.CloseHandle(h)
+
+
+def _is_fio_exe(pid: int) -> bool:
+    name = exe_name(pid)
+    return not name or name.startswith("factory io") or name.startswith("factoryio")     # 이름을 못 읽으면(권한) 예전처럼 제목만으로
+
+
 def find_window(pid: int | None = None) -> dict | None:
     """Factory IO 창: {hwnd, title, w, h}. pid를 알면 그 프로세스의 창, 모르면 제목으로."""
     if not WINDOWS:
@@ -104,7 +132,9 @@ def find_window(pid: int | None = None) -> dict | None:
         owner = wt.DWORD()
         u.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
         title = buf.value
-        if (pid and owner.value == pid) or (not pid and any(t in title.lower() for t in TITLE_HINTS)):
+        # 제목만으로 찾을 때는 그 창의 프로그램도 Factory IO여야 한다 — 브라우저 탭 제목에 'Factory IO'가 들어 있으면
+        # 그 브라우저 창을 Factory IO로 알고 앱 화면에 붙였다(사용자 화면: Chrome이 진짜 화면 자리에 들어감).
+        if (pid and owner.value == pid) or (not pid and any(t in title.lower() for t in TITLE_HINTS) and _is_fio_exe(owner.value)):
             rc = wt.RECT()
             u.GetClientRect(hwnd, ctypes.byref(rc))
             found.append({"hwnd": hwnd, "title": title, "w": rc.right - rc.left, "h": rc.bottom - rc.top, "min": bool(u.IsIconic(hwnd))})

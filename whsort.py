@@ -8,6 +8,8 @@ apply()가 두 줄의 start_when을 base + 분류 조건으로 다시 쓴다(설
 """
 from __future__ import annotations
 
+import flowgen
+
 MODES = {
     "parity": "RFID 번호가 짝수 → {0}, 홀수 → {1}",
     "parity_swap": "RFID 번호가 홀수 → {0}, 짝수 → {1}",
@@ -61,7 +63,7 @@ def ops(spec: dict, cfg: dict) -> list[dict]:
         if tg.get("line") not in names:
             raise ValueError(f"설계에 '{tg.get('line')}' 줄이 없습니다")
         idx.append(names.index(tg["line"]))
-    other = lambda i: f"D{200 + 20 * (idx[1 - i] + 1)}"      # noqa: E731 — 다른 내보내기 줄의 단계 레지스터
+    other = lambda i: flowgen.seq_devs(idx[1 - i] + 1)["step"]      # noqa: E731 — 다른 내보내기 줄의 단계 레지스터
     for i, q in enumerate(idx):
         c = _cls(cfg, i)
         base = list(t[i].get("base") or [])
@@ -70,7 +72,7 @@ def ops(spec: dict, cfg: dict) -> list[dict]:
         else:
             conds = base + c
             if cfg.get("mode") == "free" and i == 0:            # 비어 있는 쪽: 둘째 길이 차 있을 때만 첫째로
-                conds.append({"type": "cmp", "dev": f"D{200 + 20 * (idx[1] + 1)}", "op": ">", "value": 0})
+                conds.append({"type": "cmp", "dev": flowgen.seq_devs(idx[1] + 1)["step"], "op": ">", "value": 0})
         conds = conds or [{"type": "cmp", "dev": other(i), "op": ">=", "value": 0}]          # 늘 맞음(조건이 하나도 없을 때)
         out.append({"op": "set", "path": f"lines.{q}.start_when", "value": {"type": "all", "conds": conds}})
     ui = dict(spec.get("ui") or {})

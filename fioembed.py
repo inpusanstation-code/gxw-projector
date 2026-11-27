@@ -70,8 +70,17 @@ def recover(state_file: Path, pid=None) -> bool:
         return False
     done = False
     try:
-        win = fioview.find_window(pid) or fioview.find_window(None)
-        ctypes, _wt, u = _u()
+        ctypes, wt, u = _u()
+        # 붙였던 그 창(hwnd·프로그램)을 되돌린다 — 예전엔 창을 다시 찾아 되돌려, 앱이 다른 창(Chrome)을 붙인 채 꺼지면
+        # 다음에 켤 때 Factory IO를 그 자리·모양으로 바꾸고 Chrome은 테두리 없는 채 남았다(사용자: "아직도 browser 잡아 놓고 있다")
+        win = None
+        if st.get("hwnd") and u.IsWindow(ctypes.c_void_p(st["hwnd"])):
+            owner = wt.DWORD()
+            u.GetWindowThreadProcessId(ctypes.c_void_p(st["hwnd"]), ctypes.byref(owner))
+            if not st.get("pid") or owner.value == st["pid"]:
+                win = {"hwnd": st["hwnd"]}
+        elif not st.get("hwnd"):
+            win = fioview.find_window(pid) or fioview.find_window(None)     # 예전 상태 파일(창 번호 없음)
         if win and not (u.GetWindowLongPtrW(ctypes.c_void_p(win["hwnd"]), GWL_STYLE) & WS_CAPTION == WS_CAPTION):    # 아직 테두리 없는 채다
             _restore(win["hwnd"], st["style"], st["rect"], st.get("max", True))
             done = True
@@ -142,7 +151,10 @@ class Embed:
             u.ShowWindow(h, 4)                               # 보통 크기로(앞으로 가져오지 않고) — 그때의 자리를 적어 둔다
         rc = wt.RECT()
         u.GetWindowRect(h, ctypes.byref(rc))
-        self.saved = {"style": int(style), "rect": [rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top], "max": was_max}
+        owner = wt.DWORD()
+        u.GetWindowThreadProcessId(h, ctypes.byref(owner))
+        self.saved = {"style": int(style), "rect": [rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top], "max": was_max,
+                      "hwnd": int(win["hwnd"]), "pid": int(owner.value)}
         try:
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
             self.state_file.write_text(json.dumps(self.saved), encoding="utf-8")

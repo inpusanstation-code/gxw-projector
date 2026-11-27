@@ -45,11 +45,15 @@ function refIndex() {
   const bases = [...new Set([...full].map((n) => /^(.*[A-Za-z])\s+\d+$/.exec(n)?.[1]).filter(Boolean))];
   const keys = [...map.keys()].sort((a, b) => b.length - a.length);
   const B = "(?<![A-Za-z0-9_])", E = "(?![A-Za-z0-9_])";
+  // 이름이 없는 설비(태그가 안 이어져 구역·태그 이름이 없는 것 — 예: 장면에 놓기만 한 Tank)는 종류 이름으로 부른다 → 그 종류 이름도 링크로
+  // (사용자: 보고의 "셀 1 Tank"에 링크가 안 달림 — 태그가 없는 탱크라 배치도 이름이 없었다)
+  const pfs = new Set(REF_PREFAB);
+  for (const p of refParts()) { const pf = p.prefab || ""; if (!p.group && !(p.tags || []).length && /^[A-Za-z]{4,}$/.test(pf) && !full.has(pf)) pfs.add(pf); }
   const alts = [
     bases.length ? `${B}(?<rb>${bases.sort((a, b) => b.length - a.length).map(refEsc).join("|")})\\s*(?<ra>\\d+)\\s*[~∼\\-–]\\s*(?<rz>\\d+)${E}` : null,
     `(?<ko>${Object.keys(REF_KO).map(refEsc).join("|")})(?:\\s*(?<kn>\\d+)(?!\\d))?`,
     keys.length ? `${B}(?<nm>${keys.map(refEsc).join("|")})${E}` : null,
-    `${B}(?<pf>${REF_PREFAB.join("|")})${E}`,
+    `${B}(?<pf>${[...pfs].sort((a, b) => b.length - a.length).map(refEsc).join("|")})${E}`,
     `${B}(?<dev>(?:SM|SD|X|Y|M|D|T|C)[0-9A-F]*\\d[0-9A-F]*)${E}`,
   ].filter(Boolean);
   Object.assign(REF_IDX, { L, map, full, re: new RegExp(alts.join("|"), "gi") });
@@ -131,6 +135,10 @@ function refLinks(text, fmt = esc) {
       else if (g.pf) target = `prefab:${g.pf}`;
       else if (g.dev) target = g.dev !== g.dev.toUpperCase() ? null : refProgHas(g.dev) || refPartsOfDevs([g.dev]).length ? g.dev : null;
       let r = target && refResolve(target); if (!r) continue;
+      if (g.pf && r.parts?.length > 1 && !REF_PREFAB.some((x) => x.toLowerCase() === g.pf.toLowerCase())) {      // 종류 이름으로만 부른 것 = 이름 없는(태그 안 이어진) 쪽 — 이름 있는 것은 제 이름으로 부른다
+        const P0 = refParts(), bare = r.parts.filter((i) => !P0[i].group && !(P0[i].tags || []).length);
+        if (bare.length) { r = { ...r, parts: bare }; if (bare.length === 1) target = `@${P0[bare[0]].x},${P0[bare[0]].z}`; }      // 눌러도 그 설비로 가게 자리로 적어 둔다
+      }
       if ((g.pf || (g.ko && !g.kn)) && r.parts?.length > 1 && last != null) {      // "Dispatch 4 끝의 Remover" — 종류만 쓴 것은 바로 앞에 말한 설비에서 가장 가까운 것(5 m 안)
         const P = refParts(), a = P[last], near = r.parts.map((i) => [Math.hypot(P[i].x - a.x, P[i].z - a.z), i]).sort((x, y) => x[0] - y[0])[0];
         const nm = near && near[0] <= 5 ? (P[near[1]].tags?.[0]?.name || P[near[1]].group || "").split(" | ")[0] : "";

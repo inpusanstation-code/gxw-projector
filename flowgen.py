@@ -25,7 +25,8 @@ OPS = ("=", "<>", ">", ">=", "<", "<=")
 RUN_TAG = "FACTORY I/O (Run)"
 M_RUN, D_STEP, D_COPY, D_DONE, M_OFF, T_BASE = "M0", "D200", "D201", "D210", "M999", 100
 M_CONT = "M998"            # 연속 투입: 켜면 start_outs의 설비(Emitter)를 운전 중 늘 켠다 — QA가 '하나씩' → '연속'으로 넘어갈 때 앱이 이 비트만 바꾼다(래더를 다시 만들지 않는다)
-LINE_MAX, STEP_MAX = 24, 90       # 병렬 줄(모듈) 24개 = D200~D680 · T100~T2599
+LINE_MAX, STEP_MAX = 48, 90       # 병렬 줄(모듈) 48개(32에서 또 찼다 — 고장 우회 줄을 못 넣음; 25~48번 = D1800~D2279) — 24번 줄까지 D200~D680, 그 뒤는 D1800~(D700~은 분류 · D1000~D1799는 창고 칸 표) · 타이머 T100+100n
+LINE_OLD, D_SEQ2 = 24, 1800       # 25번 줄부터의 레지스터 자리(사용자: 탱크를 따로 채우려는데 "병렬 줄이 이미 최대 24개" — 한도를 넓힘)
 SORT_MAX, D_SORT = 16, 700        # 분류 결과 레지스터 D700~D715 (sorts — 아래 sort_reg)
 
 
@@ -37,7 +38,8 @@ def sort_reg(s: int) -> str:
 def seq_devs(n: int) -> dict:
     """n번 줄(0 = 본 흐름)의 안쪽 장치: 단계 D(200+20n) · 복사 D(201+20n) · 완료 횟수 D(210+20n) · 단계 시간 T(100+100n+k).
     본 흐름은 예전 그대로 D200·D201·D210·T101~ 이다."""
-    return {"step": f"D{200 + 20 * n}", "copy": f"D{201 + 20 * n}", "done": f"D{210 + 20 * n}", "t": T_BASE + 100 * n}
+    base = 200 + 20 * n if n <= LINE_OLD else D_SEQ2 + 20 * (n - LINE_OLD - 1)
+    return {"step": f"D{base}", "copy": f"D{base + 1}", "done": f"D{base + 10}", "t": T_BASE + 100 * n}
 
 
 
@@ -401,7 +403,7 @@ def main_cond(c: dict | None) -> dict | None:
     return subs[0] if subs else None
 
 
-_INTERNAL = ({f"D{200 + 20 * q}" for q in range(LINE_MAX + 1)} | {f"D{210 + 20 * q}" for q in range(LINE_MAX + 1)}
+_INTERNAL = ({seq_devs(q)["step"] for q in range(LINE_MAX + 1)} | {seq_devs(q)["done"] for q in range(LINE_MAX + 1)}
              | {f"D{D_SORT + s}" for s in range(SORT_MAX)} | __import__("stacker").internal())      # 창고 칸 표(D1000~ — 넣을 칸 · 꺼낼 칸 · 찬 칸 수 …)
 
 

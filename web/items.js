@@ -117,6 +117,16 @@ function qaReportHTML(text) {
   }
   return out;
 }
+/* 기록 줄 앞의 시각 = 그 일이 있었던 시계 시각(15:58) — 예전엔 'AI가 일을 시작한 지 m:ss'와 1970년부터 센 초(앱이 넣은 줄 — "29929235:51.95…")가 섞여 읽을 수 없었다(사용자: "앞에 숫자들 의미가 없는거면 없애고").
+   t = 시계 시각(초, Date.now()/1000 · 파이썬 기록의 at) | 작은 수 = 예전 기록의 'AI 시작 뒤 초'(시각을 몰라 "+3분"으로) | null = 지금 */
+function qaLogTime(t) {
+  if (t != null && t < 1e8) {
+    const s = Math.round(t);
+    return `<span class="al-t" title="AI가 이 일을 시작한 지 ${Math.floor(s / 60)}분 ${s % 60}초">+${Math.floor(s / 60)}분</span>`;
+  }
+  const d = t == null ? new Date() : new Date(t * 1000), p = (n) => String(n).padStart(2, "0");
+  return `<span class="al-t" title="${d.getMonth() + 1}월 ${d.getDate()}일 ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}">${p(d.getHours())}:${p(d.getMinutes())}</span>`;
+}
 function qaAgentLine(kind, text, t, imgs, typed) {
   const box = $("#qaAgentLog"); box.hidden = false; $("#qaAgentBox").classList.add("live");
   // AI가 사용자의 말에 **직접 답한 말**은 "[답]"으로 시작한다(지침·피드백 글이 그렇게 시킨다) — 그 말에만 "↳ '…'에 대한 답"을 붙인다.
@@ -136,7 +146,7 @@ function qaAgentLine(kind, text, t, imgs, typed) {
     $(".al-x", row).insertAdjacentHTML("beforeend", `<span class="al-imgs">${imgs.map((u, i) => `<img src="${u}" data-shotview alt="붙인 그림 ${i + 1}" title="누르면 크게 봅니다">`).join("")}</span>`);
     qaLogStick(box);
   }, 0);
-  box.insertAdjacentHTML("beforeend", `<div class="al al-${kind}"><span class="al-t">${t == null ? "" : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`}</span><span class="al-k">${AGENT_KIND[kind] || kind}</span><span class="al-x${kind === "result" || kind === "say" ? " rp" : ""}">${kind === "me" && typeof mentionLinks === "function" ? mentionLinks(esc(text)) : kind === "result" || kind === "say" ? qaReportHTML(text) : esc(text)}</span></div>`);
+  box.insertAdjacentHTML("beforeend", `<div class="al al-${kind}">${qaLogTime(t)}<span class="al-k">${AGENT_KIND[kind] || kind}</span><span class="al-x${kind === "result" || kind === "say" ? " rp" : ""}">${kind === "me" && typeof mentionLinks === "function" ? mentionLinks(esc(text)) : kind === "result" || kind === "say" ? qaReportHTML(text) : esc(text)}</span></div>`);
   /* 어느 피드백에 대한 답인지 보이게(사용자: "유저 피드백에 대한 답변은 채팅창에서 해당 피드백에 대한 답변이라는 걸 직관적으로"):
      '나' 줄마다 묶음이 새로 시작하고(위에 간격 + 왼쪽 색 띠가 그 묶음의 끝까지), 보고와 그 피드백 뒤의 첫 AI 말 위에는 "↳ '피드백 글'에 대한 답"이 붙는다. */
   const subM = kind === "me" ? /^\(하는 중에 보냄(?:\s*#(\d+))?[^)]*\)\s*/.exec(text) : null, sub = !!subM;
@@ -266,7 +276,7 @@ function qaLogStick(box) {                                    // 붙어 있으�
    AI가 부른 도구 이름은 줄로 쌓지 않는다 — 지금 하는 일은 상태 줄에 한 마디로(AGENT.now), 공장·래더·장면을 **바꾼 일**만 기록에 '한 일'로 남긴다.
    도구가 거절된 것은 AI가 알아서 다른 길을 찾는 일이라 보이지 않는다. [자세히]를 켜면 도구 이름·인자·거절까지 그대로 보인다(gx_agent_detail). */
 const AGENT_NOW = [
-  [/^gxw_continuity$/, "공장이 이유 없이 서는 곳을 찾는 중"], [/^gxw_station$/, "조립 스테이션 순서를 살피는 중"], [/^gxw_crane$/, "크레인의 넣기·꺼내기·출하 순서를 살피는 중"], [/^gxw_route$/, "설비에서 설비로 옮기는 단계를 앱에서 받는 중"], [/^gxw_shared$/, "같은 설비를 쓰는 줄끼리 부딪치는 곳을 찾는 중"], [/^gxw_block_sensors$/, "입고·출고를 더 촘촘히 나눌 센서를 살피는 중"], [/^gxw_unit_setup$/, "설비를 목적대로 맞추는 중"], [/^gxw_units$/, "설비·센서마다 할 일을 읽는 중"], [/^gxw_flow_rebuild$/, "바뀐 배치로 흐름을 처음부터 다시 짜는 중"], [/^gxw_(watch|repeat|takt|lost|pace)$/, "공장을 지켜보는 중"], [/^gxw_(screenshot|burst|views|cameras|app_view|user_images|camera_mouse)$/, "화면을 보는 중"],
+  [/^gxw_continuity$/, "공장이 이유 없이 서는 곳을 찾는 중"], [/^gxw_station$/, "조립 스테이션 순서를 살피는 중"], [/^gxw_crane$/, "크레인의 넣기·꺼내기·출하 순서를 살피는 중"], [/^gxw_route$/, "설비에서 설비로 옮기는 단계를 앱에서 받는 중"], [/^gxw_shared$/, "같은 설비를 쓰는 줄끼리 부딪치는 곳을 찾는 중"], [/^gxw_block_sensors$/, "입고·출고를 더 촘촘히 나눌 센서를 살피는 중"], [/^gxw_proven$/, "예전에 잘 돌던 모양과 견주는 중"], [/^gxw_failover$/, "고장 대체 공정을 짜는 중"], [/^gxw_transfer_test$/, "새 길로 원료가 넘어가는지 세는 중"], [/^gxw_scene_reversible$/, "컨베이어를 양방향으로 바꾸는 중"], [/^gxw_agent_hold$/, "앱 AI를 잠시 멈춰 두는 중"], [/^gxw_scene_install$/, "장면에 놓을 설비를 살피는 중"], [/^gxw_unit_setup$/, "설비를 목적대로 맞추는 중"], [/^gxw_units$/, "설비·센서마다 할 일을 읽는 중"], [/^gxw_flow_rebuild$/, "바뀐 배치로 흐름을 처음부터 다시 짜는 중"], [/^gxw_(watch|repeat|takt|lost|pace)$/, "공장을 지켜보는 중"], [/^gxw_(screenshot|burst|views|cameras|app_view|user_images|camera_mouse)$/, "화면을 보는 중"],
   [/^gxw_(pulse|try|selfcheck|force|write_device)$/, "설비를 직접 움직여 보는 중"], [/^gxw_(start|run|reset)$/, "공장을 다시 돌리는 중"],
   [/^gxw_(design_apply|apply_program|routine|sort|sort_rules|split_line|revert_program|triggers)$/, "래더·설계를 고치는 중"],
   [/^gxw_(scene_|align|fit_part|gaps)/, "Factory IO 장면을 살피는 중"], [/^gxw_fio_/, "Factory IO를 다시 여는 중"],
@@ -287,6 +297,10 @@ const AGENT_DID = {                                           // 바꾼 일만 �
   gxw_flow_rebuild: () => "바뀐 배치로 흐름을 처음부터 다시 짰습니다(설비마다 할 일대로)",
   gxw_units: (a) => (a.apply ? `설비 '${a.name || ""}'을 할 일대로 이었습니다` : null),
   gxw_unit_setup: (a) => (a.apply ? "설비를 목적대로 맞췄습니다(조립 · 옮겨 싣기 · 벨트 · 연속 투입)" : null),
+  gxw_scene_install: (a) => (a.prefab ? `장면에 설비를 새로 놓았습니다 — ${a.name || a.prefab}` : null),
+  gxw_failover: (a) => (a.action === "build" ? "고장 대체 공정 래더를 만들어 넣었습니다" : a.action === "remove" ? "고장 대체 공정을 걷어 냈습니다" : a.action === "panel" ? "시연 패널을 장면에 놓았습니다" : null),
+  gxw_scene_reversible: () => "컨베이어를 그 자리에서 양방향으로 바꿨습니다",
+  gxw_proven: (a) => (a.restore ? "예전에 잘 돌던 모양으로 그 부분을 되돌렸습니다" : null),
   gxw_block_sensors: (a) => (a.apply ? (a.test ? "사본 장면에 구간 센서를 넣어 봤습니다" : "장면에 구간 센서를 넣거나 옮기고 감지 거리를 맞췄습니다") : a.use ? "새 센서에서 단계를 나누고 구간 잠금을 다시 맞췄습니다" : null),
   gxw_shared: (a) => (a.refine ? "한쪽이 다 끝나야 움직이던 조건을, 같은 설비를 쓰는 동안만 기다리는 구간 잠금으로 바꿨습니다" : a.apply ? "같은 컨베이어·턴테이블을 쓰는 줄끼리 겹치지 않게 구역 잠금을 넣었습니다" : null),
   gxw_crane: (a) => (a.apply ? `크레인 ${a.name || ""}의 넣기·꺼내기를 앱의 표준 순서로 바꿨습니다` : a.ship ? `크레인 ${a.name || ""}의 출하 길(턴테이블·컨베이어)을 앱의 표준 단계로 바꿨습니다` : null),
@@ -314,6 +328,59 @@ const AGENT_DOING = {
   gxw_try: () => "PLC를 세우고 설비를 하나씩 켜 보는 중", gxw_pulse: (a) => `설비를 잠깐 켜 보는 중${a.device ? ` — ${a.device}` : ""}`, gxw_selfcheck: () => "설비가 신호를 따르는지 하나씩 점검하는 중",
   gxw_flow_state: () => "어느 줄이 어디서 서 있는지 읽는 중", gxw_design_get: () => "지금 설계를 읽는 중", gxw_layout: () => "설비 배치를 읽는 중", gxw_recent_events: () => "최근 센서 기록을 읽는 중",
 };
+/* 지금 하는 **시험이 무엇이고 · 왜 하고 · 얼마나 걸리고 · 공장에 어떻게 보이는지**(사용자: "구체적으로 ai가 어떤 목적으로 어떤 시험을 하고 있는지 얼마나 걸릴지 … ai가 시험중인것뿐이고, 공장이 잘못된것은 아니라는 것을 알수 있는 문구").
+   도구와 인자에서 → {what(무엇을), why(목적), eta(초), effect(공장에는), stops(공장이 멈춰 보이는 시험인가)}. 목적은 AI가 그 직전에 한 말(AGENT.say)이 있으면 그것이 먼저다. */
+const agentDevs = (a) => [a.device, ...(a.devices || []), ...((a.steps || []).map((s) => s.device || s.dev)), a.until?.device].filter(Boolean).map((d) => { const nm = (P.proj?.names || {})[d]; return nm ? `${nm}(${d})` : d; });
+const AGENT_TEST = {
+  gxw_transfer_test: (a) => ({ what: "컨베이어·분류기를 다르게 켜서 원료가 새 길로 넘어가는지 세는 중", why: "고장 대체 길이 되는지(몇 개 중 몇 개가 넘어가나) 확인", eta: (+a.seconds || 90) + (a.start ? 5 : 0), stops: true,
+    effect: "일부 컨베이어가 거꾸로 돌거나 원료가 평소와 다른 쪽으로 갑니다. AI가 일부러 하는 시험이고, 끝나면 풀립니다." }),
+  gxw_try: (a) => ({ what: `PLC를 세우고 설비 ${(a.steps || []).length || "몇"}개를 차례로 켜 보는 중`, why: "어느 동작에서 신호가 안 돌아오는지 한 동작씩 확인", eta: Math.max(8, (a.steps || []).reduce((s, x) => s + (+x.wait || +x.seconds || 3), 3)), stops: true,
+    effect: "이 시험 동안 공장 전체가 멈춥니다(PLC 정지). 시험하는 설비만 혼자 움직이고, 끝나면 다시 돕니다." }),
+  gxw_pulse: (a) => ({ what: `설비 하나를 ${a.seconds || 2}초 켜 보는 중`, why: "그 설비가 신호대로 움직이고 곁의 센서가 반응하는지 확인", eta: (+a.seconds || 2) + 3, effect: "그 설비만 잠깐 혼자 움직입니다. 나머지 줄은 평소대로 돕니다." }),
+  gxw_selfcheck: (a) => ({ what: "설비마다 켜 보고 되돌림 신호가 오는지 점검하는 중", why: "막혀 있거나 신호가 안 이어진 설비 찾기", eta: Math.max(10, ((a.pairs || []).length || 6) * 5), stops: true, effect: "설비가 하나씩 혼자 움직입니다. 그동안 흐름이 잠깐 어긋나 보일 수 있습니다." }),
+  gxw_force: () => ({ what: "출력 하나를 붙잡아 켜거나 끄는 중", why: "그 설비를 직접 움직여 원인을 가리기", eta: 5, effect: "그 설비가 래더와 다르게 움직입니다(AI가 붙잡은 것 — 시험 뒤 풉니다)." }),
+  gxw_write_device: () => ({ what: "PLC 값 하나를 직접 쓰는 중", why: "그 값에 따라 설비가 움직이는지 확인", eta: 3, effect: "그 값에 걸린 설비가 잠깐 다르게 움직일 수 있습니다." }),
+  gxw_watch: (a) => ({ what: `손대지 않고 지켜보는 중${a.until?.device ? " — 어떤 신호가 바뀌는 순간까지" : ""}`, why: a.stop_plc ? "물건이 그 자리에 오면 세워서 자세히 보기" : "어느 줄이 어디서 서는지, 고친 것이 통하는지 보기", eta: +a.seconds || 60, stops: !!a.stop_plc,
+    effect: a.stop_plc ? "그 신호가 오면 AI가 일부러 PLC를 세워 공장이 멈춥니다." : "공장은 평소대로 돕니다 — AI는 지켜보기만 합니다. 문제가 보이면 더 빨리 끝납니다." }),
+  gxw_takt: (a) => ({ what: "구간마다 한 바퀴 시간을 재는 중", why: "가장 느린 구간에 맞춰 원료 투입 간격 정하기", eta: +a.seconds || 180, effect: "공장은 평소대로 돕니다 — 재기만 합니다." }),
+  gxw_pace: (a) => ({ what: a.apply ? "원료 투입 간격을 맞추는 중" : "아이템이 뭉치는지 보는 중", why: "컨베이어 위에 물건이 쌓이지 않게", eta: 5, effect: "읽기만 합니다." }),
+  gxw_repeat: (a) => ({ what: `같은 동작을 ${a.times || a.n || "여러"}번 되풀이해 보는 중`, why: "가끔만 실패하는지(몇 번 중 몇 번) 확인", eta: (+a.times || +a.n || 4) * (+a.seconds || 20), effect: "공장은 평소대로 돕니다 — 횟수만 셉니다." }),
+  gxw_lost: (a) => ({ what: "넘어지거나 떨어진 물건을 찾는 중", why: "센서에 안 닿는 물건이 어디서 사라졌는지 찾기", eta: (+a.seconds || 6) + 6, effect: "사진만 찍습니다(카메라 구도가 잠깐 바뀔 수 있음)." }),
+  gxw_burst: (a) => ({ what: "움직이는 순간을 연속으로 찍어 보는 중", why: "한 장으로는 안 보이는 움직임(끼임 · 떨어짐 · 엇갈림) 보기", eta: Math.max(6, Math.round((+a.frames || +a.n || 8) * (+a.every || +a.interval || 0.6)) + 4), effect: "사진만 찍습니다 — 공장은 그대로 돕니다(카메라 구도가 잠깐 바뀔 수 있음)." }),
+  gxw_screenshot: () => ({ what: "Factory IO 화면을 찍어 보는 중", why: "설비·물건의 실제 모습 확인", eta: 4, effect: "사진만 찍습니다(카메라 구도가 잠깐 바뀔 수 있음)." }),
+  gxw_views: () => ({ what: "설비를 여러 각도에서 찍어 보는 중", why: "가려진 곳 · 높이 · 방향 확인", eta: 10, effect: "사진만 찍습니다 — 화면이 여러 구도로 잠깐씩 넘어갑니다." }),
+  gxw_camera_mouse: () => ({ what: "카메라를 돌려 다른 각도에서 보는 중", why: "가려진 곳 보기", eta: 5, effect: "화면 구도만 바뀝니다." }),
+  gxw_start: () => ({ what: "공장을 처음부터 다시 돌리는 중", why: "고친 것을 깨끗한 상태에서 확인", eta: 12, stops: true, effect: "모든 설비가 잠깐 멈추고 물건이 치워진 뒤 다시 시작합니다." }),
+  gxw_fio_refresh: () => ({ what: "Factory IO를 닫았다 다시 여는 중", why: "장면 파일에 넣은 변경(설비 자리 · 새 설비 · 설정)을 적용", eta: 120, stops: true, effect: "Factory IO 화면이 사라졌다 다시 뜨고, 그동안 공장은 멈춥니다." }),
+  gxw_design_apply: (a) => ({ what: `래더·설계를 고쳐 넣는 중${a.note ? ` — ${String(a.note).slice(0, 60)}` : ""}`, why: "찾은 원인을 래더에 반영", eta: 6, stops: true, effect: "래더가 바뀌는 순간 일부 줄이 처음 단계로 돌아가 잠깐 서거나 어긋나 보입니다. 곧 처음부터 다시 돌려 확인합니다." }),
+};
+function agentTest(name, args) {
+  const f = AGENT_TEST[name];
+  if (f) { try { return f(args || {}); } catch (e) { /* 인자가 잘렸다 */ } }
+  if (/^gxw_(scene_|align|fit_part|block_sensors)/.test(name) && AGENT_DID[name]?.(args)) return { what: "Factory IO 장면 파일을 고치는 중", why: "설비 자리 · 새 설비 · 설정을 맞추기", eta: 5, effect: "파일만 고칩니다 — 다시 열기 전까지 화면의 공장은 그대로입니다." };
+  return { what: "", why: "", eta: 3, effect: "읽기만 합니다 — 공장에는 아무 영향이 없습니다." };
+}
+function agentTestLines() {                                   // 띠 아래에 붙는 줄들: 목적 · 걸리는 시간 · 공장에는
+  const T = AGENT.test; if (!T) return [];
+  const el = Math.max(0, Math.round((Date.now() - T.t0) / 1000)), left = T.eta - el;
+  const devs = T.devs?.length ? ` — ${T.devs.slice(0, 4).join(", ")}${T.devs.length > 4 ? " …" : ""}` : "";
+  const out = [];
+  if (T.what) out.push(`지금 하는 시험: ${T.what}${devs}`);
+  const why = AGENT.say || T.why; if (why) out.push(`목적: ${why}`);
+  out.push(`걸리는 시간: 약 ${T.eta >= 90 ? Math.round(T.eta / 60) + "분" : T.eta + "초"} · ` + (left > 0 ? `${left >= 90 ? Math.round(left / 60) + "분" : left + "초"}쯤 남음` : `예상보다 ${-left}초 더 걸리는 중(AI가 결과를 읽고 다음 일을 정하는 시간 포함)`));
+  out.push(`공장에는: ${T.effect}` + (T.stops ? " 공장이 잘못된 것이 아니라 AI가 일부러 하는 시험입니다." : ""));
+  return out;
+}
+/* 띠에는 **한 줄만**(사용자: "문구가 너무 길고 문구 길이가 변할때마다 화면 레이아웃이 변해서 번잡스럽다") — 줄 수·높이는 늘 같고 넘치면 …, 자세한 것은 마우스를 올리면(title).
+   한 줄 = 공장이 멈추는 시험인가 · 남은 시간 · 목적. */
+function agentTestBrief() {
+  const T = AGENT.test; if (!T) return { line: "", tip: "" };
+  const el = Math.max(0, Math.round((Date.now() - T.t0) / 1000)), left = T.eta - el;
+  const fmt = (s) => (s >= 90 ? Math.round(s / 60) + "분" : s + "초");
+  const time = left > 0 ? `약 ${fmt(Math.ceil(left / 5) * 5)} 남음` : "곧 끝남";      // 5초 단위로만 바뀐다(1초마다 글이 바뀌어 눈에 걸리지 않게)
+  const why = AGENT.say || T.why;
+  return { line: [T.stops ? "AI의 시험 — 고장 아님" : "공장은 그대로 돕니다", time, why].filter(Boolean).join(" · "), tip: agentTestLines().join("\n") };
+}
 const AGENT_PHASES = [["look", "살펴보기"], ["fix", "고치기"], ["run", "다시 돌리기"], ["check", "확인"]];
 function qaAgentPhase(name, args) {
   if (/^gxw_(start|fio_refresh|run)$/.test(name)) return "run";
@@ -332,7 +399,9 @@ function qaAgentWork() {
   return ["AI가 원인을 살펴보는 중", "설비를 하나씩 켜 보거나 PLC를 잠깐 세울 수 있습니다. 멈춰 보이는 것은 AI의 시험입니다."];
 }
 function qaAgentWorkHTML(w) {                                  // 두 곳(Factory IO 화면 위 · QA 상황판)이 같은 모양
-  return `<span class="aw-ic" aria-hidden="true"></span><span class="aw-tx"><b>${esc(w[0])}</b><span>${esc(w[1])}</span></span>`;
+  const T = AGENT.test, br = agentTestBrief();
+  const head = T?.what ? `AI가 ${T.what}` : w[0];
+  return `<span class="aw-ic" aria-hidden="true"></span><span class="aw-tx" title="${esc([w[0], w[1], br.tip].filter(Boolean).join("\n"))}"><b>${esc(head)}</b><span>${esc(br.line || w[1])}</span></span>`;
 }
 function qaAgentNotePaint() {                                 // Factory IO 화면 창(배치도·영상) 위의 띠
   const body = $("#fioView .fv-body"); if (!body) return;
@@ -358,16 +427,18 @@ function qaAgentNowPaint(a) {
   const html = `<div class="an-top"><span class="spin"></span><b>${esc(now)}</b><span class="grow"></span><small>${Math.floor(a.sec / 60)}분 ${String(a.sec % 60).padStart(2, "0")}초</small></div>`
     + `<div class="an-ph">` + AGENT_PHASES.map(([k, t], i) => `<span class="${i < pi ? "done" : i === pi ? "cur" : ""}">${i < pi ? "✔ " : ""}${t}</span>`).join("<i>›</i>") + `</div>`
     + (AGENT.goal ? `<div class="an-goal" title="${esc(AGENT.goal)}">시킨 일: ${esc(AGENT.goal.slice(0, 120))}</div>` : "")
-    + `<div class="an-tip">AI가 직접 고치고 돌려서 확인한 뒤 보고합니다 — 기다리시면 됩니다. 그사이 적은 글은 대기에 올라가 이 일이 끝나면 이어서 봅니다.${AGENT.fixes ? ` · 지금까지 고친 것 ${AGENT.fixes}번` : ""}</div>`;
+    + `<div class="an-test" title="${esc(agentTestBrief().tip + "\n\nAI가 직접 고치고 돌려서 확인한 뒤 보고합니다 — 기다리시면 됩니다. 그사이 적은 글은 대기에 올라가 이 일이 끝나면 이어서 봅니다.")}">${esc(agentTestBrief().line || "기다리시면 됩니다 — AI가 고치고 돌려 확인한 뒤 보고합니다")}${AGENT.fixes ? ` · 고친 것 ${AGENT.fixes}번` : ""}</div>`;
   if (box.dataset.h !== html) { box.dataset.h = html; box.innerHTML = html; }
 }
 function qaAgentDetail() { return lsGet("gx_agent_detail") === "1"; }
 function qaAgentLog(l) {                                      // 파이썬이 준 기록 한 줄 → 화면
+  l = { ...l, t: l.at ?? l.t };                               // 시계 시각(at)이 있으면 그것으로(qaLogTime)
   if (l.kind === "tool") {
     const m = /^(\S+)\s*([\s\S]*)$/.exec(l.text) || [], name = m[1] || "";
     let args = {}; try { args = JSON.parse(m[2] || "{}"); } catch (e) { /* 잘린 인자 */ }
     AGENT.now = AGENT_DOING[name]?.(args) || (AGENT_NOW.find(([re]) => re.test(name)) || [])[1] || "";
     AGENT.seen = true; AGENT.phase = qaAgentPhase(name, args);
+    AGENT.test = { ...agentTest(name, args), t0: Date.now(), devs: agentDevs(args) };
     const did = AGENT_DID[name]?.(args);
     if (did && !/^gxw_(start|fio_refresh)$/.test(name)) { AGENT.fixed = true; AGENT.dirty = true; AGENT.fixes = (AGENT.fixes || 0) + 1; }
     else if (/^gxw_(start|fio_refresh)$/.test(name)) AGENT.dirty = false;          // 처음부터 다시 돌렸다 = 고친 래더로 깨끗이 시작
@@ -377,7 +448,7 @@ function qaAgentLog(l) {                                      // 파이썬이 �
   }
   if (l.kind === "error" && /^도구가 거절·실패/.test(l.text)) { if (qaAgentDetail()) qaAgentLine("error", l.text, l.t); return; }
   if (l.kind === "info" && /도구를 부르는 대로/.test(l.text)) { qaAgentLine("info", "AI가 공장을 붙잡았습니다 — 찾은 것과 고친 것이 여기에 적힙니다", l.t); return; }
-  if (l.kind === "say") AGENT.now = "";
+  if (l.kind === "say") { AGENT.now = ""; AGENT.say = String(l.text || "").replace(/^\s*\[답[^\]]*\]\s*/, "").replace(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g, "$1").replace(/\*\*/g, "").split(/\n/)[0].slice(0, 160); if (AGENT.test) AGENT.test = null; }
   if (l.kind === "say" || l.kind === "result") AGENT.lastText = String(l.text || "");
   qaAgentLine(l.kind, l.text, l.t);
 }
@@ -883,7 +954,10 @@ function qaItemsPaint(r) {                                   // 0.7초마다: �
   // (사용자: "구조를 조금 바꾸니까 흐름도가 완전히 망가졌다 — QA에서 구조를 바꾸면 다시 흐름도를 AI가 짜도록")
   if (r?.repair_note) { toast(r.repair_note, false, 8000); qaAgentLine("info", "앱: " + r.repair_note, Date.now() / 1000); }
   const sc = r?.structure_changed;
-  if (sc && sc.id !== QA.structDone && !AGENT.on && !AGENT.started) {
+  if (sc && sc.id !== QA.structDone && r.agent_hold) {          // 밖의 AI가 조작 중(그쪽이 장면을 고쳤다) — 앱 AI를 따로 부르지 않는다(둘이 같은 설계를 서로 덮어썼다)
+    QA.structDone = sc.id;
+    qaAgentLine("info", `앱: 공장 구조가 바뀌었습니다(설비 ${sc.n}개) — 밖에서 조작 중이라 앱 AI는 부르지 않았습니다`, Date.now() / 1000);
+  } else if (sc && sc.id !== QA.structDone && !AGENT.on && !AGENT.started) {
     QA.structDone = sc.id;
     qaAgentLine("info", `앱: 공장 구조가 바뀌었습니다(설비 ${sc.n}개) — AI가 바뀐 배치로 흐름을 다시 짭니다`, Date.now() / 1000);
     qaAgentAsk(sc.text, `구조가 바뀜(설비 ${sc.n}개) — 흐름을 처음부터 다시 짜기`);

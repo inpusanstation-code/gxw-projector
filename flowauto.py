@@ -529,6 +529,106 @@ def split_line(spec: dict, line: int, starts: list[int], names: list[str] | None
     return out, notes
 
 
+def prune_missing(spec: dict, scene: dict) -> tuple[dict, list[str]]:
+    """설계에서 **이 장면에 없는 장치**만 걷어 낸다 — 나머지(단계·시간·분류·잠금·칸 표)는 그대로 → (새 설계, 걷어 낸 것의 글).
+    장면만 바꿨거나(다른 곳에서 설비를 뺀 장면) 설비를 뺀 뒤, 설계 전체가 "설비 'YA0'는 이 장면에 없습니다"로 못 읽히는 일을 막는다.
+    출력 목록(늘 켬 · 연속 · 시작 · 대기 · 단계 · 분류 · 규칙)에서는 빼고, 조건(넘어가는 때 · 시작 조건 · 규칙)이 그 장치만 보면: 넘어가는 때 = 1초, 시작 = 결코 안 맞음(그 줄은 쉰다), 규칙 = 뺌.
+    X·Y 말고 다른 것이 걸리면 검사 오류에 나온 장치 이름으로 더 걷어 낸다(30번까지)."""
+    import copy
+    import routines
+    new, did = copy.deepcopy(spec), []
+    dv = flowgen.devices(scene)
+    ok_out, ok_in = {str(d).upper() for d in dv["outputs"]}, {str(d).upper() for d in dv["inputs"]}
+    ok_reg = {str(d).upper() for d in dv["input_registers"]} | {str(d).upper() for d in dv["holding_registers"]}
+    extra = set()                                              # 검사 오류로 알게 된 없는 장치
+
+    def gone(d) -> bool:
+        d = str(d or "").upper().split(".")[0]
+        if not d:
+            return False
+        if d in extra:
+            return True
+        if re.fullmatch(r"X[0-9A-F]+", d):
+            return d not in ok_in
+        if re.fullmatch(r"Y[0-9A-F]+", d):
+            return d not in ok_out
+        return False
+
+    def outs(lst, where):
+        if not isinstance(lst, list):
+            return lst
+        bad = [d for d in lst if gone(d)]
+        for d in bad:
+            did.append(f"{where}: {d}")
+        return [d for d in lst if not gone(d)]
+
+    def cond(c):
+        """조건에서 없는 장치를 보는 가지를 뺀다 → 남은 조건(None = 다 빠짐)"""
+        if not isinstance(c, dict):
+            return c
+        if c.get("type") in ("all", "any"):
+            kept = [x for x in (cond(y) for y in c.get("conds") or []) if x is not None]
+            return None if not kept else kept[0] if len(kept) == 1 else {**c, "conds": kept}
+        return None if (gone(c.get("dev")) or gone(c.get("ref"))) else c
+
+    def sweep():
+        for key in ("always_on", "cont_outs", "hold_sets"):
+            if key in new:
+                new[key] = outs(new[key], {"always_on": "늘 켜 둘 설비", "cont_outs": "연속 투입 때 늘 돌릴 것", "hold_sets": "값을 지키는 출력"}[key])
+        rules = []
+        for r in new.get("rules") or []:
+            if not isinstance(r, dict):
+                continue
+            o, w = outs(r.get("outs"), "늘 보는 규칙"), cond(r.get("when"))
+            if o and w is not None:
+                rules.append({**r, "outs": o, "when": w})
+            elif o:
+                did.append("늘 보는 규칙(조건의 센서가 없음): " + ", ".join(map(str, o)))
+        if "rules" in new:
+            new["rules"] = rules
+        for qi, q in enumerate([new] + [ln for ln in new.get("lines") or [] if isinstance(ln, dict)]):
+            nm = "본 흐름" if qi == 0 else str(q.get("name") or f"병렬 줄 {qi}")
+            for key in ("start_outs", "idle_outs"):
+                if key in q:
+                    q[key] = outs(q[key], f"'{nm}' 대기 출력")
+            for key in ("start", "end", "start_btn", "stop_btn"):
+                if q.get(key) and gone(q[key]):
+                    did.append(f"'{nm}' {key}: {q[key]}")
+                    q[key] = ""
+                    if key == "start" and qi and not q.get("start_when"):
+                        q["start_when"] = dict(routines.NEVER)      # 시작 센서가 없어진 줄은 쉰다(사용자·AI가 다시 정할 때까지)
+            if qi and q.get("start_when") is not None:
+                w = cond(q["start_when"])
+                if w is None:
+                    did.append(f"'{nm}' 시작 조건의 센서가 없음 — 이 줄은 쉽니다")
+                    w = dict(routines.NEVER)
+                q["start_when"] = w
+            for k, st in enumerate(q.get("steps") or [], 1):
+                if not isinstance(st, dict):
+                    continue
+                st["outs"] = outs(st.get("outs"), f"'{nm}' {k}단계")
+                if isinstance(st.get("sets"), list):
+                    st["sets"] = [x for x in st["sets"] if not (isinstance(x, dict) and gone(x.get("dev")))]
+                if isinstance(st.get("sort"), list):
+                    st["sort"] = [{**x, "outs": outs(x.get("outs"), f"'{nm}' {k}단계 분류")} for x in st["sort"] if isinstance(x, dict) and cond(x.get("when")) is not None]
+                u = cond(st.get("until"))
+                if u is None and st.get("until"):
+                    did.append(f"'{nm}' {k}단계가 기다리던 센서가 없음 → 1초로")
+                    u = {"type": "time", "sec": 1.0}
+                st["until"] = u
+    sweep()
+    for _ in range(30):
+        try:
+            flowgen.normalize(new, scene)
+            break
+        except ValueError as e:
+            names = [m.upper() for m in re.findall(r"'([A-Za-z]{1,3}[0-9A-Fa-f]{1,5})'", str(e)) if m.upper() not in extra]
+            if not names:
+                break
+            extra.update(names)
+            sweep()
+    return (new, did) if did else (spec, [])
+
 def apply_ops(spec: dict, ops) -> dict:
     """고침 목록을 설계에 차례로 입힌 새 설계 → 잘못된 고침이면 flowgen.SpecError.
     op: set(path, value) · insert(path = 목록, index, value) · append(path = 목록, value) · remove(path = 목록의 한 칸).  path = "steps.3.until" · "lines.0.steps.2.outs" · "always_on" …(번호는 0부터)"""

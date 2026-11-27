@@ -16,6 +16,39 @@ $("#homeCards").addEventListener("click", () => {});
 document.addEventListener("click", (e) => { if (e.target.closest("[data-ask]") && S.settings.ai_enabled) AskBox.open(); });
 
 /* ---------------- 메뉴 막대 (GX Works2처럼: 프로젝트 · 편집 · 보기 · 온라인 · 디버그 · 도구 · 도움말) ---------------- */
+/* 하던 작업은 그대로 두고 Factory IO 장면 파일만 다른 것으로(다른 곳에서 구조를 고친 장면을 가져왔을 때) — 래더·I/O·설계·흐름도·칸 표를 새 장면 몫으로 가져간다. 설계를 새 구조에 맞추는 일은 하지 않는다. */
+async function sceneSwap() {
+  if (!P.proj) { toast("먼저 하던 작업을 여세요", true); return; }
+  let r = await api("scene_swap", null);
+  if (!r || r.cancel) return;
+  if (!r.ok) { toast(r.error || "장면을 바꾸지 못했습니다", true, 9000); return; }
+  const nm = (p) => String(p || "").split(/[\\/]/).pop();
+  if (r.need_choice) {                                         // 같은 설비인데 입출력 주소가 달라진 것이 있다 → 설비를 따라갈지, 주소를 그대로 둘지
+    const head = `새 장면(${nm(r.scene)})에서 입출력 주소가 달라진 설비가 ${r.n_moved}개 있습니다(그대로인 것 ${r.n_same}개).\n\n${r.text}\n\n`;
+    let mode = null;
+    if (confirm(head + "[확인] 설비를 따라가기 (권장) — 래더·설계가 같은 설비를 계속 움직입니다. 그 설비의 장치 번호는 새 주소에 맞게 바뀝니다.\n[취소] 다른 선택(주소 그대로 두기 · 그만두기)")) mode = "follow";
+    else if (confirm("주소를 그대로 둘까요?\n\n[확인] 주소 그대로 — 래더는 같은 주소를 계속 씁니다(그 주소에 일부러 다른 설비를 물렸을 때).\n[취소] 장면을 바꾸지 않고 그만두기")) mode = "keep";
+    if (!mode) return;
+    r = await api("scene_swap", r.scene, mode);
+    if (!r?.ok) { toast(r?.error || "장면을 바꾸지 못했습니다", true, 9000); return; }
+  }
+  const lines = [`장면을 바꿨습니다: ${nm(r.old) || "(없음)"} → ${nm(r.scene)}`, ""];
+  lines.push(r.copied?.length ? `그대로 가져온 것: 래더 · I/O 매핑 · ${r.copied.join(" · ")}` : "그대로 둔 것: 래더 · I/O 매핑" + (r.old ? " (설계·흐름도는 이미 같거나 예전 장면에 없었습니다)" : ""));
+  if (r.kept?.length) lines.push(`새 장면에 이미 있던 ${r.kept.join(" · ")}은(는) 백업해 두었습니다(.bak-swap-…)`);
+  if (r.parts?.new != null) lines.push(`설비 수: ${r.parts.old ?? "?"} → ${r.parts.new}`);
+  if (r.added) lines.push(`새 장면에만 있는 입출력 ${r.added}개를 I/O에 더했습니다(있던 것은 그대로)`);
+  if (r.missing?.length) lines.push("", `⚠ 설계가 쓰는데 새 장면에 없는 입출력 ${r.missing.length}개: ` + r.missing.slice(0, 8).map((x) => x.dev + (x.name ? `(${x.name})` : "")).join(", ") + (r.missing.length > 8 ? " …" : ""),
+    "   → 설계는 그대로 두었습니다. 그 부분은 나중에 AI에게 고치게 하면 됩니다.");
+  if (r.mode === "follow") lines.push(`주소가 달라진 설비 ${r.n_moved}개는 설비를 따라갔습니다(장치 ${r.renamed}개를 새 주소에 맞게 옮겨 적음)`, ...(r.notes || []).map((x) => "   · " + x));
+  if (r.mode === "keep") lines.push(`주소가 달라진 설비 ${r.n_moved}개 — 주소는 그대로 두었습니다(래더는 같은 주소를 씁니다)`);
+  if (r.pruned?.length) lines.push("", `새 장면에서 없어진 설비의 장치만 설계에서 걷어 냈습니다(나머지는 그대로): ` + r.pruned.slice(0, 6).join(" / ") + (r.pruned.length > 6 ? " …" : ""));
+  if (r.design_ok !== true && r.design_ok) lines.push("", "⚠ 설계가 아직 새 장면과 안 맞는 곳이 있습니다: " + String(r.design_ok).slice(0, 160));
+  lines.push("", "Factory IO를 이 장면으로 다시 열어 연결할까요?");
+  try { fvLoadCtl(); fvMapLoad(); designCheck(); } catch (e) { /* 화면 창이 닫혀 있으면 넘어간다 */ }
+  try { if (typeof mvFlowLoad === "function") mvFlowLoad(true); } catch (e) { /* */ }
+  if (confirm(lines.join("\n"))) fioRefresh(true, false, r.scene);
+  else toast(`장면을 ${nm(r.scene)}(으)로 바꿨습니다 — Factory IO는 아직 예전 장면일 수 있습니다`, false, 9000);
+}
 const MENUS = () => [
   ["프로젝트(P)", [
     ["불러오기… (하던 작업 · 파일)", "Ctrl+O", () => workOpenList()],
@@ -23,6 +56,7 @@ const MENUS = () => [
     ["다른 곳에 작업 저장… (USB · 다른 PC로)", "", () => workSave(true), !P.proj],
     ["사본으로 새 작업 만들기…", "Ctrl+Shift+S", () => saveAs(), !P.proj],
     "-",
+    ["Factory IO 장면만 바꾸기… (래더 · 설계 · 흐름도는 그대로)", "", () => sceneSwap(), !P.proj],
     ["새로 만들기 — Factory IO 장면에서 래더…", "", () => openSceneDlg()],
     "-",
     ["개별 파일로 내보내기… (장면 · .gxw · CSV · Modbus/OPC 설정 …)", "", () => workExportOpen(), !P.proj],
@@ -986,7 +1020,7 @@ class LayoutMap {
         extra = `<text class="fl-name" x="${q[0][0] + 0.7}" y="${q[0][1] - 0.7}">${esc(ln.name.length > 22 ? ln.name.slice(0, 21) + "…" : ln.name)}</text>`;
         if (badges) extra += ln.parts.filter((i) => P[i]).map((i, n) => { const [x, y] = this.xy(P[i].x, P[i].z); return `<g class="fl-no"><circle cx="${x}" cy="${y}" r="0.48"/><text x="${x}" y="${y + 0.2}">${n + 1}</text></g>`; }).join("");
       }
-      return `<g class="fl f${ln.line % 6}${on ? " sel" : sel != null ? " dim" : ""}" data-flow="${ln.line}"><title>${esc(ln.name)}</title><polyline points="${q.map((v) => v.join(",")).join(" ")}"/>${arrows}<circle class="fl-start" cx="${q[0][0]}" cy="${q[0][1]}" r="${on ? 0.42 : 0.3}"/>${extra}</g>`;
+      return `<g class="fl f${ln.line % 6}${ln.failover ? " fo" : ""}${on ? " sel" : sel != null ? " dim" : ""}" data-flow="${ln.line}"><title>${esc(ln.name)}</title><polyline points="${q.map((v) => v.join(",")).join(" ")}"/>${arrows}<circle class="fl-start" cx="${q[0][0]}" cy="${q[0][1]}" r="${on ? 0.42 : 0.3}"/>${extra}</g>`;
     }).join("");
   }
   setMarks(m) {                                              // {start: 장치, end: 장치} → 초록·빨강 고리
@@ -3294,7 +3328,7 @@ function qaPaint() {
   if (!QA.on) return;
   if (!$(".qa2-head", box)) { box.innerHTML = `<div class="qa2-head"></div><div class="qa2-now"></div><details class="qa2-all"><summary></summary><div class="qa2-lines"></div></details>`; QA.html = {}; }
   // QA를 켤 때의 '연결 실패'는 그 순간의 결과 — 지금 붙어 있으면 더 보이지 않는다(사용자: DRIVERS가 초록인데 '연결 실패'가 남아 있었다)
-  const bad = [...(QA.pre || []).filter((x) => !x.ok && !(r?.linked && /연결/.test(x.what))).map((x) => `${x.what}: ${x.note}`), ...(r && !r.linked ? ["Factory IO와 연결이 끊겼습니다"] : [])];
+  const bad = [...(QA.pre || []).filter((x) => !x.ok && !(r?.linked && /연결/.test(x.what)) && !(r?.run_ok && /실행/.test(x.what))).map((x) => `${x.what}: ${x.note}`), ...(r && !r.linked ? ["Factory IO와 연결이 끊겼습니다"] : [])];
   qaSet(".qa2-head", `<b class="qa2-name">QA 세션</b><span class="qa2-health ${!bad.length && r?.run && typeof qaAgentWork === "function" && qaAgentWork() ? "work" : bad.length || (r && !qaHealthText(r).startsWith("●")) ? "bad" : "ok"}">${bad.length ? "⚠ 확인 필요" : r ? qaHealthText(r) : "붙이는 중…"}</span><span class="grow"></span>
     <button class="pane-btn" data-qareset title="줄마다 단계를 0으로 돌리고 Factory IO를 껐다 켜서(장면이 처음 상태로) 처음부터 다시 돌린다">처음부터 다시</button><button class="pane-btn" data-qarestart title="연결 · PLC RUN · ▶를 다시 한다">다시 붙이기</button><button class="pane-btn" data-qaend>끝내기</button>
     <details class="qa2-set"><summary title="설정">⚙</summary><label>한 단계에 <input type="number" min="5" max="600" step="5" value="${QA.stallSec}" data-qastall>초 넘게 머물면 '멈춤'</label></details>`

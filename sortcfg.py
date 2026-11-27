@@ -59,8 +59,9 @@ def nice_text(c: dict, names: dict, spec: dict | None) -> str:
     """조건을 사람 말로 — 순서 회로의 안쪽 레지스터(단계 D200+20n · 완료 횟수 D210+20n)는 장치 번호 대신 줄 이름으로("'검사·분류' 구간이 3단계일 때")"""
     try:
         d = str(c.get("dev") or "").upper()
-        if c.get("type") == "cmp" and d[:1] == "D" and d[1:].isdigit() and 200 <= int(d[1:]) < 200 + 20 * (flowgen.LINE_MAX + 1) and "ref" not in c:
-            n, r = divmod(int(d[1:]) - 200, 20)
+        if c.get("type") == "cmp" and d[:1] == "D" and d[1:].isdigit() and (200 <= int(d[1:]) < 200 + 20 * (flowgen.LINE_OLD + 1) or flowgen.D_SEQ2 <= int(d[1:]) < flowgen.D_SEQ2 + 20 * (flowgen.LINE_MAX - flowgen.LINE_OLD)) and "ref" not in c:
+            v0 = int(d[1:])
+            n, r = divmod(v0 - 200, 20) if v0 < flowgen.D_SEQ2 else (lambda q, rr: (q + flowgen.LINE_OLD + 1, rr))(*divmod(v0 - flowgen.D_SEQ2, 20))
             lines = (spec or {}).get("lines") or []
             lname = "본 흐름" if n == 0 else (lines[n - 1].get("name") if n - 1 < len(lines) else "") or f"병렬 줄 {n}"
             op = {"=": "", "<>": "가 아닐 때", "<": " 앞일 때", "<=": " 이하일 때", ">": " 뒤일 때", ">=": " 이상일 때"}.get(c.get("op"), "")
