@@ -1739,7 +1739,8 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
 - `failover.py`: `plan.purge{라인 key: {outs, sec, clear_outs, clear_sec}}` → `build`가 줄 '고장 대체 · <라인> 고장 — 처음에 이미 나온 원료 치우기'(그 라인 고장으로 시작 → outs를 sec초 → '고장이 풀릴 때까지' → (clear))를 만들고
   차례 줄 맨 앞에 '정리 줄이 2단계일 때까지'를 끼운다. `purge_spots(layout, belts)` = 벨트의 나가는 끝 0.4 m 안쪽 위(벨트 + 0.125 m)의 Remover 자리 — 0.9 m 안에 이미 있으면 그것을 쓴다. `survey`의 `removers`.
 - AI 도구 `gxw_failover {action: "purge", belts[], install}`(자리 보기 / install = Remover를 놓고 태그를 이음 → gxw_fio_refresh) · PLAYBOOK 대체 공정 절차 5-1(있는 리젝트 길·Remover 먼저, 없으면 놓기 → plan.purge). tests/test_failover.py.
-- **라이브 Twin-Cell**: Remover 여섯 — 1라인 Y11E(IN Feed 끝) · Y11F(Base machining feed 끝) · Y120(Lid machining feed 끝) / 2라인 Y121 · Y122 · Y123(같은 자리). Factory IO가 그 장면을 열었다.
+- **라이브 Twin-Cell**: Remover 여섯 — 1라인 Y11E(IN Feed 끝) · Y11F(Base machining feed 끝) · Y37(Lid machining feed 끝) / 2라인 Y39 · YAF · YB1(같은 자리 — 처음엔 Y120~Y123이었으나 Modbus 출력 칸 256개 한도로 안 이어져, 안 쓰는 태그 넷의 칸을 떼어 재사용: gxw_scene_wire의 unwire). Factory IO가 그 장면을 열었다.
   손으로 넣은 설계라 build 대신 줄 둘을 덧붙임(D2060 · D2080: Remover 셋 14초 → 고장이 풀릴 때까지) + 두 차례 줄의 start_when에 `정리 줄 단계 = 2`(단계를 끼우면 Y9F 규칙이 보는 단계 번호가 밀려서) + ui.step_only에 여섯 출력. 넣기 전 설계: scratchpad spec-before-purge.json.
   **확인(신호)**: 고장 없이 80초 평소대로 · 운전 중 XBC(1라인 시연 스위치) 강제 = Remover 14초 → 그 뒤 차례 줄이 뚜껑용 하나부터 시작해 2바퀴(X6C → … X61 → X5F) · 풀면 Emitter 넷 복귀 / XBE도 같은 차례.
   **확인 전**: 화면으로 Remover가 실제로 원료를 지우는 것(14초면 벨트 4 m를 다 훑는지) · 가공기 안·조립 쪽에 이미 들어간 것은 치우지 않는다(그대로 제 라인에서 끝남) · Remover가 평소(꺼짐)에 원료를 안 건드리는지는 평소 운전 신호로만 봄.
+- **이어서(같은 날)**: Factory IO의 Modbus 서버는 2진 칸이 256개까지 — `factoryio.SLOT_MAX` · `unwire_tags` · gxw_scene_wire `unwire`. 연결 컨베이어 정방향 Y10C가 cont_outs에 되살아나 2라인 고장 때 벨트가 섰다 → enforce가 step_only 출력을 cont_outs에서 늘 뺌 · matflow.keep_running_ops도 건너뜀. **그 뒤의 재시험·남은 일은 HANDOFF.md 맨 위.**
