@@ -1043,6 +1043,16 @@
   Twin-Cell에서: 재료 4줄 + 분류 갈래 6 · 결합 2(Assembly·Assembly 2) · 싣기 2(Pallet gantry 1·2) · 적재 1(Warehouse) · 출하 Warehouse → WH Dock … Dispatch 4 → WH Shipped pallet. 미리보기에서 두 배치도·선 긋기·출하 라인 판을 확인, tests/test_matflow.py.
   **확인 전**: 실제 앱(pywebview)에서 끌어 긋기 · [이 흐름대로 래더 맞추기]로 AI가 설계를 맞추는 것 · Warehouse 2(B pallet bypass로 빠져 적재가 안 잡힘 — 선을 그어야 함) · 집게의 결합/싣기 자동 판단은 어림(재료 이름·남은 길이).
 - 내비게이션·워치 창은 닫힌 것이 기본(`gx_nav_show`·`gx_watch_show` = "1"일 때만 연다).
+- `aiteam.py` + `web/aiteam.js` — **AI 팀 모드**(2026-11-30, 사용자: "여러개의 세션을 … 지휘감독 보고 하는 세션이랑, 밑에서 작업하고 속한 세션에 보고하는 세션으로 나눠서"):
+  지휘 1 + 작업 팀원 N(설정 `ai_team`, 기본 = 지휘 · 조작(조작 권한) · 창고 · 조립·QC). `Api.team_send({text, to, images})`(기본 지휘에게) · `team_poll(since)` · `team_stop(name)` · `team_info`·`team_save`.
+  팀원마다 qaagent(구독 Claude Code — MCP 주소 `?member=이름`) 또는 apiagent(`McpServer.call(…, member)`)를 mode "team"으로, 역할 지침(`aiteam.role_text`)을 PLAYBOOK 끝에.
+  메시지 함 `Team.msgs`: 도는 팀원에게 온 말은 **다음 도구 답 끝에** `[팀 메시지]`로, 쉬는 팀원은 그 말을 할 일로 새로 돌림. 작업 팀원 끝 보고 → 지휘 함 → 지휘 다시 깨움, 지휘 끝 보고 → 사용자. 한 요청에 `budget` 30번까지.
+  MCP 도구 gxw_team_send · gxw_team_inbox(wait) · gxw_team_report · gxw_team_status. `McpServer.call`이 팀원 호출을 `Team.guard`·`after`로 감싼다:
+  조작 도구(`needs_control` — gxw_start·force·write_device·fio_refresh·장면 고치기·reload …)는 조작 권한 팀원만 · 지휘는 설계 넣기·조작 거절 · 공장 전체 조작 전 다른 팀원에게 알림(notice) ·
+  설계 넣기(`is_design_write`)는 잠금 하나(90초 기다림) · gxw_design_apply의 줄 통째 set(`lines.N` 등)은 `whole_line: true` 없으면 거절 + 지휘에게 알림 ·
+  넣기 전·뒤로 `tools/must_keep.py`의 `check(spec)`를 견주어 **새로 빠진 것만** 그 팀원 답과 지휘에게(점검표 파일이 없으면 건너뜀). 창구 수준 올리기는 `override_on/off`(마지막 AI가 끝날 때 치움).
+  화면: QA 입력칸 위 상태 줄 [AI 팀](`gx_team_on`)·⚙ 팀 구성 창 → 팀원 카드 · 팀 기록(누가 → 누구) · 받는 사람 `#teamTo`, 켜져 있으면 qaSend가 팀에게. tests/test_aiteam.py(가짜 AI).
+  **실제 AI(구독·API 키)로 팀을 돌려 본 것은 확인 전**(이 PC의 앱·공장은 다른 세션이 시험 중이라 안 건드림 — 미리보기는 가짜 api로 화면만 봄).
 
 ## 구조 (스타터 키트에서 시작)
 - `app.py` — pywebview 창과 `Api`(화면이 부르는 파이썬). 화면 호출은 `_js()` 줄로만.

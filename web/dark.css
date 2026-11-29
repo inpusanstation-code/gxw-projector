@@ -1499,6 +1499,34 @@
 :root[data-theme="dark"][data-dark="warm"] .ex-files li { border-bottom: 1px solid var(--line); }
 :root[data-theme="dark"][data-dark="warm"] .ex-files li.ok > span { color: var(--ok); }
 :root[data-theme="dark"][data-dark="warm"] .ex-files li.bad > span, :root[data-theme="dark"][data-dark="warm"] .ex-bad { color: var(--bad); }
+:root[data-theme="dark"][data-dark="warm"] #teamToggle.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+:root[data-theme="dark"][data-dark="warm"] .team-head { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .tm-card { border: 1px solid var(--line); background: var(--surface); }
+:root[data-theme="dark"][data-dark="warm"] .tm-card:hover { border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="warm"] .tm-card.lead { background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="warm"] .tm-dot { background: var(--faint); }
+:root[data-theme="dark"][data-dark="warm"] .tm-card.st-running .tm-dot, :root[data-theme="dark"][data-dark="warm"] .tm-card.st-starting .tm-dot { background: var(--ok); }
+:root[data-theme="dark"][data-dark="warm"] .tm-card.st-failed .tm-dot { background: var(--bad); }
+:root[data-theme="dark"][data-dark="warm"] .tm-card.st-stopped .tm-dot { background: var(--warn); }
+:root[data-theme="dark"][data-dark="warm"] .tm-role, :root[data-theme="dark"][data-dark="warm"] .tm-ctl { border: 1px solid var(--line); color: var(--muted); background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="warm"] .tm-ctl { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
+:root[data-theme="dark"][data-dark="warm"] .tm-st { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .tm-scope { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .tm-now { color: var(--ink); }
+:root[data-theme="dark"][data-dark="warm"] .team-log { border: 1px solid var(--line); background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="warm"] .team-empty { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .tl { border-left: 3px solid transparent; }
+:root[data-theme="dark"][data-dark="warm"] .tl .al-t { color: var(--faint); }
+:root[data-theme="dark"][data-dark="warm"] .tl-who { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .tl-who b { color: var(--ink); }
+:root[data-theme="dark"][data-dark="warm"] .tl-tag { color: var(--muted); border: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="warm"] .tl-me { border-left-color: var(--accent); background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="warm"] .tl-toUser, :root[data-theme="dark"][data-dark="warm"] .tl-report { border-left-color: var(--ok); }
+:root[data-theme="dark"][data-dark="warm"] .tl-toUser { background: var(--ok-soft); }
+:root[data-theme="dark"][data-dark="warm"] .tl-notice, :root[data-theme="dark"][data-dark="warm"] .tl-app { border-left-color: var(--warn); color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .tl-msg { border-left-color: var(--line); }
+:root[data-theme="dark"][data-dark="warm"] .tc-row { border-bottom: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="warm"] .tc-ctl { color: var(--muted); }
 /* ================ gray — 부드러운 회색 ================ */
 /* ---- common.css ---- */
 :root[data-theme="dark"][data-dark="gray"] { --paper: #3A3A3A; --surface: #2B2B2B; --surface-2: #363636; --ink: #BBC2CE; --muted: #90949D; --faint: #6B707C; --line: #4C4C4C; --accent: #8FB0DC; --accent-soft: #3A4350; --warn: #D2BC79; --warn-soft: #756727; --ok: #90CBB6; --ok-soft: #355446; --bad: #B57972; --bad-soft: #573128; }
@@ -2992,6 +3020,34 @@
 :root[data-theme="dark"][data-dark="gray"] .ex-files li { border-bottom: 1px solid var(--line); }
 :root[data-theme="dark"][data-dark="gray"] .ex-files li.ok > span { color: var(--ok); }
 :root[data-theme="dark"][data-dark="gray"] .ex-files li.bad > span, :root[data-theme="dark"][data-dark="gray"] .ex-bad { color: var(--bad); }
+:root[data-theme="dark"][data-dark="gray"] #teamToggle.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+:root[data-theme="dark"][data-dark="gray"] .team-head { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .tm-card { border: 1px solid var(--line); background: var(--surface); }
+:root[data-theme="dark"][data-dark="gray"] .tm-card:hover { border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="gray"] .tm-card.lead { background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="gray"] .tm-dot { background: var(--faint); }
+:root[data-theme="dark"][data-dark="gray"] .tm-card.st-running .tm-dot, :root[data-theme="dark"][data-dark="gray"] .tm-card.st-starting .tm-dot { background: var(--ok); }
+:root[data-theme="dark"][data-dark="gray"] .tm-card.st-failed .tm-dot { background: var(--bad); }
+:root[data-theme="dark"][data-dark="gray"] .tm-card.st-stopped .tm-dot { background: var(--warn); }
+:root[data-theme="dark"][data-dark="gray"] .tm-role, :root[data-theme="dark"][data-dark="gray"] .tm-ctl { border: 1px solid var(--line); color: var(--muted); background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="gray"] .tm-ctl { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
+:root[data-theme="dark"][data-dark="gray"] .tm-st { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .tm-scope { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .tm-now { color: var(--ink); }
+:root[data-theme="dark"][data-dark="gray"] .team-log { border: 1px solid var(--line); background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="gray"] .team-empty { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .tl { border-left: 3px solid transparent; }
+:root[data-theme="dark"][data-dark="gray"] .tl .al-t { color: var(--faint); }
+:root[data-theme="dark"][data-dark="gray"] .tl-who { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .tl-who b { color: var(--ink); }
+:root[data-theme="dark"][data-dark="gray"] .tl-tag { color: var(--muted); border: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="gray"] .tl-me { border-left-color: var(--accent); background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="gray"] .tl-toUser, :root[data-theme="dark"][data-dark="gray"] .tl-report { border-left-color: var(--ok); }
+:root[data-theme="dark"][data-dark="gray"] .tl-toUser { background: var(--ok-soft); }
+:root[data-theme="dark"][data-dark="gray"] .tl-notice, :root[data-theme="dark"][data-dark="gray"] .tl-app { border-left-color: var(--warn); color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .tl-msg { border-left-color: var(--line); }
+:root[data-theme="dark"][data-dark="gray"] .tc-row { border-bottom: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="gray"] .tc-ctl { color: var(--muted); }
 /* ================ navy — 깊은 밤 ================ */
 /* ---- common.css ---- */
 :root[data-theme="dark"][data-dark="navy"] { --paper: #212C3E; --surface: #151C28; --surface-2: #1D2738; --ink: #C6CEDB; --muted: #9398A4; --faint: #676E7E; --line: #2E3E5A; --accent: #7CB2FF; --accent-soft: #1F3354; --warn: #E6CA73; --warn-soft: #796715; --ok: #91DBC1; --ok-soft: #294F3E; --bad: #C4756B; --bad-soft: #52251A; }
@@ -4485,6 +4541,34 @@
 :root[data-theme="dark"][data-dark="navy"] .ex-files li { border-bottom: 1px solid var(--line); }
 :root[data-theme="dark"][data-dark="navy"] .ex-files li.ok > span { color: var(--ok); }
 :root[data-theme="dark"][data-dark="navy"] .ex-files li.bad > span, :root[data-theme="dark"][data-dark="navy"] .ex-bad { color: var(--bad); }
+:root[data-theme="dark"][data-dark="navy"] #teamToggle.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+:root[data-theme="dark"][data-dark="navy"] .team-head { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .tm-card { border: 1px solid var(--line); background: var(--surface); }
+:root[data-theme="dark"][data-dark="navy"] .tm-card:hover { border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="navy"] .tm-card.lead { background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="navy"] .tm-dot { background: var(--faint); }
+:root[data-theme="dark"][data-dark="navy"] .tm-card.st-running .tm-dot, :root[data-theme="dark"][data-dark="navy"] .tm-card.st-starting .tm-dot { background: var(--ok); }
+:root[data-theme="dark"][data-dark="navy"] .tm-card.st-failed .tm-dot { background: var(--bad); }
+:root[data-theme="dark"][data-dark="navy"] .tm-card.st-stopped .tm-dot { background: var(--warn); }
+:root[data-theme="dark"][data-dark="navy"] .tm-role, :root[data-theme="dark"][data-dark="navy"] .tm-ctl { border: 1px solid var(--line); color: var(--muted); background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="navy"] .tm-ctl { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
+:root[data-theme="dark"][data-dark="navy"] .tm-st { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .tm-scope { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .tm-now { color: var(--ink); }
+:root[data-theme="dark"][data-dark="navy"] .team-log { border: 1px solid var(--line); background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="navy"] .team-empty { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .tl { border-left: 3px solid transparent; }
+:root[data-theme="dark"][data-dark="navy"] .tl .al-t { color: var(--faint); }
+:root[data-theme="dark"][data-dark="navy"] .tl-who { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .tl-who b { color: var(--ink); }
+:root[data-theme="dark"][data-dark="navy"] .tl-tag { color: var(--muted); border: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="navy"] .tl-me { border-left-color: var(--accent); background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="navy"] .tl-toUser, :root[data-theme="dark"][data-dark="navy"] .tl-report { border-left-color: var(--ok); }
+:root[data-theme="dark"][data-dark="navy"] .tl-toUser { background: var(--ok-soft); }
+:root[data-theme="dark"][data-dark="navy"] .tl-notice, :root[data-theme="dark"][data-dark="navy"] .tl-app { border-left-color: var(--warn); color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .tl-msg { border-left-color: var(--line); }
+:root[data-theme="dark"][data-dark="navy"] .tc-row { border-bottom: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="navy"] .tc-ctl { color: var(--muted); }
 /* ================ forest — 숲 ================ */
 /* ---- common.css ---- */
 :root[data-theme="dark"][data-dark="forest"] { --paper: #2A382F; --surface: #1D2620; --surface-2: #26332A; --ink: #C0D4CA; --muted: #909F98; --faint: #677A71; --line: #3B4F41; --accent: #9FCB8E; --accent-soft: #2E4130; --warn: #DAC176; --warn-soft: #71621E; --ok: #90D1BB; --ok-soft: #2D4D3F; --bad: #BA766E; --bad-soft: #4F2920; }
@@ -5978,6 +6062,34 @@
 :root[data-theme="dark"][data-dark="forest"] .ex-files li { border-bottom: 1px solid var(--line); }
 :root[data-theme="dark"][data-dark="forest"] .ex-files li.ok > span { color: var(--ok); }
 :root[data-theme="dark"][data-dark="forest"] .ex-files li.bad > span, :root[data-theme="dark"][data-dark="forest"] .ex-bad { color: var(--bad); }
+:root[data-theme="dark"][data-dark="forest"] #teamToggle.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+:root[data-theme="dark"][data-dark="forest"] .team-head { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .tm-card { border: 1px solid var(--line); background: var(--surface); }
+:root[data-theme="dark"][data-dark="forest"] .tm-card:hover { border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="forest"] .tm-card.lead { background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="forest"] .tm-dot { background: var(--faint); }
+:root[data-theme="dark"][data-dark="forest"] .tm-card.st-running .tm-dot, :root[data-theme="dark"][data-dark="forest"] .tm-card.st-starting .tm-dot { background: var(--ok); }
+:root[data-theme="dark"][data-dark="forest"] .tm-card.st-failed .tm-dot { background: var(--bad); }
+:root[data-theme="dark"][data-dark="forest"] .tm-card.st-stopped .tm-dot { background: var(--warn); }
+:root[data-theme="dark"][data-dark="forest"] .tm-role, :root[data-theme="dark"][data-dark="forest"] .tm-ctl { border: 1px solid var(--line); color: var(--muted); background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="forest"] .tm-ctl { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
+:root[data-theme="dark"][data-dark="forest"] .tm-st { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .tm-scope { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .tm-now { color: var(--ink); }
+:root[data-theme="dark"][data-dark="forest"] .team-log { border: 1px solid var(--line); background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="forest"] .team-empty { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .tl { border-left: 3px solid transparent; }
+:root[data-theme="dark"][data-dark="forest"] .tl .al-t { color: var(--faint); }
+:root[data-theme="dark"][data-dark="forest"] .tl-who { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .tl-who b { color: var(--ink); }
+:root[data-theme="dark"][data-dark="forest"] .tl-tag { color: var(--muted); border: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="forest"] .tl-me { border-left-color: var(--accent); background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="forest"] .tl-toUser, :root[data-theme="dark"][data-dark="forest"] .tl-report { border-left-color: var(--ok); }
+:root[data-theme="dark"][data-dark="forest"] .tl-toUser { background: var(--ok-soft); }
+:root[data-theme="dark"][data-dark="forest"] .tl-notice, :root[data-theme="dark"][data-dark="forest"] .tl-app { border-left-color: var(--warn); color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .tl-msg { border-left-color: var(--line); }
+:root[data-theme="dark"][data-dark="forest"] .tc-row { border-bottom: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="forest"] .tc-ctl { color: var(--muted); }
 /* ================ contrast — 고대비 ================ */
 /* ---- common.css ---- */
 :root[data-theme="dark"][data-dark="contrast"] { --paper: #212121; --surface: #0D0D0D; --surface-2: #1B1B1B; --ink: #D5DCE8; --muted: #949BAB; --faint: #606A7F; --line: #393939; --accent: #FFC94D; --accent-soft: #4A3B10; --warn: #FBD86E; --warn-soft: #766103; --ok: #94EBCC; --ok-soft: #1B4432; --bad: #D66E61; --bad-soft: #45170C; }
@@ -7471,3 +7583,31 @@
 :root[data-theme="dark"][data-dark="contrast"] .ex-files li { border-bottom: 1px solid var(--line); }
 :root[data-theme="dark"][data-dark="contrast"] .ex-files li.ok > span { color: var(--ok); }
 :root[data-theme="dark"][data-dark="contrast"] .ex-files li.bad > span, :root[data-theme="dark"][data-dark="contrast"] .ex-bad { color: var(--bad); }
+:root[data-theme="dark"][data-dark="contrast"] #teamToggle.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+:root[data-theme="dark"][data-dark="contrast"] .team-head { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .tm-card { border: 1px solid var(--line); background: var(--surface); }
+:root[data-theme="dark"][data-dark="contrast"] .tm-card:hover { border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="contrast"] .tm-card.lead { background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="contrast"] .tm-dot { background: var(--faint); }
+:root[data-theme="dark"][data-dark="contrast"] .tm-card.st-running .tm-dot, :root[data-theme="dark"][data-dark="contrast"] .tm-card.st-starting .tm-dot { background: var(--ok); }
+:root[data-theme="dark"][data-dark="contrast"] .tm-card.st-failed .tm-dot { background: var(--bad); }
+:root[data-theme="dark"][data-dark="contrast"] .tm-card.st-stopped .tm-dot { background: var(--warn); }
+:root[data-theme="dark"][data-dark="contrast"] .tm-role, :root[data-theme="dark"][data-dark="contrast"] .tm-ctl { border: 1px solid var(--line); color: var(--muted); background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="contrast"] .tm-ctl { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
+:root[data-theme="dark"][data-dark="contrast"] .tm-st { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .tm-scope { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .tm-now { color: var(--ink); }
+:root[data-theme="dark"][data-dark="contrast"] .team-log { border: 1px solid var(--line); background: var(--surface-2); }
+:root[data-theme="dark"][data-dark="contrast"] .team-empty { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .tl { border-left: 3px solid transparent; }
+:root[data-theme="dark"][data-dark="contrast"] .tl .al-t { color: var(--faint); }
+:root[data-theme="dark"][data-dark="contrast"] .tl-who { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .tl-who b { color: var(--ink); }
+:root[data-theme="dark"][data-dark="contrast"] .tl-tag { color: var(--muted); border: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="contrast"] .tl-me { border-left-color: var(--accent); background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="contrast"] .tl-toUser, :root[data-theme="dark"][data-dark="contrast"] .tl-report { border-left-color: var(--ok); }
+:root[data-theme="dark"][data-dark="contrast"] .tl-toUser { background: var(--ok-soft); }
+:root[data-theme="dark"][data-dark="contrast"] .tl-notice, :root[data-theme="dark"][data-dark="contrast"] .tl-app { border-left-color: var(--warn); color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .tl-msg { border-left-color: var(--line); }
+:root[data-theme="dark"][data-dark="contrast"] .tc-row { border-bottom: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="contrast"] .tc-ctl { color: var(--muted); }

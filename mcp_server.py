@@ -112,11 +112,29 @@ TOOLS = [
 ]
 import agenttools      # noqa: E402 — AI가 공장을 직접 붙잡고 고칠 때의 도구(설비 켜 보기 · 점검 · 화면 · 설계 · 장면)
 TOOLS += [(n, lvl, d, _obj(props, req)) for n, lvl, d, props, req in agenttools.AGENT_TOOLS]
+# AI 팀 모드(aiteam.py) — 팀원끼리 말하기. 팀이 꺼져 있으면 거절된다. 누가 부르는지는 MCP 주소의 ?member=이름
+TOOLS += [
+    ("gxw_team_send", "read", "[AI 팀] 다른 팀원(또는 '사용자')에게 말을 보낸다. 그 팀원이 도는 중이면 다음 도구 답 끝에 붙어 바로 읽히고, 쉬고 있으면 이 말을 할 일로 새로 돌린다.",
+     _obj({"to": {"type": "string", "description": "팀원 이름(gxw_team_status) 또는 '사용자'"}, "text": {"type": "string"}}, ["to", "text"])),
+    ("gxw_team_inbox", "read", "[AI 팀] 나에게 온 새 말(읽음으로 표시). wait = 새 말이 올 때까지 기다릴 초(최대 180 — 조작 팀원에게 부탁한 답을 기다릴 때).",
+     _obj({"wait": {"type": "number", "minimum": 0, "maximum": 180}})),
+    ("gxw_team_report", "read", "[AI 팀] 지휘에게 보고(지휘가 부르면 사용자에게). 끝 보고는 앱이 자동으로 보내니, 이것은 **막혔을 때·도움이 필요할 때·중간 결과**를 바로 알릴 때.",
+     _obj({"text": {"type": "string"}}, ["text"])),
+    ("gxw_team_status", "read", "[AI 팀] 팀원 목록(이름 · 지휘/작업 · 맡은 범위 · 공장 조작 권한 · 지금 상태)과 지금 설계를 넣고 있는 팀원.", _obj()),
+]
 TOOL_LEVEL = {name: lvl for name, lvl, _, _ in TOOLS}
 
 
 class ToolError(Exception):
     pass
+
+
+def _member_of(path: str) -> str:
+    from urllib.parse import parse_qs, urlsplit
+    try:
+        return (parse_qs(urlsplit(path).query).get("member") or [""])[0].strip()
+    except ValueError:
+        return ""
 
 
 def _port_open(host: str, port: int, timeout: float = 0.6) -> bool:
@@ -383,6 +401,8 @@ class McpServer:
         self.port = 0
         self.token = ""
         self.changed = None                      # 세팅·조작 도구가 성공하면 부르는 함수(화면 새로 고침)
+        self.override = None
+        self._ov_n, self._ov_lock = 0, threading.Lock()
 
     # ---- 켜고 끄기
     def _load_token(self) -> str:
@@ -451,10 +471,11 @@ class McpServer:
                     msg = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"null")
                 except ValueError:
                     return self._send(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
+                member = _member_of(self.path)               # AI 팀: 누가 부르는지(?member=이름)
                 if isinstance(msg, list):
-                    out = [r for r in (srv.handle(m) for m in msg) if r is not None]
+                    out = [r for r in (srv.handle(m, member) for m in msg) if r is not None]
                     return self._send(200, out) if out else self._send(202)
-                r = srv.handle(msg)
+                r = srv.handle(msg, member)
                 return self._send(200, r) if r is not None else self._send(202)
 
         try:
@@ -475,7 +496,23 @@ class McpServer:
             self.httpd = None
 
     # ---- JSON-RPC
-    def handle(self, msg):
+    def override_on(self, lvl: str = "control"):
+        """앱이 스스로 띄운 AI가 도는 동안 허용 수준을 잠깐 올린다 — AI 팀처럼 여럿이 같이 돌면 **마지막 AI가 끝날 때** 치운다"""
+        with self._ov_lock:
+            self._ov_n += 1
+            self.override = lvl
+
+    def override_off(self):
+        with self._ov_lock:
+            self._ov_n = max(0, self._ov_n - 1)
+            if not self._ov_n:
+                self.override = None
+
+    @property
+    def override_users(self) -> int:
+        return self._ov_n
+
+    def handle(self, msg, member: str = ""):
         if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
             return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "invalid request"}}
         mid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
@@ -491,31 +528,57 @@ class McpServer:
         if method == "tools/list":
             return ok({"tools": [{"name": n, "description": f"[{LEVEL_KO[lvl]}] {d}", "inputSchema": schema} for n, lvl, d, schema in TOOLS]})
         if method == "tools/call":
-            return ok(self.call(params.get("name"), params.get("arguments") or {}))
+            return ok(self.call(params.get("name"), params.get("arguments") or {}, member))
         return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}
 
-    def call(self, name, args):
+    def call(self, name, args, member: str = ""):
         entry = {"at": time.strftime("%H:%M:%S"), "tool": name, "args": json.dumps(args, ensure_ascii=False)[:200], "ok": False}
+        if member:
+            entry["member"] = member
         self.log.appendleft(entry)
         need = TOOL_LEVEL.get(name)
+        team = getattr(self.api, "_team", None)
+        tm = team if team is not None and member and team.member(member) else None    # AI 팀의 팀원이 부른 것
+        ctx = None
         try:
             if need is None:
                 raise ToolError(f"없는 도구: {name}")
             if LEVELS.index(self.level) < LEVELS.index(need):
                 raise ToolError(f"사용자가 이 작업을 허락하지 않았습니다 (지금 허용: {LEVEL_KO.get(self.level, '꺼짐')}, 필요: {LEVEL_KO[need]}). "
                                 f"사용자에게 앱의 설정 → AI 조작에서 허용 수준을 '{LEVEL_KO[need]}'(으)로 올려 달라고 하세요.")
-            own = getattr(getattr(self.api, "_agent", None), "state", "") in ("starting", "running")
+            own = getattr(getattr(self.api, "_agent", None), "state", "") in ("starting", "running") or bool(tm)
             if need == "control" and not own and name not in HOLD_FREE:
                 # **밖의** AI가 공장을 직접 맞추는 동안(조작 도구를 쓴 뒤 10분) 앱 QA의 자동 고치기·자동 다시 시작은 쉰다 —
                 # 둘이 같이 고치면 서로 설계를 덮어쓰고 공장을 다시 시작해 실험이 깨진다(2026-11-23: QA가 합류 순서 단계를 바꿔 두 줄이 한 길에 같이 들어감).
                 # 앱의 **자기** AI(qaagent·apiagent)가 부른 것은 멈추게 하지 않는다 — 예전엔 그 AI가 끝난 뒤에도 10분 동안 QA가 넋 놓고 있었다
                 # (사용자: "QA에서도 넋 놓고 있다는 거잖아"). 앱 창 보기·화면 찍기는 공장을 바꾸지 않으니 멈추지 않는다.
                 self.api._agent_hold = time.time() + 600
-            result = getattr(self.control, name)(args)
+            if name.startswith("gxw_team_"):
+                if tm is None:
+                    raise ToolError("AI 팀 모드가 켜져 있지 않거나 팀원이 아니다 — 이 도구는 앱의 AI 팀 안에서만 쓴다")
+                try:
+                    result = tm.tool(member, name, args)
+                except PermissionError as e:
+                    raise ToolError(str(e)) from None
+            else:
+                if tm is not None:                            # 조작 권한 · 지휘는 고치지 않음 · 줄 통째 set · 설계 잠금 · 다른 팀원에게 알림
+                    try:
+                        ctx = tm.guard(member, name, args)
+                    except PermissionError as e:
+                        raise ToolError(str(e)) from None
+                try:
+                    result = getattr(self.control, name)(args)
+                except BaseException:
+                    if ctx:
+                        tm.after(member, name, ctx, False)
+                    ctx = None
+                    raise
             entry["ok"] = True
             if need != "read" and self.changed:
                 self.changed()
-            note = self._user_note()                          # AI가 하는 중에 사용자가 보낸 피드백 → 이 답 끝에 붙여 바로 읽힌다
+            note = tm.after(member, name, ctx, True) if ctx else ""
+            # AI가 하는 중에 사용자가 보낸 피드백 → 이 답 끝에 붙여 바로 읽힌다(팀원이면 그 팀원에게 온 팀 메시지)
+            note += tm.note_text(member) if tm is not None else self._user_note()
             try:                                              # 공장이 엉켰거나 수정을 넣고 다시 돌리지 않았으면 '다시 시작하라'를 붙인다(Api.agent_guide_text)
                 note += self.api.agent_guide_text(name, args)
             except Exception:  # noqa: BLE001
@@ -529,7 +592,7 @@ class McpServer:
             return {"content": [{"type": "text", "text": text + note}], "isError": False}
         except ToolError as e:
             entry["error"] = str(e)
-            return {"content": [{"type": "text", "text": str(e) + self._user_note()}], "isError": True}
+            return {"content": [{"type": "text", "text": str(e) + (tm.note_text(member) if tm is not None else self._user_note())}], "isError": True}
         except Exception as e:  # noqa: BLE001 — 도구 오류는 AI에게 그대로 알려 준다
             entry["error"] = f"{type(e).__name__}: {e}"
             return {"content": [{"type": "text", "text": f"오류: {type(e).__name__}: {e}"}], "isError": True}
