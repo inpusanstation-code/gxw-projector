@@ -68,10 +68,14 @@ def _cond(c, dv, where: str, allow_time: bool) -> dict | None:
             raise SpecError(f"{where}: '모두' 안에 '모두'는 넣지 않는다")
         return {"type": "all", "conds": conds}
     if t == "any":                       # 하나라도 맞으면(또는) — 안에는 센서·비교·비트·'모두'(시간은 안 됨). RFID 리더 둘 가운데 읽힌 쪽의 번호로 나누기 등
-        conds = [_cond(x, dv, f"{where} (또는 {i})", False) for i, x in enumerate(c.get("conds") or [], 1)]
+        # 시간은 '또는'의 낱 갈래로 하나까지("센서가 켜지거나 N초가 지나면" — 센서를 이미 지나친 부품을 영영 기다리지 않게). 갈래 안의 '모두'에는 시간을 넣지 않는다
+        conds = [_cond(x, dv, f"{where} (또는 {i})", allow_time and isinstance(x, dict) and x.get("type") == "time")
+                 for i, x in enumerate(c.get("conds") or [], 1)]
         conds = [x for x in conds if x]
         if len(conds) < 2:
             raise SpecError(f"{where}: '또는' 조건에는 둘 이상")
+        if sum(1 for x in conds if x["type"] == "time") > 1:
+            raise SpecError(f"{where}: '또는' 조건에 시간은 하나만")
         if any(x["type"] == "any" for x in conds):
             raise SpecError(f"{where}: '또는' 안에 '또는'은 넣지 않는다")
         return {"type": "any", "conds": conds}
@@ -154,6 +158,10 @@ def normalize(spec, scene: dict) -> dict:
            "note": str(spec.get("note") or "")[:3000], "steps": [],
            # feed_cont = 연속 투입을 래더가 늘 켠다(M998을 스캔마다 SET) — 앱이 다시 켜지거나 QA가 '하나씩'으로 돌려도 공장이 끊기지 않게(사용자: "연속으로 계속 끊임없이")
            "feed_cont": bool(spec.get("feed_cont")),
+           # time_factor = 모든 시간(단계의 N초 · 시간 한도)에 곱할 배수. 시간은 Factory IO가 '실제로 도는 빠르기'에서 맞춘 것이라
+           # 더 느린 PC에서는 같은 시간 동안 덜 움직인다(2026-11-28: 실제 2.4배에서 맞춘 설계를 1.7배로 도는 PC에서 돌리니 제품이 바에 덜 붙고 팔레트가 턴테이블에 덜 올라가 섰다)
+           # → 맞춘 때의 배속 ÷ 지금 배속(ui.tuned_scale에 맞춘 때의 값을 적어 둔다)
+           "time_factor": max(0.25, min(4.0, float(spec.get("time_factor") or 1.0))),
            # hold_sets = 아날로그 출력 가운데 '단계가 값을 안 줄 때 0으로 돌리지 않고 마지막 값을 지키는' 장치 — 리프트 Setpoint처럼 0이 '맨 아래로 가기'인 것
            # (사용자: "엘리베이터가 불필요하게 아래위로 움직인다" — 줄이 0단계로 돌아갈 때마다 0이 들어가 리프트가 내려갔다가 1단계에서 다시 올라갔다)
            "hold_sets": sorted({str(d).upper() for d in spec.get("hold_sets") or [] if str(d).upper() in dv["holding_registers"]})}
@@ -383,7 +391,7 @@ def _cond_ld(c: dict, k: int, tb: int = T_BASE) -> str:
 def _has_time(c: dict) -> float | None:
     if c["type"] == "time":
         return c["sec"]
-    if c["type"] == "all":
+    if c["type"] in ("all", "any"):
         return next((x["sec"] for x in c["conds"] if x["type"] == "time"), None)
     return None
 
@@ -439,6 +447,7 @@ def build_il(spec: dict, scene: dict) -> dict:
         for r in reversed(so["rules"]):
             L += [f"LD {M_RUN}", _cond_il(r["when"], 0), f"MOV K{r['to']} {reg}"]
 
+    tf = float(spec.get("time_factor") or 1.0)
     seqs = [("", spec)] + [(f"줄{n} ", ln) for n, ln in enumerate(spec.get("lines") or [], 1)]     # (설명문 앞에 붙일 말, 그 줄) — 0번이 본 흐름
     plain: dict[str, list[tuple[str, int]]] = {}                                                # 장치 → [(단계 장치, 단계)]
     sorted_terms: dict[str, list[tuple[str, int, dict, int]]] = {}                              # 장치 → [(단계 장치, 단계, 조건, 그 줄의 시간 타이머 바닥)]
@@ -464,11 +473,11 @@ def build_il(spec: dict, scene: dict) -> dict:
             sec = _has_time(s["until"])
             if sec is not None:
                 add(f'NOTE "{tag}{k}단계 시간: {title}"')
-                L += [f"LD {M_RUN}", f"AND= {st_d} K{k}", f"OUT T{tb + k} K{max(1, round(sec * 10))}"]
-                names[f"T{tb + k}"] = f"{tag}{k}단계 시간 {sec:g}초"
+                L += [f"LD {M_RUN}", f"AND= {st_d} K{k}", f"OUT T{tb + k} K{max(1, round(sec * tf * 10))}"]
+                names[f"T{tb + k}"] = f"{tag}{k}단계 시간 {sec:g}초" + (f" × {tf:g}" if tf != 1 else "")
             elif s.get("limit"):                                  # 시간 한도: 그 단계 타이머 자리로 재고, 다 되면 이 줄을 0단계로(아래 넘어가기 회로가 같은 스캔이면 그쪽이 이긴다)
                 add(f'NOTE "{tag}{k}단계 시간 한도 {s["limit"]:g}초 - 넘으면 처음으로: {title}"')
-                L += [f"LD {M_RUN}", f"AND= {st_d} K{k}", f"OUT T{tb + k} K{max(1, round(s['limit'] * 10))}"]
+                L += [f"LD {M_RUN}", f"AND= {st_d} K{k}", f"OUT T{tb + k} K{max(1, round(s['limit'] * tf * 10))}"]
                 # 타이머도 같이 푼다(RST) — 안 풀면 시작 조건이 그대로 켜져 있을 때 줄이 곧바로 다시 이 단계로 들어와 다 찬 타이머에 또 걸려
                 # 매 스캔 0 ↔ k로 깜빡였다(2026-11-25 Twin-Cell 창고 구역 A: 컨베이어가 30 ms마다 켜졌다 꺼져 팔레트가 곡선 입구에서 비뚤게 끼었다)
                 L += [f"LD {M_RUN}", f"AND= {cp_d} K{k}", f"AND T{tb + k}", f"MOV K0 {st_d}", f"RST T{tb + k}"]

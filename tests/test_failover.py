@@ -138,5 +138,68 @@ def test_purge_spots_reuse_a_remover_or_ask_to_install_one():
                      {"prefab": "BeltConveyor2M", "x": 15.25, "z": 15.25, "y": 0.375, "fx": 0, "fz": -1, "len": 2.0, "tags": [tag("Y25", "IN Hold | Run")]},
                      {"prefab": "Remover", "x": 15.25, "z": 13.875, "y": 0.5, "tags": [tag("Y26", "IN Reject end | Remove")]}]}
     spots, notes = failover.purge_spots(lay, ["Y20", "Y25", "Y99"])
-    assert spots[0]["install"] == {"prefab": "Remover", "x": 19.375, "z": 16.75, "y": 0.5, "like": 2, "name": "Purge | IN Feed"}
-    assert spots[1]["have"] == "Y26" and "install" not in spots[1] and len(notes) == 1
+    # 벨트 위에 놓는 Remover는 벨트 면보다 위여야 닿는다(벨트 + 0.75 — 기본 장면 Sorting by Weight). 0.5였을 때는 켜도 아무것도 안 지웠다
+    assert spots[0]["install"] == {"prefab": "Remover", "x": 19.375, "z": 16.75, "y": 1.125, "like": 2, "name": "Purge | IN Feed"}
+    assert spots[1]["have"] == "Y26" and "install" not in spots[1] and "low" not in spots[1] and len(notes) == 1      # 벨트 끝 너머 바닥의 것은 그대로
+    lay["parts"].append({"prefab": "Remover", "x": 19.375, "z": 16.75, "y": 0.5, "tags": [tag("Y11E", "Purge | IN Feed")]})
+    spots, notes = failover.purge_spots(lay, ["Y20"])
+    assert spots[0]["have"] == "Y11E" and spots[0]["low"] == {"y": 0.5, "need_y": 1.125} and "너무 낮다" in notes[0]
+
+
+def test_purge_steps_wait_for_a_shared_line_and_hold_after_waits_for_the_purge():
+    spec = _spec()
+    plan = copy.deepcopy(PLAN)
+    plan["settle"]["1"] = [failover.PREFIX + "받는 뚜껑"]
+    other = spec["lines"][0]["name"]
+    plan["purge"] = {"1": {"steps": [{"name": "모으기", "outs": ["Y119", "Y10C"], "sec": 7},
+                                     {"name": "빌 때까지", "wait": [other], "until_step": 2, "limit": 25},
+                                     {"name": "던지기", "outs": ["Y117", "Y9A", "Y37", "Y39"], "sec": 12}]}}
+    plan["hold_after"] = {"1": ["Y9B"]}
+    new, _ = failover.build(spec, plan, flowgen.seq_devs)
+    names = [l["name"] for l in new["lines"]]
+    pg = next(l for l in new["lines"] if "이미 나온 원료 치우기" in l["name"])
+    preg = flowgen.seq_devs(names.index(pg["name"]) + 1)["step"]
+    oreg = flowgen.seq_devs(1)["step"]
+    assert [st["outs"] for st in pg["steps"]] == [["Y119", "Y10C"], [], ["Y117", "Y9A", "Y37", "Y39"], []]
+    assert pg["steps"][1]["until"] == {"type": "any", "conds": [{"type": "cmp", "dev": oreg, "op": "=", "value": 0}, {"type": "cmp", "dev": oreg, "op": ">", "value": 2}]}
+    assert pg["steps"][1]["limit"] == 25 and "limit" not in pg["steps"][0]
+    turn = next(l for l in new["lines"] if "1라인 고장 →" in l["name"])
+    assert turn["steps"][0]["until"]["conds"][0] == {"type": "cmp", "dev": preg, "op": "=", "value": 4}       # 치우기 걸음 셋 뒤의 '고장이 풀릴 때까지'
+    r = next(r for r in new["rules"] if r["outs"] == ["Y9B"])
+    assert r["when"]["type"] == "all" and r["when"]["conds"][1] == {"type": "cmp", "dev": preg, "op": "=", "value": 4}
+
+
+def test_survey_finds_the_sorter_side_that_throws_to_the_floor():
+    tag = lambda dev, name, role=None, table="outputs": {"device": dev, "name": name, "role": role, "table": table}      # noqa: E731
+    lay = {"parts": [
+        {"prefab": "BeltConveyor4M", "x": 17.75, "z": 30.125, "y": 0.375, "fx": 1, "fz": 0, "len": 4.0, "tags": [tag("Y98", "IN Feed 2 | Run")]},
+        {"prefab": "PopUpWheelSorter", "x": 20.125, "z": 30.125, "y": 0.625, "fx": 1, "fz": 0,
+         "tags": [tag("Y9A", "IN Route 2 | L", "Left"), tag("Y9B", "IN Route 2 | R", "Right"), tag("Y9C", "IN Route 2 | Drive", "Forward")]},
+        {"prefab": "BeltConveyor4M", "x": 22.75, "z": 30.125, "y": 0.375, "fx": 1, "fz": 0, "len": 4.0, "tags": [tag("YC5", "Base feed 2 | Run")]},
+        {"prefab": "BeltConveyor6M", "x": 20.125, "z": 26.375, "y": 0.375, "fx": 0, "fz": -1, "len": 6.0, "tags": [tag("Y9F", "Lid branch 2 | Run")]},
+        {"prefab": "StopBlade", "x": 20.625, "z": 16.75, "y": 0.75, "fx": 1, "fz": 0, "tags": [tag("Y119", "Blade 1")]},
+        {"prefab": "Remover", "x": 15.25, "z": 33.0, "y": 0.5, "tags": [tag("Y9E", "IN Reject end 2 | Remove")]}]}
+    s = failover.survey(lay)["sorters"][0]
+    assert set(s["sides"]) == {"front", "back", "right"} and [e["side"] for e in s["exits"]] == ["left"]
+    e = s["exits"][0]
+    assert e["turn"] == "Y9A" and e["floor_at"] == [20.125, 31.125] and e["blade_at"] == [20.625, 30.125] and e["remover"] is None and e["blade"] is None
+    ex, items, _ = failover.purge_exit_items(lay, "Y9C")
+    assert ex["drive"] == "Y9C" and [it["prefab"] for it in items] == ["StopBlade", "Remover"]
+    assert items[0] == {"prefab": "StopBlade", "x": 20.625, "z": 30.125, "name": "Purge blade | IN Route 2", "like": 4, "y": 0.75, "turn": 0}
+    assert items[1] == {"prefab": "Remover", "x": 20.125, "z": 31.125, "y": 0.5, "name": "Purge floor | IN Route 2", "like": 5}
+    lay["parts"] += [{"prefab": "StopBlade", "x": 20.625, "z": 30.125, "y": 0.75, "fx": 1, "fz": 0, "tags": [tag("Y37", "Purge blade 2")]},
+                     {"prefab": "Remover", "x": 20.125, "z": 31.125, "y": 0.5, "tags": [tag("Y39", "Purge floor")]}]
+    ex, items, _ = failover.purge_exit_items(lay, "Y9A")
+    assert ex["blade"] == "Y37" and ex["remover"] == "Y39" and items == []
+    assert failover.purge_exit_items(lay, "Y9A", "right")[0] == {}      # 오른쪽은 컨베이어(Lid branch 2)다 — 바깥이 아니다
+
+
+def test_unforce_turns_off_an_output_nobody_drives():
+    from gxw_ladder import ilcsv
+    from gxw_ladder.plc import PLC
+    plc = PLC(ilcsv.parse_il_text("LD X0\nOUT Y20\n"))
+    plc.force("Y8A", True)      # 프로그램에 없는 출력(컨베이어 역방향)을 시험하느라 켬
+    plc.force("Y20", True)
+    plc.unforce()
+    assert plc.read("Y8A") is False       # 아무도 다시 쓰지 않으니 풀면서 꺼야 한다(안 그러면 정방향과 같이 켜져 벨트가 선다)
+    assert "Y20" in plc.in_program

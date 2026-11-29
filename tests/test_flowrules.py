@@ -235,6 +235,19 @@ def test_turntable_turns_only_after_item_is_centred_and_stopped():
     assert flowrules.turntable_guard(new, lay)[1] == []
 
 
+def test_turntable_receives_only_after_back_at_rest():
+    """다른 줄이 돌려 쓴 턴테이블이 쉬는 자세로 되돌아가는 동안 밀어 넣지 않게 — 받기 앞 기다림 단계에 limitSwitch0"""
+    T = lambda d, n, r="": {"device": d, "name": n, "role": r}     # noqa: E731
+    lay = {"parts": [
+        {"i": 0, "kind": "actuator", "prefab": "Turntable", "x": 0, "z": 0, "y": 0, "fx": -1, "fz": 0,
+         "tags": [T("Y82", "TT | Load", "roll"), T("Y83", "TT | Unload", "reverse"), T("Y84", "TT | Turn", "turn"), T("X4D", "TT | At load", "limitSwitch0"), T("X4E", "TT | At unload", "limitSwitch90")]}]}
+    spec = {"steps": [{"name": "길이 빌 때까지", "outs": [], "until": {"type": "cmp", "dev": "D600", "op": "=", "value": 0}},
+                      {"name": "받기", "outs": ["Y82"], "until": {"type": "on", "dev": "X4F"}}], "lines": []}
+    new, did = flowrules.turntable_guard(spec, lay)
+    assert new["steps"][0]["until"] == {"type": "all", "conds": [{"type": "cmp", "dev": "D600", "op": "=", "value": 0}, {"type": "on", "dev": "X4D"}]}
+    assert flowrules.turntable_guard(new, lay)[1] == []
+
+
 def _crane_layout2():
     """크레인 하나 + 랙 + 도크(로딩 컨베이어 + 센서) — 장치는 이름으로"""
     def tag(dev, name, table="outputs", role=""):

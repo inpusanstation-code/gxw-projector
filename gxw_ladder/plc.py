@@ -191,10 +191,14 @@ class PLC:
         for i, ins in enumerate(instrs):
             if kind(ins.op) == "label":
                 self.labels[ins.op.rstrip(":")] = i
+        self.in_program: set[str] = set()  # 프로그램에 나오는 비트 장치 — 강제를 풀 때 '아무도 안 쓰는 출력'을 가리는 데 쓴다
         for ins in instrs:                 # 쓰는 장치를 미리 만들어 모니터에 보이게
             for o in ins.operands:
                 try:
-                    self._touch(parse_operand(o.text))
+                    r = parse_operand(o.text)
+                    self._touch(r)
+                    if r[0] == "bit":
+                        self.in_program.add(dev_name(r[1], r[2]))
                 except ValueError:
                     pass
 
@@ -457,13 +461,20 @@ class PLC:
             self.forced.update(names)
 
     def unforce(self, text: str | None = None) -> None:
-        """강제 풀기 (None이면 모두)"""
+        """강제 풀기 (None이면 모두).
+        프로그램에 나오지 않는 출력(Y)은 풀면서 끈다 — 아무도 다시 쓰지 않아 강제로 켠 값이 그대로 남기 때문이다
+        (2026-11-28: 시험하느라 켠 컨베이어 역방향 출력이 풀린 뒤에도 켜져 있어 정방향과 같이 켜진 그 벨트가 섰다)."""
         with self.lock:
+            names = sorted(self.forced) if text is None else self._names(text)
+            was = [n for n in names if n in self.forced]
             if text is None:
                 self.forced.clear()
             else:
-                for n in self._names(text):
+                for n in names:
                     self.forced.discard(n)
+            for n in was:
+                if n.startswith("Y") and n not in self.in_program and self.bits.get(n):
+                    self.bits[n] = False
 
     def read(self, text: str):
         with self.lock:

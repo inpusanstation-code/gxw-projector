@@ -101,7 +101,20 @@ def survey(layout: dict) -> dict:
                     sides[side] = {"name": _name(c), "prefab": c.get("prefab"), "run": next((t.get("device") for t in c.get("tags") or [] if str(t.get("table")) == "outputs"), None),
                                    "reverse": _role(c, "reverse"), "flows": flow, "blade": (bl[0].get("tags") or [{}])[0].get("device") if bl else None,
                                    "gap_at": [round(gap[0] * 8) / 8, round(gap[1] * 8) / 8]}
-            out["sorters"].append({**base, "forward": [int(fx), int(fz)], "left": _role(p, "left"), "right": _role(p, "right"), "drive": _role(p, "forward", "drive", "(+)"), "sides": sides})
+            # 바깥으로 빼는 자리 — 옆(left·right)에 컨베이어가 없는 쪽: 앞 틈에 멈춤 날을 세우고 그쪽으로 꺾으면 날에 기대어 분류기 밖 바닥으로 떨어진다
+            exits = []
+            for side, (dx, dz) in {"left": (-fz, fx), "right": (fz, -fx)}.items():
+                if side in sides:
+                    continue
+                fl = (p["x"] + dx * 1.0, p["z"] + dz * 1.0)
+                gap = (p["x"] + fx * 0.5, p["z"] + fz * 0.5)
+                rm = [r for r in P if str(r.get("prefab") or "").startswith("Remover") and math.hypot(r["x"] - fl[0], r["z"] - fl[1]) <= 0.8]
+                bl = [b for b in P if str(b.get("prefab") or "").startswith("StopBlade") and math.hypot(b["x"] - gap[0], b["z"] - gap[1]) <= 0.3]
+                exits.append({"side": side, "turn": _role(p, side), "floor_at": [round(fl[0] * 8) / 8, round(fl[1] * 8) / 8],
+                              "remover": (rm[0].get("tags") or [{}])[0].get("device") if rm else None,
+                              "blade_at": [round(gap[0] * 8) / 8, round(gap[1] * 8) / 8], "blade": (bl[0].get("tags") or [{}])[0].get("device") if bl else None})
+            out["sorters"].append({**base, "forward": [int(fx), int(fz)], "left": _role(p, "left"), "right": _role(p, "right"), "drive": _role(p, "forward", "drive", "(+)"),
+                                   "sides": sides, "exits": exits})
     for l in out["lights"]:
         m = sorted(out["machines"], key=lambda m: math.hypot(m["x"] - l["x"], m["z"] - l["z"]))
         l["near_machine"] = m[0]["name"] if m and math.hypot(m[0]["x"] - l["x"], m[0]["z"] - l["z"]) <= 3.5 else None
@@ -110,6 +123,8 @@ def survey(layout: dict) -> dict:
         ln = [f"· 분류기 '{s['name']}' ({s['x']}, {s['z']}) 앞 {s['forward']} — Left {s['left']} · Right {s['right']} · 구동 {s['drive']}"]
         for side, c in s["sides"].items():
             ln.append(f"    {side}: {c['name']}({c['run']}{' · 역 ' + c['reverse'] if c['reverse'] else ' · 한 방향'}, 흐름 {c['flows']})" + (f" · 틈의 멈춤 날 {c['blade']}" if c["blade"] else f" · 틈 {c['gap_at']}에 날 없음"))
+        for e in s["exits"]:
+            ln.append(f"    {e['side']}: 비어 있음 = 바깥으로 빼는 자리({e['turn']} + 구동 + 앞 틈의 멈춤 날) — 바닥 Remover {e['remover'] or '없음 → ' + str(e['floor_at']) + '에 놓을 것'} · 앞 틈의 날 {e['blade'] or '없음 → ' + str(e['blade_at']) + '에 놓을 것'}")
         lines += ln
     out["text"] = ("가공기: " + ", ".join(f"{m['name']}(고장 {m['error']})" for m in out["machines"]) + "\nEmitter: " + ", ".join(f"{e['name']}({e['emit']})" for e in out["emitters"])
                    + "\n" + "\n".join(lines))
@@ -166,6 +181,11 @@ def build(spec: dict, plan: dict, seq_devs) -> tuple[dict, list[str]]:
                                   legs[{name, tag?, outs[…], until{조건}, limit?}]}, …]}          # 하나씩: 내보내고 → legs를 차례로
       settle: {key: [줄 이름…]}       # 넘긴 것이 다 끝난 뒤(그 줄들이 0단계) 살아 있는 라인 차례로
       hold:   {key: [출력…]}          # 그 라인이 고장인 동안 늘 켜 둘 출력(그 라인 분류기를 우회 쪽으로 등)
+      hold_after: {key: [출력…]}      # 같지만 '이미 나온 원료 치우기'가 끝난 뒤부터(치우는 동안 그 분류기를 바깥쪽으로 써야 할 때)
+      purge:  {key: {outs[…], sec} | {steps: [{name, outs[…], sec} | {name, wait[줄 이름…], until_step?, limit?}]}}
+              # 고장이 난 순간 이미 나와 있던 그 라인의 원료를 치우는 줄(차례 줄은 이것이 끝난 뒤 시작). **컨베이어 위에 Remover를 올려 지우지 말 것** —
+              # 분류기가 멈춤 날에 기대어 바깥 바닥의 Remover로 던지게 한다(survey의 sorters[].exits · action purge_exit).
+              # 치우는 길이 다른 줄과 설비를 같이 쓰면 wait 걸음으로 그 줄이 빌 때까지 기다린 뒤 던진다.
       guards: [{line(줄 이름), ok[key…](그 라인들이 멀쩡할 때만 시작), not_legs?{turn: key, tags[…]}(그 차례 줄이 그 단계들에 있지 않을 때만)}]
       gated:  [{out(출력), turn: key, off_tags[…]}]   # 양방향으로 만든 벨트의 정방향처럼 평소엔 늘 켜고 그 단계들에서만 끌 출력(늘 켜기에서 빼고 규칙으로)
       extra_lines: [줄 설계…]         # 넘어온 것을 받는 쪽에서 따로 돌릴 줄(이름은 앱이 '고장 대체 · '를 붙임). 조건에 {"type": "@fault"|"@ok", "line": key} ·
@@ -192,14 +212,30 @@ def build(spec: dict, plan: dict, seq_devs) -> tuple[dict, list[str]]:
     extra = [copy.deepcopy(x) for x in plan.get("extra_lines") or []]
     # 정리 줄 — 고장이 난 순간 이미 나와 있던 그 라인의 원료를 치운다(사용자: "고장 시연할때 이미 배출된 아이템들을 정리하는 과정도 필요").
     # 고장 한 번에 한 번만 돌게: ① 치우기(sec초 — Remover·불량 배출 쪽 출력을 켠다. 그동안 Emitter는 규칙으로 꺼져 있고 차례 줄은 기다린다) ② 고장이 풀릴 때까지 머묾 ③ (풀린 뒤) 길 위에 남은 것 치우기.
-    purge_name = {}
+    purge_name, purge_done = {}, {}
     for k in keys:
         pg = (plan.get("purge") or {}).get(k)
-        if not pg or not pg.get("outs"):
+        if not pg or not (pg.get("outs") or pg.get("steps")):
             continue
         me = L[k]
-        st = [{"name": "이미 나온 원료 치우기", "outs": list(pg["outs"]), "until": {"type": "time", "sec": float(pg.get("sec") or 12)}},
-              {"name": "고장이 풀릴 때까지", "outs": [], "until": {"type": "all", "conds": _ok_conds(me)}}]
+        if pg.get("steps"):
+            # 여러 걸음 — [{name, outs, sec} | {name, wait: [줄 이름 …], until_step?: n, limit?}]: 치우는 길이 다른 줄과 설비를 같이 쓰면 그 줄이 빌 때까지 기다린 뒤 던진다.
+            # wait의 줄은 0단계(또는 until_step보다 뒤 단계 — 그 설비를 다 쓴 뒤)일 때 넘어간다.
+            st = []
+            for j, q in enumerate(pg["steps"]):
+                nm_q = str(q.get("name") or f"이미 나온 원료 치우기 {j + 1}")
+                if q.get("wait"):
+                    cs = []
+                    for w in q["wait"]:
+                        free = cmp(reg(w), "=", 0)
+                        cs.append({"type": "any", "conds": [free, cmp(reg(w), ">", int(q["until_step"]))]} if q.get("until_step") else free)
+                    st.append({"name": nm_q, "outs": list(q.get("outs") or []), "until": cs[0] if len(cs) == 1 else {"type": "all", "conds": cs}, "limit": float(q.get("limit") or 60)})
+                else:
+                    st.append({"name": nm_q, "outs": list(q.get("outs") or []), "until": {"type": "time", "sec": float(q.get("sec") or 10)}})
+        else:
+            st = [{"name": "이미 나온 원료 치우기", "outs": list(pg["outs"]), "until": {"type": "time", "sec": float(pg.get("sec") or 12)}}]
+        purge_done[k] = len(st) + 1                           # '고장이 풀릴 때까지' 단계 = 치우기가 끝났다는 표시
+        st.append({"name": "고장이 풀릴 때까지", "outs": [], "until": {"type": "all", "conds": _ok_conds(me)}})
         if pg.get("clear_outs"):
             st.append({"name": "풀린 뒤 길 위에 남은 것 치우기", "outs": list(pg["clear_outs"]), "until": {"type": "time", "sec": float(pg.get("clear_sec") or 8)}})
         nm = f"{me.get('name', k)} 고장 — 처음에 이미 나온 원료 치우기"
@@ -223,7 +259,7 @@ def build(spec: dict, plan: dict, seq_devs) -> tuple[dict, list[str]]:
             if tag:
                 tags.setdefault(tag, []).append(len(steps))
         if k in purge_name:                                   # 치우기가 끝난 뒤(정리 줄이 2단계 '고장이 풀릴 때까지'에 머무는 동안)에만 넘기기 시작
-            add("이미 나온 원료를 다 치울 때까지", [], cmp(reg(purge_name[k]), "=", 2), 60)
+            add("이미 나온 원료를 다 치울 때까지", [], cmp(reg(purge_name[k]), "=", purge_done[k]), 120)
         for mv in plan["moves"][k]:
             for w in mv.get("wait") or []:
                 add(f"{w[:24]} 줄이 빌 때까지", [], cmp(reg(w), "=", 0), 150)
@@ -284,6 +320,11 @@ def build(spec: dict, plan: dict, seq_devs) -> tuple[dict, list[str]]:
     for k in keys:
         if (plan.get("hold") or {}).get(k):
             rules.append({"when": _fault(L[k]), "outs": list(plan["hold"][k])})
+        if (plan.get("hold_after") or {}).get(k):             # 치우기가 끝난 뒤부터 켤 출력(치우는 동안 분류기를 다른 쪽으로 써야 할 때)
+            w = _fault(L[k])
+            if k in purge_name:
+                w = {"type": "all", "conds": [w, cmp(reg(purge_name[k]), "=", purge_done[k])]}
+            rules.append({"when": w, "outs": list(plan["hold_after"][k])})
         if L[k].get("alarm"):
             rules.append({"when": _fault(L[k]), "outs": [L[k]["alarm"]]})
         if L[k].get("ok_light"):
@@ -346,6 +387,12 @@ def build(spec: dict, plan: dict, seq_devs) -> tuple[dict, list[str]]:
     return s, notes
 
 
+def remover_lift(conveyor: dict) -> float:
+    """컨베이어 위에 놓는 Remover가 그 컨베이어보다 얼마나 위인가(미터) — Factory IO 기본 장면에서 읽은 값:
+    벨트 컨베이어 + 0.75(Sorting by Weight 3곳) · 롤러 컨베이어 + 0.5(Automated Warehouse 등 8곳). 이보다 낮으면 원료에 닿지 않는다."""
+    return 0.75 if "Belt" in str(conveyor.get("prefab") or "") else 0.5
+
+
 def purge_spots(layout: dict, belts: list[str]) -> tuple[list[dict], list[str]]:
     """이미 나온 원료를 치울 Remover 자리 — belts(컨베이어의 출력 장치)마다 **가는 쪽 끝 0.4 m 앞, 벨트 위**. 그 벨트 끝 0.9 m 안에 Remover가 이미 있으면 그것을 쓴다.
     Remover는 켜져 있는 동안 제 자리의 물체를 지운다(평소엔 꺼 둔다) — 불량 배출 길(분류기 → 배출 컨베이어 → Remover)이 없는 자리에서도 벨트만 돌리면 그리로 흘러와 사라진다.
@@ -366,15 +413,60 @@ def purge_spots(layout: dict, belts: list[str]) -> tuple[list[dict], list[str]]:
         near = [(math.hypot(p["x"] - ex, p["z"] - ez), p) for _i, p in removers]
         near = sorted((x for x in near if x[0] <= 0.9), key=lambda x: x[0])
         row = {"belt": d, "name": _name(b), "at": [round(ex * 8) / 8, round(ez * 8) / 8]}
+        y = round((float(b.get("y") or 0.375) + remover_lift(b)) * 8) / 8
         if near:
             row["have"] = (near[0][1].get("tags") or [{}])[0].get("device")
+            on_belt = _dist_seg((near[0][1]["x"], near[0][1]["z"]), _seg(b)) <= 0.2      # 벨트 끝 너머 바닥에 놓인 것(보관함)은 낮은 것이 맞다
+            if on_belt and float(near[0][1].get("y") or 0) < y - 0.01:
+                # 벨트 면보다 아래에 놓인 Remover는 원료에 닿지 않아 켜도 아무것도 안 지운다(2026-11-28 Twin-Cell에서 화면으로 확인)
+                row["low"] = {"y": near[0][1].get("y"), "need_y": y}
+                notes.append(f"{row['have']}: Remover가 너무 낮다(높이 {near[0][1].get('y')} — 벨트 면보다 아래라 원료에 닿지 않는다). gxw_scene_move로 y {y}까지 올릴 것")
         elif removers:
-            row["install"] = {"prefab": "Remover", "x": round(ex * 8) / 8, "z": round(ez * 8) / 8, "y": round((float(b.get("y") or 0.375) + 0.125) * 8) / 8,
+            row["install"] = {"prefab": "Remover", "x": round(ex * 8) / 8, "z": round(ez * 8) / 8, "y": y,
                               "like": removers[0][0], "name": f"Purge | {_name(b)}"}
         else:
-            row["install"] = {"prefab": "Remover", "x": round(ex * 8) / 8, "z": round(ez * 8) / 8, "y": round((float(b.get("y") or 0.375) + 0.125) * 8) / 8, "name": f"Purge | {_name(b)}"}
+            row["install"] = {"prefab": "Remover", "x": round(ex * 8) / 8, "z": round(ez * 8) / 8, "y": y, "name": f"Purge | {_name(b)}"}
         out.append(row)
     return out, notes
+
+
+def purge_exit_items(layout: dict, sorter: str, side: str | None = None) -> tuple[dict, list[dict], list[str]]:
+    """분류기가 원료를 **바깥 바닥의 Remover로 던지는 자리**를 만든다(사용자: "remover를 컨베이어에 설치하는건 반칙" · "롤러랑 컨베이어 연계해서 바닥에 있는 remover(없으면 설치)").
+    sorter = 그 휠 분류기의 출력 장치 가운데 하나. 옆(left·right) 가운데 컨베이어가 없는 쪽이 바깥이다(side로 고를 수 있다).
+    2026-11-28 Twin-Cell에서 확인: 앞 틈에 멈춤 날을 세우고 그쪽 Left/Right + 구동이면, 뒤에서 온 원료도(2/2) 옆에서 온 원료도(4/4 — 반대쪽 옆 컨베이어를 거꾸로 돌려 들여보냄)
+    날에 기대어 분류기 밖으로 미끄러져 바닥 Remover에서 사라진다. 휠 분류기는 **거꾸로는 못 지나간다**(되돌린 원료가 앞 가장자리에 걸린다) — 치우는 길은 늘 앞으로 흐르게 짤 것.
+    → (exit{side, turn, drive, blade, remover, floor_at, blade_at}, gxw_scene_install에 줄 항목들, 알림)"""
+    P = layout.get("parts") or []
+    sv = survey(layout)
+    d = str(sorter or "").upper()
+    hit = next((s for s in sv["sorters"] if d in (s["left"], s["right"], s["drive"])), None)
+    if not hit:
+        return {}, [], [f"{d}: 휠 분류기의 출력이 아니다 — survey의 sorters에서 left·right·drive 가운데 하나를 줄 것"]
+    ex = [e for e in hit["exits"] if not side or e["side"] == side]
+    if not ex:
+        return {}, [], [f"분류기 '{hit['name']}'의 옆은 양쪽 다 컨베이어다 — 바깥으로 뺄 자리가 없다. 옆이 빈 다른 분류기까지 앞으로 흘려보내 거기서 던질 것(survey의 exits)"]
+    e = ex[0]
+    items, notes = [], []
+    me = P[hit["part"]]
+    if not e["blade"]:
+        blades = [(i, p) for i, p in enumerate(P) if str(p.get("prefab") or "").startswith("StopBlade")]
+        it = {"prefab": "StopBlade", "x": e["blade_at"][0], "z": e["blade_at"][1], "name": f"Purge blade | {hit['name']}"}
+        if blades:
+            i, b = blades[0]
+            a0 = math.degrees(math.atan2(float(b.get("fz") or 0), float(b.get("fx") or 0)))
+            a1 = math.degrees(math.atan2(float(me.get("fz") or 0), float(me.get("fx") or 0)))
+            it.update({"like": i, "y": b.get("y"), "turn": round((a1 - a0) % 360)})
+        else:
+            it["y"] = round((float(me.get("y") or 0.625) + 0.125) * 8) / 8
+            notes.append("장면에 본뜰 멈춤 날이 없다 — 기본 장면에서 빌려 온다. 놓은 뒤 gxw_try로 켬/끔에 따라 실제로 오르내리는지 볼 것")
+        items.append(it)
+    if not e["remover"]:
+        floor = sorted(((float(p.get("y") or 9), i) for i, p in enumerate(P) if str(p.get("prefab") or "").startswith("Remover")))
+        it = {"prefab": "Remover", "x": e["floor_at"][0], "z": e["floor_at"][1], "y": 0.5, "name": f"Purge floor | {hit['name']}"}
+        if floor and floor[0][0] <= 0.6:
+            it.update({"like": floor[0][1], "y": floor[0][0]})
+        items.append(it)
+    return {**e, "drive": hit["drive"], "sorter": hit["name"]}, items, notes
 
 
 def panel_items(layout: dict, x: float, z: float, name: str = "Failover panel") -> tuple[list[dict], list[str]]:

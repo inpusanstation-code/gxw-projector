@@ -42,6 +42,25 @@ def test_normalize_checks_devices_and_missing_values(scene):
             flowgen.normalize(bad, scene)
 
 
+def test_time_factor_stretches_every_step_time_and_limit(scene):
+    """더 느리게 도는 PC: 시간을 맞춘 때의 배속 ÷ 지금 배속을 모든 시간에 곱한다(같은 시간 동안 덜 움직여 서던 것)"""
+    il = lambda sp: flowgen.build_il(flowgen.normalize(sp, scene), scene)["il"]      # noqa: E731
+    assert "OUT T101 K5" in il(SPEC) and "OUT T101 K7" in il({**SPEC, "time_factor": 1.4})
+    lim = {**SPEC, "time_factor": 2, "steps": [SPEC["steps"][0], {**SPEC["steps"][1], "sort": [], "limit": 10}]}
+    assert "OUT T102 K200" in il(lim)
+    assert flowgen.normalize({**SPEC, "time_factor": 99}, scene)["time_factor"] == 4.0 and flowgen.normalize(SPEC, scene)["time_factor"] == 1.0
+
+
+def test_any_condition_may_hold_one_time_branch(scene):
+    """'센서가 켜지거나 N초가 지나면' — 센서를 이미 지나친 부품을 영영 기다리지 않게(시간은 낱 갈래로 하나만)"""
+    u = {"type": "any", "conds": [{"type": "off", "dev": "X2"}, {"type": "time", "sec": 2}]}
+    sp = {**SPEC, "steps": [SPEC["steps"][0], {**SPEC["steps"][1], "sort": [], "until": u}]}
+    il = flowgen.build_il(flowgen.normalize(sp, scene), scene)["il"]
+    assert "OUT T102 K20" in il and "LDI X2\nLD T102\nORB\nANB" in il
+    with pytest.raises(flowgen.SpecError):
+        flowgen.normalize({**sp, "steps": [sp["steps"][0], {**sp["steps"][1], "until": {"type": "any", "conds": u["conds"] + [{"type": "time", "sec": 1}]}}]}, scene)
+
+
 def test_spec_text_reads_in_order(scene):
     t = flowgen.spec_text(flowgen.normalize(SPEC, scene), scene)
     assert "시작 버튼 X0(Start)" in t and "1단계 [이송]" in t and "0.5초가 지나면" in t and "D100(카운터) = 500" in t

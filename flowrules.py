@@ -2132,7 +2132,23 @@ def diverters(layout: dict) -> list[dict]:
             act = [next((str(t["device"]).upper() for t in p["tags"] if str(t.get("device") or "").upper().startswith("Y")), "")]
             drive = ""
         elif kind == "PopUpWheelSorter":
-            act = [d for d in (_role(p, "Left", "Y") or _role(p, "Right", "Y"),) if d]
+            # 꺾는 쪽 = 그 옆에 받아 줄 컨베이어가 있는 쪽만. 옆이 빈 쪽으로 꺾으면 부품이 바닥으로 튕겨 나간다
+            # (2026-11-28 Twin-Cell QC 분류기: 왼쪽에 설비가 없는데 '초록이면 왼쪽'이 들어가 정상 제품을 던졌다)
+            fx, fz = float(p.get("fx") or 0), float(p.get("fz") or 0)
+
+            def has_recv(dx, dz):
+                pt = (p["x"] + dx * 0.95, p["z"] + dz * 0.95)
+                for c in parts:
+                    if c is p or c.get("kind") != "conveyor":
+                        continue
+                    h = float(c.get("len") or 0) / 2
+                    cx, cz = float(c.get("fx") or 0), float(c.get("fz") or 0)
+                    t = max(-h, min(h, (pt[0] - c["x"]) * cx + (pt[1] - c["z"]) * cz))
+                    if math.hypot(pt[0] - (c["x"] + t * cx), pt[1] - (c["z"] + t * cz)) <= 0.6:
+                        return True
+                return False
+            side = "Left" if has_recv(-fz, fx) else "Right" if has_recv(fz, -fx) else ""
+            act = [d for d in (_role(p, side, "Y"),) if d] if side else []
             drive = _role(p, "Forward", "Y")
         elif kind == "ChainTransfer":
             act = [d for d in (_role(p, "group2_divertleft", "Y") or _role(p, "group3_divertright", "Y"),) if d]
@@ -2155,7 +2171,8 @@ def diverters(layout: dict) -> list[dict]:
             rr = sorted(((math.hypot(r["x"] - p["x"], r["z"] - p["z"]), r) for r in rfid_readers(layout)), key=lambda t: t[0])
             rfid = rr[0][1]["data"] if rr and rr[0][0] <= 6.0 else ""
         out.append({"name": name, "kind": kind, "outs": act, "drive": drive, "trigger": _pres(trg[0][1]) if trg else None, "crit": crit, "high": high, "rfid": rfid,
-                    "x": p["x"], "z": p["z"]})
+                    "x": p["x"], "z": p["z"],
+                    "all_outs": [str(t["device"]).upper() for t in p["tags"] if str(t.get("device") or "").upper().startswith("Y")]})
     return out
 
 
@@ -2165,7 +2182,7 @@ def diverter_rules(spec: dict, layout: dict) -> tuple[list[dict], list[str]]:
            {str(d).upper() for r in spec.get("rules") or [] for d in r.get("outs") or []}
     rules, did, k = [], [], 0
     for dv in diverters(layout):
-        if any(d in used for d in dv["outs"]):
+        if any(d in used for d in dv.get("all_outs") or dv["outs"]):   # 그 설비의 출력 가운데 하나라도(구동·반대쪽 꺾기) 설계가 쓰면 이미 맡은 것 — 사용자·AI가 뺀 규칙을 되살리지 않는다
             continue
         if not dv["trigger"]:
             did.append(f"분류 설비 '{dv['name']}': 앞에 부품 센서가 없어 규칙을 못 넣음 — AI·[설비 설정]에서")
@@ -2281,6 +2298,8 @@ def turntables(layout: dict) -> list[dict]:
         ends = [d for d in (_role(p, "frontLimit", "X"), _role(p, "backLimit", "X")) if d]
         nm0 = str(p["tags"][0].get("name") or "")
         out.append({"name": nm0.split(" | ")[0] if " | " in nm0 else f"턴테이블 {len(out) + 1}", "turn": turn, "rolls": rolls,
+                    "roll": _role(p, "roll", "Y"), "reverse": _role(p, "reverse", "Y"),
+                    "front": _role(p, "frontLimit", "X"), "back": _role(p, "backLimit", "X"),
                     "center": _pres(cen[0]) if cen else None, "ends": ends,
                     "l0": _role(p, "limitSwitch0", "X"), "l90": _role(p, "limitSwitch90", "X")})
     return out
@@ -2293,6 +2312,18 @@ def _arrived(tt: dict, roll: str):
     if tt["ends"]:
         d = tt["ends"][0] if roll == tt["rolls"][0] or len(tt["ends"]) < 2 else tt["ends"][1]
         return {"type": "on", "dev": d}
+    return None
+
+
+def tt_far_limit(tt: dict, outs) -> str | None:
+    """받는 방향의 **반대쪽 끝 센서** — 그것이 켜지는 순간 팔레트가 턴테이블 한가운데에 있다(그때 들어온 쪽 끝 센서가 같이 꺼진다).
+    2026-11-28 Twin-Cell에서 잰 것: Load(roll)로 받으면 뒤 끝 → 가운데 센서(+0.59초) → 앞 끝(+1.55초, 뒤 끝 꺼짐) 차례로 켜진다 — Unload(reverse)로 받으면 거꾸로.
+    가운데 센서(제품 높이에서 봄)는 팔레트가 반도 올라오기 전에 켜진다 → 거기에 시간을 더해 세우면 배속에 따라 0.2~0.5 m씩 어긋나, 그 채로 돌리면 비뚤어져 레일·곡선에 낀다."""
+    outs = [str(d).upper() for d in outs or []]
+    if tt.get("roll") and tt["roll"] in outs and tt.get("front"):
+        return tt["front"]
+    if tt.get("reverse") and tt["reverse"] in outs and tt.get("back"):
+        return tt["back"]
     return None
 
 
@@ -2314,6 +2345,16 @@ def turntable_guard(spec: dict, layout: dict, ts: float = 4.0) -> tuple[dict, li
         # ⓪ **턴테이블 위에 서는 물체는 정중앙에**(사용자: "턴테이블은 물체를 정중앙에 두는 게 기본 중의 기본 — 앱에 박아 넣어라"):
         #    가운데 센서까지 받고 그 턴테이블 위에서 서는 단계(다음 단계가 그 턴테이블을 굴리지 않는다) → 센서는 물체의 앞 끝에서 켜지므로
         #    '가운데까지 마저 올리기'(같은 출력으로 center_sec) → '멈춰 자리 잡기'(굴림 없음)를 끼운다. 그대로 굴려 지나가는 단계 · 이미 시간으로 마저 올리는 단계가 있으면 그대로.
+        # 줄이 턴테이블의 가운데 센서로 **시작**하고(앞 줄이 거기까지 올려 줌) 첫 단계가 시간으로 마저 올리면 — 그것도 반대쪽 끝 센서로
+        # (2026-11-28 Twin-Cell 'Table 2·3 → Dock 2': 0.25초만 더 올린 채 돌려 팔레트가 테이블 가장자리에서 비뚤어져 끼었다)
+        if sts and (sts[0].get("until") or {}).get("type") == "time" and float((sts[0].get("until") or {}).get("sec") or 0) <= 1.5:
+            st_dev = str(q.get("start") or "").upper()
+            o0 = [str(d).upper() for d in sts[0].get("outs") or []]
+            t0_ = next((t for t in tts if t["center"] and str(t["center"]["dev"]).upper() == st_dev and any(r in o0 for r in t["rolls"])), None)
+            far0 = tt_far_limit(t0_, o0) if t0_ else None
+            if far0:
+                sts[0]["until"] = {"type": "on", "dev": far0}
+                did.append(f"'{nm}' 1단계: {t0_['name']}에 마저 올리기를 시간 대신 반대쪽 끝 센서({far0})로 — 켜지는 순간이 정중앙")
         k = 0
         while k < len(sts) - 1:
             s, nx = sts[k], sts[k + 1]
@@ -2321,11 +2362,20 @@ def turntable_guard(spec: dict, layout: dict, ts: float = 4.0) -> tuple[dict, li
             no = [str(d).upper() for d in nx.get("outs") or []]
             tt = next((t for t in tts if t["center"] and any(r in so for r in t["rolls"])
                        and any(c.get("type") == "on" and str(c.get("dev") or "").upper() == str(t["center"]["dev"]).upper() for c in _conds(s.get("until")))), None)
-            if not tt or (any(r in no for r in tt["rolls"]) and (tt["turn"] in so) == (tt["turn"] in no)):      # 그대로 굴려 지나가거나(돌림 그대로) 이미 시간으로 마저 올린다
+            far = tt_far_limit(tt, so) if tt else None
+            if tt and far and any(r in no for r in tt["rolls"]) and (tt["turn"] in so) == (tt["turn"] in no) and (nx.get("until") or {}).get("type") == "time" \
+                    and float((nx.get("until") or {}).get("sec") or 0) <= 1.5:
+                # 이미 '시간으로 마저 올리는' 단계가 있다 → 시간 대신 반대쪽 끝 센서로(배속과 상관없이 정중앙)
+                nx["until"] = {"type": "on", "dev": far}
+                did.append(f"'{nm}' {k + 2}단계: {tt['name']}에 마저 올리기를 시간 대신 반대쪽 끝 센서({far})로 — 켜지는 순간이 정중앙")
+                k += 1
+                continue
+            if not tt or (any(r in no for r in tt["rolls"]) and (tt["turn"] in so) == (tt["turn"] in no)):      # 그대로 굴려 지나가거나(돌림 그대로) 이미 마저 올린다
                 k += 1
                 continue
             keep_turn = [tt["turn"]] if tt["turn"] in so else []
-            ins = [{"name": f"{tt['name']}: 가운데까지 마저 올리기", "outs": list(s.get("outs") or []), "sets": [], "sort": [], "until": {"type": "time", "sec": tt_center_sec(ts)}}]
+            ins = [{"name": f"{tt['name']}: 가운데까지 마저 올리기", "outs": list(s.get("outs") or []), "sets": [], "sort": [],
+                    "until": {"type": "on", "dev": far} if far else {"type": "time", "sec": tt_center_sec(ts)}}]
             settled = (nx.get("until") or {}).get("type") == "time" and not [d for d in no if d != tt["turn"]]
             if not settled:
                 ins.append({"name": f"{tt['name']}: 멈춰 자리 잡기(가운데)", "outs": keep_turn, "sets": [], "sort": [], "until": {"type": "time", "sec": SETTLE}})
@@ -2333,6 +2383,23 @@ def turntable_guard(spec: dict, layout: dict, ts: float = 4.0) -> tuple[dict, li
             shift_steps(new, qi, k + 1, len(ins))
             did.append(f"'{nm}' {k + 1}단계 뒤: {tt['name']} 가운데 센서({tt['center']['dev']})가 켜진 뒤 {tt_center_sec(ts)}초 더 올려 정중앙에 세움" + ("" if settled else " + 멈춰 자리 잡기"))
             k += 1 + len(ins)
+        # ⓪-2 **돌리지 않은 턴테이블로 받기 시작하는 단계 앞에서는 쉬는 자세(limitSwitch0)를 기다린다** — 다른 줄이 그 턴테이블을 돌려 쓰고 끝내면
+        # 쉬는 자세로 되돌아가는 동안 이 줄이 물건을 밀어 넣어 비뚤게 끼었다(2026-11-29 Twin-Cell 창고 구역 B → WH Table, 1배속에서 사진으로 봄)
+        for k in range(1, len(sts)):
+            prev, cur = sts[k - 1], sts[k]
+            po = [str(d).upper() for d in prev.get("outs") or []]
+            co = [str(d).upper() for d in cur.get("outs") or []]
+            pu = prev.get("until") or {}
+            if pu.get("type") in (None, "time") or not isinstance(pu, dict):
+                continue                                     # 앞 단계가 기다리는 단계가 아니다(시간으로 지나감) — 넣을 자리가 없다
+            for tt in tts:
+                if not tt.get("l0") or tt["turn"] in co or tt["turn"] in po or not any(r in co for r in tt["rolls"]) or any(r in po for r in tt["rolls"]):
+                    continue
+                if any(c.get("type") == "on" and str(c.get("dev") or "").upper() == tt["l0"] for c in _conds(pu)):
+                    continue                                 # 이미 기다린다
+                l0 = {"type": "on", "dev": tt["l0"]}
+                prev["until"] = {**pu, "conds": list(pu["conds"]) + [l0]} if pu.get("type") == "all" else {"type": "all", "conds": [pu, l0]}
+                did.append(f"'{nm}' {k}단계: {tt['name']}로 받기 전에 쉬는 자세({tt['l0']})로 다 돌아올 때까지 기다림")
         k = 1
         while k < len(sts):
             prev, cur = sts[k - 1], sts[k]

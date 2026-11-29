@@ -1867,11 +1867,27 @@ class Api:
         scene, spec = self._design()
         n = 1 + len(spec.get("lines") or []) if scene else 1
         reset = False
+        # 리셋하는 동안 래더를 세우고 출력을 끈다(2026-11-28). 예전엔 래더가 도는 채로 장면을 리셋하고 3초 뒤 단계를 한 번 더 0으로 돌렸다 —
+        # 그 3초 사이에 '투입 차례' 줄이 원료 한 벌을 내고, 0으로 돌아가 곧바로 또 한 벌을 내서 같은 색 원료 둘이 3초 간격으로 나왔다.
+        # 뒤따라온 것은 받아 줄 줄이 없어(앞의 것이 그 줄을 쓰는 중) 분류기에 걸리거나 바닥에 떨어졌다(사용자: "아이템이 가운데 걸려서 있는데").
+        # 차례: 먼저 Factory IO를 세우고(가공기가 Start를 쥔 채 멈추게 — Start부터 떼면 가공기가 Busy인 채 남는 일이 있었다) 그다음 래더를 세워 출력을 끈다.
+        plc = self._rt.plc
         try:
             self.fio_controls()
             reset = bool(self.fio_control("run", False).get("ok"))
         except Exception:  # noqa: BLE001
             reset = False
+        if reset:
+            time.sleep(0.4)                                  # Factory IO가 멈출 시간
+            self._rt.running = False
+            time.sleep(0.15)                                 # 돌던 스캔이 끝나게
+            try:
+                with plc.lock:
+                    for nm in list(plc.bits):
+                        if nm.startswith("Y") and nm not in plc.forced:
+                            plc.bits[nm] = False
+            except Exception:  # noqa: BLE001
+                pass
         def zero(done):
             for q in range(n):
                 sd = flowgen.seq_devs(q)
@@ -1885,9 +1901,10 @@ class Api:
             self._stacker_clear()                            # 랙이 비었다 — 창고 칸 표도
             time.sleep(1.5)                                  # Factory IO가 멈추고 장면을 처음 상태로 되돌릴 시간
             reset = bool(self.fio_control("run", True).get("ok"))
-            # 장면이 처음으로 돌아가는 몇 초 동안 센서가 깜빡여 구간이 부품 없이 시작한다 → 3초 뒤 한 번 더 비운다
-            # (구간으로 나눈 줄에서 그렇게 시작한 뒤 구간이 앞 구간을 기다리고 앞 구간은 그 구간이 비기를 기다려 서로 막혔다 — 2026-11-23)
-            threading.Timer(3.0, zero, (False,)).start()
+            # 장면이 처음으로 돌아가는 몇 초 동안 센서가 깜빡인다(구간이 부품 없이 시작해 서로 막힌 적이 있다 — 2026-11-23)
+            # → 래더를 세운 채 그 시간을 기다렸다가 한 번 더 비우고 돌린다(돌리면서 비우면 그사이 나온 원료가 겹친다 — 위)
+            time.sleep(2.5)
+            zero(False)
         self._rt.running = True
         if getattr(self, "_tracker", None):
             self._tracker.reset(quiet=3.0)                   # 장면이 처음 상태로 돌아갔다 — 아이템도 처음부터(리셋되는 몇 초의 센서 변화는 세지 않는다)
@@ -2470,7 +2487,9 @@ class Api:
                 for n in range(1, st["cells"] + 1):
                     self._rt.plc.write(R["occ"](n), 0)
                     self._rt.plc.write(R["stamp"](n), 0)
-                for k in ("count", "seq", "store_lock", "pick_lock"):
+                # 래더가 스캔마다 다시 계산하는 값(넣을 칸 store · 꺼낼 칸 pick · minseq)도 같이 비운다 — '처음부터 다시'는 래더를 세운 채 비우므로
+                # 예전 꺼낼 칸이 남아 있으면 다시 도는 첫 스캔에 꺼내기 줄이 빈 랙에서 꺼내려고 시작해 영영 선다(2026-11-28)
+                for k in ("count", "seq", "store_lock", "pick_lock", "store", "pick", "minseq"):
                     self._rt.plc.write(R[k], 0)
             # 일부러 비운 것이다 — 파일에서 되살리지 않는다(앱을 켠 뒤 처음 비우면 '_stacker_save'가 PLC가 빈 것을 보고 예전 칸 표를 되살렸다:
             # 랙은 비었는데 칸 표에는 팔레트가 있어, 크레인이 빈 칸에서 '꺼내' 도크에 아무것도 없는 채 출고 줄이 영영 기다렸다 — 2026-11-26)

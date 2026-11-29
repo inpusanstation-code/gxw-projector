@@ -114,8 +114,11 @@ AGENT_TOOLS = [
     ("gxw_failover", "control", "**고장 대체 공정**(한 라인의 설비가 고장 나면 그 라인의 원료를 상대 라인의 설비로 번갈아 보내 같은 제품을 계속 만든다) — 지침의 [고장 대체 공정 — 앱의 절차]대로. "
      "action: survey(가공기·고장 신호 · Emitter · 휠 분류기의 네 방향에 붙은 컨베이어와 틈의 멈춤 날 · 벨트가 양방향인가 · 경고등·스위치·표시 + 지금 들어가 있는 계획) · "
      "dry / build {plan}(계획 → 차례 줄 · 규칙 · 기존 줄의 가드 · 알람 · 시연 스위치를 앱이 한꺼번에 만든다. 다시 부르면 앞서 만든 것을 걷어 내고 새로) · remove · panel {x, z}(시연 패널을 장면에 놓는다) · "
-     "purge {belts[컨베이어 출력], install?}(고장이 난 순간 **이미 나와 있던 원료를 치울** Remover 자리 — 그 벨트의 끝, 이미 있으면 그것을 쓰고 install이면 없는 자리에 놓는다 → plan.purge에 넣으면 앱이 정리 줄을 만든다).",
-     {"action": {"type": "string", "enum": ["survey", "dry", "build", "remove", "panel", "purge"]}, "plan": {"type": "object"}, "x": {"type": "number"}, "z": {"type": "number"}, "name": {"type": "string"},
+     "**purge_exit {sorter(휠 분류기의 출력 장치), side?, install?}**(고장이 난 순간 **이미 나와 있던 원료를 치울 자리** — 옆에 컨베이어가 없는 분류기가 앞 틈의 멈춤 날에 기대어 "
+     "원료를 바깥 바닥의 Remover로 던진다. survey의 sorters[].exits가 그런 분류기다. install이면 빠진 멈춤 날·바닥 Remover를 놓는다 → plan.purge{steps}에 넣으면 앱이 정리 줄을 만든다. "
+     "컨베이어 위에 Remover를 올려 지우는 것은 하지 않는다) · purge {belts}(예전 방식 — 벨트 끝 위의 Remover. 쓰지 말 것).",
+     {"action": {"type": "string", "enum": ["survey", "dry", "build", "remove", "panel", "purge_exit", "purge"]}, "plan": {"type": "object"}, "x": {"type": "number"}, "z": {"type": "number"}, "name": {"type": "string"},
+      "sorter": {"type": "string"}, "side": {"type": "string", "enum": ["left", "right"]},
       "belts": {"type": "array", "items": {"type": "string"}}, "install": {"type": "boolean", "default": False}}, ()),
     ("gxw_transfer_test", "control", "길 시험 — on[출력]을 강제로 켜고 off[출력]을 강제로 끈 채 seconds(기본 90) 동안 watch[길을 따라 놓인 센서·비전 — 지나가는 차례대로]를 30 ms마다 읽어 "
      "**센서마다 원료가 몇 개 지나갔는지** 센다(처음 센서 N개 → 마지막 센서 몇 개 = 몇 개 중 몇 개가 넘어갔나). start: true면 처음부터 다시 돌리고 시작. 끝나면 강제를 모두 푼다. "
@@ -264,9 +267,12 @@ AGENT_TOOLS = [
      {"until": {"type": "object"}, "runs": {"type": "integer", "default": 3}, "wait": {"type": "number", "default": 120},
       "camera": {"type": "integer"}, "shots": {"type": "boolean", "default": False}}, ("until",)),
     ("gxw_watch", "control", "seconds(많아야 90) 동안 지켜보며 바뀐 순간을 적어 돌려준다: 줄의 단계가 넘어간 때, 끝까지 간 횟수, devices에 적은 장치의 변화. **문제가 보이면(줄이 센서를 기다리며 stall초(기본 15) 넘게 섬 · 아이템 멈춤/사라짐 · 헛도는 설비) 곧바로 돌아와 problem을 준다 — 그때는 더 지켜보지 말고 바로 고친다.** "
-     "until{device, value}를 주면 그 값이 되는 즉시, stop_plc=true면 그때 PLC를 STOP에 두고 컨베이어 출력을 끈 뒤 돌아온다(제품을 그 자리에 세워 두고 손으로 실험할 때).",
+     "until{device, value}를 주면 그 값이 되는 즉시, stop_plc=true면 그때 PLC를 STOP에 두고 컨베이어 출력을 끈 뒤 돌아온다(제품을 그 자리에 세워 두고 손으로 실험할 때). "
+     "strict=true면 '줄이 센서를 기다리며 stall초 넘게 선 것'만 문제로 본다(다른 줄·고장이 풀리기를 기다리는 단계 · 가공 중인 아이템 · 헛도는 설비 어림은 빼고) — "
+     "고친 뒤 길게 돌려 확인할 때는 strict + stall 40쯤으로 이어 부르고, 돌아오면 그 자리(gxw_lost)만 본다.",
      {"seconds": {"type": "number", "default": 30}, "devices": {"type": "array", "items": {"type": "string"}},
-      "until": {"type": "object"}, "stop_plc": {"type": "boolean", "default": False}, "until_problem": {"type": "boolean", "default": True}, "stall": {"type": "number", "default": 15}}, ()),
+      "until": {"type": "object"}, "stop_plc": {"type": "boolean", "default": False}, "until_problem": {"type": "boolean", "default": True}, "stall": {"type": "number", "default": 15},
+      "strict": {"type": "boolean", "default": False}}, ()),
     ("gxw_pulse", "control", "설비를 직접 움직여 본다: device를 value(기본 켬)로 seconds(기본 2) 동안 강제하고, 그동안과 푼 뒤 1초 동안 바뀐 센서를 돌려준다. keep=true면 풀지 않고 둔다(gxw_force로 푼다). "
      "PLC가 STOP이어도 된다(STOP에서는 래더가 방해하지 않는다 — 원인을 찾을 때는 STOP에서 하나씩).",
      {"device": {"type": "string"}, "value": {"type": ["boolean", "integer"], "default": True}, "seconds": {"type": "number", "default": 2}, "keep": {"type": "boolean", "default": False}}, ("device",)),
@@ -504,7 +510,9 @@ class AgentTools:
         out = {"scene": scene, "text": flowgen.spec_text(norm, sc)[:6000],
                "top": {k: norm.get(k) for k in ("start_btn", "stop_btn", "auto_start", "start", "end", "repeat", "always_on", "start_outs", "idle_outs", "cont_outs",
                                                 "hold_sets", "feed_cont", "rules", "sorts")}
-               | {"step_only": (spec.get("ui") or {}).get("step_only") or [], "lines_max": flowgen.LINE_MAX},     # path "ui.step_only" — 앱이 늘 켬·벨트 규칙에 더하지 않는 출력
+               | {"step_only": (spec.get("ui") or {}).get("step_only") or [], "lines_max": flowgen.LINE_MAX,
+                  # path "time_factor" — 모든 시간(N초 단계 · 시간 한도)에 곱하는 배수. 시간을 맞춘 때의 실제 배속(ui.tuned_scale) ÷ 지금 실제 배속(gxw_fio_speed의 time_scale_avg)
+                  "time_factor": float(spec.get("time_factor") or 1.0), "tuned_scale": (spec.get("ui") or {}).get("tuned_scale")},     # path "ui.step_only" — 앱이 늘 켬·벨트 규칙에 더하지 않는 출력
                "steps": [row(f"steps.{i}", s) for i, s in enumerate(norm["steps"])],
                "lines": [{"path": f"lines.{q}", "line": q + 1, "step_reg": flowgen.seq_devs(q + 1)["step"], "done_reg": flowgen.seq_devs(q + 1)["done"], "name": l["name"], "start": l.get("start"), "start_when": l.get("start_when"),
                           "end": l.get("end"), "repeat": l.get("repeat"), "start_outs": l.get("start_outs"), "idle_outs": l.get("idle_outs"),
@@ -1278,6 +1286,22 @@ class AgentTools:
                 placed.append({"prefab": it["prefab"], "name": it.get("name"), "devices": tg})
             return {"placed": placed, "notes": notes,
                     "next": "gxw_fio_refresh로 다시 연 뒤 — 선택 스위치의 첫 장치(돌렸을 때 켜짐)를 plan.lines[].switch에, StartPushButton의 등(outputs)을 ok_light에, DigitalDisplay를 display에 넣고 action build"}
+        if act == "purge_exit":
+            ex, items, notes = failover.purge_exit_items(self._lay(), str(a.get("sorter") or ""), a.get("side"))
+            if not ex:
+                raise ToolError(" / ".join(notes) or "sorter(그 휠 분류기의 출력 장치)를 줄 것")
+            if not a.get("install") or not items:
+                return {"exit": ex, "to_install": items, "notes": notes,
+                        "next": ("install: true로 다시 부르면 빠진 것(멈춤 날 · 바닥 Remover)을 놓는다" if items else "멈춤 날과 바닥 Remover가 이미 있다") +
+                                " → gxw_fio_refresh → gxw_transfer_test로 '그 분류기의 turn + drive + blade + remover'를 켜고 원료가 사라지는지(뒤 센서에 안 닿는지) + gxw_burst로 확인"}
+            placed = []
+            for it in items:
+                r = self.gxw_scene_install(it)
+                dev = next((t["device"] for ad in (r.get("added") or []) for t in ad.get("tags") or [] if t.get("table") == "outputs"), None) if isinstance(r, dict) else None
+                placed.append({"prefab": it["prefab"], "device": dev, "at": [it["x"], it["z"]]})
+            return {"exit": ex, "placed": placed, "notes": notes,
+                    "next": "gxw_fio_refresh → 시험(gxw_transfer_test · gxw_burst) → plan.purge{고장 난 라인 key: {steps: [{name, outs: [투입 컨베이어들 + turn + drive + blade + remover], sec}, …]}} · "
+                            "그 분류기를 우회 쪽으로 돌리는 출력은 hold 대신 hold_after에 · 새 멈춤 날·Remover의 출력은 step_only에 → action build"}
         if act == "purge":
             spots, notes = failover.purge_spots(self._lay(), [str(d) for d in a.get("belts") or []])
             if not spots:
@@ -1295,7 +1319,7 @@ class AgentTools:
             return {"removers": got, "notes": notes,
                     "next": "gxw_fio_refresh → plan.purge{고장 난 라인 key: {outs: [그 Remover들 + 그 벨트를 돌릴 출력(늘 돌지 않는 것만)], sec: 원료가 끝까지 흘러올 시간(길이 ÷ 속도 — 보통 10~15), "
                             "clear_outs?: [풀린 뒤 길 위의 것을 치울 출력], clear_sec?}} → action build. 새 Remover의 출력은 step_only에도 넣는다(평소엔 꺼져 있어야 한다)"}
-        raise ToolError("action은 survey | dry | build | remove | panel | purge")
+        raise ToolError("action은 survey | dry | build | remove | panel | purge_exit | purge")
 
     def gxw_agent_hold(self, a):
         """밖에서 작업하는 AI가 앱 AI를 멈추고(돌고 있으면) minutes 동안 새로 뜨지 않게 잡아 둔다 — minutes 0 = 풀기"""
@@ -2164,6 +2188,9 @@ class AgentTools:
             return x.get("name", "") if isinstance(x, dict) else str(x or "")
         stall = max(5.0, float(a.get("stall") or 15))
         watch_problems = a.get("until_problem", True)
+        # strict = '줄이 센서(켜짐·꺼짐)를 기다리며 선 것'만 문제로 본다 — 길게 돌려 확인할 때. 다른 줄·고장이 풀리기를 기다리는 단계(값 비교)와
+        # 가공 중인 아이템의 '멈춤' · 헛도는 설비 어림은 여기서 자주 헛짚는다(2026-11-28: 가공기 안의 아이템과 분류기 구동을 문제로 알려 0~4초 만에 돌아왔다)
+        strict = bool(a.get("strict"))
         problem = []
         st, dead = {}, ""
         while time.time() - t0 < sec:
@@ -2178,10 +2205,11 @@ class AgentTools:
                 problem = [f"'{l.get('name')}' {l.get('k')}/{l.get('n')}단계 '{l.get('step', '')}'에서 {int(l.get('secs', 0))}초째 섬 — 기다리는 것: "
                            f"{(l.get('wait') or {}).get('name') or ''} {(l.get('wait') or {}).get('dev') or ''}"
                            for l in st.get("lines") or [] if 1 <= (l.get("k") or 0) <= (l.get("n") or 0)
-                           and (l.get("wait") or {}).get("type") not in (None, "time") and (l.get("secs") or 0) >= stall]
-                problem += [f"아이템 {it.get('id')} — {it.get('state')}: {it.get('lost_why') or ''} ({_nm(it.get('at'))} → {_nm(it.get('next'))})"
-                            for it in st.get("items") or [] if it.get("state") in ("stopped", "lost")][:6]
-                problem += [f"헛도는 설비: {t.get('text') or t}" for t in (st.get("timing") or [])[:4]]
+                           and (l.get("wait") or {}).get("type") not in ((None, "time", "cmp") if strict else (None, "time")) and (l.get("secs") or 0) >= stall]
+                if not strict:
+                    problem += [f"아이템 {it.get('id')} — {it.get('state')}: {it.get('lost_why') or ''} ({_nm(it.get('at'))} → {_nm(it.get('next'))})"
+                                for it in st.get("items") or [] if it.get("state") in ("stopped", "lost")][:6]
+                    problem += [f"헛도는 설비: {t.get('text') or t}" for t in (st.get("timing") or [])[:4]]
                 if problem:
                     break
             dead = self._hopeless(st, stall, until[0] if until else None)      # until_problem을 꺼도 — 가망이 없으면 돌아온다
