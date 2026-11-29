@@ -110,7 +110,8 @@ AGENT_TOOLS = [
      "단계 = {name, outs[장치], sets[{dev, value, add_done?}], until{type: on|off|time|cmp|all, dev, sec, op, value, conds}}. 검사에 걸리면 넣지 않고 오류를 돌려준다. "
      "설계 맨 위 열쇠: feed_cont(true = 연속 투입을 래더가 늘 켬 — 기본으로 켤 것) · cont_outs(연속 투입 때 늘 돌릴 컨베이어) · always_on · rules. 병렬 줄: start · start_when(조건으로 시작) · idle_outs(기다리는 동안만 켤 컨베이어). "
      "ui.step_only[출력] = 단계에서만 켜는 출력(고장 때만 쓰는 우회 컨베이어 등) — 앱이 늘 켬·벨트 규칙에 스스로 더하지 않는다. 답의 app_added = 앱이 이번에 스스로 더한 것(늘 돌리는 출력 · 규칙 · 끼운 단계).",
-     {"ops": {"type": "array", "items": {"type": "object"}}, "note": {"type": "string"}, "touch_proven": {"type": "boolean", "default": False}}, ("ops",)),
+     {"ops": {"type": "array", "items": {"type": "object"}}, "note": {"type": "string"}, "touch_proven": {"type": "boolean", "default": False},
+      "whole_line": {"type": "boolean", "default": False, "description": "AI 팀 모드: 줄·단계 목록을 통째로 set하는 것을 정말 허락(지휘에게 알린 뒤에만)"}}, ("ops",)),
     ("gxw_failover", "control", "**고장 대체 공정**(한 라인의 설비가 고장 나면 그 라인의 원료를 상대 라인의 설비로 번갈아 보내 같은 제품을 계속 만든다) — 지침의 [고장 대체 공정 — 앱의 절차]대로. "
      "action: survey(가공기·고장 신호 · Emitter · 휠 분류기의 네 방향에 붙은 컨베이어와 틈의 멈춤 날 · 벨트가 양방향인가 · 경고등·스위치·표시 + 지금 들어가 있는 계획) · "
      "dry / build {plan}(계획 → 차례 줄 · 규칙 · 기존 줄의 가드 · 알람 · 시연 스위치를 앱이 한꺼번에 만든다. 다시 부르면 앞서 만든 것을 걷어 내고 새로) · remove · panel {x, z}(시연 패널을 장면에 놓는다) · "

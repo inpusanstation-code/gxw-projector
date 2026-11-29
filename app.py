@@ -131,6 +131,7 @@ DEFAULTS = {
     # AI 조작 창구 (이 PC 안에서만 열리는 MCP 서버 — mcp_server.py)
     "mcp_level": "off",                         # off | read(보기만) | setup(파일·매핑·연결·설정) | control(RUN·장치 쓰기·프로그램 고치기까지)
     "mcp_port": 8770,
+    "ai_team": [],                              # AI 팀 모드의 팀원 [{name, role lead|worker, scope, control}] — 비면 aiteam.DEFAULT_MEMBERS
     # 업데이트 (GitHub inpusanstation-code/gxw-projector main)
     "update_auto": True,                        # 켤 때·창으로 돌아올 때·30분마다 확인
     "update_interval_min": 30,
@@ -1566,6 +1567,9 @@ class Api:
         old = getattr(self, "_agent", None)
         if old and old.state in ("starting", "running"):
             return {"ok": False, "error": "AI가 이미 공장을 붙잡고 있습니다"}
+        team = getattr(self, "_team", None)
+        if team is not None and team.any_running():
+            return {"ok": False, "error": "AI 팀이 일하는 중입니다 — 팀에게 말하거나, 팀을 멈춘 뒤 시키세요"}
         left = getattr(self, "_outside_until", 0) - time.time()
         if left > 0:                                         # 밖의 AI가 '내가 작업 중'이라고 잡아 둠(gxw_agent_hold) — 둘이 같은 설계·장면을 서로 덮어쓰지 않게
             return {"ok": False, "error": f"밖에서 다른 AI가 이 공장을 고치는 중입니다(약 {int(left // 60) + 1}분 남음) — 끝난 뒤 다시 시키세요. 적어 둔 말은 그대로 남습니다"}
@@ -1751,6 +1755,97 @@ class Api:
         a = getattr(self, "_agent", None)
         if a:
             a.halt()
+        return {"ok": True}
+
+    # ---------- AI 팀 모드(aiteam.py): 지휘 1 + 작업 팀원 N ----------
+    def team_info(self):
+        import aiteam
+        cur = aiteam.clean_members(self._settings.get().get("ai_team") or [])
+        return {"ok": True, "members": cur, "default": aiteam.DEFAULT_MEMBERS, "user": aiteam.USER}
+
+    def team_save(self, members):
+        import aiteam
+        cur = aiteam.clean_members(members)
+        why = aiteam.check_members(cur)
+        if why:
+            return {"ok": False, "error": why}
+        team = getattr(self, "_team", None)
+        if team is not None and team.any_running():
+            return {"ok": False, "error": "팀이 일하는 중에는 바꿀 수 없습니다 — 팀을 멈춘 뒤 바꾸세요"}
+        self._settings.update(ai_team=cur)
+        if team is not None:
+            team.members = cur
+        return {"ok": True, "members": cur}
+
+    def _team_agent(self, team, m, task, role):
+        """팀원 한 명의 AI — 구독 Claude Code(qaagent) 또는 API 키 AI(apiagent). 둘 다 팀원 이름으로 창구를 부른다"""
+        import qaagent
+        if self._settings.get().get("provider") == "cli":
+            return qaagent.Agent(self, task, 30, mode="team", member=m["name"], role=role)
+        import apiagent
+        return apiagent.Agent(self, task, 30, mode="team", member=m["name"], role=role)
+
+    def _team_ensure(self):
+        """팀을 만든다(없으면). 창구를 먼저 켜 둔다 — 팀원 여럿이 동시에 켜면 서로의 서버를 다시 시작해 끊는다"""
+        import aiteam
+        team = getattr(self, "_team", None)
+        members = aiteam.clean_members(self._settings.get().get("ai_team") or [])
+        why = aiteam.check_members(members)
+        if why:
+            return None, why
+        if team is None:
+            team = self._team = aiteam.Team(self, members, self._team_agent, base=Path(__file__).resolve().parent)
+        elif not team.any_running():
+            team.members = members                            # 설정에서 바꾼 팀원(이름·범위·권한)을 다음 일부터
+        mcp = getattr(self, "_mcp", None)
+        if mcp is not None and not mcp.httpd:
+            if not mcp.start(int(self._settings.get().get("mcp_port") or 8770)):
+                return None, mcp.error or "AI 조작 창구를 열지 못했습니다"
+        return team, ""
+
+    def team_send(self, req=None):
+        """사용자의 말 → 팀(기본 지휘에게, to로 특정 팀원에게). req = {text, to, images}"""
+        req = req if isinstance(req, dict) else {}
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        a = getattr(self, "_agent", None)
+        if a and a.state in ("starting", "running"):
+            return {"ok": False, "error": "AI 한 명이 일하는 중입니다 — 끝난 뒤(또는 멈춘 뒤) 팀에게 시키세요"}
+        s = self._settings.get()
+        if s.get("provider") == "cli" and s.get("cli_tool", "claude") != "claude":
+            return {"ok": False, "error": "구독 CLI 가운데 AI 팀은 Claude Code로만 됩니다 — API 키로 연결한 AI도 됩니다"}
+        scene, why = self._design()
+        if not scene:
+            return {"ok": False, "error": why}
+        text = str(req.get("text") or "").strip()[:6000]
+        if not text:
+            return {"ok": False, "error": "무엇을 할지 적으세요"}
+        team, why = self._team_ensure()
+        if team is None:
+            return {"ok": False, "error": why}
+        imgs = self._decode_images(req.get("images"))
+        if imgs:
+            first = len(getattr(self, "_user_imgs", None) or []) + 1
+            self._user_imgs = list(getattr(self, "_user_imgs", None) or []) + imgs
+            text += "\n\n" + f"[사용자가 그림 {len(imgs)}장을 붙였다 — gxw_user_images(n={first}…{first + len(imgs) - 1})로 먼저 볼 것]"
+        m = team.user_says(text, str(req.get("to") or ""))
+        return {"ok": True, "id": m["id"], "to": m["to"], "team": team.view(0)}
+
+    def team_poll(self, since=0):
+        team = getattr(self, "_team", None)
+        return {"ok": True, "team": team.view(since) if team is not None else None}
+
+    def team_stop(self, name=""):
+        """팀 전체(이름 없음) 또는 그 팀원 한 명을 멈춘다"""
+        team = getattr(self, "_team", None)
+        if team is None:
+            return {"ok": True}
+        if name:
+            a = team.agents.get(str(name))
+            if a:
+                a.halt()
+        else:
+            team.stop()
         return {"ok": True}
 
     def qa_probe_stop(self):

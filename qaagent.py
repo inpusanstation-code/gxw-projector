@@ -285,8 +285,9 @@ gxw_design_get의 unit_roles(설비마다 목적·순서·곁의 센서)를 보�
 class Agent(threading.Thread):
     """state: starting | running | done | failed | stopped.  log[{t, kind say|tool|result|error|info, text}]"""
 
-    def __init__(self, api, goal: str = "", minutes: float = 40, mode: str = "full", history: str = ""):
+    def __init__(self, api, goal: str = "", minutes: float = 40, mode: str = "full", history: str = "", member: str = "", role: str = ""):
         super().__init__(daemon=True)
+        self.member, self.role = member, role             # AI 팀 모드: 팀원 이름(MCP 주소의 ?member=) · 역할 지침(PLAYBOOK 끝에 붙음)
         self.api, self.goal, self.minutes = api, (goal or "").strip(), float(minutes)
         self.mode, self.history = mode, history       # ask = 사용자가 QA 칸에 적은 요청 하나만 / full = 공장 전체를 끝까지
         self.state, self.log, self.summary, self.error = "starting", [], "", ""
@@ -330,6 +331,8 @@ class Agent(threading.Thread):
             scene = (self.api._rt.mapping.get("scene") or "") if self.api._rt else ""
         except Exception:  # noqa: BLE001
             pass
+        if getattr(self, "mode", "full") == "team":       # AI 팀: 할 일 글은 aiteam.Team이 받은 말로 만든다
+            return self.goal + ("\n" + f"이어진 장면 파일: {scene}" if scene else "") + "\n" + f"쓸 수 있는 시간은 {int(self.minutes)}분쯤이다."
         if getattr(self, "mode", "full") == "ask":
             return ("할 일 — 사용자의 요청(QA 창에 적은 글):\n" + self.goal + "\n\n"
                     + (f"[이 QA에서 앞서 한 일 — 이어지는 요청일 수 있다]\n{self.history}\n\n" if getattr(self, "history", "") else "")
@@ -350,15 +353,17 @@ class Agent(threading.Thread):
             return
         work = tempfile.mkdtemp(prefix="gxw-agent-")
         try:
-            mcp.override = "control"
+            mcp.override_on("control") if hasattr(mcp, "override_on") else setattr(mcp, "override", "control")
             if not mcp.httpd:
                 if not mcp.start(int(api._settings.get().get("mcp_port") or 8770)):
                     raise OSError(mcp.error or "AI 조작 창구를 열지 못했습니다")
                 self._started_mcp = True
             cfg = Path(work) / "mcp.json"
-            cfg.write_text(json.dumps({"mcpServers": {SERVER: {"type": "http", "url": mcp.url, "headers": {"Authorization": f"Bearer {mcp.token}"}}}}), encoding="utf-8")
+            from urllib.parse import quote
+            url = mcp.url + (f"?member={quote(self.member)}" if getattr(self, "member", "") else "")
+            cfg.write_text(json.dumps({"mcpServers": {SERVER: {"type": "http", "url": url, "headers": {"Authorization": f"Bearer {mcp.token}"}}}}), encoding="utf-8")
             book = Path(work) / "playbook.txt"
-            book.write_text(PLAYBOOK, encoding="utf-8")
+            book.write_text(PLAYBOOK + (getattr(self, "role", "") or ""), encoding="utf-8")
             model = (api._settings.get().get("cli_model") or "").strip()
             cmd = [exe, "-p", "--output-format", "stream-json", "--verbose", "--mcp-config", str(cfg), "--strict-mcp-config",
                    "--allowedTools", f"mcp__{SERVER}", "--tools", "", "--no-session-persistence", "--system-prompt-file", str(book)]
@@ -388,8 +393,8 @@ class Agent(threading.Thread):
         except OSError as e:
             self.state, self.error = "failed", str(e)
         finally:
-            mcp.override = None
-            if self._started_mcp and api._settings.get().get("mcp_level", "off") == "off":
+            mcp.override_off() if hasattr(mcp, "override_off") else setattr(mcp, "override", None)
+            if self._started_mcp and not getattr(mcp, "override_users", 0) and api._settings.get().get("mcp_level", "off") == "off":
                 mcp.stop()
             try:
                 import shutil

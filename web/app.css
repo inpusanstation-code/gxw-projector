@@ -2443,3 +2443,52 @@ body.tp-up { --tp-w: clamp(260px, var(--tutor-w, 380px), 80vw); }
 body.tp-up #tutorPane { position: fixed; top: var(--tp-top, 0px); bottom: var(--tp-bot, 0px); right: 0; width: var(--tp-w); max-width: none; min-width: 0; z-index: 30; border-top: 1px solid #9DB6D6; }
 body.tp-up #flowBar, body.tp-up #flowHint, body.tp-up #tabs { margin-right: var(--tp-w); }
 body.tp-up main { margin-right: calc(var(--tp-w) + 4px); }
+
+/* ---- AI 팀 모드(aiteam.js) — 색은 토큰만 ---- */
+.team-tg { display: inline-flex; gap: 2px; flex: none; }
+#teamToggle.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 700; }
+#qaAgentBox.team-on #qaAgentLog, #qaAgentBox.team-on #qaAgentNow, #qaAgentBox.team-on #manualBar { display: none !important; }
+.team-box { display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1; }
+#tutorPane:has(#qaAgentBox.team-on) #tutorList { display: none; }
+#qaAgentBox.team-on { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.team-box[hidden] { display: none; }
+#tutorPane.qa-on .team-box, #tutorPane.agent-ok .team-box { flex: 1; }
+.team-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); min-height: 20px; }
+.team-head .grow { flex: 1; }
+.team-members { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px; flex: none; }
+.tm-card { border: 1px solid var(--line); border-radius: 6px; background: var(--surface); padding: 4px 7px; font-size: 12px; cursor: pointer; min-width: 0; }
+.tm-card:hover { border-color: var(--accent); }
+.tm-card.lead { background: var(--accent-soft); }
+.tm-top { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.tm-now .grow { flex: 1; }
+.tm-now .btn { height: 18px; padding: 0 6px; font-size: 11px; }
+.tm-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+.tm-card.st-running .tm-dot, .tm-card.st-starting .tm-dot { background: var(--ok); }
+.tm-card.st-failed .tm-dot { background: var(--bad); }
+.tm-card.st-stopped .tm-dot { background: var(--warn); }
+.tm-role, .tm-ctl { font-size: 10.5px; padding: 0 5px; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); background: var(--surface-2); flex: none; }
+.tm-ctl { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
+.tm-st { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.tm-scope { color: var(--muted); font-size: 11px; line-height: 1.35; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tm-now { margin-top: 2px; color: var(--ink); font-size: 11.5px; display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 18px; }
+.tm-do { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.team-log { flex: 1; min-height: 80px; max-height: 46vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); font-size: 12px; line-height: 1.45; padding: 4px 0; }
+#tutorPane.qa-on .team-log { max-height: none; }
+.team-empty { margin: 8px 10px; color: var(--muted); }
+.team-log:has(.tl) .team-empty { display: none; }
+.tl { display: flex; flex-wrap: wrap; column-gap: 6px; align-items: baseline; padding: 3px 10px; border-left: 3px solid transparent; }
+.tl .al-t { color: var(--faint); font-size: 10.5px; }
+.tl-who { color: var(--muted); white-space: nowrap; }
+.tl-who b { color: var(--ink); }
+.tl-tag { font-size: 10.5px; color: var(--muted); padding: 0 5px; border: 1px solid var(--line); border-radius: 8px; }
+.tl-x { flex-basis: 100%; white-space: pre-wrap; word-break: break-word; padding-left: 2px; }
+.tl-me { border-left-color: var(--accent); background: var(--accent-soft); }
+.tl-toUser, .tl-report { border-left-color: var(--ok); }
+.tl-toUser { background: var(--ok-soft); }
+.tl-notice, .tl-app { border-left-color: var(--warn); color: var(--muted); }
+.tl-msg { border-left-color: var(--line); }
+.team-to { height: 32px; max-width: 150px; flex: none; }
+.team-dlg { width: min(720px, 94vw); }
+.tc-row { display: grid; grid-template-columns: 1fr 80px auto auto; gap: 6px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.tc-row .tc-scope { grid-column: 1 / -1; resize: vertical; }
+.tc-ctl { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
