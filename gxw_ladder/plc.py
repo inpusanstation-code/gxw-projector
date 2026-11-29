@@ -177,6 +177,7 @@ class PLC:
         self.words: dict[str, int] = {}
         self.forced: set[str] = set()
         self.prev_edge: dict[int, bool] = {}
+        self.quiet_edges = False   # 프로그램을 바꿔 끼운 직후: 처음 보는 펄스 자리는 '지금 값'을 이전 값으로(헛 펄스 없음)
         self.timer_acc_ms: dict[str, float] = {}
         self.warnings: set[str] = set()
         self.scan_count = 0
@@ -483,7 +484,7 @@ class PLC:
 
     # ------------------------------------------------------------ 보조
     def _edge(self, i: int, v: bool) -> tuple[bool, bool]:
-        prev = self.prev_edge.get(i, False)
+        prev = self.prev_edge.get(i, v if self.quiet_edges else False)
         self.prev_edge[i] = v
         return v and not prev, prev and not v
 

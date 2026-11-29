@@ -1,4 +1,4 @@
-"""GXW Ladder — GX Works2 프로젝트(.gxw)를 읽어 래더로 보여 주고, 소프트 PLC로 돌리며 Factory IO와 연결하는 데스크톱 앱
+"""GXW Projector — GX Works2 프로젝트(.gxw)를 읽어 래더로 보여 주고, 소프트 PLC로 돌리며 Factory IO와 연결하는 데스크톱 앱
 (스타터 키트에서 시작)
 
 이 앱의 기능(gxw_ladder 패키지):
@@ -55,7 +55,7 @@ import trial
 import worksave
 from webview2 import require_webview2
 
-APP_NAME = "GXW Ladder"
+APP_NAME = "GXW Projector"
 _FD = getattr(webview, "FileDialog", None)                       # pywebview 5.3+ (예전 이름 OPEN_DIALOG는 경고가 뜸)
 OPEN_DLG = _FD.OPEN if _FD else webview.OPEN_DIALOG
 SAVE_DLG = _FD.SAVE if _FD else webview.SAVE_DIALOG
@@ -1342,13 +1342,23 @@ class Api:
         healed = self._heal_scene()                          # 장면을 백업으로 되돌렸으면 매핑·설계에 남은 없는 장치를 치운다
         if healed:
             steps.append({"what": "장면에 없는 장치 치우기", "ok": True, "note": ", ".join(healed[:8]) + " — 장면 파일이 예전 것으로 돌아가 매핑·설계에서 뺐습니다"})
-        try:                                                 # 설비의 목적대로가 기본 — QA를 켤 때 어긋난 곳(조립·옮겨 싣기·벨트·연속 투입)을 앱이 먼저 표준으로 맞춘다
+        # 따로 말이 없으면 마지막으로 하던 그대로 이어 간다(사용자 2026-11-30: "별 이야기 없으면 앱은 마지막으로 하던 거 이어서 되게") —
+        # QA를 켤 때 설계를 고치거나(표준 맞추기 · Emitter 하나씩) 투입 방식을 '하나씩 시험'으로 되돌리는 것은 설정 qa_auto_setup을 켰을 때만.
+        auto = bool(self._settings.get().get("qa_auto_setup", False))
+        try:                                                 # 설비의 목적대로 표준 맞추기 — qa_auto_setup일 때만
+            if not auto:
+                raise StopIteration
+            _sc, _sp = self._design()
+            if isinstance(_sp, dict) and (_sp.get("ui") or {}).get("keep_units"):   # 손으로 다듬어 검증한 설계 — 앱을 다시 켜 QA를 켤 때마다 표준으로 덮어쓰지 않는다(2026-11-30: 조립 21단계가 16단계 표준으로 바뀌어 두 셀이 '놓기'에서 섰다)
+                raise StopIteration
             us = self.design_units_apply()
             if us.get("ok") and us.get("did"):
                 steps.append({"what": "설비의 목적대로 맞추기", "ok": True, "note": " · ".join(us["did"])[:600]})
         except Exception:  # noqa: BLE001
             pass
-        try:                                                 # 하나씩 보내는 설계인데 늘 켜 두는 Emitter가 남아 있다(나중에 넣은 팔레트 Emitter 등) → 그것도 한 번에 하나씩으로
+        try:                                                 # 하나씩 보내는 설계인데 늘 켜 두는 Emitter가 남아 있다(나중에 넣은 팔레트 Emitter 등) → 그것도 한 번에 하나씩으로(qa_auto_setup일 때만)
+            if not auto:
+                raise StopIteration
             st0 = self.qa_state()
             if (st0.get("feed") or {}).get("can") and (st0.get("feed") or {}).get("always"):
                 fs = self.qa_feed_setup()
@@ -1389,7 +1399,7 @@ class Api:
         self._qa_run_bad, self._qa_run_try = not r.get("ok"), time.time()
         self._qa_seen, self._qa_far = {}, {}
         self._track_on, self._tracker = True, None            # 아이템 추적(itemtrack) — qa_state가 설계에 맞춰 만든다
-        if getattr(self, "_agent_hold", 0) <= time.time():  # 밖의 AI가 조작 중이면 투입 방식(M998)은 그대로 — 새로 고침 뒤 QA가 다시 켜지며 연속 투입을 꺼 공장이 섰다(2026-11-23)
+        if auto and getattr(self, "_agent_hold", 0) <= time.time():  # qa_auto_setup일 때만 — 아니면 투입 방식(M998)도 하던 그대로. 밖의 AI가 조작 중이면 투입 방식(M998)은 그대로 — 새로 고침 뒤 QA가 다시 켜지며 연속 투입을 꺼 공장이 섰다(2026-11-23)
             self.qa_feed(False)                              # QA는 '한 번에 하나씩 보내는 시험'부터 (성공하면 화면이 연속 투입으로 넘긴다)
         scene, why = self._design()
         return {"ok": True, "steps": steps, "design": bool(scene), "why": "" if scene else why, "need_reopen": need_reopen, "scene": wscene}
@@ -4665,22 +4675,135 @@ class Api:
             self._rt = Runtime(loaded.instructions, self._mapping_for(loaded))
             self._rt.running = False                    # 처음엔 정지 상태로 연다
             self._rt.start()
+        resumed = self._plc_resume(loaded)                  # 앱을 다시 켜도 하던 그대로: Factory IO가 그대로 돌고 있으면 PLC 메모리(단계·칸 표·카운터)와 RUN을 되살린다
         s = self._settings.get()
         auto = {}
+        if resumed:
+            auto["resumed"] = resumed
         if s.get("open_autoconnect") in ("modbus", "both"):
             r = self.fio_connect()
             auto["modbus"] = r.get("ok", False) or r.get("error", "")
         if s.get("open_autoconnect") in ("opc", "both"):
             r = self.opc_start()
             auto["opc"] = r.get("ok", False) or r.get("error", "")
-        if s.get("open_autorun"):
+        if s.get("open_autorun") or (resumed and resumed.get("running")):
             self._rt.running = True
             auto["run"] = True
+        if resumed and resumed.get("paused"):              # 앱이 꺼지며 멈춰 둔 공장을 이어서 — 연결이 붙고 PLC가 돈 뒤 일시정지를 푼다
+            def unpause():
+                for _ in range(20):
+                    time.sleep(1)
+                    if self._rt and self._rt.link and self._rt.link.connected and self._fio_pause_direct(False):
+                        return
+                self._fio_pause_direct(False)
+            threading.Thread(target=unpause, daemon=True).start()
         self._auto = auto
+        self._plc_keep_start()
         rec = [r for r in s["recent"] if r.get("path") != str(path)]
         rec.insert(0, {"path": str(path), "title": loaded.title, "at": time.strftime("%Y-%m-%d %H:%M")})
         self._settings.update(recent=rec[:10])
         return {"ok": True, "project": self._project_json(), "settings": self._settings.get(), "auto": self._auto}
+
+    # ---------- 하던 그대로 이어 가기: PLC 메모리를 파일로 두었다가 앱을 다시 켜면 되살린다 ----------
+    # 사용자 2026-11-30: "앱에 멋대로 돌리는 거 없애고 세이브 파일 불러오거나 앱 껐다 키면 마지막에 하던 거 그대로 이어서 되도록".
+    # 예전엔 앱을 다시 켜면 PLC가 0에서 시작해, 계속 돌던 Factory IO의 팔레트·부품과 래더 단계가 어긋나 줄들이 엉뚱하게 굴렀다.
+    # Factory IO가 같은 프로세스(pid)로 그대로 떠 있을 때만 되살린다 — 다시 열렸으면 장면이 처음 상태라 PLC도 처음부터가 맞다.
+    def _plc_state_file(self, loaded=None):
+        loaded = loaded or self._loaded
+        if not loaded:
+            return None
+        try:
+            return DATA / "plc_state" / (self._map_file(loaded).stem + ".json")
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _fio_pid(self):
+        try:
+            from gxw_ladder import factoryio
+            return (factoryio.find_process() or {}).get("pid")
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _fio_pause_direct(self, on):
+        """Factory IO 일시정지 태그(Pause)에 바로 쓴다(PLC 스캔을 거치지 않고) — 앱을 끄는 동안 공장을 멈춰 두었다가 다시 켜면 푼다.
+        앱이 꺼진 사이에 부품이 센서를 지나가 버리면 되살린 줄이 이미 지나간 신호를 영영 기다렸다(2026-11-30, 셀1 Lid 줄 XE)."""
+        try:
+            from gxw_ladder import factoryio
+            c = self._fio_ctl
+            if not c or not c.get("server"):
+                self.fio_controls()
+                c = self._fio_ctl
+            x = (c or {}).get("ctl", {}).get("pause")
+            if not x or not c.get("server"):
+                return False
+            factoryio.write_control(c["server"]["host"], c["server"]["port"], int(self._settings.get()["fio_unit"]), x["table"], x["addr"], bool(on))
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _plc_keep_now(self, paused=False):
+        rt, f = self._rt, self._plc_state_file()
+        if not rt or not f:
+            return
+        p = rt.plc
+        with p.lock:
+            d = {"t": time.time(), "running": bool(rt.running), "paused_by_app": bool(paused), "fio_pid": getattr(self, "_fio_pid_cache", None),
+                 "bits": {k: v for k, v in p.bits.items() if v}, "words": {k: v for k, v in p.words.items() if v},
+                 "timers": dict(p.timer_acc_ms), "forced": sorted(p.forced)}
+        try:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            tmp = f.with_suffix(".tmp")
+            tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, f)
+        except OSError:
+            pass
+
+    def _plc_keep_start(self):
+        if getattr(self, "_plc_keep_thread", None):
+            return
+
+        def loop():
+            n = 0
+            while True:
+                time.sleep(2)
+                try:
+                    if n % 15 == 0:                              # Factory IO pid는 30초마다(tasklist가 느리다)
+                        self._fio_pid_cache = self._fio_pid()
+                    n += 1
+                    if self._rt and self._rt.running:
+                        self._plc_keep_now()
+                except Exception:  # noqa: BLE001
+                    pass
+        self._plc_keep_thread = threading.Thread(target=loop, daemon=True)
+        self._plc_keep_thread.start()
+
+    def _plc_resume(self, loaded):
+        """저장해 둔 PLC 메모리가 있고 Factory IO가 그때 그 프로세스로 아직 돌고 있으면 되살린다 → {running, age} 또는 None"""
+        f = self._plc_state_file(loaded)
+        if not f or not f.is_file() or not self._rt or getattr(self, "_work_busy", False):   # 세이브 불러오기는 Factory IO를 다시 열어 장면이 처음 상태 — PLC도 처음부터
+            return None
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        pid = self._fio_pid()
+        self._fio_pid_cache = pid
+        if not pid or d.get("fio_pid") != pid:
+            return None
+        p = self._rt.plc
+        with p.lock:
+            for k in p.bits:
+                p.bits[k] = bool(d.get("bits", {}).get(k, False))
+            for k in p.words:
+                p.words[k] = int(d.get("words", {}).get(k, 0) or 0)
+            for k, v in (d.get("bits") or {}).items():
+                p.bits.setdefault(k, bool(v))
+            for k, v in (d.get("words") or {}).items():
+                p.words.setdefault(k, int(v or 0))
+            p.timer_acc_ms.update({k: float(v) for k, v in (d.get("timers") or {}).items()})
+            p.forced = set(d.get("forced") or [])
+            p.quiet_edges = True                                 # 되살린 순간 켜져 있던 조건이 헛 펄스를 내지 않게
+        return {"running": bool(d.get("running")), "paused": bool(d.get("paused_by_app")), "age": round(time.time() - float(d.get("t") or 0))}
 
     # ---------- 작업 세이브 파일 (worksave.py): 래더 · I/O 매핑 · 장면 · 설계 · 흐름도 · 연결 설정을 파일 하나로 ----------
     def _work_auto(self):
@@ -4728,7 +4851,7 @@ class Api:
             d = worksave.default_path(DATA, self._loaded)
             d.parent.mkdir(parents=True, exist_ok=True)
             try:
-                r = self._window.create_file_dialog(SAVE_DLG, directory=str(d.parent), save_filename=d.name, file_types=(f"GXW Ladder 작업 세이브 (*{worksave.EXT})",))
+                r = self._window.create_file_dialog(SAVE_DLG, directory=str(d.parent), save_filename=d.name, file_types=(f"GXW Projector 작업 세이브 (*{worksave.EXT})",))
             except Exception as e:  # noqa: BLE001
                 return {"ok": False, "error": f"저장 창을 열지 못했습니다: {e}"}
             if not r:
@@ -4865,7 +4988,7 @@ class Api:
                 "conn": f_conn, "io": f_io,
                 "design": f_copy(self._spec_file(scene) if scene else None, f"{stem}_공정설계.json", "저장된 공정 설계가 없습니다"),
                 "flow": f_copy(matflow.cfg_path(DATA, scene) if scene else None, f"{stem}_흐름도.json", "흐름도를 고친 적이 없습니다"),
-                "save": lambda: (Path(worksave.save(self, out / f"{worksave.safe(stem)}{worksave.EXT}", getattr(self, "_work_ui", None))["path"]), "다른 PC의 GXW Ladder에서 이것 하나로 전부 불러옵니다")}
+                "save": lambda: (Path(worksave.save(self, out / f"{worksave.safe(stem)}{worksave.EXT}", getattr(self, "_work_ui", None))["path"]), "다른 PC의 GXW Projector에서 이것 하나로 전부 불러옵니다")}
         sig = getattr(self, "_work_sig", None)
         for k in want:
             put(k, todo[k])
@@ -4895,7 +5018,7 @@ class Api:
             d = worksave.saves_dir(DATA)
             d.mkdir(parents=True, exist_ok=True)
             try:
-                r = self._window.create_file_dialog(OPEN_DLG, directory=str(d), file_types=(f"GXW Ladder 작업 세이브 (*{worksave.EXT})", "모든 파일 (*.*)"))
+                r = self._window.create_file_dialog(OPEN_DLG, directory=str(d), file_types=(f"GXW Projector 작업 세이브 (*{worksave.EXT})", "모든 파일 (*.*)"))
             except Exception as e:  # noqa: BLE001
                 return {"ok": False, "error": f"파일 창을 열지 못했습니다: {e}"}
             if not r:
@@ -5483,6 +5606,8 @@ class Api:
                 rt.plc.bits[k] = v
             for k, v in old.plc.words.items():
                 rt.plc.words[k] = v
+            rt.plc.quiet_edges = True                  # 펄스(LDP·PLS …)의 이전 값은 명령 자리로 매겨져 못 넘긴다 — 바꿔 끼운 순간 켜져 있던 조건이 헛 펄스를 내지 않게(예: 끝 지점 LDP → 완료 횟수 INC)
+            rt.plc.forced = set(old.plc.forced)        # 강제도 이어서 — 예전엔 설계를 넣을 때마다 강제가 풀려 고장 시험 스위치(XBE)가 도중에 꺼졌다
             self._loaded.instructions = ins
             self._rt = rt
             rt.start()
@@ -6134,6 +6259,11 @@ class Api:
 
     def shutdown(self):
         self._work_auto()                            # 끄기 전에 하던 작업을 세이브 파일로
+        try:                                         # 끄기 직전: Factory IO를 일시정지로 멈춰 두고(그동안 부품이 센서를 지나가 버리지 않게) PLC 메모리를 저장 — 다시 켜면 되살리고 일시정지를 푼다
+            paused = bool(self._rt and self._rt.running and self._rt.link and self._rt.link.connected) and self._fio_pause_direct(True)
+            self._plc_keep_now(paused=paused)
+        except Exception:  # noqa: BLE001
+            pass
         if getattr(self, "_agent", None):
             self._agent.halt()
         if self._trial:

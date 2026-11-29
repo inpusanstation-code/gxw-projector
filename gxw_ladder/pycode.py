@@ -223,7 +223,7 @@ def _body(op, a):
 
 # ---------------------------------------------------------------- 전체 파일
 HEADER = '''#!/usr/bin/env python3
-"""{title} — GXW Ladder가 래더({program}, {steps}스텝)를 옮긴 pymodbus 코드.
+"""{title} — GXW Projector가 래더({program}, {steps}스텝)를 옮긴 pymodbus 코드.
 
 래더 한 회로 = scan() 안의 한 덩어리 (주석의 '스텝 N' = GX Works2 스텝 번호).
 앱의 시뮬레이터와 같은 규칙: 접점은 명령 순서대로 읽고, 펄스(LDP·PLS·…P 명령)는 명령마다 이전 값을 기억,

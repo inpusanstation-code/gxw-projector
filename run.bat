@@ -57,11 +57,11 @@ exit /b 0
 
 :hidden_setup
 rem Something is not installed: fall back to the visible setup window.
-start "GXW Ladder setup" cmd /c ""%~f0" --console"
+start "GXW Projector setup" cmd /c ""%~f0" --console"
 exit /b 0
 
 :hidden_fail
-mshta "javascript:alert('GXW Ladder: updating packages (uv sync) failed.\nDetails: data\\run.log\nTo see it live: run.bat --console');close()"
+mshta "javascript:alert('GXW Projector: updating packages (uv sync) failed.\nDetails: data\\run.log\nTo see it live: run.bat --console');close()"
 exit /b 1
 
 :done
@@ -74,9 +74,9 @@ pause
 exit /b 1
 
 :make_shortcut
-rem "GXW Ladder" shortcut in this folder that starts the app with no console window (pin it to taskbar/desktop).
-if exist "%~dp0GXW Ladder.lnk" exit /b 0
-powershell -NoProfile -ExecutionPolicy ByPass -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%~dp0GXW Ladder.lnk'); $s.TargetPath='wscript.exe'; $s.Arguments='//nologo \"%~dp0start.vbs\"'; $s.WorkingDirectory='%~dp0'; $s.Description='GXW Ladder'; $s.Save()" >nul 2>nul
+rem "GXW Projector" shortcut in this folder that starts the app with no console window (pin it to taskbar/desktop).
+if exist "%~dp0GXW Projector.lnk" exit /b 0
+powershell -NoProfile -ExecutionPolicy ByPass -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%~dp0GXW Projector.lnk'); $s.TargetPath='wscript.exe'; $s.Arguments='//nologo \"%~dp0start.vbs\"'; $s.WorkingDirectory='%~dp0'; $s.Description='GXW Projector'; $s.Save()" >nul 2>nul
 exit /b 0
 
 :install_uv

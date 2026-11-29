@@ -63,7 +63,7 @@ class OpcUaBridge:
         try:
             await server.init()
             server.set_endpoint(self.endpoint)
-            server.set_server_name("GXW Ladder soft PLC")
+            server.set_server_name("GXW Projector soft PLC")
             server.set_security_policy([ua.SecurityPolicyType.NoSecurity])
             idx = await server.register_namespace(URI)
             folder = await server.nodes.objects.add_object(ua.NodeId("PLC", idx), ua.QualifiedName("PLC", idx))

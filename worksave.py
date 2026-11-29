@@ -149,7 +149,7 @@ def read(path: Path) -> tuple[dict, dict]:
             raise ValueError("세이브 파일이 아닙니다(save.json 없음)")
         meta = json.loads(z.read("save.json").decode("utf-8"))
         if meta.get("format") != FORMAT:
-            raise ValueError("GXW Ladder 세이브 파일이 아닙니다")
+            raise ValueError("GXW Projector 세이브 파일이 아닙니다")
         parts = {n: z.read(n) for n in names if n != "save.json" and not n.endswith("/")}
     return meta, parts
 

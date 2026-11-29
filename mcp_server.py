@@ -28,7 +28,7 @@ SETTING_KEYS = {"fio_host", "fio_port", "fio_unit", "scan_ms", "mb_master", "mb_
                 "mb_serial", "mb_serial_slave", "mb_baud", "mb_parity", "mb_stopbits", "opc_host", "opc_port",
                 "open_autorun", "open_autoconnect", "reopen_last"}
 
-INSTRUCTIONS = """GXW Ladder: GX Works2 프로젝트(.gxw)의 래더를 소프트 PLC로 돌려 Factory IO(Modbus·OPC UA)나 다른 장비에 잇는 앱.
+INSTRUCTIONS = """GXW Projector: GX Works2 프로젝트(.gxw)의 래더를 소프트 PLC로 돌려 Factory IO(Modbus·OPC UA)나 다른 장비에 잇는 앱.
 세팅 순서: gxw_status로 지금 상태 → gxw_factoryio로 이 PC의 Factory IO(Modbus 포트, 장면 후보, 태그 이름·주소·지금 값) →
 gxw_probe(다른 포트·직렬 포트) → 필요하면 gxw_open_project → gxw_get_mapping을 보고 gxw_set_mapping(장치 ↔ Modbus 주소, 0부터) → gxw_connect → gxw_status로 연결 확인.
 래더가 없으면: gxw_factoryio의 tags(장치 이름 X…/Y…/D… 포함)로 명령 목록을 써서 gxw_new_project로 올린다(매핑·이름이 장면대로 채워지고 화면에 바로 보인다).
@@ -485,7 +485,7 @@ class McpServer:
         if method == "initialize":
             want = params.get("protocolVersion")
             return ok({"protocolVersion": want if want in PROTOCOLS else PROTOCOLS[0], "capabilities": {"tools": {}},
-                       "serverInfo": {"name": "gxw-ladder", "title": "GXW Ladder", "version": "1"}, "instructions": INSTRUCTIONS})
+                       "serverInfo": {"name": "gxw-ladder", "title": "GXW Projector", "version": "1"}, "instructions": INSTRUCTIONS})
         if method == "ping":
             return ok({})
         if method == "tools/list":

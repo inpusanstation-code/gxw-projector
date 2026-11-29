@@ -110,7 +110,7 @@ def to_html(doc: dict) -> str:
            "p{white-space:pre-wrap;margin:.4em 0}table{border-collapse:collapse;width:100%;font-size:.92rem}"
            "th,td{border:1px solid #bbb;padding:3px 8px;text-align:left}th{background:#eef2f7}code{font-family:Consolas,monospace}"
            ".note{color:#777;font-size:.85rem}@media print{h2{break-after:avoid}}</style></head><body>",
-           f"<h1>{e(doc['title'])} — 구현 방법 설명</h1>", f"<p class='note'>GXW Ladder에서 만듦 · {e(doc.get('at') or '')}</p>"]
+           f"<h1>{e(doc['title'])} — 구현 방법 설명</h1>", f"<p class='note'>GXW Projector에서 만듦 · {e(doc.get('at') or '')}</p>"]
     for s in doc["sections"]:
         out.append(f"<h2>{e(s['title'])}</h2>")
         if s["kind"] == "table":

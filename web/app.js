@@ -2132,7 +2132,7 @@ function refreshProject(project) {
     ["지금 프로그램", `${P.proj.program} · ${P.proj.step_total}스텝 · 회로 ${P.proj.rungs.length}개`],
     ["모르는 명령 코드", n ? `${n}종 — 도구 → 모르는 명령 코드 검토` : "없음"], ["편집", P.proj.edited ? (P.proj.edit_saved ? "편집본(저장됨)" : "편집됨 · 저장 안 함") : "원본"]]
     .map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
-  api("set_title", `GXW Ladder - ${P.proj.path} - [[PRG]${P.proj.program} ${P.proj.step_total}스텝]`);
+  api("set_title", `GXW Projector - ${P.proj.path} - [[PRG]${P.proj.program} ${P.proj.step_total}스텝]`);
   renderNav(); drawLadder(); renderIL(); renderMap();
   if (!$("#codePane").hidden) codeLoad();                 // 프로그램이 바뀌었다 → 코드도 다시
   else if (lsGet("gx_code_open") === "1") codeToggle(true);
@@ -3229,7 +3229,7 @@ function qaZoneProblem(l) {                                  // 한 번에 한 �
   return qaProblem(l) + (z ? `\n지금은 **이 구역 [${z.name}] (${l.name}의 ${z.from}~${z.to}단계)**부터 본다 — 부품이 이 구역을 지나 다음 구역${nx ? ` [${nx.name}]` : ""}의 첫 센서에 닿게 하는 것이 목표다. 먼저 여기를 본다. 그러나 **목표는 부품이 흐름대로 끝까지 가는 것**이다 — 여기가 정상이면 한 줄로만 말하고, 줄을 실제로 막고 있는 곳(다른 단계·구역·병렬 줄)을 찾아 그곳을 고칠 것. 고침 없이 끝내지 말 것.` : "");
 }
 function qaStalled(l) { return l.k >= 1 && l.k <= l.n && l.wait?.type !== "time" && l.secs >= QA.stallSec; }
-function qaSet(sel, html) { const el = $(sel, $("#qaBoard")); if (el && QA.html[sel] !== html) { QA.html[sel] = html; el.innerHTML = html; } }
+function qaSet(sel, html) { const el = $(sel, $("#tutorPane")); if (el && QA.html[sel] !== html) { QA.html[sel] = html; el.innerHTML = html; } }
 function qaNowHTML(r) {
   const f = QA.fix, stalls = (r?.lines || []).filter(qaStalled), off = (r?.emitters || []).filter((e) => (e.bad ?? !e.on) && !e.unused);   // 설계가 아예 안 쓰는 Emitter(쓸지 말지는 사용자가 정한 것)는 고장이 아니다   // 한 번에 하나씩 내는 Emitter는 줄이 바쁜 동안 꺼져 있는 것이 정상
   const box = (cls, icon, title, body) => `<div class="qa2-card ${cls}"><div class="qa2-title"><span class="qa2-ic">${icon}</span><b>${title}</b></div>${body || ""}</div>`;
@@ -3326,7 +3326,10 @@ function qaHealthText(r) {                                   // 머리 줄의 �
 function qaPaint() {
   const box = $("#qaBoard"), r = QA.st; box.hidden = !QA.on; $("#tutorPane").classList.toggle("qa-on", QA.on);
   if (!QA.on) return;
-  if (!$(".qa2-head", box)) { box.innerHTML = `<div class="qa2-head"></div><div class="qa2-now"></div><details class="qa2-all"><summary></summary><div class="qa2-lines"></div></details>`; QA.html = {}; }
+  if (!$(".qa2-now", box)) { box.innerHTML = `<div class="qa2-now"></div><details class="qa2-all"><summary></summary><div class="qa2-lines"></div></details>`; QA.html = {}; }
+  // QA 머리 줄(상태 · 처음부터 다시 · 다시 붙이기 · 끝내기)은 'AI 해설' 제목 줄의 빈 자리에 — 한 줄을 아껴 QA 대화창을 넓게(사용자 2026-11-30)
+  const pt = $("#tutorPane .pane-title");
+  if (pt && !$(".qa2-head", pt)) { const h = document.createElement("div"); h.className = "qa2-head"; pt.querySelector("span")?.after(h); QA.html = {}; }
   // QA를 켤 때의 '연결 실패'는 그 순간의 결과 — 지금 붙어 있으면 더 보이지 않는다(사용자: DRIVERS가 초록인데 '연결 실패'가 남아 있었다)
   const bad = [...(QA.pre || []).filter((x) => !x.ok && !(r?.linked && /연결/.test(x.what)) && !(r?.run_ok && /실행/.test(x.what))).map((x) => `${x.what}: ${x.note}`), ...(r && !r.linked ? ["Factory IO와 연결이 끊겼습니다"] : [])];
   qaSet(".qa2-head", `<b class="qa2-name">QA 세션</b><span class="qa2-health ${!bad.length && r?.run && typeof qaAgentWork === "function" && qaAgentWork() ? "work" : bad.length || (r && !qaHealthText(r).startsWith("●")) ? "bad" : "ok"}">${bad.length ? "⚠ 확인 필요" : r ? qaHealthText(r) : "붙이는 중…"}</span><span class="grow"></span>
@@ -3379,18 +3382,34 @@ async function qaPressStart() {
   if (!r?.ok) return;
   toast(`시작 버튼 ${r.dev}을 눌렀습니다` + (r.stop_block ? " — 정지 버튼이 눌린 것으로 읽혀 운전이 유지되지 않을 수 있습니다" : ""), !!r.stop_block, 5000);
 }
+/* QA 중이었는지를 프로젝트마다 기억 — 세이브를 불러오거나 앱·Factory IO를 다시 켜도 QA 중이던 프로젝트면 곧바로 QA 세션으로(사용자 2026-11-30).
+   열쇠에 프로젝트 경로가 들어 있어 작업 세이브(workUi)에도 같이 담긴다. */
+const qaOnKey = () => (P.proj?.path ? "gx_qaon_" + P.proj.path : "");
+function qaOnMark(on) { const k = qaOnKey(); if (k) { try { localStorage.setItem(k, on ? "1" : "0"); } catch (e) { /* 넘어감 */ } } }
+function qaWasOn() {   // QA 중이었나: 표시가 있으면 그것, 없으면(이 기능 전에 QA하던 프로젝트) 단계 막대가 ④ AI와 QA에 있었는지
+  const k = qaOnKey(); if (!k) return false;
+  if (lsGet(k) === "1") return true;                           // 단계 막대가 ④ AI와 QA에 있으면 QA 중이던 프로젝트로 본다
+  try { return (JSON.parse(lsGet("gx_flow_" + P.proj.path) || "{}") || {}).step === 4; } catch (e) { return false; }
+}
+function qaResume(why, tries = 4) {
+  if (!P.proj || QA.on || !qaWasOn()) return false;
+  if (tries === 4) toast(`${why} — QA 중이던 프로젝트라 QA 세션을 바로 이어 엽니다`, false, 5000);
+  qaStart().then(() => { if (!QA.on && tries > 1) setTimeout(() => qaResume(why, tries - 1), 4000); });   // 켜자마자는 연결 전이라 실패할 수 있다 — 몇 번 더
+  return true;
+}
 async function qaStart() {
   if (!P.proj) { toast("먼저 프로젝트를 여세요"); return; }
+  qaOnMark(true);
   QA.placeholder ??= $("#tutorInput").placeholder; $("#tutorInput").placeholder = "AI에게 시킬 것을 적고 Enter — 본 문제(부품이 여기서 선다) · 바꿀 것(초록 베이스는 푸셔 0으로 밀어 내) · 조건·분류 기준 추가. AI가 직접 고치고 돌려서 확인합니다";
   QA.on = true; QA.st = null; QA.pre = null; QA.fix = { state: "idle" }; QA.target = null; QA.solved = {}; QA.queue = []; QA.qi = 0; QA.doneParts = {}; QA.restored = false; QA.saved = ""; $("#qaBtn").classList.add("on"); $("#qaTb").classList.add("on");
   await openTutor(); qaPaint();
   fvToggle(true); fvMapToggle(true);                          // Factory IO 화면 + 배치도
   const r = await api("qa_start");
-  if (!r?.ok) { qaEnd(); return; }
+  if (!r?.ok) { qaEnd(false); return; }                      // 시작이 실패한 것은 'QA를 끝냄'이 아니다 — 다음에 켤 때도 이어 연다
   QA.pre = r.steps; designCheck(); qaTick();
   if (r.need_reopen) fioRefresh(true, true, r.scene);        // 제어 태그를 방금 이었다 → Factory IO가 장면을 다시 열어야 한다(다시 열기 → 연결 → 실행)
 }
-function qaEnd() { $("#fvSelClear").hidden = true; if (QA.placeholder) $("#tutorInput").placeholder = QA.placeholder; setTimeout(designCheck, 0); QA.on = false; clearTimeout(QA.timer); $("#qaBtn").classList.remove("on"); $("#qaTb").classList.remove("on"); FVMAP.setFocus([]); qaPaint(); }
+function qaEnd(record = true) { if (record) qaOnMark(false); $("#fvSelClear").hidden = true; if (QA.placeholder) $("#tutorInput").placeholder = QA.placeholder; setTimeout(designCheck, 0); QA.on = false; clearTimeout(QA.timer); $("#qaBtn").classList.remove("on"); $("#qaTb").classList.remove("on"); FVMAP.setFocus([]); qaPaint(); }
 $("#qaBtn").addEventListener("click", () => (QA.on ? qaEnd() : qaStart()));
 $("#qaTb").addEventListener("click", () => (QA.on ? qaEnd() : qaStart()));
 $("#fvSelClear").addEventListener("click", () => qaClearSel());
@@ -3516,6 +3535,9 @@ function qaBoardAct(e) {
 }
 // 머리·'지금 할 일'의 단추는 보통의 click으로 받는다(예전엔 전부 pointerdown — 사용자 PC에서 "눌러도 작동을 안 함"). 계속 다시 그리는 줄 표(.qa2-lines)만 pointerdown.
 $("#qaBoard").addEventListener("click", (e) => { if (!e.target.closest(".qa2-lines")) qaBoardAct(e); });
+// QA 머리 줄은 제목 줄로 옮겼다 — 그 단추도 같은 처리(처음부터 다시는 아래 전역 처리기가 한다)
+$("#tutorPane .pane-title").addEventListener("click", (e) => { if (e.target.closest(".qa2-head") && !e.target.closest("[data-qareset]")) qaBoardAct(e); });
+$("#tutorPane .pane-title").addEventListener("change", (e) => { const a = e.target.closest("[data-qastall]"); if (a) { QA.stallSec = Math.max(5, +a.value || 25); lsSet("gx_qa_stall", String(QA.stallSec)); } });
 $("#qaBoard").addEventListener("pointerdown", (e) => { if (e.target.closest(".qa2-lines")) qaBoardAct(e); });
 
 $("#qaBoard").addEventListener("change", (e) => { const a = e.target.closest("[data-qastall]"); if (a) { QA.stallSec = Math.max(5, +a.value || 25); lsSet("gx_qa_stall", String(QA.stallSec)); } });
@@ -4384,5 +4406,20 @@ onReady(async () => {
   if (r.project) refreshProject(r.project);
   show(S.settings.start_view === "last" ? S.settings.last_view : r.project ? "ladder" : "home");
   pollState();
+  if (r.project) setTimeout(() => qaResume("앱을 다시 켰습니다"), 800);   // 앱을 다시 켜도 QA 중이던 프로젝트면 곧바로 QA 세션
   if (!r.keyring) toast("keyring이 없어 API 키를 안전하게 저장할 수 없습니다 — run.bat으로 실행하세요", true, 6000);
 });
+
+/* AI 해설 창을 단계 막대 높이까지(app.css body.tp-up) — 열려 있을 때만, 위·아래 자리는 단계 막대·상태 막대를 재서 */
+(function tpLift() {
+  const pane = $("#tutorPane"), bar = $("#flowBar"), foot = document.querySelector(".statusbar");
+  const fit = () => {
+    const on = !!pane && !pane.hidden && !!bar && bar.offsetParent !== null;
+    document.body.classList.toggle("tp-up", on);
+    if (!on) return;
+    document.body.style.setProperty("--tp-top", Math.round(bar.getBoundingClientRect().top) + "px");
+    document.body.style.setProperty("--tp-bot", Math.round(foot ? innerHeight - foot.getBoundingClientRect().top : 0) + "px");
+  };
+  new MutationObserver(fit).observe(pane, { attributes: true, attributeFilter: ["hidden"] });
+  addEventListener("resize", fit); setInterval(fit, 1000); fit();
+})();

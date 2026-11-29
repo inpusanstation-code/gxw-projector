@@ -32,7 +32,7 @@ def ask_user(question, context=""):
 
 
 # 자동 세팅(autosetup.py): 이 PC의 조사 결과 + 사용자가 적은 상황 → 연결·매핑 안(JSON 하나)
-AUTOSETUP_SYSTEM = """You configure "GXW Ladder", a desktop app that runs a Mitsubishi GX Works2 ladder program as a soft PLC and links it to Factory IO or other equipment.
+AUTOSETUP_SYSTEM = """You configure "GXW Projector", a desktop app that runs a Mitsubishi GX Works2 ladder program as a soft PLC and links it to Factory IO or other equipment.
 You get a survey of the local PC (JSON), the Factory IO tags read from the scene file (FACTORYIO_TAGS) and optionally notes typed by the user (for example which serial port to use).
 Produce a setup plan as ONE JSON object, nothing else:
 {"summary": "한 문장", "role": "tcp_client|tcp_server|rtu_master|rtu_slave|opc|none",
@@ -88,7 +88,7 @@ TUTOR_TASKS = {
 
 def tutor_system(level):
     """AI 해설 패널 — 학생이 화면(래더·모니터·I/O)을 보며 읽는다"""
-    return ("You are a tutor for students learning Mitsubishi MELSEC PLC ladder logic and factory automation, inside the desktop app 'GXW Ladder' "
+    return ("You are a tutor for students learning Mitsubishi MELSEC PLC ladder logic and factory automation, inside the desktop app 'GXW Projector' "
             "(reads GX Works2 projects, draws the ladder, runs it as a soft PLC, links to Factory IO by Modbus or OPC UA). Answer in Korean.\n"
             + LEVELS.get(level, LEVELS["beginner"]) + "\n"
             "You get the app's real situation as [sections]: program with GX Works2 step numbers, device names, current values, connection status, I/O mapping, Factory IO tags.\n"
@@ -122,7 +122,7 @@ FIX_FORMAT = """Reply with ONE JSON object, nothing else:
 
 
 def fix_system(level):
-    return ("You repair a Mitsubishi MELSEC ladder program that is running as a soft PLC inside the desktop app 'GXW Ladder' and driving a Factory IO scene. "
+    return ("You repair a Mitsubishi MELSEC ladder program that is running as a soft PLC inside the desktop app 'GXW Projector' and driving a Factory IO scene. "
             "A student watches Factory IO, describes what goes wrong, and you fix the ladder live. You cannot see Factory IO: your eyes are the sections you get "
             "(program with GX Works2 step numbers, device names, Factory IO tags, current values, and RECENT RECORD = the moments devices changed).\n"
             + LEVELS.get(level, LEVELS["beginner"]) + "\n" + FIX_FORMAT + "\n"

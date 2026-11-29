@@ -22,7 +22,7 @@ def forward(line: str):
     try:
         conf = json.loads(CONF.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        raise RuntimeError("GXW Ladder 앱에서 AI 조작을 켠 적이 없습니다 — 앱의 설정 → AI 조작에서 허용 수준을 고르세요") from None
+        raise RuntimeError("GXW Projector 앱에서 AI 조작을 켠 적이 없습니다 — 앱의 설정 → AI 조작에서 허용 수준을 고르세요") from None
     req = urllib.request.Request(conf["url"], data=line.encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
                                           "Authorization": f"Bearer {conf['token']}"})
@@ -32,7 +32,7 @@ def forward(line: str):
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"앱이 요청을 거절했습니다 (HTTP {e.code}) — 앱 설정의 AI 조작을 확인하세요") from None
     except OSError:
-        raise RuntimeError("GXW Ladder 앱에 닿지 못했습니다 — 앱이 켜져 있는지, 설정 → AI 조작이 켜져 있는지 확인하세요") from None
+        raise RuntimeError("GXW Projector 앱에 닿지 못했습니다 — 앱이 켜져 있는지, 설정 → AI 조작이 켜져 있는지 확인하세요") from None
 
 
 def main():

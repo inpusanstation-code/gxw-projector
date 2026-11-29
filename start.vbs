@@ -1,5 +1,5 @@
-' GXW Ladder launcher: starts run.bat with no console window.
-' run.bat hands off to this file once everything is installed; the "GXW Ladder" shortcut points here too.
+' GXW Projector launcher: starts run.bat with no console window.
+' run.bat hands off to this file once everything is installed; the "GXW Projector" shortcut points here too.
 Option Explicit
 Dim fso, sh, dir, q
 Set fso = CreateObject("Scripting.FileSystemObject")

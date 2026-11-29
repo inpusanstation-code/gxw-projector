@@ -21,6 +21,8 @@
 """
 from __future__ import annotations
 
+import re
+
 OPS = ("=", "<>", ">", ">=", "<", "<=")
 RUN_TAG = "FACTORY I/O (Run)"
 M_RUN, D_STEP, D_COPY, D_DONE, M_OFF, T_BASE = "M0", "D200", "D201", "D210", "M999", 100
@@ -141,6 +143,22 @@ def normalize(spec, scene: dict) -> dict:
     if not isinstance(spec, dict):
         raise SpecError("공정 설계가 비어 있습니다")
     dv = devices(scene)
+    # modes = 모드 비트(M900~M909) — 조건 하나를 비트 하나로 묶어(예: '1라인 고장' = XA 또는 X5 또는 XBC) 줄·규칙의 조건에서 센서처럼 쓴다.
+    # 래더 맨 앞(운전 회로 바로 뒤)에서 계산하므로 같은 스캔의 입력으로 정해진다 — 같은 조건을 곳곳에 펼쳐 쓴 것과 동작이 같다.
+    modes = []
+    for j, m in enumerate(spec.get("modes") or [], 1):
+        d = str((m or {}).get("dev") or "").upper()
+        if not re.fullmatch(r"M90\d", d):
+            raise SpecError(f"모드 {j}: 비트는 M900~M909")
+        if any(x["dev"] == d for x in modes):
+            raise SpecError(f"모드 {j}: {d}를 두 번 씁니다")
+        mdv = {**dv, "inputs": {**dv["inputs"], **{x["dev"]: x["name"] for x in modes}}}   # 앞서 정한 모드 비트는 뒤 모드의 조건에 쓸 수 있다(차례대로 계산)
+        when = _cond(m.get("when"), mdv, f"모드 {j}", False)
+        if not when:
+            raise SpecError(f"모드 {j}: 조건을 정하세요")
+        modes.append({"dev": d, "name": str(m.get("name") or d)[:40], "when": when})
+    if modes:
+        dv = {**dv, "inputs": {**dv["inputs"], **{m["dev"]: m["name"] for m in modes}}}
 
     def sensor(key, label, need=False):
         d = str(spec.get(key) or "").upper()
@@ -226,6 +244,7 @@ def normalize(spec, scene: dict) -> dict:
                 n = len(([out] + out["lines"])[h["line"]]["steps"])
                 if h["lock"] > n or h[k2] > n + 1:
                     raise SpecError(f"{st['name']}: 줄 {h['line']}에는 {n}단계까지 있습니다")
+    out["modes"] = modes
     return out
 
 
@@ -380,6 +399,9 @@ def _cond_il(c: dict, k: int, tb: int = T_BASE) -> str:
 
 def _cond_ld(c: dict, k: int, tb: int = T_BASE) -> str:
     """조건 하나를 LD로 시작하는 덩이로('또는'의 갈래)"""
+    if c["type"] == "any":               # 덩이 맨 앞의 '또는' — 갈래를 ORB로만 묶는다(뒤에 ANB를 붙이면 앞에 이을 덩이가 없어 스택이 모자란다:
+        bl = [_cond_ld(x, k, tb) for x in c["conds"]]          #  '또는' 안의 '모두'가 '또는'으로 시작할 때 래더가 깨졌다)
+        return "\n".join([bl[0]] + [b + "\nORB" for b in bl[1:]])
     if c["type"] == "all":
         first, rest = c["conds"][0], c["conds"][1:]
         return "\n".join([_cond_ld(first, k, tb)] + [_cond_il(x, k, tb) for x in rest])
@@ -438,6 +460,16 @@ def build_il(spec: dict, scene: dict) -> dict:
     if spec["stop_btn"]:
         add(f"{'AND' if spec['stop_nc'] else 'ANI'} {spec['stop_btn']}")
     add(f"OUT {M_RUN}")
+    for m in spec.get("modes") or []:                        # 모드 비트 — 줄·규칙보다 먼저(같은 스캔의 입력으로)
+        names[m["dev"]] = m["name"]
+        add(f'NOTE "모드: {m["name"]}"'.replace('""', '"'))
+        w = m["when"]
+        if w["type"] == "any":                               # 맨 앞의 '또는'은 갈래를 ORB로만 묶는다(앞에 이을 덩이가 없다)
+            bl = [_cond_ld(x, 0) for x in w["conds"]]
+            L += [bl[0]] + [b + "\nORB" for b in bl[1:]]
+        else:
+            L.append(_cond_ld(w, 0))
+        add(f"OUT {m['dev']}")
 
     for s, so in enumerate(spec.get("sorts") or []):          # 분류 지점: 기본값을 넣고, 규칙을 뒤에서부터 덮어쓴다 → 위의 규칙이 이긴다
         reg = sort_reg(s)

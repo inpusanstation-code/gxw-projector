@@ -77,7 +77,7 @@ AGENT_TOOLS = [
      {"seconds": {"type": "number", "default": 0}, "stall": {"type": "number", "default": 20}, "photos": {"type": "boolean", "default": True},
       "max": {"type": "integer", "default": 3}, "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
                                                            "description": "멈춘 줄이 없어도 이 자리([x, z])를 찍어 본다(사용자가 쓰러진 것을 본 곳)"}}, ()),
-    ("gxw_app_view", "control", "이 앱(GXW Ladder) 창을 찍어 그림으로 돌려준다 — 새로 만든 화면이 실제로 어떻게 보이는지 확인할 때. "
+    ("gxw_app_view", "control", "이 앱(GXW Projector) 창을 찍어 그림으로 돌려준다 — 새로 만든 화면이 실제로 어떻게 보이는지 확인할 때. "
      "open = 먼저 열 화면: qa(QA 세션 켜기) · wh_sort(설비 설정 창 열기) · equip(설비 설정 창의 tab: sort|multi|scene|align, part를 주면 그 설비의 [자세히 설정]도 편다) · close(열린 창 닫기) · reload(화면 파일을 고친 뒤 다시 읽기) · 없으면 지금 화면 그대로. "
      "QA를 켜도 밖의 AI가 조작 중인 것으로 표시해(10분) 앱의 자동 고치기·투입 방식 바꾸기는 쉰다.",
      {"open": {"type": "string", "enum": ["qa", "wh_sort", "equip", "fio", "flow", "flow_sel", "flow_edit", "move", "dock", "embed_on", "embed_off", "shot", "close", "reload"]}, "tab": {"type": "string"}, "part": {"type": "integer"}, "line": {"type": "integer"}, "say": {"type": "string", "description": "앱 밖에서 화면을 시험할 때만: QA 칸에 이 글을 넣고 [AI에게 시키기]를 누른다(앱 안의 AI는 쓰지 말 것)"}, "wait": {"type": "number", "default": 3}, "width": {"type": "integer", "default": 1400}}, ()),

@@ -79,7 +79,7 @@ async function workLoad(path, sceneMode) {
   const w = r.work || {};
   workUiPut(w.ui, w.old_source, w.source);
   $("#workDlg")?.close();
-  if (typeof QA !== "undefined" && QA.on && typeof qaEnd === "function") { try { qaEnd(); } catch (e) { /* 닫는 중 */ } }
+  if (typeof QA !== "undefined" && QA.on && typeof qaEnd === "function") { try { qaEnd(false); } catch (e) { /* 닫는 중 */ } }   // 떠나는 작업의 'QA 중' 표시는 그대로 둔다
   loadedProject(r);
   toast(`'${w.name}' 작업을 불러왔습니다 — ${(w.restored || []).join(" · ")}${w.scene_note ? ` · ${w.scene_note}` : ""}${w.ai ? ` · AI 연결도 ${w.ai}(으)로` : ""}`, false, 8000);
   workRefresh();
@@ -94,7 +94,7 @@ async function workLoadLegacy(s) {
   const r = await api("open_project", s.path);
   if (!r?.ok || !r.project) { toast(r?.error || "열지 못했습니다", true, 7000); return; }
   $("#workDlg")?.close();
-  if (typeof QA !== "undefined" && QA.on && typeof qaEnd === "function") { try { qaEnd(); } catch (e) { /* 닫는 중 */ } }
+  if (typeof QA !== "undefined" && QA.on && typeof qaEnd === "function") { try { qaEnd(false); } catch (e) { /* 닫는 중 */ } }
   loadedProject(r);
   toast(`'${s.name}' 작업을 불러왔습니다 — 래더 · I/O 매핑${s.has?.design ? " · 공정 설계" : ""}${s.has?.flow ? " · 흐름도" : ""}`, false, 7000);
   api("work_autosave", workUi()).then(workRefresh);          // 이제 세이브 파일이 생긴다
@@ -106,8 +106,10 @@ async function workAfterRefresh(v) {
   WORK.pending = null;
   await api("plc_run", true);
   if (typeof pollState === "function") await pollState(true);
-  if (v?.state === "done") toast(`'${p.name}' — Factory IO 열기 · 연결 · PLC RUN · 실행(▶)까지 끝났습니다. 하던 곳에서 이어 가세요`, false, 7000);
-  else toast(`'${p.name}' 작업은 불러왔지만 Factory IO 연결이 끝까지 가지 못했습니다 — 진행 카드의 안내를 보고 [처음부터 다시]를 누르세요`, true, 9000);
+  if (v?.state === "done") {
+    toast(`'${p.name}' — Factory IO 열기 · 연결 · PLC RUN · 실행(▶)까지 끝났습니다. 하던 곳에서 이어 가세요`, false, 7000);
+    if (typeof qaResume === "function") qaResume(`'${p.name}' 세이브를 불러왔습니다`);   // QA 중이던 세이브면 곧바로 QA 세션
+  } else toast(`'${p.name}' 작업은 불러왔지만 Factory IO 연결이 끝까지 가지 못했습니다 — 진행 카드의 안내를 보고 [처음부터 다시]를 누르세요`, true, 9000);
 }
 if (typeof linkAfterRefresh === "function") {                // app.js의 fioRefreshWatch가 새로 고침이 끝나면 부른다 — 그 뒤에 잇는다
   const prev = linkAfterRefresh;

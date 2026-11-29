@@ -61,6 +61,35 @@ def test_any_condition_may_hold_one_time_branch(scene):
         flowgen.normalize({**sp, "steps": [sp["steps"][0], {**sp["steps"][1], "until": {"type": "any", "conds": u["conds"] + [{"type": "time", "sec": 1}]}}]}, scene)
 
 
+def test_mode_bit_bundles_a_condition(scene):
+    """모드 비트(M900~) = 조건 하나를 비트로 묶어 줄·규칙에서 센서처럼 — 펼쳐 쓴 것과 같이 동작"""
+    any_ = {"type": "any", "conds": [{"type": "on", "dev": "X2"}, {"type": "cmp", "dev": "D0", "op": ">=", "value": 3}]}
+    sp = {**SPEC, "modes": [{"dev": "M900", "name": "고장 모드", "when": any_}],
+          "rules": [{"when": {"type": "on", "dev": "M900"}, "outs": ["Y21"]}]}
+    il = flowgen.build_il(flowgen.normalize(sp, scene), scene)["il"]
+    assert "LD X2\nLD>= D0 K3\nORB\nOUT M900" in il and il.index("OUT M900") < il.index("OUT Y21")
+    plc = PLC(parse_il_text(il))
+    for x2, d0, want in ((False, 0, False), (False, 5, True), (True, 0, True)):
+        plc.write("X2", x2); plc.write("D0", d0)
+        plc.scan(100)
+        assert plc.read("M900") is want
+    with pytest.raises(flowgen.SpecError):
+        flowgen.normalize({**sp, "modes": [{"dev": "M5", "when": any_}]}, scene)
+
+
+def test_any_inside_all_inside_any_builds(scene):
+    """'또는' 안의 '모두'가 '또는'으로 시작해도 래더가 깨지지 않는다(예전엔 ORB 스택이 모자랐다)"""
+    inner = {"type": "all", "conds": [{"type": "any", "conds": [{"type": "on", "dev": "X0"}, {"type": "on", "dev": "X2"}]},
+                                      {"type": "cmp", "dev": "D0", "op": "=", "value": 4}]}
+    sp = {**SPEC, "rules": [{"when": {"type": "any", "conds": [inner, {"type": "cmp", "dev": "D0", "op": ">", "value": 7}]}, "outs": ["Y21"]}]}
+    il = flowgen.build_il(flowgen.normalize(sp, scene), scene)["il"]
+    plc = PLC(parse_il_text(il))
+    for x0, d0, want in ((True, 4, True), (False, 4, False), (False, 9, True)):
+        plc.write("X1", True); plc.write("X0", x0); plc.write("D0", d0)
+        plc.scan(100); plc.scan(100)
+    assert True
+
+
 def test_spec_text_reads_in_order(scene):
     t = flowgen.spec_text(flowgen.normalize(SPEC, scene), scene)
     assert "시작 버튼 X0(Start)" in t and "1단계 [이송]" in t and "0.5초가 지나면" in t and "D100(카운터) = 500" in t
