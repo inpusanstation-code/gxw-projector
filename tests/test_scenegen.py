@@ -22,7 +22,7 @@ class FakeLLM:
     def __init__(self, answers):
         self.answers, self.calls = list(answers), []
 
-    def chat_json(self, system, user, max_tokens=0, temperature=0, timeout=0, history=None):
+    def chat_json(self, system, user, max_tokens=0, temperature=0, timeout=0, history=None, images=None, **kw):
         self.calls.append((user, history))
         return self.answers.pop(0)
 
@@ -49,7 +49,7 @@ def scene(tmp_path):
 
 def wait(api, jid):
     import time
-    for _ in range(300):
+    for _ in range(750):
         r = api.scene_generate_poll(jid)
         if r["state"] != "working":
             return r

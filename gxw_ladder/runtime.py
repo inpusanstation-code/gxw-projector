@@ -214,17 +214,21 @@ class Runtime:
             srv.after_scan(self.plc)
 
     def _step_link(self) -> None:
-        if self.link and time.monotonic() >= self._next_retry:
+        link = self.link          # 다른 스레드가 연결을 끊어 self.link = None으로 바꿀 수 있다(그러면 스캔 스레드가 죽었다)
+        if link and time.monotonic() >= self._next_retry:
             try:
-                self.link.read_inputs(self.plc)
+                link.read_inputs(self.plc)
                 if self.running:
                     self.plc.scan()
-                self.link.write_outputs(self.plc)
-                self.link.connected, self.link.error = True, ""
+                link.write_outputs(self.plc)
+                link.connected, link.error = True, ""
                 return
             except (OSError, ConnectionError, Exception) as e:   # noqa: BLE001 - keep scanning
-                self.link.close()
-                self.link.error = f"{type(e).__name__}: {e}"
+                try:
+                    link.close()
+                except Exception:   # noqa: BLE001
+                    pass
+                link.error = f"{type(e).__name__}: {e}"
                 self._next_retry = time.monotonic() + 2.0
         if self.running:
             self.plc.scan()
@@ -233,6 +237,10 @@ class Runtime:
         period = max(int(self.mapping.get("scan_ms", 20)), 1) / 1000.0
         while not self._stop.is_set():
             t0 = time.monotonic()
+            try:                                   # PLC 시간 배율(매핑 plc_time_scale — Factory IO 배속에 맞춤, 바꾸면 바로)
+                self.plc.time_scale = max(0.1, min(10.0, float(self.mapping.get("plc_time_scale") or 1)))
+            except (TypeError, ValueError):
+                self.plc.time_scale = 1.0
             self.step()
             self._stop.wait(max(0.0, period - (time.monotonic() - t0)))
 

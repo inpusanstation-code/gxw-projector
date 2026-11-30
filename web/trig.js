@@ -217,8 +217,8 @@ async function trgAuto(which) {
   }
   eqTrigRender();
 }
-async function paceGo(val, quiet) {
-  const r = await api("pace_apply", val || null);
+async function paceGo(val, quiet, auto) {
+  const r = await api("pace_apply", val || null, !!auto);   // auto = QA가 스스로 — 설정 '장면 파일 자동 고침'을 따른다(ask면 sceneedit.js가 묻는다)
   if (!r?.ok) { if (!quiet) alert(r?.error || "맞추지 못했습니다"); return false; }
   toast(`원료 Emitter의 간격을 ${r.interval}(장면 초)로 맞췄습니다 — Factory IO가 장면을 다시 엽니다 (백업: ${r.scene.backup.split(/[\\/]/).pop()})`, false, 9000);
   $("#sortDlg")?.close?.();
@@ -232,7 +232,7 @@ async function qaPaceAuto(r) {
   if (p.now >= p.interval * 0.9) return;                        // 스스로는 '너무 빠른 것'만 고친다(느린 것을 빠르게 하는 일은 사용자가)
   QA.paceBusy = true; QA.paceN = (QA.paceN || 0) + 1;
   toast(`아이템이 쌓입니다 — ${p.why}`, false, 12000);
-  try { await paceGo(null, true); } finally { QA.paceBusy = false; }
+  try { await paceGo(null, true, true); } finally { QA.paceBusy = false; }
 }
 document.addEventListener("click", async (e) => {
   if (!e.target.closest("#sortDlg")) return;

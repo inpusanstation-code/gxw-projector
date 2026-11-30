@@ -1947,3 +1947,163 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   · '메탈 lid base 분배'(조립·QC·팔레트): 2라인 우회 색(초록 → 뚜껑 · 파랑 → 베이스) · 조립은 '베이스 표시'(lines 44/45)가 있어야 시작 · 뚜껑 집기 확인 = 집게 감지 + 뚜껑 자리 빔 ·
     조립 18단계 나눔(바 0.3초 올린 뒤 내림 — 다음 베이스가 자리에 섬) · QC 푸셔(셀1 0.35초 · 셀2 벨트 세우고 두 번 · 낱/원료만(1·3·4·6·7·9) · 짝 틀린 것 lines 46/47 · 비전이 1초 넘게 남으면 다시 밂) ·
     팔레트: 들고 있음 = 집게 감지 그리고 집는 자리 빔 · 빈 팔레트 막기(집게 쪽) 넣음. 사실: 셀2 비전은 푸셔 자리, 셀1은 0.9 m 앞 · 벨트 약 1 m/s · **도는 줄에 단계를 끼우면 깨진다(쉴 때만)**.
+- **AI 팀 = 기존 기록 창 안에서**(2026-11-30, 사용자: "별도의 창을 두지 말고 기존의 피드백 상태창 안에서 멀티세션으로"): aiteam.js — 팀 전용 기록 창(#teamLog)·큰 팀원 카드를 없애고, 팀의 말(누가 → 누구)은 `#qaAgentLog`에 이어 쌓는다(`.al.tl`),
+  기록 창 위 `#teamBox`는 한 줄 띠(팀원 칩 `.tm-chip`: 상태 점/도는 표시 · 이름 · 조작 · 지금 하는 일 · ■ 멈춤, 누르면 그 팀원에게). 상황판·AI 한 명 기록도 그대로 보인다. 미리보기에서 가짜 api로 모양 확인 — **실제 AI 팀으로는 확인 전.**
+
+## 조립·팔레트 지켜보기 — 빈 팔레트 막기 · 셀2 뚜껑 사라짐 (2026-11-30 오전, 설계는 안 바꿈)
+읽기만 함(gxw_read_devices 0.1초마다 장치 변화 기록 약 27분, 그사이 창고 세션의 리셋 3번 — 리셋으로 끊긴 바퀴는 빼고 이어서 셈).
+- **빈 팔레트 막기**(팔레트 싣기 12단계 '집게 감지 그리고 집는 자리 빔', 한도 2초): 셀1 18번 · 셀2 14번 확인을 지나 팔레트로 — 모두 집게 감지 = 1 · 집는 자리 = 0, **걸려서 처음으로 돌아간 일 0번**(헛걸림 없음, 빈손으로 보낸 것 없음).
+  끝까지 간 팔레트 싣기 바퀴: 셀1 17 · 셀2 13.
+- **셀2 뚜껑 사라짐은 다시 안 나왔다**: 셀2 조립 18바퀴(셀1 21바퀴) 모두 끝까지 — 11단계(들고 있나 확인)에서 걸린 일 0, 집게 감지(X70·X12)가 들기~내리기(11~13단계) 사이에 꺼진 일 0.
+  재현이 안 되어 원인을 직접 못 봤으므로 설계는 그대로 둠(지휘 세션 지시). 연속 촬영은 카메라를 다른 쪽(사용자·앱)이 계속 움직여 쓸 수 없었다 — 고정 카메라가 필요하면 그때 화면을 쓰는 사람이 없을 때.
+  참고: 뚜껑 자리 센서 X73은 뚜껑이 온 뒤 0.4초 만에 꺼지기도 한다(바에 붙이기 전) → 11단계의 'X73 꺼짐'은 늘 이미 참이라 실제 확인은 '집게 감지'뿐이다.
+- **멈춘 것(내 줄 밖)**: 두 팔레트 줄이 16단계(창고 줄이 빌 때까지)에서 약 5분 — 셀 창고 줄 D380(셀1)이 1단계에서 306초, D440(셀2)도 그대로 서 있었다(그 뒤 리셋). 셀2는 한때 원료가 안 와(Lid line 2가 2단계에서 대기) 조립·팔레트가 쉬었다.
+- 선 줄 없이 돈 구간: 리셋 뒤 약 6분 반(셀1 조립·팔레트 각 8~10바퀴, 셀2는 그 가운데 4분 동안 5바퀴 뒤 원료 없음) · 다음 기록 처음 3분 반(두 셀 조립·팔레트 각 5~6바퀴) → 그 뒤 창고 줄에서 막힘.
+
+## 창고 — 11-30 오전 (창고 세션, 지휘 지시 A·B·D)
+이 PC: 배속 설정 4 · 실제 2.0~2.6배 · 설계 time_factor 1.0(지휘가 맞춤). 설계 파일 `data/specs/Twin-Cell-ASRS_1126_babf7ed0.json`(must_keep.py도 이 이름으로 고침).
+- **A 합류 곡선 앞**: 규칙 'X92 꺼짐 → YE7'(합류 컨베이어가 늘 돎)을 뺐다 — 지휘가 YE7을 step_only로 옮겼지만 이 규칙이 남아 곡선이 서 있어도 팔레트를 곡선 앞에 밀어 붙였다.
+  두 셀 창고 줄의 마지막 단계 = '0.8초' → 'XAE 켜짐까지'(팔레트는 합류 컨베이어 가운데에서 서고, 곡선으로는 구역 A 1단계·뒤따르기 줄만 한 장씩 들인다).
+- **구역 A → B 넘김(A의 충돌 길)**: X2C(Inbound midpoint)는 컨베이어 옆에서 축 방향으로 보는 센서라 **팔레트를 못 보고 지나가는 일이 있다**(기록으로 확인 — X2C가 한 번도 안 켜졌는데 팔레트는 늘 도는 Y4D를 타고 X2D까지 가 구역 B가 크레인 1에 넣었고, 구역 A는 8단계에서 X2C를 영영 기다렸다).
+  → 구역 A 8단계 = 'X2C 또는 X2D' · 4단계(다음 팔레트 내보내기) = '구역 B < 1 또는 ≥ 4(테이블에 싣는 중) 그리고 X2C·X2D 모두 빔'(예전 '≥ 2'는 X2D에서 기다리는 팔레트에 다음 팔레트를 붙여 보낼 수 있었다).
+- **B 크레인 들기·내려놓기**: 크레인 2 적재 5·10단계 · 크레인 2 꺼내기 4·9단계 · 크레인 1 꺼내기 10단계가 '1.0초'뿐이었다(크레인 1 적재는 Moving Z 신호) → '1.0초 그리고 Moving Z(X94/X26) 꺼짐'(단계 수 그대로).
+  Dock 2 옆에 떨어진 팔레트가 이것 때문인지는 **연속 촬영으로 못 봤다**(덜 내려간 채 포크를 거두는 길을 막은 것 — 고친 뒤 8분 동안 Dock 2 둘레 바닥에 새로 떨어진 것 없음, 사진).
+- **D 턴테이블 점검**(scratchpad ttaudit.py): 모든 창고 줄에서 굴리기 전 돌림 Limit 확인 · 꼬리가 떠난 뒤 되돌림이 센서(앞 단계에서 확인하고 돌림을 붙잡은 채)로 지켜지고 있었다 — 시간으로만 지키는 곳은 없었다.
+  WH Table 가장자리에 30° 걸린 팔레트는 재현 전(그 무렵 구역 A 곡선·직선에서 20~30° 돌아간 팔레트를 두 번 사진으로 봄 — 들어올 때 이미 돌아 있던 것으로 보인다).
+- **확인**: 위 고침을 다 넣고 gxw_start → **8분 동안 45초 넘게 선 줄 없음**(strict) — 크레인 1 적재 13 · 크레인 2 적재 8 · 북쪽 13 · 남쪽 12 · 크레인 1·2 꺼내기 출고 5·5 · Lid 줄 12·14 · Purchase 20.
+- **사고(되돌림)**: gxw_design_apply의 `{op: remove, path: "rules", index: N}`가 **규칙 76개 전체를 지웠다**(index는 무시된다) — 1~2분 안에 백업에서 75개로 되살림. 리스트에서 하나만 뺄 때는 걸러 낸 리스트를 set.
+- **남은 것**: ① 8분 끝 무렵 합류 곡선·YE0에 팔레트 3~4장이 다시 줄 서 있었다(사진 — 서로 닿은 것 하나). YE0이 cont_outs(늘 돎)라 Y4B가 서 있을 때(X21에 팔레트) 다음 팔레트를 Y4B에 반쯤 밀어 올린다 → YE0도 'X21 비면 돎'으로 바꿀 것 — 확인 전.
+  ② C(입고가 출고를 통째로 기다림) — 후보: 크레인 1 꺼내기 2단계 `D660 <= 1`(크레인 2 꺼내기가 다 끝날 때까지). gxw_shared refine은 아직 안 함. ③ Dock 2 낙하 · WH Table 30° 재현과 연속 촬영.
+  그때 사용자가 Factory IO를 직접 만지고(편집 팔레트·리셋) 있어 손을 뗐다.
+
+## POWER ON(intel_twin) 프로젝트를 세이브로 — 레이블·FB 펼치기 · 이름 붙은 OPC 태그 (2026-11-30)
+사용자: GitHub `INTELPowerPack/power-on`(비공개)을 "앱에서 불러올 수 있게 gxwsave로" → "니가 제작하지 말고 저기 만들어 놓은 거 그대로 구현". 원본 = 바탕 화면 `power-on-io-prototype-2`
+(`intel_twin.gxw` Q03UDV · `twin_pj_2.factoryio` · `io/tag_list.csv` · `io/GX_코멘트.csv` · `bridge/tags.yaml`). 처음 준 `power-on-main`(main 브랜치)에는 래더가 없었다 — **없는 것을 지어내 만들지 말고 어디 있는지 물을 것.**
+- **이 .gxw는 레이블 + FB를 쓴다**(앱의 해독기는 실제 장치만 안다): 레이블은 명령 뒤의 `[df + ASCII 이름]` 레코드(앱은 `?df-…` 모르는 명령으로 읽는다) = 그 명령의 피연산자.
+  FB 호출은 `NOTE ";FB BLK START fb(inst)"` → 입력 핀 넣기(`OUT _Start` · `LD _TRUE / MOV D5023 _PosX`) → `;FB START … ;FB END`(본문 자리) → 출력 핀 꺼내기(`MOV _SetX D5020` · `LD _Grab / OUT YDE`) → `;FB BLK END`.
+  형식은 `<이름>.Labels.lh`(UTF-16 글자열: 이름 · BOOL/INT/TIMER). 프로그램 18개 = common · zone1~8 · zone10~13 + FB 다섯(stacker · RFID · twoaxis · threeaxis · pusher).
+- `tools/fbflat.py` `flatten(gxw)` = 레이블을 피연산자로 되돌리고, FB 인스턴스(10개)마다 레이블에 장치를 하나씩 주어(저장소 규칙의 자동 할당 범위: **M6000~ · D10000~ · T1000~**) 본문을 호출 자리에 펼친 **명령 목록 하나**(common → zone 번호 순, 2,768줄 · 5,527스텝).
+  `_TRUE` = SM400. 앱의 Q03UDV 표에 없던 코드 둘은 저장소 문서로 확인: `5a-02-0b` = RND(설명문 "난수 생성" · common_auto_production_ladder.md) · `4f-04-04-02` = WXORP(fix_list_2026-11-28.md의 `[WXORP K48 D1000]`) — fbflat 안에서만 바꾼다(`KNOWN_UNKNOWN`, 앱의 표에는 안 넣음 → 이 래더는 **.gxw로 다시 쓰지 못한다**).
+  프로그램 실행 순서는 파일에서 읽지 못해 이름 순으로 두었다(GX Works2의 프로그램 설정 순서와 다르면 한 스캔 차이가 날 수 있다).
+- `tools/poweron_build.py`(명령 목록 + 매핑: 이름 = GX 코멘트 → 태그 표 → FB 레이블 · Modbus 표 = 장면 태그의 Address · **`opc_tags`** = bridge/tags.yaml 452개) → `tools/poweron_save.py`(창 없이 앱 코드로 세이브를 쓰고, 빈 데이터 폴더에서 불러와 시뮬레이터·OPC로 확인; 진짜 data는 안 건드림).
+  `uv run python -I tools/poweron_build.py <앱> <원본 폴더> <out>` → `uv run python tools/poweron_save.py <앱> <원본 폴더> <out> <세이브> [시험 OPC 포트]`. 팀이 .gxw를 고치면 다시 돌린다.
+- **이름 붙은 OPC 태그**(앱 고침): 그 장면은 OPC Client DA/UA로 `ns=2;s=<태그 이름>`(Z1_EMIT …, 워드 Int32 · 실수 Float = 장치 값 ÷ scale)에 붙는다 — 앱의 OPC 서버는 `ns=2;s=<장치>`(Int16)만 냈다.
+  매핑의 `opc_tags[{name, dev, type bit|word|float, scale}]` → `OpcUaBridge(tags=)`가 그 이름의 노드를 더 만든다(장치 노드는 그대로). `save_mapping`은 opc_tags를 지킨다(화면이 안 보내도). tests/test_opcalias.py.
+- 세이브 `data/saves/intel_twin.gxwsave`(사본: 원본 폴더): 연결 = OPC UA 서버 4840 · 장면 = 원본 폴더의 파일 경로. 공정 설계·흐름도는 없다(래더를 그대로 돌리는 프로젝트 — QA의 설계 기능은 안 쓴다).
+- **확인한 것**(창 없이): 불러오기 → 회로 741개 오류 0 · X0 → M0 운전 · M40(자동 생산) → zone 1·2가 원재료 부름(D100·D200 = 10, Emitter 켜짐) · 경고 없음 · OPC로 Z1_SEN0 쓰기 → X40 · Z1_TANK_LEVEL 7.25 → D1012 725.
+  **확인 전**: 실제 앱 창에서 불러오기(그때 앱은 다른 작업 중이라 다시 켜지 않았다 — OPC 이름 태그는 **앱을 다시 켠 뒤부터**) · Factory IO가 그 장면으로 앱의 OPC 서버에 붙어 공장이 도는 것 · 래더 전체의 동작(원본 팀도 GX Simulator2로 다 돌려 보지 않았다고 적어 둠) · HMI·웹 SCADA 쪽(D9050~ 지령은 OPC 태그로 쓸 수 있다).
+- **같은 날 이어서 — 앱이 레이블·FB를 스스로 푼다 · RND/WXORP를 표에 · 인쇄본과 대조**(사용자: "RND, WXORP의 쓰기 코드랑 FB도 구현되게 만들어" · "레더 pdf파일도 같이 있으니까 비교하면서 맞춰봐"). **위 문단의 `tools/fbflat.py` · '.gxw로 다시 쓰지 못한다' · KNOWN_UNKNOWN은 이것으로 바뀌었다.**
+  · `decoder`: 레코드 `[df + ASCII 이름]` = 앞 명령의 피연산자 `Operand(label=True)`(예전엔 모르는 명령 `?df-…`). `gxw_ladder/opcodes_q03udv_4.py` = `5a-02-0b` RND · `4f-04-04-02` WXORP(피연산자 2개) — 학습용 파일이 아니라 실제 프로젝트 + 팀 문서 + 인쇄본으로 확인한 표(읽기·쓰기 모두).
+  · `gxw_ladder/fbflat.py` `flatten(programs, files)` → `load_gxw`가 레이블이 있는 프로젝트면: 프로그램 목록 = **'전체'**(모든 스캔 프로그램을 이름 순(zone2 < zone10)으로 이은 것 — 따로 고르지 않으면 이것이 열린다) + 스캔 프로그램마다(레이블 → 장치, FB 펼침) + FB 본문(레이블 이름 그대로, 보기용).
+    FB인 프로그램 = 다른 프로그램이 `;FB BLK START`로 부르는 것. `GxwProject.fbs·names·notes` · `Loaded.names·fbs` · `_mapping_for`가 레이블에 준 장치의 이름을 매핑 이름에 채운다(적힌 이름이 먼저).
+  · 세이브는 이제 **원본 `intel_twin.gxw`를 그대로 여는** 프로젝트(제목 `intel_twin / 전체`, 세이브 안에 .gxw). 다른 PC처럼 원본이 없으면 세이브 안의 것이 data/projects에 되살아난다(확인). 편집 넣기 · Q03UDV 본 파일로 .gxw 내보내기 → 다시 읽으면 같은 명령(2,704개) 확인.
+  · **인쇄본 `intel_twin.pdf`(69쪽, 글자 PDF)와 대조** — `tools/gxw_pdf_text.py`(pypdf로 쪽마다 글) → `tools/gxw_pdf_compare.py`(프로그램마다 회로 번호 · 낱말 수) · `tools/gxw_pdf_labels.py`(라벨 쪽의 데이터형 ↔ 앱이 준 장치 종류):
+    스캔 프로그램 13개 + FB 본문 5개 모두 **장치·레이블·상수·명령 낱말 수가 같다**(common 368/368 … stacker 217/217) · FB를 안 쓰는 프로그램은 회로 번호가 모두 같고, FB를 부르는 프로그램은 인쇄본이 FB 상자 하나를 한 회로로 세는 것만 다르다 ·
+    인쇄본에 `RND`·`WXORP K48`·`WXORP K80`이 그 자리에 찍혀 있다 · 레이블 113개의 종류(Bit → M · Word → D · Timer → T)와 인스턴스 10개(zone3의 left_twoaxis·left_twoaxis_1은 선언만 있고 안 씀)가 같다 · 인쇄 순서 = common → zone1~8 → zone10~13(앱이 이은 순서와 같다).
+    인쇄본으로 **알 수 없는 것**: GX Works2가 레이블에 실제로 준 장치 번호 · 프로그램 실행 순서 설정(인쇄 순서일 뿐).
+  · tests/test_fbflat.py(레이블 레코드 · 인스턴스마다 다른 장치로 펼쳐 시뮬레이터에서 돎 · RND/WXORP 읽기·쓰기). 다른 래더 인쇄본이 같이 오면 위 비교 도구부터 돌릴 것.
+  · **OPC로 붙는 프로젝트의 새로 고침·불러오기**(같은 날): `fiorefresh.Refresh`는 매핑에 `opc_tags`가 있고 그 장면이면 **장면의 드라이버를 Modbus로 바꾸지 않고**(예전 코드는 `set_modbus_server_driver`로 OPC 장면을 Modbus로 돌려놓을 뻔했다) `_opc_rest` = 앱의 OPC UA 서버 켜기 → Factory IO가 붙기(`OpcUaBridge.status().clients` — asyncua 안쪽 값)를 기다림(15초 뒤 'DRIVERS → OPC Client DA/UA → CONNECT' 안내) → 남은 Modbus 연결 끊기.
+    MCP 도구 `gxw_work_load {path, scene}`(setup) = 세이브 불러오기: 붙어 있던 Factory IO는 일시정지 + Modbus 끊기 + 화면 다시 읽기, **Factory IO는 다시 열지 않는다**(열려 있는 장면의 저장 안 한 편집 때문에 — 열려면 사용자에게 묻고 gxw_fio_refresh).
+    실제 앱에서 확인: 창 닫기로 끄고(`CloseMainWindow` — /T 없이, Factory IO는 그대로) 다시 켠 뒤 gxw_work_load → 제목 `intel_twin.gxw - [[PRG]전체 6025스텝]` · 프로그램 19개 · 모르는 코드 0 · OPC 서버 4840에 이름 붙은 태그 452개 · Modbus 연결 없음 · PLC STOP.
+    **확인 전**: Factory IO를 twin_pj_2 장면으로 열어 OPC로 붙는 것(그때 Factory IO에는 Twin-Cell 장면이 열려 있어 닫지 않았다) · `_opc_rest`는 가짜 없이 코드만(시험 없음).
+  · **Factory IO가 OPC로 못 붙었다 — "Server did not return the certificate used to create the secure channel"**(사용자 화면, 같은 날): Factory IO의 OPC Client DA/UA(.NET)는 보안 없음으로 붙어도 서버 인증서가 있어야 한다(팀 브리지 README·bridge.py도 같은 이유로 자체 서명 인증서를 만든다).
+    → `OpcUaBridge(cert_dir=)`가 `data/certs/opc_server_cert.der`·`opc_server_key.pem`(개인 키 — data/는 저장소에 안 올라감)을 한 번 만들어 싣고 보안 없음 + Basic256Sha256(서명 · 서명+암호화)을 연다. 끝점 셋 모두 인증서 1025바이트를 내주는 것 확인. Factory IO에서 다시 CONNECT 한 결과는 확인 전.
+  · **실제 Factory IO로 돌림**(같은 날): 인증서를 넣은 뒤 Factory IO(twin_pj_2, OPC Client DA/UA)가 붙음(clients 1) · CMD_RUN(D9050 = 1 → 0) → M0 · CMD_AUTO(D9063 = 1 유지 — 래더가 `OR= D9063 K1 → M42`로 수준을 보므로 0으로 되돌리면 꺼진다) → zone 1·2 투입, 부품이 X40을 지나 C1 = 2, zone 3이 받음.
+    zone 5가 스텝 20(3축 집기 FB 끝 M515 기다림)에서 60초 넘게 머무름 — 원인 확인 전. 센서 펄스는 0.1초 읽기로 놓친다(X40·Busy) — 지켜볼 때는 카운터·단계 레지스터로.
+    **앱이 장면 파일을 고쳤다**: 그 장면을 [Factory IO 다시 열어 연결]로 열 때 `_ensure_top_cams`(위 카메라 110대) + 제어 태그 잇기(Modbus 칸 9줄)가 들어갔다(드라이버는 OPC 그대로, 백업 `twin_pj_2.factoryio.bak-20261130-102606`). 남의 프로젝트 장면에도 묻지 않고 넣는 동작이다 — 그대로 둠(사용자에게 알림).
+  · **FB 접기·펼치기**(같은 날, 사용자: "fb는 앱에서 폈다 접었다 할 수 있게"): `web/ladedit.js` `fbScan`·`FBV` — 래더 화면에서 설명문 "FB fb (inst) - 본문" … "- 출력" 사이를 한 줄 머리(`.fb-head` "▶ FB threeaxis (left3axis) — 본문 회로 24개 · 눌러서 펼치기")로 접는다.
+    기본 접힘(인쇄본처럼), 누르면 펼침/접힘, 펼친 인스턴스는 `gx_fb_open`. 접힌 블록은 높이 0으로 그리고 위아래 화살표가 건너뛰며, 찾기·장치로 가기(`setCur`)가 접힌 곳을 가리키면 저절로 펼친다. 보기만 바뀌고 실행·변환·스텝 번호는 그대로.
+    격리 미리보기(임시 데이터 폴더 · 자동 연결 없음)에서 intel_twin으로 확인: 머리 10개 · 진짜 마우스로 펼침(회로 533 → 542)·접힘 · 접힌 3축 FB 안으로 가기 → 저절로 펼쳐지고 커서.
+  · **래더 오른쪽 끝을 한 줄로**(같은 날, 사용자: "가로줄 끝나는 부분이 길이가 들쭉날쭉한데 맞춰줄 수 없나"): 좁게 보기(모니터 모드)가 회로마다 제 마지막 접점 뒤에서 출력·오른쪽 모선을 그려 끝이 들쭉날쭉했다
+    → 모든 회로가 가장 넓은 회로(`wide`)에 맞춰 출력을 같은 자리에 두고 오른쪽 모선은 하나(`rightRail`). 빈 칸을 줄이는 것은 그대로(가장 넓은 회로 뒤의 빈 칸만). 격리 미리보기에서 intel_twin의 모든 회로 railR이 한 값(1224).
+  · **OPC 장면에서 Modbus 기준 안내가 '연결 끊김'처럼 보였다**(같은 날, 사용자: "이건 왜 이런 건가 연결된 거 같은데"): Factory IO 화면 창의 실행·일시정지·카메라 단추는 Modbus 제어 태그로만 움직인다 — 이 장면은 OPC(항목 256/256으로 꽉 참)라 못 쓴다.
+    `fio_controls`가 OPC 프로젝트면 `{opc, why}` = 'OPC UA로 붙어 있음(클라이언트 N) · 단추는 Factory IO에서 직접'(화면 `.fv-why.opc` 파란 안내), `fio_control`은 실패 대신 `{ok, skipped, note}`(QA 머리의 빨간 'Factory IO가 아직 응답하지 않습니다'가 안 뜨게).
+    **앱을 다시 켜면 OPC 서버가 몇 초 꺼져 Factory IO가 끊긴다(10061) — 다시 켜기 전에 사용자에게 말할 것, 켠 뒤 Factory IO에서 CONNECT를 다시 눌러야 할 수 있다**(이번엔 저절로 다시 붙은 것처럼 보였다가 사용자가 CONNECT).
+  · **OPC가 자꾸 끊긴 원인 = 앱의 OPC 서버가 바빠서**(같은 날, 사용자: "opc 자꾸 끊기는데 알아서 자동으로 연결되게 못하나"): 서버가 PLC의 모든 장치를 노드로 냈는데(레이블에 준 장치까지 10,661개 — 연결 화면의 '태그 10661개')
+    50 ms마다 그 노드를 모두 `await read_value()`로 읽어 클라이언트가 쓴 값을 찾느라 이벤트 루프가 막혀 Factory IO의 요청에 늦게 답했다. → 클라이언트가 쓴 값은 **쓰기 콜백(PostWrite)**으로 받고, PLC → 태그는 바뀐 것만 `write_attribute_value`,
+    새 장치·태그는 1초에 한 번만 살피고, **이름 붙은 태그(opc_tags)가 있으면 장치 노드는 내지 않는다**(장면은 이름으로만 붙는다). Factory IO의 OPC 클라이언트는 config.cfg에 auto_connect 항목이 없다(다른 드라이버는 있다) — 끊기지 않게 하는 것이 답.
+  · **QA·새로 고침이 OPC 프로젝트의 Modbus 표를 통째로 지웠다**(같은 날 10:26): `_heal_scene`이 장면의 Modbus 칸에서 주소를 찾는데 OPC 장면엔 하나도 없어 '장면에 없는 주소'로 모두 치웠다 → opc_tags가 있으면 건너뜀. 매핑 파일은 빌드 결과에서 되살림(`.bak-before-restore`).
+  · **연결 화면에 OPC 태그 표**(사용자: "opc io 연결 내역들 여기 다 떠야 하는 거 아닌가"): `opcTagsHTML` — 매핑에 opc_tags가 있으면 I/O 매핑 자리에 OPC 태그 452개를 네 묶음(센서 → PLC · PLC → 액추에이터 · 값 → PLC · PLC → 값)으로, 태그 이름 · PLC 장치 · 형식(실수는 ÷scale) · 이름 · 지금 값(실수는 V로).
+    Modbus 표는 접힌 '이 장면은 OPC로 붙어서 쓰지 않습니다' 아래, 연결 칸은 OPC 탭으로. opc_tags에 `dir`(to_plc | from_plc)을 넣었다(poweron_build). 읽기 전용.
+  · **QA 머리의 'DRIVERS → Modbus … CONNECT · 연결이 끊겼습니다'**(같은 날): `qa_start`가 OPC 프로젝트에서도 Modbus로 붙으려 해 2초마다 다시 붙는 링크가 남았다 → opc_tags가 있으면 Modbus 링크를 끊고 OPC 서버 상태(클라이언트 수)로 '연결' 단계를 적고, 장면 파일에 카메라·제어 태그를 넣지 않는다. `qa_state.linked`도 OPC 클라이언트가 있으면 참. **앱을 다시 켜야 적용 — 확인 전.**
+
+## 에이전트 팀으로 한 개선 (2026-11-30 오후) — 팀원 5명이 각자 사본 폴더에서, 지휘 세션이 3-way로 합침
+사용자: "에이전트 팀 구성해서 앱 개선 발전 작업 하자" · "scada, hmi도 레더와 공장에 맞춰서 앱에서 자동으로 구성되게 하고 편집도 가능하게" · "앱ai로 연결해서 하는 것도 에이전트팀 시스템으로 … 조작도 전부 다 되게 … 충돌 없이" · **"다음부턴 팀원 세션으로 띄워서 보이게 해"**.
+이 폴더는 git이 아니라 worktree를 못 쓴다 → 팀원마다 scratchpad의 사본(`team/<이름>`, data·.venv 제외)을 주고, 끝나면 base 스냅숏과 견주는 줄 단위 3-way(scratchpad `tools/merge3.py`)로 합쳤다(합치기 전 원본은 `team/main-before-*`). 시험은 `UV_PROJECT_ENVIRONMENT=<원본 .venv>`로. 각 팀원의 자세한 기록은 원본 루트의 `NOTES_*.md`.
+- **시험 정리**(NOTES_tests.md): 앱이 켜져 있으면 깨지던 시험의 원인 = `mcp_port: 0`이 `or 8770`으로 8770이 됨 + Windows `SO_REUSEADDR`로 같은 포트가 두 번 열림 → `mcp_server.want_port` · `_Server`(Windows에서 재사용 끔). `tests/conftest.py`가 502·503·504·4840·8770과 바깥 연결을 막는다. `tests/test_no_live_ports.py`. `docs/app_split_plan.md`(app.py 쪼개기 계획 — 믹스인, 경로 전역 먼저).
+  찾았지만 안 고친 것: `Api._fio_pid`가 두 번 정의(뒤의 것이 10초 기억판을 덮음 → 매번 tasklist/netstat) · `gxw_ladder/modbus.py` TCP 서버도 SO_REUSEADDR.
+- **HMI · SCADA 화면**(NOTES_scada.md): `hmiscada.py` + `web/hmi.js`·`hmi.css` — 보기 메뉴 'HMI · SCADA 화면' 탭. 팀 `io/tag_list.csv`(래더·장면 곁에서 찾거나 고름)의 hmi·scada 열 → 페이지(HMI: 운전·구역 상태·재고·출고·알람·값 / SCADA: 개요·명령·재고·알람·구역별), 없으면 opc_tags·이름·설계로 짐작.
+  누르기: 비트 = 0.5초 강제 후 풂(X0 가동 등 Factory IO가 덮어써도 됨) · D9xxx 명령 = 1을 쓰고 응답 비트나 1초 뒤 0 · 토글(D9063 자동) · 숫자. 편집 모드(끌기·크기·속성·페이지·자동으로 다시 만들기(.bak)·저장). `data/hmi/<매핑 이름>.json`, 세이브에 `hmi.json`. API hmi_get·hmi_generate·hmi_pick_taglist·hmi_save·hmi_press. 격리 미리보기에서 X0 → M0, D9051 → M0 끔, D9063 → M42·zone1 10 확인.
+  QA에 붙은 Factory IO 화면(qa-dock)이 다른 탭을 덮어서, HMI 탭을 열면 qaDock(false)(hmi.js의 show 감싸기 — 미리보기에서 확인, **실제 앱 창에서는 앱을 다시 켠 뒤 확인 전**).
+- **장면 파일 보호**(NOTES_scene.md): `gxw_ladder/sceneguard.py`(모든 장면 쓰기 = 기본 장면·읽기 전용 거절 · 세션마다 `.gxw-orig-<시각>` 백업 · `data/scene_edits.log`) · 설정 `scene_edit` ask(기본, 장면마다 한 번 묻고 `scene_edit_ok`에 기억)|auto|never — 앱이 스스로 하는 위 카메라·제어 태그·드라이버 바꾸기·속도 맞추기에. OPC 프로젝트 장면·다른 드라이버 장면·기본 장면은 절대 자동으로 안 고침. 설정 화면 '최근 장면 고침' [되돌리기]. `web/sceneedit.js`, tests/test_sceneguard.py.
+- **앱 AI 팀**(NOTES_aiteam.md): 요청 하나 = 할 일 하나, '누구나'에게 보내면 쉬는 팀원이 맡고 모두 바쁘면 도우미를 `ai_team_max`(기본 4)까지 · 조작 권한 한 명 규칙 없앰 → 도구가 건드리는 것(공장 전체·장치·설계 줄·설계 전체·장면·카메라)마다 잠금(20초 기다린 뒤 누가 쥐었는지 알려 거절, `gxw_team_lock`) · 설계 줄은 읽은 판 비교(다른 팀원이 바꾼 줄은 거절) · 할 일 판 MCP(gxw_team_board·task·claim·done·lock·unlock). 가짜 AI로만 시험 — **실제 AI 여럿 동시 실행은 확인 전.**
+- **레이블·FB**(NOTES_fb.md): GX Works2가 실제로 준 레이블 장치는 `<프로그램>.res`의 첫 코드 덩이(컴파일된 판 — FB가 이미 펼쳐져 있음)에 있다 → `fbflat`이 그 규칙(장치에 바로 이어진 핀은 그 장치를 그대로, 상수 핀만 장치+회로, 안쪽 레이블은 범위 끝에서 아래로 M9215~·D13311~·T2047~)으로 펼쳐 `.res`와 명령마다 맞춰 본다(intel_twin FB 프로그램 7개 모두 일치 → '전체' 6025 → **5247스텝**). `.res`가 없거나 낡으면 예전 차례 추정 + notes. 실행 순서 = `Param.wpa`. 중첩 FB·VAR_IN_OUT·`inst.Pin`·전역 레이블 등. `src_steps`(인쇄본 스텝). 레이블 레코드 쓰기(손 안 댄 FB 프로그램은 .pou·.res 바이트 그대로, 고친 레이블 프로그램은 거절).
+  intel_twin 매핑의 예전 추정 이름 226개(M6000~·D10000~·T1000~)는 지움(`.bak-before-fbnames`) — 새 이름은 앱이 읽을 때 채운다.
+- gxw_app_view `open`에 hmi · io · ladder.
+- 합친 뒤 전체 시험 **433 passed, 8 skipped**(앱이 켜진 채로).
+- **실제 앱에서 HMI·SCADA 단추 확인**(같은 날, 사용자: "다시 켜서 해봐"): 앱을 다시 켜자 Factory IO가 OPC로 저절로 다시 붙었다(클라이언트 1). gxw_app_view에 `click`(보이는 화면 안의 단추를 글자로 누름 — 글자가 똑같은 것 먼저)을 더해 실제 창의 단추를 눌렀다:
+  HMI [공장 정지] → M0 꺼짐(Y41 컨베이어 꺼짐) · [공장 가동] → M0 켜짐(Y40 Emitter 켜짐) · SCADA [자동 생산](D9063) → 0 · M42 꺼짐 → 다시 누르면 1 · M42 켜짐 · HMI [자동 생산] 스위치는 M40(팀 태그 표대로 — 래더가 M40 또는 D9063으로 M42).
+  SCADA 개요의 램프·구역 단계(zone 1·2 = 10 투입·이송·가공)가 실제 값으로 보임. HMI 스위치를 1.2초 안에 두 번 누르면 두 번째가 화면 값이 늦게 와 또 켜기로 갔다(토글이 화면에 보이는 값 기준 — 확인 전). 공장 생산이 끝까지 도는지는 이번엔 안 봄.
+- **연결 화면의 표 = 연결 탭을 따른다**(같은 날, 사용자: "opc 연결 상태인데 modbus 매핑표라고 되어 있다"): OPC 태그 표가 있는 프로젝트는 OPC 탭이면 'OPC 태그' 표만(저장·자동 채우기·자동 세팅 단추 숨김), Modbus 탭이면 'Modbus 매핑 (이 프로젝트는 OPC로 붙습니다 — Modbus로 붙일 때만 씀)' 표만 — 탭을 바꾸면 다시 그림(`renderMap`의 opcView).
+  OPC 상태 줄 = 장치 태그 + 이름 태그 수 + 붙은 클라이언트 수(예전엔 이름 태그만 있으면 '태그 0개'), 태그 설명(`#oTagNote`)·도움말(`#oHelpNote`)도 OPC 태그 표가 있으면 그에 맞는 글. 격리 미리보기에서 확인.
+  QA 중 다른 탭을 열면 붙어 있던 공장 화면을 CSS로 가림(`body.qa-dock:not([data-view="ladder"]) #fioView`), embed는 가려진 화면 칸이면 붙이지 않음.
+
+## HMI · SCADA를 배치도 자리에 · OPC 자동 재연결 (2026-11-30 오후)
+- **배치도 자리의 HMI · SCADA**(사용자: "scada hmi 부분은 배치도 위치를 차지할 수 있도록", "버튼 너무 남는 공간이 많다"): hmi.js `hmiInMap` — Factory IO 화면 창 배치도 칸 머리의 [배치도 | HMI · SCADA 패널](`#fvMapSeg`) →
+  HMI 탭의 내용(같은 요소 — 처리기·편집 그대로)을 `#fvHmiSlot`으로 옮기고 배치도·흐름 목록·아이템 목록은 가린다(`#fvMapBox.hmi-in-map`, 칸 높이는 패널만큼 · 60%까지, 나머지는 Factory IO 화면). HMI 탭을 열면 제자리로. `gx_map_hmi`(다시 켜도 그대로).
+  **편집이 아니면 촘촘히**(`.hmi-compact` — 격자 자리 대신 위→아래·왼→오른 차례로 글 길이만큼, 머리글·창고 칸은 한 줄 통째). 편집하면 예전 격자. 실제 앱(intel_twin)에서 확인.
+- **OPC가 끊기면 Factory IO가 스스로 다시 붙는다**(사용자: "opc는 자주 끊어지는데 자동으로 connect되도록"): Factory IO의 OPC 클라이언트에는 auto_connect 설정이 없다(Assembly-CSharp의 설정 열쇠로 확인 — 다른 드라이버만 있음).
+  원인은 서버 쪽: Factory IO는 구독 없이 Read만 되풀이 → asyncua가 TCP가 한 번 끊기면 세션을 바로 닫고, Factory IO는 새 채널에서 예전 세션 열쇠로 Read를 보내 BadUserAccessDenied만 받으며 빨간 '!'로 남았다(앱 로그 "Received a request of type 631 without an existing session").
+  `opcua_server.patch_reconnect`(서버를 켤 때): 끊겨도 활성 세션을 남김(60초 쉬면 asyncua가 닫음) · 세션 없이 온 요청의 열쇠가 남은 세션이면 다시 잇고, 모르는 열쇠(앱을 다시 켠 경우)면 그 열쇠로 세션을 새로 만들어 받아 준다(127.0.0.1 전용).
+  tests/test_opcreconnect.py(끊긴 뒤 예전 열쇠 · 서버를 새로 띄운 뒤). **실제로**: 고친 뒤 앱을 다시 켜자 Factory IO가 CONNECT 없이 10초 안에 다시 붙음(로그에 거절 한 번 뒤 조용).
+- 같이: `runtime._step_link`가 다른 스레드가 `self.link = None`으로 바꾸는 순간 AttributeError로 **PLC 스캔 스레드가 죽었다**(앱 로그) → 지역 변수로 잡음.
+- **이어서(같은 날)**: 앱이 꺼져 있는 동안은 서버가 없어 Factory IO가 10초(ua_reconnect_timeout 기본) 만에 포기했다(로그 10061 한 번) → `fiorefresh.set_opc_reconnect` = 문서\Factory IO\auto.cfg에
+  `drivers.opc_client.ua_reconnect_timeout = 3600000`(Factory IO가 켤 때 읽음 — `opc_start`가 늘 적는다). Factory IO를 다시 켠 뒤로 **앱을 껐다 켜도 CONNECT 없이 다시 붙음**(두 번 확인, Factory IO 드라이버 화면 초록 ✔).
+- **진짜 화면이 붙지 않던 것 = 내가 넣은 확인**: embed.js `embTarget`의 `!el.offsetParent`(QA 중 다른 탭이면 가려짐)는 떠 있는 창(position: fixed)이면 늘 null → `getClientRects().length`로.
+  같이: app.py에 `_fio_pid`가 두 번 정의돼 뒤의 것(10초 기억 없이 tasklist·netstat)이 이겼다 → 뒤의 것 뺌. gxw_app_view `open: "state"` = 화면 안의 상태(EMB · 열린 창 · HMI 자리)를 글로.
+- **확인**: Factory IO를 auto.cfg 고친 뒤 다시 켠 다음부터 앱을 껐다 켜도 23초 안에 CONNECT 없이 다시 붙음(Player.log 오류 없음). Modbus와 다른 점: Modbus는 앱이 클라이언트라 앱이 다시 붙고, OPC는 Factory IO가 클라이언트라 Factory IO가 다시 붙어야 한다 — auto.cfg 줄이 없던 때 켠 Factory IO는 한 번 손으로 CONNECT.
+- **HMI 단추가 배치도 자리에서 안 눌렸다**: 누르기 처리기가 #view-hmi에만 걸려 있었다 → `hmiBindBox`(탭과 #fvHmiSlot 둘 다).
+- **FB 상자**(사용자: "gxworks2처럼 fb라도 입출력 연결점을 보여 줄 수 있도록, 펼쳤을 때 fb 부분에 옅은 색깔 차이를"): fbflat이 호출마다 핀 연결을 모아(`calls` — 인스턴스 → {fb, prog, ins: [[핀, [이어진 것]]], outs}) Loaded.fbcalls → `_project_json`의 `fbcalls`
+  → ladedit.js `fbDrawBox`: '- 입력' 표시 자리에 상자(왼쪽 = 핀에 들어가는 접점(모니터 색 그대로) · 값/상수, 오른쪽 = 코일 · 값, 위 = 인스턴스 이름, 안 = 핀 이름). 상자·제목을 누르면 본문 펼침/접힘.
+  펼치면 상자가 옅은 파랑, 본문·입력 핀 회로에 옅은 바탕(`.fb-bg`) + 끝 줄 '└ FB … 끝'. '- 입력'·'- 출력' 설명문 줄은 상자가 대신(입력 핀 회로·끝 줄은 펼쳤을 때만). intel_twin left_twoaxis0의 핀이 GX Works2 화면과 같다(two_axis_input←M320 … z_move→Y61). gxw_app_view `open: ladder_fb | fb_toggle`.
+- 같이: 런타임에서 intel_twin 공정을 돌려 본 것 — zone 5 스텝 20(3축 집기 FB)이 집는 자리에 제품이 지나간 뒤 내려가 'item detected'(XC2)를 못 받고 10초 뒤 FB 고장(내부 스텝 900, D5030 = 20). 팀 래더·장면의 타이밍 문제라 고치지 않음.
+- **그래도 빨간 '!'(14:28)** — 앱을 다시 켤 때 Factory IO가 '연결 거부(10061)'를 한 번이라도 받으면 OPC 드라이버가 오류로 멈춘다: 소켓은 다시 ESTABLISHED인데 값이 안 오간다
+  (탱크 배출 밸브 D1011을 6초 강제로 열어도 수위 D1012 그대로 — 위의 'clients 1'은 소켓 수일 뿐 확인이 못 됐다). ua_reconnect_timeout을 늘려도 소용없었다.
+  → `gxw_ladder/opcrelay.py` = 앱과 분리된 작은 프로세스가 원래 포트(4840)를 늘 쥐고, 앱의 서버는 port+1(4841, `OpcUaBridge(bind_port=)` → asyncua `socket_address`, 주소는 4840 그대로)에서 연다.
+  앱이 꺼져 있는 동안 들어온 연결은 거절하지 않고 최대 120초 붙잡았다가 서버가 뜨면 잇는다. 서버가 30분 넘게 없으면 스스로 끝. `Api._opc_relay`(opc_start가 — 이미 누가 4840을 쥐고 있으면 그대로; DETACHED · 작업(job) 벗어나기). 끄기 = 설정 opc_relay False.
+  tests/test_opcrelay.py. **실제 확인 전**: 중계가 뜬 뒤 Factory IO에서 한 번 CONNECT → 앱을 다시 켜도 값이 오가는지(탱크 밸브 시험으로 볼 것).
+- **중계(opcrelay)로는 안 됐다 → OPC 서버를 따로 도는 프로세스로(`gxw_ladder/opcstore.py`)**: 중계는 포트만 쥐어, 앱 쪽 서버가 바뀌면 Factory IO의 보안 채널이 끊겨(Player.log "The secure channel has been closed") 드라이버가 또 멈췄다(중계·test_opcrelay는 지움).
+  이제 이름 붙은 태그 프로젝트는 **OPC 저장소** 프로세스(4840, 같은 OpcUaBridge + 값만 든 VPLC)가 Factory IO를 늘 붙잡고, 앱(`OpcStoreLink`, app.opc_start)은 로컬 소켓(port+9 = 4849, JSON 줄)으로 0.05초마다 바뀐 값만 주고받는다:
+  앱 → 저장소 = 방향이 to_plc가 아닌 태그의 PLC 값, 저장소 → 앱 = Factory IO가 쓴 값(차례 번호 since). 앱이 꺼져도 저장소·Factory IO 연결은 그대로(출력은 마지막 값). 앱이 30분 안 오면 저장소가 끝남. opc_stop·앱 종료는 저장소를 끄지 않는다. 끄기 = 설정 opc_store False.
+  띄우기: CREATE_NO_WINDOW · 새 그룹 · 작업 벗어나기 · 출력 버림(처음 판은 DETACHED라 venv 중계가 진짜 python.exe를 보이는 콘솔로 띄웠다 — 사용자 화면에 터미널).
+  **확인**: 한 번 CONNECT한 뒤 앱을 껐다 켜도 Factory IO 로그에 오류 없음 · 탱크 급수 밸브를 강제로 열면 수위가 오름(8.92 → 9.80 V). tests/test_opcstore.py(가짜 Factory IO 클라이언트가 붙은 채 앱 쪽을 끊고 새로 붙여도 양쪽으로 값이 오감).
+  이 장면의 배출 밸브(D1011)는 열어도 수위가 안 내려간다(장면 쪽 — 확인 전). 시험 때 Factory IO가 DRIVER 화면이면 시뮬레이션이 멈춰 값이 안 바뀐 것처럼 보일 수 있다.
+  처음 판으로 뜬 저장소의 터미널 창(Windows Terminal, 제목 = 저장소 python 경로)은 끄지 않고 ShowWindow(SW_HIDE)로 숨겼다(끄면 Factory IO가 끊긴다). 고친 판으로 새로 띄우면 창이 생기지 않음(시험 포트에서 확인).
+
+- **intel_twin 왼쪽 집기(zone 5 스텝 20)가 서는 것 — 앱이 래더를 잘못 해석한 것은 아님(0.1초 기록으로 확인)**: zone 3이 X47(집는 자리 센서)에서 벨트(Y4F·Y51·Y52)를 바로 끄고 → zone 5가 팔레트를 X48까지 → 3축 FB가 집는 자리(X 10.00 · Y 5.50)로 가서 끝까지 내렸는데(Z 10.00) 'item detected'(XC2)가 안 와 10초 뒤 900.
+  제품이 집게 아래에 없다 = 벨트가 늦게 섰을 가능성 — 앱 쪽 신호 지연(저장소 50 ms + 잇기 50 ms + 스캔 20 ms 여러 번)이 팀 브리지(126~172 ms)보다 길었다. → 저장소·잇기 10 ms, 이 프로젝트의 scan_ms 10(매핑 백업 .bak-before-scan10). **고친 뒤 실제로 집는지는 확인 전.**
+- **ua_reconnect_timeout 1시간은 해가 됐다**: Factory IO가 다른 서버(팀 브리지)에 CONNECT해도 예전 세션 열쇠로만 다시 붙으려 해(브리지 로그 BadSessionIdInvalid → "no ActivateSession within 30s") 연결이 안 됐다 → opc_start에서 적던 것을 빼고, auto.cfg에는 기본값(10000)을 명시(Factory IO는 끌 때 config.cfg에 지금 값을 써서, 줄만 지우면 1시간이 남는다). Factory IO를 다시 켜야 적용.
+
+- **intel_twin 왼쪽 집기 — 원인 확정(GX Works2 + 팀 브리지와 견줌)**: 앱이 래더를 잘못 읽은 것이 아니라 **앱이 더 빨라서**다. 브리지(GX Simulator2 MX 호출 · 주기 p95 ~220 ms)로 돌리면
+  X47(집는 자리 센서)이 켜진 뒤 0.6초 만에 다시 꺼진다 = 벨트 정지가 늦게 닿아 제품이 센서를 지나 집게 아래까지 가고, 집게가 Z 7.72에서 'Box Detected'. 앱에서는 X47이 켜진 채(제품이 센서 자리에 섬) → 집게 아래가 비어 10초 뒤 FB 900.
+  래더가 브리지의 느림에 기대고 있다. 고칠 곳 후보: 래더(X47 뒤 벨트를 잠깐 더 돌리기) — 팀 몫 / 앱에 'GX 브리지와 같은 지연' 옵션. **아직 안 고침(사용자에게 물음).**
+- **OPC 신호 지연 옵션**(사용자: "앱에 지연 옵션 넣어줘"): 매핑의 `opc_delay_ms`(한 방향, 0~2000) → `OpcStoreLink(delay=)`가 Factory IO → PLC · PLC → Factory IO 값을 그만큼 늦게 넘긴다(차례 그대로, 큐 둘).
+  연결 화면 OPC 탭 '신호 지연 … ms [적용]'(이름 붙은 태그 프로젝트에서만 보임) → `Api.opc_delay_set`(매핑 파일에 저장, 바로 적용). `save_mapping`이 scan_ms · opc_delay_ms를 지키게 고침(예전엔 화면에서 매핑을 저장하면 scan_ms가 사라졌다).
+  intel_twin = 250 ms(팀 브리지 주기 ~220 ms). 다시 붙으면 앱이 모든 값을 다시 보내고 다시 받는다(저장소가 새로 떴을 수 있다). tests/test_opcstore.py(지연 400 ms → PLC에 0.4초 넘어 들어감).
+  **intel_twin 왼쪽 집기가 이 값으로 실제로 되는지는 확인 전**(그때 사용자가 GX Works2 + 팀 브리지로 4840을 쓰는 중).
+- **팀 브리지에서 앱으로 옮기면 Factory IO CONNECT가 "not connected"로 안 됐다**: Factory IO가 브리지에서 받은 세션 열쇠로 ActivateSession을 보내고 앱 서버가 BadSessionIdInvalid → `patch_reconnect`가 모르는 열쇠의 ActivateSession도 그 열쇠로 세션을 만들어 받아 준다(tests/test_opcreconnect.py). 저장소를 다시 띄워야 적용 — 사용자 CONNECT로 확인 전.
+
+- **intel_twin 왼쪽 집기 — 앱에서 됨**: 신호 지연 250 ms로 X47이 켜진 뒤 0.5초에 꺼지고(제품이 집게 아래로) Box Detected → FB 끝 → zone 5 완료(팔레트). 팀 브리지 ↔ 앱 전환은 **인증서**가 원인이었다(포트 아님):
+  Factory IO는 붙었던 OPC 서버의 인증서를 기억해 다른 서버에는 세션을 만들자마자 닫았다(저장소 기록: Create session → Close session, 10초마다) →
+  `Api._opc_identity`가 프로젝트 곁의 `bridge/certs/server_cert.der · server_key.pem`과 bridge.py의 uri(`urn:factory-bridge:server`)를 `data/certs/opc_identity.json`에 적고, 서버가 그 인증서·이름으로 연다(바뀌면 저장소를 다시 띄움).
+  그 뒤로 앱을 껐다 켜도 Factory IO가 그대로 붙어 있음. 저장소 기록 `data/opcstore.log`(연결·세션·거절만).
+- **PLC 시간 배율**(사용자: "4배속으로 작업해도 1배속에서 같은 결과"): 매핑 `plc_time_scale` → Runtime이 스캔마다 `plc.time_scale` → 타이머·시계 릴레이가 실제 시간 × 배율로 간다,
+  OPC 신호 지연도 ÷ 배율(`Api._opc_delay_now` — 지연은 1배속 기준의 실제 ms로 정함). 연결 화면 OPC 탭 'PLC 시간 배율 [1~4배] — Factory IO 배속과 같게' → `plc_time_scale_set`. tests/test_timescale.py.
+  남는 차이: 스캔 10 ms(4배속이면 공장 시간 40 ms) · Factory IO 자기 갱신 주기. **4배속으로 실제 돌려 본 것은 아직.**
+- **4배속 시험(Factory IO 4× + PLC 시간 배율 4 + 지연 250 ms)**: 제품이 모두 불량으로 빠졌다(왼쪽 NG 2 · 오른쪽 NG 1, 양품 0) — 비전 값처럼 잠깐만 켜지는 센서 값을 놓친다. Factory IO의 OPC 갱신 주기(실제 ~30~60 ms)는 배속을 따라 빨라지지 않아, 4배속이면 부품이 센서 앞에 있는 시간이 ¼이라 갱신 사이로 빠진다. 배율 옵션은 타이머만 맞춘다 — 이 장면은 4배속에서 같은 결과가 안 난다.
+
+- **4배속 불량의 진짜 원인(기록으로 확인 — 위의 "비전 값을 놓친다"는 틀린 짐작)**: 비전 값은 4배속에서도 0.3초씩 보여 제대로 담긴다. 걸리는 것은 **무게 판정**: zone 3 스텝 60이 T350(공장 시간 2초 = 4배속에서 실제 0.5초)이 끝나는 순간 저울 값(D1020)이 범위 안인지 본다. 저울 값은 제품이 올라오는 동안 크게 흔들리다 가라앉는데, Factory IO의 갱신 간격(실제 ~40 ms)과 앱 지연은 배속을 따라 줄지 않아 4배속에서는 공장 시간으로 ~0.4초 늦게(1배속 ~0.3초) 보인다 → 가라앉은 값이 판정 직전(0.13초 전)에 겨우 닿거나 못 닿아 불량. 통과한 한 번도 아슬아슬. 2배속이면 여유가 더 있다(확인 전).
+
+- **창고 쪽 엎어짐도 지연 때문**: 크레인 FB(zone 7 stacker)는 움직임을 지시하고 0.5초(T2015) 뒤 Moving Z(X103)가 꺼졌는지로 끝을 본다 — 지연 250 ms × 2 + Factory IO 갱신이면 왕복 ~0.54초라 움직이기 시작한 신호가 오기 전에 "끝났다"로 읽고 다음 스텝으로(팔레트가 엎어지고 D700 900 · 원인 3 크레인 에러 · 스텝 70). 왼쪽 집기는 늦어야(≥ 0.5초) 되고 크레인은 왕복 0.5초 안이어야 된다 → intel_twin 지연 **180 ms**(왕복 ~0.4초, GX 브리지와 비슷). 180 ms로 5분: 입고 2장 더(D905 2 → 4), 크레인·집기 고장 없음.
+
+- **오늘 만든 AI 도구 · 다음에 만들 도구 · 진단 스크립트 정리 = `docs/ai_tools_2026-11-30.md`**, 스크립트는 `tools/diag/`(앱의 조작 창구 · OPC 저장소에 붙음). 다음 AI는 거기 4절(다음에 만들 도구)부터.

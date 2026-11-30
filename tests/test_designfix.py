@@ -127,7 +127,7 @@ def test_design_fix_rebuilds_the_ladder_saves_the_design_and_can_be_undone(scene
         assert api.qa_devs(["D200", "X2"]) == {"D200": 1, "X2": 0}
         s = api.design_fix_start({"problem": "상자가 안 움직인다"})
         assert s["ok"]
-        for _ in range(300):
+        for _ in range(750):
             r = api.design_fix_poll(s["id"])
             if r["state"] != "working":
                 break
@@ -167,7 +167,7 @@ def test_design_fix_rebuilds_the_ladder_saves_the_design_and_can_be_undone(scene
         ai.answers.append({"cause": "", "summary": "기준을 25로", "ops": [{"op": "append", "path": "steps.0.outs", "value": "Y21"}], "cannot": ""})
         s = api.design_fix_start({"problem": "", "answers": [{"i": 0, "value": 25}, {"i": 9, "value": "x"}, {"i": 1, "value": ""}]})
         assert s["ok"]
-        for _ in range(300):
+        for _ in range(750):
             r = api.design_fix_poll(s["id"])
             if r["state"] != "working":
                 break

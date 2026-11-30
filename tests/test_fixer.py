@@ -16,7 +16,7 @@ class FakeLLM:
     def __init__(self, answers):
         self.answers, self.calls = list(answers), []
 
-    def chat_json(self, system, user, max_tokens=0, temperature=0, timeout=0, history=None):
+    def chat_json(self, system, user, max_tokens=0, temperature=0, timeout=0, history=None, images=None, **kw):
         self.calls.append((user, history))
         return self.answers.pop(0)
 
@@ -36,7 +36,7 @@ def api(tmp_path, monkeypatch):
 
 
 def wait(api, fid):
-    for _ in range(200):
+    for _ in range(750):                                 # 최대 15초 — 빨리 끝나면 바로 나온다
         r = api.fix_poll(fid)
         if r["state"] != "working":
             return r

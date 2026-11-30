@@ -39,6 +39,7 @@ from gxw_ladder.plc import unsupported
 from gxw_ladder.ladder import build_ladder, kind, layout_rung, render_ascii, split_rungs, step_numbers
 from gxw_ladder.ladedit import ConvertError, compile_segments, grid_from_layout
 from gxw_ladder.runtime import FactoryIOLink, Runtime, ServerLink, auto_mapping, load_mapping
+from gxw_ladder import sceneguard
 
 import aicli
 import keystore
@@ -109,6 +110,8 @@ DEFAULTS = {
     "scene_install_ok": True,                   # 장면 파일에 설비를 넣는 것을 원본에도 허용 — 사본을 Factory IO 2.5.10에서 열어 확인했다(자리는 정수). 넣은 뒤 못 열면 scene_open_check가 백업으로 되돌린다
     "fio_audio": False,                         # Factory IO 소리 — 기본 끔(사용자: "audio는 끔 상태를 기본으로"), 새로 고침할 때마다 auto.cfg에 적는다
     "fio_speed": 4,                             # Factory IO 재생 배속(1~4) — 사용자: "기본은 4배속으로"
+    "scene_edit": "ask",                        # 앱이 스스로 장면 파일을 고치는 일(위 카메라·제어 태그 잇기·드라이버 바꾸기): ask(장면마다 한 번 묻기) | auto(묻지 않고) | never(안 함)
+    "scene_edit_ok": {},                        # ask일 때 장면마다의 대답 {정규화한 경로: true|false}
     "fio_cam_first": 0,                         # 저장된 카메라의 첫 번호 — 0이 맞다(사용자 PC의 두 화면으로 확인: 5를 보내면 파일의 여섯째 카메라). 예전 열쇠 fio_cam_base(1로 잘못 맞춰 둔 값)는 버린다
     "fix_auto": False,                          # 문제 고치기: AI의 수정안을 확인 없이 바로 적용(기본은 확인 후 적용)
     "ai_enabled": False,                        # AI 도우미(질문 창) — 이 앱은 조작·제어 도구라 기본은 숨김
@@ -131,7 +134,8 @@ DEFAULTS = {
     # AI 조작 창구 (이 PC 안에서만 열리는 MCP 서버 — mcp_server.py)
     "mcp_level": "off",                         # off | read(보기만) | setup(파일·매핑·연결·설정) | control(RUN·장치 쓰기·프로그램 고치기까지)
     "mcp_port": 8770,
-    "ai_team": [],                              # AI 팀 모드의 팀원 [{name, role lead|worker, scope, control}] — 비면 aiteam.DEFAULT_MEMBERS
+    "ai_team": [],                              # AI 팀 모드의 팀원 [{name, role coord|worker, scope(잘 맞는 범위)}] — 비면 aiteam.DEFAULT_MEMBERS
+    "ai_team_max": 4,                           # AI 팀이 동시에 돌리는 AI 최대 수(모자라면 도우미를 더 띄운다)
     # 업데이트 (GitHub inpusanstation-code/gxw-projector main)
     "update_auto": True,                        # 켤 때·창으로 돌아올 때·30분마다 확인
     "update_interval_min": 30,
@@ -177,6 +181,7 @@ class Api:
     def __init__(self):
         self._window = None
         self._settings = Settings()
+        sceneguard.configure(DATA)                   # 앱이 장면 파일을 고친 기록(data/scene_edits.log)
         self._stops = {}         # 질문 id → threading.Event (멈춤)
         self._jsq, self._jsq_cv, self._jsq_thread = collections.deque(), threading.Condition(), None   # 화면 호출 줄 (_js)
         llm.OLLAMA_SWITCHED = lambda url: self._settings.update(ollama_url=url)
@@ -343,10 +348,11 @@ class Api:
         scene = self._rt.mapping.get("scene") or ""
         if want_mb and scene and Path(scene).is_file():
             if had_scene or not fio.get("guess"):
-                w = self.scene_wire_controls(scene)
+                w = self.scene_wire_controls(scene, auto=True)
                 added = w.get("added") or []
                 step("제어 태그 잇기 (실행 · 카메라)", w.get("ok"),
-                     (f"{len(added)}개를 장면 파일에 이었습니다 — Factory IO가 장면을 다시 열어야 적용됩니다" if added else "이미 이어져 있습니다") if w.get("ok") else w.get("error"))
+                     (f"{len(added)}개를 장면 파일에 이었습니다 — Factory IO가 장면을 다시 열어야 적용됩니다" if added else
+                      "장면 파일은 고치지 않았습니다(설정 → Factory IO 장면 파일에서 허락하면 이어 줍니다)" if w.get("skipped") else "이미 이어져 있습니다") if w.get("ok") else w.get("error"))
                 if w.get("ok") and added:                    # 장면을 다시 열어야 한다 → 화면이 이어서 [Factory IO 새로 고침](다시 열기 → 연결 → 실행)을 돌린다
                     self.plc_run(True)
                     self._settings.update(open_autoconnect=mode)
@@ -386,7 +392,8 @@ class Api:
                 if note:
                     step(f"재생 배속 ({self._settings.get().get('fio_speed', 4)}배)", note.startswith("배속 "), note)
         self._settings.update(open_autoconnect=mode)        # 다음에 이 파일을 열면 같은 방식으로 바로 연결
-        return {"ok": True, "steps": steps, "all": all(x["ok"] for x in steps), "project": self._project_json(), "settings": self._settings.get()}
+        return {"ok": True, "steps": steps, "all": all(x["ok"] for x in steps), "project": self._project_json(), "settings": self._settings.get(),
+                "scene_ask": self._scene_ask_payload(scene)}
 
     def _bump_ui(self):
         self._ui_rev += 1
@@ -397,8 +404,8 @@ class Api:
         if s.get("mcp_level", "off") == "off":
             self._mcp.stop()
             self._mcp.error = ""
-        elif not self._mcp.httpd or self._mcp.port != int(s.get("mcp_port") or 8770):
-            self._mcp.start(int(s.get("mcp_port") or 8770))
+        elif not self._mcp.httpd or mcp_server.want_port(s) not in (0, self._mcp.port):
+            self._mcp.start(mcp_server.want_port(s))
 
     def mcp_info(self, new_token=False):
         """설정 창에 보여 줄 것: 켜졌는지·주소·토큰·등록 명령·최근에 AI가 부른 기록"""
@@ -727,6 +734,16 @@ class Api:
         sc, server = sv.get("scene"), sv.get("server")
         ctl = factoryio.controls(sc)
         self._fio_ctl = {"server": server, "ctl": ctl, "scene": (sc or {}).get("path") or ""}
+        # OPC UA로 붙는 프로젝트(매핑의 opc_tags — 장면의 드라이버가 OPC Client DA/UA): 이 단추들은 Modbus 제어 태그로만 움직여서 여기서는 못 쓴다.
+        # 예전엔 'Modbus 서버가 응답하지 않습니다 — CONNECT'만 보여 연결이 끊긴 것처럼 보였다(사용자: "이건 왜 이런 건가 연결된 거 같은데")
+        if not server and self._rt and self._rt.mapping.get("opc_tags"):
+            st = self._opc.status() if self._opc else {}
+            n = st.get("clients")
+            conn = (f"Factory IO가 OPC UA로 붙어 있습니다(클라이언트 {n})" if n else "OPC UA 서버는 켜져 있지만 Factory IO가 아직 붙지 않았습니다") if st.get("running") else "OPC UA 서버가 꺼져 있습니다"
+            why = (f"{conn}. 이 장면은 OPC로 연결하는 장면이라 실행·일시정지·카메라 단추(Modbus 제어 태그)는 쓸 수 없습니다 — "
+                   "Factory IO 창에서 직접 ▶ · ⏸를 누르세요(래더·설비 값은 OPC로 정상으로 오갑니다)")
+            return {"ok": True, "controls": [], "why": why, "opc": True, "scene": (sc or {}).get("name"), "scene_path": (sc or {}).get("path"),
+                    "scene_guess": bool(sv.get("scene_guess")), "state": None}
         why = ("" if server else "Factory IO의 Modbus 서버가 응답하지 않습니다 — FILE → DRIVERS → Modbus TCP/IP Server → CONNECT") or \
               ("" if sc else "장면 파일을 찾지 못했습니다") or \
               ("" if any(k in ctl for k in ("run", "pause", "reset", "camera")) else
@@ -879,6 +896,9 @@ class Api:
         from gxw_ladder import factoryio
         c = self._fio_ctl
         x = (c or {}).get("ctl", {}).get(action) if action in ("run", "pause", "reset", "camera") else None
+        if c and not c.get("server") and self._rt and self._rt.mapping.get("opc_tags"):
+            # OPC로 붙는 장면 — 제어 태그는 Modbus에만 있어 못 쓴다. 실패로 띄우지 않는다(QA 머리의 빨간 '응답하지 않습니다'가 연결이 끊긴 것처럼 보였다)
+            return {"ok": True, "skipped": True, "note": "OPC로 붙는 장면이라 앱이 ▶·⏸를 누를 수 없습니다 — Factory IO에서 직접"}
         if c and not c.get("server"):
             return {"ok": False, "error": "Factory IO가 아직 응답하지 않습니다 (켜지는 중이거나 Modbus 서버가 꺼져 있음) — 붙으면 앱이 다시 합니다"}
         if not x or not c["server"]:
@@ -1046,6 +1066,9 @@ class Api:
             return []
         scene = self._rt.mapping.get("scene") or ""
         if not scene or not Path(scene).is_file():
+            return []
+        if self._rt.mapping.get("opc_tags"):
+            # OPC로 붙는 장면: 태그는 Modbus 칸이 아니라 OPC 항목에 이어져 있어 read_scene은 주소를 하나도 못 본다 → 이 검사는 Modbus 표를 통째로 지웠다(2026-11-30 intel_twin)
             return []
         try:
             sc = factoryio.read_scene(scene)
@@ -1368,13 +1391,34 @@ class Api:
         except Exception:  # noqa: BLE001
             pass
         need_reopen, wscene = False, (self._rt.mapping.get("scene") or "")
+        opc = bool(self._rt.mapping.get("opc_tags"))
+        if opc:
+            # OPC로 붙는 프로젝트(다른 브리지에 맞춘 장면): Modbus로 붙지 않고, 남의 장면 파일에 카메라·제어 태그를 넣지 않는다.
+            # 예전엔 여기서 Modbus 연결을 시도해 2초마다 다시 붙는 링크가 남았고, QA 머리에 'DRIVERS → Modbus … CONNECT … 연결이 끊겼습니다'가 떴다(Factory IO는 OPC로 잘 붙어 있었다)
+            if self._rt.link:
+                self.fio_disconnect()
+            st = self._opc.status() if self._opc else {}
+            if not st.get("running"):
+                st = (self.opc_start().get("opc") or {})
+            n = st.get("clients")
+            steps.append({"what": "Factory IO 연결 (OPC UA)", "ok": bool(st.get("running") and n),
+                          "note": f"{st.get('endpoint', '')} · 붙은 클라이언트 {n}" if n else
+                          "OPC UA 서버는 켜져 있습니다 — Factory IO에서 DRIVERS → OPC Client DA/UA → CONNECT" if st.get("running") else "OPC UA 서버를 켜지 못했습니다"})
+            self._rt.running = True
+            steps.append({"what": "PLC RUN", "ok": True, "note": ""})
+            steps.append({"what": "Factory IO 실행(▶)", "ok": True, "note": "OPC로 붙는 장면이라 앱이 ▶를 누를 수 없습니다 — Factory IO에서 직접"})
+            self._qa_run_bad, self._qa_run_try = False, time.time()
+            self._qa_seen, self._qa_far = {}, {}
+            self._track_on, self._tracker = True, None
+            scene, why = self._design()
+            return {"ok": True, "steps": steps, "design": bool(scene), "why": "" if scene else why, "need_reopen": False, "scene": wscene}
         if wscene and Path(wscene).is_file():
-            made = self._ensure_top_cams(wscene)              # 위 카메라가 없는 장면이면 QA를 켜는 김에 만든다(묻지 않는다)
+            made = self._ensure_top_cams(wscene)              # 위 카메라가 없는 장면이면 QA를 켜는 김에 만든다 — 설정 scene_edit이 허락할 때만(ask면 화면이 물은 뒤)
             if made:
                 need_reopen = True
                 steps.append({"what": "설비 위 카메라 만들기", "ok": True, "note": f"{made}대를 장면 파일에 넣었습니다 — Factory IO가 장면을 다시 엽니다"})
         if wscene and Path(wscene).is_file():                # 제어 태그(실행·카메라·배속)가 안 이어져 있으면 여기서도 이어 준다 — QA를 바로 켜도 카메라가 따라가게
-            w = self.scene_wire_controls(wscene)
+            w = self.scene_wire_controls(wscene, auto=True)
             if w.get("ok") and w.get("added"):
                 need_reopen = True
                 steps.append({"what": "제어 태그 잇기 (실행 · 카메라)", "ok": True, "note": f"{len(w['added'])}개를 장면 파일에 이었습니다 — Factory IO가 장면을 다시 엽니다"})
@@ -1396,14 +1440,15 @@ class Api:
             r = self.fio_control("run", True)
         except Exception as e:  # noqa: BLE001
             r = {"ok": False, "error": f"{type(e).__name__}: {e}"}
-        steps.append({"what": "Factory IO 실행(▶)", "ok": bool(r.get("ok")), "note": "" if r.get("ok") else (r.get("error") or "") + " — Factory IO에서 ▶를 직접 누르세요"})
+        steps.append({"what": "Factory IO 실행(▶)", "ok": bool(r.get("ok")), "note": r.get("note") or "" if r.get("ok") else (r.get("error") or "") + " — Factory IO에서 ▶를 직접 누르세요"})
         self._qa_run_bad, self._qa_run_try = not r.get("ok"), time.time()
         self._qa_seen, self._qa_far = {}, {}
         self._track_on, self._tracker = True, None            # 아이템 추적(itemtrack) — qa_state가 설계에 맞춰 만든다
         if auto and getattr(self, "_agent_hold", 0) <= time.time():  # qa_auto_setup일 때만 — 아니면 투입 방식(M998)도 하던 그대로. 밖의 AI가 조작 중이면 투입 방식(M998)은 그대로 — 새로 고침 뒤 QA가 다시 켜지며 연속 투입을 꺼 공장이 섰다(2026-11-23)
             self.qa_feed(False)                              # QA는 '한 번에 하나씩 보내는 시험'부터 (성공하면 화면이 연속 투입으로 넘긴다)
         scene, why = self._design()
-        return {"ok": True, "steps": steps, "design": bool(scene), "why": "" if scene else why, "need_reopen": need_reopen, "scene": wscene}
+        return {"ok": True, "steps": steps, "design": bool(scene), "why": "" if scene else why, "need_reopen": need_reopen, "scene": wscene,
+                "scene_ask": self._scene_ask_payload(wscene)}
 
     # ---------- 설비 창: 설비 하나의 옵션 전부 + 이어진 센서·설비 ----------
     def _part_ctx(self):
@@ -1757,25 +1802,30 @@ class Api:
             a.halt()
         return {"ok": True}
 
-    # ---------- AI 팀 모드(aiteam.py): 지휘 1 + 작업 팀원 N ----------
+    # ---------- AI 팀 모드(aiteam.py): 요청마다 일 하나 · 여럿이 동시에 · 자리 잠금으로 부딪치지 않게 ----------
     def team_info(self):
         import aiteam
-        cur = aiteam.clean_members(self._settings.get().get("ai_team") or [])
-        return {"ok": True, "members": cur, "default": aiteam.DEFAULT_MEMBERS, "user": aiteam.USER}
+        s = self._settings.get()
+        cur = aiteam.clean_members(s.get("ai_team") or [])
+        return {"ok": True, "members": cur, "default": aiteam.DEFAULT_MEMBERS, "user": aiteam.USER, "any": aiteam.ANY,
+                "max": aiteam.clean_max(s.get("ai_team_max"))}
 
-    def team_save(self, members):
+    def team_save(self, req):
+        """req = 팀원 목록 또는 {members, max}"""
         import aiteam
+        members, mx = (req.get("members"), req.get("max")) if isinstance(req, dict) else (req, None)
         cur = aiteam.clean_members(members)
         why = aiteam.check_members(cur)
         if why:
             return {"ok": False, "error": why}
+        mx = aiteam.clean_max(mx if mx is not None else self._settings.get().get("ai_team_max"))
         team = getattr(self, "_team", None)
         if team is not None and team.any_running():
-            return {"ok": False, "error": "팀이 일하는 중에는 바꿀 수 없습니다 — 팀을 멈춘 뒤 바꾸세요"}
-        self._settings.update(ai_team=cur)
+            return {"ok": False, "error": "팀이 일하는 중에는 바꿀 수 없습니다 — 일을 마친 뒤(또는 멈춘 뒤) 바꾸세요"}
+        self._settings.update(ai_team=cur, ai_team_max=mx)
         if team is not None:
-            team.members = cur
-        return {"ok": True, "members": cur}
+            team.members, team.max_parallel = cur, mx
+        return {"ok": True, "members": cur, "max": mx}
 
     def _team_agent(self, team, m, task, role):
         """팀원 한 명의 AI — 구독 Claude Code(qaagent) 또는 API 키 AI(apiagent). 둘 다 팀원 이름으로 창구를 부른다"""
@@ -1793,13 +1843,14 @@ class Api:
         why = aiteam.check_members(members)
         if why:
             return None, why
+        mx = aiteam.clean_max(self._settings.get().get("ai_team_max"))
         if team is None:
-            team = self._team = aiteam.Team(self, members, self._team_agent, base=Path(__file__).resolve().parent)
+            team = self._team = aiteam.Team(self, members, self._team_agent, base=Path(__file__).resolve().parent, max_parallel=mx)
         elif not team.any_running():
-            team.members = members                            # 설정에서 바꾼 팀원(이름·범위·권한)을 다음 일부터
+            team.members, team.max_parallel = members, mx     # 설정에서 바꾼 팀원(이름·범위)·동시 수를 다음 일부터
         mcp = getattr(self, "_mcp", None)
         if mcp is not None and not mcp.httpd:
-            if not mcp.start(int(self._settings.get().get("mcp_port") or 8770)):
+            if not mcp.start(mcp_server.want_port(self._settings.get())):
                 return None, mcp.error or "AI 조작 창구를 열지 못했습니다"
         return team, ""
 
@@ -1836,14 +1887,12 @@ class Api:
         return {"ok": True, "team": team.view(since) if team is not None else None}
 
     def team_stop(self, name=""):
-        """팀 전체(이름 없음) 또는 그 팀원 한 명을 멈춘다"""
+        """팀 전체(이름 없음) · 그 팀원 한 명(이름) · 그 일 하나('#12')를 멈춘다"""
         team = getattr(self, "_team", None)
         if team is None:
             return {"ok": True}
         if name:
-            a = team.agents.get(str(name))
-            if a:
-                a.halt()
+            team.stop_one(str(name))
         else:
             team.stop()
         return {"ok": True}
@@ -2030,7 +2079,10 @@ class Api:
             except Exception:  # noqa: BLE001
                 return default
 
-        out = {"ok": True, "run": bool(self._rt.running), "linked": bool(self._rt.link and self._rt.link.connected), "design": False, "why": "", "lines": [], "emitters": [], "m0": False}
+        linked = bool(self._rt.link and self._rt.link.connected)
+        if not linked and self._rt.mapping.get("opc_tags") and self._opc:      # OPC로 붙는 프로젝트: Factory IO가 OPC 서버에 붙어 있으면 연결됨
+            linked = bool((self._opc.status() or {}).get("clients"))
+        out = {"ok": True, "run": bool(self._rt.running), "linked": linked, "design": False, "why": "", "lines": [], "emitters": [], "m0": False}
         # QA를 켤 때 Factory IO가 아직 안 떠 있어 ▶를 못 눌렀으면(그 순간의 결과) — 붙은 뒤 5초에 한 번 다시 해 보고, 되면 그 알림을 거둔다
         # (사용자: "연결된거 같은데 이러는데" — 앱을 다시 켠 직후 QA가 먼저 켜져 '제어 태그가 이어져 있지 않음'이 남아 있었다)
         if getattr(self, "_qa_run_bad", False) and out["linked"] and time.time() - getattr(self, "_qa_run_try", 0.0) >= 5:
@@ -3492,14 +3544,21 @@ class Api:
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
         return pace.plan(self._pace_meter().rows(), est, st, ts)
 
-    def pace_apply(self, interval=None):
-        """원료 Emitter의 간격을 병목에 맞춰(또는 준 값으로) 장면 파일에 넣는다 — Factory IO는 다시 열어야 먹는다(화면이 새로 고침)"""
+    def pace_apply(self, interval=None, auto=False):
+        """원료 Emitter의 간격을 병목에 맞춰(또는 준 값으로) 장면 파일에 넣는다 — Factory IO는 다시 열어야 먹는다(화면이 새로 고침).
+        auto = QA가 스스로 맞추는 것(qaPaceAuto) → 설정 scene_edit을 따른다(ask면 고치지 않고 묻는다)."""
         import pace
         from gxw_ladder import factoryio
         p = self.pace_info()
         if not p.get("ok"):
             return p
         ctx = self._part_ctx()
+        if auto and ctx:
+            allow = self._scene_auto(ctx["scene"], "pace")
+            if allow != "yes":
+                if allow == "ask":
+                    self._scene_ask_add(ctx["scene"], "pace")
+                return {"ok": False, "skipped": allow, "scene_ask": self._scene_ask_payload(ctx["scene"])}
         import matflow as _mf
         st = _mf.mark_locked(factoryio.read_settings(ctx["scene"]), DATA, ctx["scene"])
         if interval:
@@ -3728,7 +3787,7 @@ class Api:
         b = Path(str(backup or ""))
         if backup and b.is_file() and b.name.startswith(Path(path).name + ".bak-"):
             try:
-                Path(path).write_bytes(b.read_bytes())
+                sceneguard.write_bytes(path, b.read_bytes(), "restore", "Factory IO가 열지 못해 백업으로")
                 restored = True
                 self._qa_cache = self._part_cache = self._need_cache = self._missing_cache = None
                 self._heal_scene()                           # 매핑·설계에 남은 새 장치를 치운다
@@ -4178,7 +4237,18 @@ class Api:
         """Factory IO 새로 고침: 장면 다시 열기 → Modbus 서버 → 앱 연결 → 실행 → 확인(fiorefresh.py). req = {path, reopen}. 화면은 fio_refresh_poll로 묻는다."""
         if self._refresh and self._refresh.state == "running":
             return {"ok": False, "error": "새로 고침이 이미 돌고 있습니다"}
-        self._refresh = fiorefresh.Refresh(self, req if isinstance(req, dict) else {})
+        req = req if isinstance(req, dict) else {}
+        path = str(req.get("path") or ((self._rt.mapping.get("scene") or "") if self._rt else "") or self._ctl_scene or "")
+        if req.get("reopen", True) is not False and path and self._scene_auto(path, "driver") == "ask":
+            from gxw_ladder import factoryio
+            try:
+                drv = factoryio.read_scene(path)["modbus_server"]
+            except Exception:  # noqa: BLE001
+                drv = True
+            if not drv:                                      # 드라이버를 바꿔야 하는데 아직 물어보지 않았다 → 화면이 묻고(sceneedit.js) 다시 부른다
+                self._scene_ask_add(path, "driver")
+                return {"ok": False, "scene_ask": self._scene_ask_payload(path), "retry": {"reopen": req.get("reopen", True), "path": path}}
+        self._refresh = fiorefresh.Refresh(self, req)
         self._refresh.start()
         return {"ok": True, "refresh": self._refresh.view()}
 
@@ -4254,6 +4324,96 @@ class Api:
             return {"ok": True, "cancel": True}
         return self.scene_info(r[0] if isinstance(r, (list, tuple)) else r, True)
 
+    # ---------- 앱이 스스로 장면 파일을 고치는 일 — 허락(설정 scene_edit)과 기록(gxw_ladder.sceneguard) ----------
+    # (2026-11-30: 다른 사람의 OPC 장면을 열어 QA를 켜자 앱이 묻지 않고 위 카메라 110대 · Modbus 제어 태그를 넣었다)
+    SCENE_KINDS = {"cams": "설비 위 카메라(TOP …)를 장면에 넣기", "wire": "Factory IO 제어 태그(실행·일시정지·리셋·카메라·배속)를 Modbus 서버 칸에 잇기",
+                   "driver": "장면의 드라이버를 Modbus TCP/IP Server로 바꾸기", "pace": "QA 중 원료 Emitter의 내보내는 간격을 병목에 맞추기"}
+
+    def _scene_auto(self, path, kind="") -> str:
+        """앱이 묻지 않고 이 장면 파일을 고쳐도 되는가 → 'yes' | 'no' | 'ask'(설정이 ask이고 이 장면에는 아직 대답이 없음).
+        OPC로 붙는 프로젝트의 장면 · 지금 드라이버가 Modbus 서버도 '없음'도 아닌 장면(다른 드라이버로 저장된 장면) · Factory IO 기본 장면은 늘 'no'."""
+        from gxw_ladder import factoryio
+        p = str(path or "")
+        if not p or not Path(p).is_file() or sceneguard.is_stock(p):
+            return "no"
+        m = (self._rt.mapping if getattr(self, "_rt", None) else None) or {}
+        if m.get("opc_tags") and fiorefresh.same_file(m.get("scene") or "", p):
+            return "no"
+        try:
+            sc = factoryio.read_scene(p)
+        except Exception:  # noqa: BLE001
+            return "no"
+        if not sc.get("modbus_server") and sc.get("driver") not in ("", "없음"):
+            return "no"
+        st = self._settings.get()
+        mode = str(st.get("scene_edit") or "ask")
+        if mode == "never":
+            return "no"
+        if mode == "auto":
+            return "yes"
+        ok = (st.get("scene_edit_ok") or {}).get(sceneguard._key(p))
+        return "yes" if ok is True else "no" if ok is False else "ask"
+
+    def _scene_ask_add(self, path, kind):
+        self.__dict__.setdefault("_scene_pending", {}).setdefault(sceneguard._key(path), {"path": str(path), "kinds": set()})["kinds"].add(kind)
+
+    def _scene_ask_payload(self, path):
+        """화면이 물을 글(설정이 ask이고 앱이 하려던 고침이 있을 때만) → {path, name, kinds, items[]} | None"""
+        if not path:
+            return None
+        e = (self.__dict__.get("_scene_pending") or {}).get(sceneguard._key(path))
+        if not e or not e["kinds"] or self._scene_auto(path) != "ask":
+            return None
+        ks = [k for k in ("driver", "wire", "cams", "pace") if k in e["kinds"]]
+        return {"path": e["path"], "name": Path(e["path"]).name, "kinds": ks, "items": [self.SCENE_KINDS[k] for k in ks]}
+
+    def scene_edit_answer(self, path, yes=True):
+        """ask 설정에서 그 장면에 대한 대답을 기억한다(장면마다 한 번)"""
+        st = self._settings.get()
+        d = dict(st.get("scene_edit_ok") or {})
+        d[sceneguard._key(path)] = bool(yes)
+        self._settings.update(scene_edit_ok=d)
+        if not yes:
+            (self.__dict__.get("_scene_pending") or {}).pop(sceneguard._key(path), None)
+        return {"ok": True, "yes": bool(yes)}
+
+    def scene_edit_forget(self):
+        """장면마다 한 대답을 모두 지운다 — 다음에 다시 묻는다"""
+        self._settings.update(scene_edit_ok={})
+        return {"ok": True}
+
+    def scene_auto_apply(self, path=None):
+        """허락을 받은 뒤 앱이 미뤄 둔 고침(제어 태그 잇기 · 위 카메라)을 한다 → {ok, done[], need_reopen}. 드라이버 바꾸기는 다음 새로 고침이 한다."""
+        path = str(path or ((self._rt.mapping.get("scene") or "") if self._rt else ""))
+        if self._scene_auto(path) != "yes":
+            return {"ok": False, "error": "이 장면은 앱이 고치지 않게 되어 있습니다(설정 → Factory IO 장면 파일)"}
+        e = (self.__dict__.get("_scene_pending") or {}).pop(sceneguard._key(path), None) or {"kinds": {"wire", "cams"}}
+        done = []
+        if "wire" in e["kinds"]:
+            w = self.scene_wire_controls(path, auto=True)
+            if w.get("added"):
+                done.append(f"제어 태그 {len(w['added'])}개")
+        if "cams" in e["kinds"]:
+            self.__dict__.setdefault("_top_tried", set()).discard(path)
+            n = self._ensure_top_cams(path)
+            if n:
+                done.append(f"설비 위 카메라 {n}대")
+        return {"ok": True, "done": done, "need_reopen": bool(done), "path": path}
+
+    def scene_edits(self, path=None, limit=60):
+        """앱이 장면 파일을 고친 기록(최근 것 먼저) — 설정 창의 목록"""
+        return {"ok": True, "edits": sceneguard.recent(int(limit or 60), path or None)}
+
+    def scene_edit_undo(self, entry_id):
+        """그 고침 전(그 세션의 첫 고침 전)으로 장면 파일을 되돌린다 — 지금 모습도 백업으로 남긴다. Factory IO는 다시 열어야 본다."""
+        try:
+            r = sceneguard.restore(str(entry_id))
+        except (ValueError, OSError) as e:
+            return {"ok": False, "error": str(e)}
+        self._qa_cache = self._part_cache = None
+        self._fio_ctl = None
+        return {"ok": True, **r}
+
     def _ensure_top_cams(self, path) -> int:
         """장면 파일에 '설비 위 카메라'(TOP …)가 하나도 없으면 묻지 않고 만들어 넣는다(제어 태그도 같이 잇는다) → 넣은 수(있었거나 못 넣었으면 0).
         (사용자: "factoryio 파일 로드할 때 설비 위에 카메라부터 생성하고 시작해 그냥") 백업은 add_top_cameras가 남긴다. 같은 파일을 한 세션에 두 번 시도하지 않는다.
@@ -4263,20 +4423,30 @@ class Api:
         tried = self.__dict__.setdefault("_top_tried", set())
         if not p or not p.lower().endswith(".factoryio") or not Path(p).is_file() or p in tried:
             return 0
-        tried.add(p)
         try:
             cams = [str(c.get("name") or "") for c in factoryio.read_layout(p).get("cameras") or []]
-            if any(n.startswith(factoryio.TOP_PREFIX) for n in cams):            # 이미 있다(촘촘한 흐름 카메라 TOP F…는 배치도 줄의 [카메라 촘촘히]로 — 묻지 않고 다시 만들지는 않는다)
-                return 0
-            try:
-                factoryio.wire_controls(p)                    # 카메라 태그가 안 이어져 있으면 같이(카메라를 바꾸려면 이 태그가 있어야 한다)
-            except Exception:  # noqa: BLE001
-                pass
-            try:
-                seg = self._item_segments(p)                  # 설계가 이미 있으면 아이템이 지나는 구간 카메라도
-            except Exception:  # noqa: BLE001
-                seg = None
-            return int(factoryio.add_top_cameras(p, segments=seg).get("added") or 0)
+        except Exception:  # noqa: BLE001
+            return 0
+        if any(n.startswith(factoryio.TOP_PREFIX) for n in cams):                # 이미 있다(촘촘한 흐름 카메라 TOP F…는 배치도 줄의 [카메라 촘촘히]로 — 묻지 않고 다시 만들지는 않는다)
+            tried.add(p)
+            return 0
+        allow = self._scene_auto(p, "cams")                  # 설정 scene_edit: ask면 화면이 물은 뒤(scene_auto_apply), never·OPC 장면이면 안 넣는다
+        if allow != "yes":
+            if allow == "ask":
+                self._scene_ask_add(p, "cams")
+            return 0
+        tried.add(p)
+        try:
+            with sceneguard.actor("auto"):
+                try:
+                    factoryio.wire_controls(p)                # 카메라 태그가 안 이어져 있으면 같이(카메라를 바꾸려면 이 태그가 있어야 한다)
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    seg = self._item_segments(p)              # 설계가 이미 있으면 아이템이 지나는 구간 카메라도
+                except Exception:  # noqa: BLE001
+                    seg = None
+                return int(factoryio.add_top_cameras(p, segments=seg).get("added") or 0)
         except Exception:  # noqa: BLE001 — 못 넣어도 장면을 여는 일은 계속한다
             return 0
 
@@ -4298,7 +4468,7 @@ class Api:
         return {"ok": True, "scene": {**factoryio.scene_summary(sc), "tags": sc["tags"], "notes": sc["notes"]}, "spec": self._spec_load(path), "layout": layout,
                 "cam_base": int(self._settings.get().get("fio_cam_first", 0)), "cam_tag": "camera" in factoryio.controls(sc),
                 "ai_label": self._llm().label, "template": str(scenegen.DEFAULT_TEMPLATE) if scenegen.DEFAULT_TEMPLATE.exists() else "",
-                "project": self._scene_project(path), "top_made": top_made}
+                "project": self._scene_project(path), "top_made": top_made, "scene_ask": self._scene_ask_payload(path) if cams else None}
 
     def scene_spec_suggest(self, path, emitter=None):
         """공정 설계의 첫 안: Emitter가 있는 쪽을 시작으로, 컨베이어 방향을 따라 흐름을 잡는다(flowauto.suggest — AI 없이, 장면 파일의 배치만으로)"""
@@ -4529,15 +4699,27 @@ class Api:
         except OSError:
             return {"ok": True, "stamp": 0}
 
-    def scene_wire_controls(self, path=None):
+    def scene_wire_controls(self, path=None, auto=False):
         """장면 파일에 Factory IO 제어 태그(Run·Pause·Reset·Camera Position·Running·Paused)를 빈 주소에 이어 준다 — 백업을 남기고 그 줄들만 고친다.
-        path를 안 주면 이 프로젝트에 이어진 장면. Factory IO는 장면을 다시 열어야 바뀐 것을 본다(열려 있는 장면을 저장하면 도로 덮인다)."""
+        path를 안 주면 이 프로젝트에 이어진 장면. Factory IO는 장면을 다시 열어야 바뀐 것을 본다(열려 있는 장면을 저장하면 도로 덮인다).
+        auto = 앱이 스스로 하는 것(자동 연결·QA 시작) → 설정 scene_edit을 따른다(ask면 고치지 않고 skipped 'ask' — 화면이 묻는다). 화면의 단추(확인 창)는 auto=False."""
         from gxw_ladder import factoryio
         path = path or ((self._rt.mapping.get("scene") or "") if self._rt else "")
         if not path:
             return {"ok": False, "error": "어느 장면 파일인지 알 수 없습니다 — [Factory IO 장면에서 래더 만들기] 창에서 장면을 고른 뒤 하세요"}
+        if auto:
+            allow = self._scene_auto(path, "wire")
+            if allow != "yes":
+                try:
+                    need = bool(factoryio.wire_plan(factoryio._scene_text(path)[2])[1])
+                except Exception:  # noqa: BLE001
+                    need = False
+                if allow == "ask" and need:
+                    self._scene_ask_add(path, "wire")
+                return {"ok": True, "added": [], "skipped": allow if need else "", "path": str(path)}
         try:
-            r = factoryio.wire_controls(path)
+            with sceneguard.actor("auto" if auto else sceneguard.who()):
+                r = factoryio.wire_controls(path)
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         except OSError as e:
@@ -4588,21 +4770,33 @@ class Api:
         except Exception:  # noqa: BLE001
             return []
 
-    def scene_top_cameras(self, path=None):
-        """설비마다 바로 위에서 보는 카메라를 장면 파일에 넣는다(설비를 누르면 곧바로 그 구도로 가게) — 백업을 남긴다. Factory IO는 장면을 다시 열어야 본다."""
+    def scene_top_cameras(self, path=None, auto=False):
+        """설비마다 바로 위에서 보는 카메라를 장면 파일에 넣는다(설비를 누르면 곧바로 그 구도로 가게) — 백업을 남긴다. Factory IO는 장면을 다시 열어야 본다.
+        auto = 사용자가 단추로 시킨 것이 아니라 화면이 알아서 부른 것(설비를 눌렀는데 위 카메라가 없음) → 설정 scene_edit을 따른다."""
         from gxw_ladder import factoryio
         path = path or ((self._rt.mapping.get("scene") or "") if self._rt else "")
         if not path:
             return {"ok": False, "error": "어느 장면 파일인지 알 수 없습니다 — [Factory IO 장면에서 래더 만들기] 창에서 장면을 고른 뒤 하세요"}
+        if auto:
+            allow = self._scene_auto(path, "cams")
+            if allow != "yes":
+                if allow == "ask":
+                    self._scene_ask_add(path, "cams")
+                return {"ok": False, "skipped": allow, "scene_ask": self._scene_ask_payload(path)}
         try:
-            factoryio.wire_controls(path)                    # 카메라 태그가 안 이어져 있으면 같이(다시 여는 김에)
-            return {"ok": True, **factoryio.add_top_cameras(path, segments=self._item_segments(path))}
+            return self._scene_top_cameras(path, auto)
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         except OSError as e:
-            return {"ok": False, "error": f"장면 파일을 고치지 못했습니다 — Factory IO가 그 파일을 잡고 있으면 장면을 닫고 다시 하세요 ({e})"}
+            return {"ok": False, "error": f"장면 파일을 고치지 못했습니다 — Factory IO가 그 파일을 잡고 있거나 쓸 수 없는 파일입니다 ({e})"}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"장면 파일을 고치지 못했습니다 ({type(e).__name__}: {e})"}
+
+    def _scene_top_cameras(self, path, auto=False):
+        from gxw_ladder import factoryio
+        with sceneguard.actor("auto" if auto else sceneguard.who()):
+            factoryio.wire_controls(path)                    # 카메라 태그가 안 이어져 있으면 같이(다시 여는 김에)
+            return {"ok": True, **factoryio.add_top_cameras(path, segments=self._item_segments(path))}
 
     def scene_camera_edit(self, path=None, req=None):
         """배치도에서 우클릭: 고른 자리에 카메라를 넣거나({op "add", x, z, label, dist, views}) 넣은 것을 지운다({op "remove", name}) — 장면 파일을 고친다(백업)."""
@@ -4809,13 +5003,6 @@ class Api:
             return None
         try:
             return DATA / "plc_state" / (self._map_file(loaded).stem + ".json")
-        except Exception:  # noqa: BLE001
-            return None
-
-    def _fio_pid(self):
-        try:
-            from gxw_ladder import factoryio
-            return (factoryio.find_process() or {}).get("pid")
         except Exception:  # noqa: BLE001
             return None
 
@@ -5410,12 +5597,19 @@ class Api:
         steps = step_numbers(ins, L.cpu)
         blocks = [self._block(ins, a, b, lay, cols) for (a, b), lay in zip(split_rungs(ins), rungs)]
         note_at = None                                  # 회로 번호 = 그 회로에 딸린 설명문·포인터의 스텝(GX Works2: P1이 5스텝이면 그 회로가 5)
+        src = getattr(L, "src_steps", None)              # 레이블·FB를 펼친 프로그램: 인쇄본(소스)의 스텝(펼쳐 넣은 명령은 None)
+        src = src if src and len(src) == len(ins) else None
+        src_note = None
         for blk in blocks:
             if blk["kind"] in ("note", "label"):
                 note_at = steps[blk["first"]] if note_at is None else note_at
+                src_note = (src[blk["first"]] if src else None) if src_note is None else src_note
             else:
                 blk["step"] = steps[blk["first"]] if note_at is None else note_at
-                note_at = None
+                s = src_note if src_note is not None else (src[blk["first"]] if src else None)
+                if s is not None:
+                    blk["src_step"] = s                  # 인쇄본의 회로 번호(GX Works2 화면과 같은 번호) — 펼쳐 넣은 회로에는 없다
+                note_at = src_note = None
         return {
             "path": L.path, "title": L.title, "cpu": L.cpu, "programs": L.programs,
             "scene": (self._rt.mapping.get("scene") or "") if self._rt else "",   # 이어진 Factory IO 장면(단계 막대가 시작한 길을 안다)
@@ -5427,6 +5621,7 @@ class Api:
             "instructions": [{"op": i.op, "args": [o.text for o in i.operands], "kind": kind(i.op), "known": i.known}
                              for i in ins],
             "rungs": rungs, "grid_cols": cols,
+            "fbcalls": getattr(L, "fbcalls", None) or {},          # FB 인스턴스 → 입출력 핀 연결(래더의 FB 상자 — ladedit.js)
             "blocks": blocks, "steps": steps, "step_total": steps[-1],
             "mapping": self._rt.mapping if self._rt else {},
             "auto_mapping": auto_mapping(ins),
@@ -5809,7 +6004,9 @@ class Api:
         s = self._settings.get()
         f = self._map_file(loaded)
         m = load_mapping(f) if f.exists() else auto_mapping(loaded.instructions)
-        m["factoryio"] = {"host": s["fio_host"], "port": int(s["fio_port"]), "unit": int(s["fio_unit"])}
+        for d, nm in (getattr(loaded, "names", None) or {}).items():     # 레이블·FB를 푼 .gxw: 레이블에 준 장치의 이름(매핑에 적힌 이름이 먼저)
+            m.setdefault("names", {}).setdefault(d, nm)
+        m["factoryio"] ={"host": s["fio_host"], "port": int(s["fio_port"]), "unit": int(s["fio_unit"])}
         m["scan_ms"] = int(s["scan_ms"])
         return m
 
@@ -5835,6 +6032,13 @@ class Api:
         scene = mapping.get("scene", (self._rt.mapping.get("scene") if self._rt else "") or "")   # 이 파일에 이어 둔 Factory IO 장면(해설·AI가 본다)
         if scene:
             clean["scene"] = str(scene)
+        opc_tags = mapping.get("opc_tags", (self._rt.mapping.get("opc_tags") if self._rt else None) or None)   # 이름 붙은 OPC 태그(다른 브리지에 맞춘 장면용) — 화면이 안 보내도 지킨다
+        if opc_tags:
+            clean["opc_tags"] = [dict(t) for t in opc_tags if isinstance(t, dict) and t.get("name") and t.get("dev")]
+        for k in ("scan_ms", "opc_delay_ms", "plc_time_scale"):     # 스캔 주기 · OPC 신호 지연 · PLC 시간 배율 — 화면이 안 보내도 지킨다
+            v = mapping.get(k, (self._rt.mapping.get(k) if self._rt else None))
+            if v is not None:
+                clean[k] = float(v) if k == "plc_time_scale" else int(v)
         MAPS.mkdir(parents=True, exist_ok=True)
         f = self._map_file(self._loaded)
         f.write_text(json.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -5886,14 +6090,132 @@ class Api:
             self._settings.update(**patch)
         s = self._settings.get()
         self.opc_stop()
-        b = OpcUaBridge(lambda: self._rt.plc if self._rt else None, s["opc_host"], int(s["opc_port"]),
-                        names=lambda: (self._rt.mapping.get("names") or {}) if self._rt else {})
+        # 이름 붙은 태그로 붙는 프로젝트(Factory IO OPC 장면)는 OPC 서버를 앱과 따로 도는 프로세스(gxw_ladder/opcstore.py)에 둔다:
+        # 앱을 다시 켜는 동안 서버가 꺼지면 Factory IO의 OPC 드라이버가 오류로 멈춰 손으로 CONNECT를 눌러야 했다(거부든 끊긴 채널이든).
+        # 앱은 로컬 소켓(port + 9)으로 바뀐 값만 주고받는다. 끄기 = 설정 opc_store False(예전처럼 앱 안의 서버).
+        port = int(s["opc_port"])
+        named = bool(self._rt.mapping.get("opc_tags"))
+        ident_changed = self._opc_identity()
+        if named and s.get("opc_store", True) and not os.environ.get("PYTEST_CURRENT_TEST"):
+            from gxw_ladder.opcstore import OpcStoreLink
+            if ident_changed:                          # 인증서·이름이 바뀌었다 → 떠 있는 저장소를 끄고 새로(그 저장소에 붙어 있던 Factory IO는 다시 CONNECT)
+                OpcStoreLink(lambda: None, s["opc_host"], port, port + 9, tags=lambda: []).stop(quit_store=True)
+                time.sleep(6)
+            b = OpcStoreLink(lambda: self._rt.plc if self._rt else None, s["opc_host"], port, port + 9,
+                             tags=lambda: (self._rt.mapping.get("opc_tags") or []) if self._rt else [], cert_dir=str(DATA / "certs"),
+                             delay=lambda: self._opc_delay_now())
+        else:
+            b = OpcUaBridge(lambda: self._rt.plc if self._rt else None, s["opc_host"], port,
+                            names=lambda: (self._rt.mapping.get("names") or {}) if self._rt else {},
+                            tags=lambda: (self._rt.mapping.get("opc_tags") or []) if self._rt else [],
+                            cert_dir=str(DATA / "certs"))            # Factory IO의 OPC 클라이언트는 서버 인증서가 있어야 붙는다(개인 키 — data/는 저장소에 안 올라간다)
         if not b.start():
             err = b.error or "서버를 켜지 못했습니다"
             b.stop()
             return {"ok": False, "error": err}
         self._opc = b
+        # (예전엔 여기서 Factory IO auto.cfg에 ua_reconnect_timeout = 1시간을 적었다 — 그러면 Factory IO가 다른 서버(팀 브리지)에도
+        #  예전 세션으로만 다시 붙으려 해 CONNECT가 안 먹었다. OPC 저장소가 있어 필요 없어 뺐다.)
         return {"ok": True, "opc": b.status(), "settings": self._settings.get()}
+
+    def _opc_identity(self):
+        """프로젝트 곁에 팀 OPC 브리지의 인증서(bridge/certs/server_cert.der · server_key.pem)가 있으면 앱의 OPC 서버도 그 인증서·이름으로 열게
+        data/certs/opc_identity.json을 적는다(없으면 지운다). Factory IO는 붙었던 서버의 인증서를 기억해, 브리지 ↔ 앱을 바꿀 때 CONNECT가 안 됐다.
+        → 바뀌었으면 True(OPC 저장소를 다시 띄워야 적용)."""
+        import re
+        f = DATA / "certs" / "opc_identity.json"
+        want = None
+        try:
+            if self._loaded and self._loaded.path:
+                b = Path(self._loaded.path).parent / "bridge"
+                cert, key = b / "certs" / "server_cert.der", b / "certs" / "server_key.pem"
+                if cert.exists() and key.exists():
+                    uri = "urn:factory-bridge:server"
+                    try:
+                        m = re.search(r'uri\s*=\s*"(urn:[^"]+)"', (b / "bridge.py").read_text(encoding="utf-8", errors="replace"))
+                        uri = m.group(1) if m else uri
+                    except OSError:
+                        pass
+                    want = {"cert": str(cert), "key": str(key), "uri": uri}
+        except Exception:  # noqa: BLE001
+            want = None
+        try:
+            old = json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+        except ValueError:
+            old = None
+        if want == old:
+            return False
+        f.parent.mkdir(parents=True, exist_ok=True)
+        if want:
+            f.write_text(json.dumps(want, ensure_ascii=False, indent=1), encoding="utf-8")
+        elif f.exists():
+            f.unlink()
+        return True
+
+    def _opc_delay_now(self):
+        """지금 쓸 OPC 신호 지연(ms) = 정한 지연 ÷ PLC 시간 배율 — 지연은 '1배속에서의 실제 시간'으로 정하고, 4배속이면 공장의 시간으로 같은 만큼(¼)만 늦춘다"""
+        if not self._rt:
+            return 0
+        try:
+            ms = float(self._rt.mapping.get("opc_delay_ms") or 0)
+            sc = max(0.1, float(self._rt.mapping.get("plc_time_scale") or 1))
+        except (TypeError, ValueError):
+            return 0
+        return ms / sc
+
+    def plc_time_scale_set(self, v):
+        """PLC 시간 배율 — Factory IO의 배속(1·2·3·4…)과 같게 두면 타이머·시계 릴레이가 '공장의 시간'으로 가고, OPC 신호 지연도 그만큼 줄어든다.
+        사용자: "지연시간 조절해서 4배속으로 작업해도 1배속에서 같은 결과". 이 프로젝트의 매핑에 저장, 바로 적용."""
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        try:
+            v = round(max(0.1, min(10.0, float(v))), 2)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "숫자(배)를 넣으세요"}
+        self._map_put("plc_time_scale", v if v != 1 else None)
+        return {"ok": True, "plc_time_scale": v}
+
+    def _map_put(self, key, value):
+        """매핑 파일의 한 칸만 바꾼다(None = 지움) + 돌고 있는 매핑에도"""
+        f = self._map_file(self._loaded)
+        try:
+            data = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+        except ValueError:
+            data = {}
+        if value is None:
+            data.pop(key, None)
+            self._rt.mapping.pop(key, None)
+        else:
+            data[key] = value
+            self._rt.mapping[key] = value
+        MAPS.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def opc_delay_set(self, ms):
+        """OPC 신호 지연(ms, 한 방향) — 이 프로젝트의 매핑에 저장, 다음 주고받기부터 바로 적용.
+        GX Works2 + 팀 브리지(주기 ~220 ms)에 맞춰 짠 래더가 앱의 빠른 응답에서 다르게 도는 것을 맞춘다(intel_twin 왼쪽 집기)."""
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        try:
+            ms = max(0, min(2000, int(ms)))
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "숫자(ms)를 넣으세요"}
+        f = self._map_file(self._loaded)
+        try:
+            data = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+        except ValueError:
+            data = {}
+        if ms:
+            data["opc_delay_ms"] = ms
+        else:
+            data.pop("opc_delay_ms", None)
+        MAPS.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        if ms:
+            self._rt.mapping["opc_delay_ms"] = ms
+        else:
+            self._rt.mapping.pop("opc_delay_ms", None)
+        return {"ok": True, "opc_delay_ms": ms, "store": bool(self._opc and getattr(self._opc, "status", lambda: {})().get("store"))}
 
     def opc_stop(self):
         if self._opc:
@@ -5934,6 +6256,104 @@ class Api:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
         self._rt.plc.reset()
         return {"ok": True}
+
+    # ---------- HMI · SCADA 화면 (hmiscada.py · web/hmi.js) ----------
+    # 정의는 프로젝트마다 data/hmi/<매핑 파일 이름>.json — 세이브(.gxwsave)에는 hmi.json으로 들어간다.
+    def _hmi_file(self):
+        import hmiscada
+        return hmiscada.file_for(DATA, self._map_file(self._loaded))
+
+    def _hmi_make(self, taglist=None):
+        import hmiscada
+        m = (self._rt.mapping if self._rt else None) or {}
+        scene = str(m.get("scene") or "")
+        spec = None
+        if scene and Path(scene).is_file():
+            try:
+                spec = self._spec_load(scene)
+            except Exception:  # noqa: BLE001
+                spec = None
+        tl = Path(taglist) if taglist else hmiscada.find_taglist(self._loaded.path, scene)
+        rows, note = None, ""
+        if tl and Path(tl).is_file():
+            try:
+                rows = hmiscada.load_taglist(tl)
+            except (OSError, ValueError) as e:
+                note = f"태그 표를 읽지 못해 이름으로 짐작했습니다: {e}"
+        d = hmiscada.generate(m, rows, spec, Path(self._loaded.path).stem)
+        if rows:
+            d["taglist"] = str(tl)
+            d["notes"].append(f"태그 표: {tl}")
+        if note:
+            d["notes"].insert(0, note)
+        return d
+
+    def hmi_get(self):
+        """이 프로젝트의 HMI·SCADA 화면 정의(없으면 래더·I/O로 만들어 저장)"""
+        import hmiscada
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        f = self._hmi_file()
+        d = hmiscada.load(f) if f.exists() else None
+        made = False
+        if not isinstance(d, dict) or not isinstance(d.get("pages"), list):
+            d, made = self._hmi_make(), True
+            hmiscada.save(f, d)
+        return {"ok": True, "def": d, "file": str(f), "made": made}
+
+    def hmi_generate(self, taglist=None):
+        """[자동으로 다시 만들기] — 예전 정의는 .bak으로 남긴다"""
+        import hmiscada
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        f = self._hmi_file()
+        old = hmiscada.load(f) if f.exists() else None
+        if not taglist and isinstance(old, dict) and old.get("taglist") and Path(old["taglist"]).is_file():
+            taglist = old["taglist"]
+        if f.exists():
+            try:
+                shutil.copyfile(f, f.with_name(f.name + ".bak"))
+            except OSError:
+                pass
+        d = self._hmi_make(taglist)
+        hmiscada.save(f, d)
+        return {"ok": True, "def": d, "file": str(f), "made": True}
+
+    def hmi_pick_taglist(self):
+        """팀 태그 표(tag_list.csv — hmi·scada 열)를 골라 그것으로 다시 만든다"""
+        try:
+            r = self._window.create_file_dialog(OPEN_DLG, file_types=("태그 표 (*.csv)", "모든 파일 (*.*)"))
+        except Exception as e:
+            return {"ok": False, "error": f"파일 창을 열지 못했습니다: {e}"}
+        if not r:
+            return {"ok": True, "cancel": True}
+        return self.hmi_generate(r[0] if isinstance(r, (list, tuple)) else r)
+
+    def hmi_save(self, defn):
+        import hmiscada
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        try:
+            d = hmiscada.clean(defn)
+        except (ValueError, TypeError) as e:
+            return {"ok": False, "error": str(e)}
+        if isinstance(defn, dict) and defn.get("taglist"):
+            d["taglist"] = str(defn["taglist"])
+        d["edited"] = True
+        hmiscada.save(self._hmi_file(), d)
+        return {"ok": True, "def": d}
+
+    def hmi_press(self, w):
+        """화면의 버튼·스위치·숫자 넣기 → 소프트 PLC에 쓴다(누르기는 잠깐 뒤 스스로 풀린다 — hmiscada.press)"""
+        import hmiscada
+        if not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        w = w if isinstance(w, dict) else {}
+        try:
+            r = hmiscada.press(self._rt.plc, w.get("action") or {}, w.get("dev"), scale=float(w.get("scale") or 0), value=w.get("value"))
+        except (ValueError, TypeError) as e:
+            return {"ok": False, "error": str(e)}
+        return r
 
     # ---------- Factory IO ----------
     def _serial_opener(self, port):

@@ -110,7 +110,7 @@ def test_link_auto_wires_control_tags_then_asks_to_reopen(api, tmp_path, monkeyp
                                                                  "found": {"factoryio": {"running": True, "server": {"host": "127.0.0.1", "port": 502}, "scene": "s", "guess": False}}})
     monkeypatch.setattr(api, "auto_setup_apply", lambda *a, **k: {"ok": True})
     calls = []
-    monkeypatch.setattr(api, "scene_wire_controls", lambda p: calls.append(p) or {"ok": True, "added": ["Run", "Camera Position"]})
+    monkeypatch.setattr(api, "scene_wire_controls", lambda p, auto=False: calls.append(p) or {"ok": True, "added": ["Run", "Camera Position"]})
     r = api.link_auto("modbus")
     assert r["ok"] and r["need_reopen"] and r["scene"] == str(sc) and calls == [str(sc)]
     assert r["steps"][-1]["what"].startswith("제어 태그") and r["steps"][-1]["ok"]

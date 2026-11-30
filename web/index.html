@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="common.css">
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="dark.css">
+<link rel="stylesheet" href="hmi.css">
 </head>
 <body class="gx" data-view="home">
 <!-- GX Works2처럼: 메뉴 막대 · 도구 모음 · 내비게이션 · 문서 탭 · 워치 · 상태 표시줄 -->
@@ -240,7 +241,9 @@
           </div>
           <div class="endpoint" id="oEndpoint" hidden><code id="oUrl"></code><button class="btn small" id="oCopy">복사</button></div>
           <p class="note err-note" id="oError" hidden></p>
-          <p class="note">태그: <code>Objects / PLC / X0</code> … (NodeId <code>ns=2;s=X0</code>). 비트는 Boolean, D는 Int16. 클라이언트가 쓴 값은 PLC로, PLC 값은 태그로 갑니다.</p>
+          <p class="o-delay" title="GX Works2 + OPC 브리지처럼 신호가 늦게 오가야 맞게 도는 래더가 있습니다(예: 센서가 켜진 뒤 벨트가 조금 더 가야 하는 곳). 앱이 Factory IO와 주고받는 값을 한 방향마다 이만큼 늦춥니다. 0 = 늦추지 않음. 이 프로젝트에만 저장됩니다.">신호 지연 <input type="number" id="oDelay" min="0" max="2000" step="10" style="width:6em"> ms (한 방향) <button class="btn small" id="oDelaySave">적용</button> <span class="note" id="oDelayNote"></span></p>
+<p class="o-scale" title="Factory IO를 빠르게(2·3·4배속) 돌릴 때 Factory IO의 배속과 같은 숫자로 두면, 래더의 타이머·시계 릴레이가 공장의 시간으로 가고(4배속이면 4배 빨리) OPC 신호 지연도 그만큼 줄어 1배속과 같은 결과가 납니다. 1 = 실제 시간. 이 프로젝트에만 저장됩니다.">PLC 시간 배율 <select id="oScale" style="width:auto;display:inline-block"><option value="1">1배 (실제 시간)</option><option value="2">2배</option><option value="3">3배</option><option value="4">4배</option></select> — Factory IO 배속과 같게 <span class="note" id="oScaleNote"></span></p>
+<p class="note" id="oTagNote">태그: <code>Objects / PLC / X0</code> … (NodeId <code>ns=2;s=X0</code>). 비트는 Boolean, D는 Int16. 클라이언트가 쓴 값은 PLC로, PLC 값은 태그로 갑니다.</p>
           </div>
         </div>
         <div class="panel how" data-connpane="modbus">
@@ -261,11 +264,11 @@
             <li><b>CONFIGURATION</b>의 Server에 주소를 넣고 [Connect] → 태그 목록이 뜹니다(<code>PLC</code> 아래 X0, M10, D100 …).</li>
             <li>센서 태그를 X 태그에, 액추에이터 태그를 Y/M 태그에, 아날로그는 D 태그에 끌어 놓고 ▶(시작)합니다.</li>
           </ol>
-          <p class="note">OPC는 매핑 표가 필요 없습니다 — 프로그램이 쓰는 모든 장치가 태그로 나옵니다. 아래 표의 이름(메모)은 태그 설명으로 들어갑니다.</p>
+          <p class="note" id="oHelpNote">OPC는 매핑 표가 필요 없습니다 — 프로그램이 쓰는 모든 장치가 태그로 나옵니다. 아래 표의 이름(메모)은 태그 설명으로 들어갑니다.</p>
         </div>
       </div>
       <div class="row gap map-head">
-        <h2>I/O 매핑</h2>
+        <h2 id="mapTitle">I/O 매핑</h2>
         <span class="grow"></span>
         <button class="btn soft" id="autoSetupBtn" title="이 PC의 상황을 조사해 연결·매핑 안을 만들어 줍니다">자동 세팅…</button>
         <button class="btn" id="mapAuto" title="프로그램에서 쓰는 장치로 다시 채우기">자동으로 다시 채우기</button>
@@ -539,6 +542,16 @@
     </div>
     </section>
     <section class="set-sec">
+    <h3>Factory IO 장면 파일</h3>
+    <div class="form two">
+      <label>앱이 스스로 장면 파일을 고치는 일 <select data-set="scene_edit"><option value="ask">장면마다 한 번 묻기</option><option value="auto">묻지 않고 고치기</option><option value="never">고치지 않기</option></select></label>
+      <label>&nbsp;<span class="row"><button class="btn small" id="sceneEditsBtn" type="button">최근 장면 고침</button><button class="btn small" id="sceneEditForget" type="button" title="장면마다 '고쳐도 됨/안 됨'으로 한 대답을 지웁니다">대답 지우기</button></span></label>
+    </div>
+    <p class="note">장면을 열거나 QA·자동 연결·새로 고침을 할 때 앱이 장면에 넣는 것(설비 위 카메라 · Modbus 제어 태그 잇기 · 드라이버를 Modbus로 바꾸기)입니다. 단추로 직접 시킨 것과 AI가 한 것은 늘 하되, 모두 백업을 남기고 아래 목록에 적습니다.
+      OPC로 붙는 프로젝트의 장면, 다른 드라이버로 저장된 장면, Factory IO 기본 장면은 앱이 스스로 고치지 않습니다.</p>
+    <div id="sceneEditsList" hidden></div>
+    </section>
+    <section class="set-sec">
     <h3>화면</h3>
     <div class="form two">
       <label>AI에게 Factory IO 화면도 보내기 <select data-set="ai_vision"><option value="true">보내기 (그림을 읽는 모델만)</option><option value="false">보내지 않기</option></select></label>
@@ -798,6 +811,8 @@
 <script src="aiteam.js"></script>
 <script src="scenelayout.js"></script>
 <script src="worksave.js"></script>
+<script src="hmi.js"></script>
+<script src="sceneedit.js"></script>
 
 </body>
 </html>

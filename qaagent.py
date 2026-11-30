@@ -355,7 +355,7 @@ class Agent(threading.Thread):
         try:
             mcp.override_on("control") if hasattr(mcp, "override_on") else setattr(mcp, "override", "control")
             if not mcp.httpd:
-                if not mcp.start(int(api._settings.get().get("mcp_port") or 8770)):
+                if not mcp.start(__import__("mcp_server").want_port(api._settings.get())):
                     raise OSError(mcp.error or "AI 조작 창구를 열지 못했습니다")
                 self._started_mcp = True
             cfg = Path(work) / "mcp.json"

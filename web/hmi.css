@@ -1,0 +1,93 @@
+/* HMI · SCADA 화면 (web/hmi.js) — 색은 토큰(var)만: 다크 모드는 dark.css의 토큰이 바꿔 준다 */
+#view-hmi { display: flex; flex-direction: column; min-height: 0; }
+#view-hmi[hidden] { display: none; }
+/* 배치도 자리의 HMI · SCADA (hmi.js hmiInMap) — 배치도 칸의 머리 줄만 남기고 나머지(배치도 · 흐름 목록 · 아이템 목록 · 설비 띠)를 가린다 */
+.fv-mapseg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; margin-right: 6px; flex: none; }
+.fv-mapseg .sp-mini { border: 0; border-radius: 0; margin: 0; }
+.fv-mapseg .sp-mini.on { background: var(--accent); color: var(--surface); }
+#fvMapBox.hmi-in-map > :not(.sc-mapbar):not(#fvHmiSlot) { display: none !important; }
+#fvMapBox.hmi-in-map .sc-mapbar > :not(#fvMapSeg) { display: none !important; }
+#fvMapBox.hmi-in-map { flex: 0 1 auto !important; height: auto !important; max-height: 60%; min-height: 0; }   /* 패널 높이만큼만 — 나머지는 Factory IO 화면 */
+.fv-hmislot { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.fv-hmislot[hidden] { display: none; }
+.fv-hmislot .hmi-scroll { padding: 8px; }
+.hmi-bar, .hmi-editbar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--surface-2); flex-wrap: wrap; }
+.hmi-editbar { background: var(--warn-soft); }
+.hmi-sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
+.hmi-seg { display: flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.hmi-seg button { border: 0; border-radius: 0; padding: 4px 12px; background: var(--surface); color: var(--muted); cursor: pointer; }
+.hmi-seg button.on { background: var(--accent); color: var(--surface); }
+.hmi-pages { display: flex; gap: 2px; flex-wrap: wrap; margin-left: 8px; }
+.hmi-pages button { border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 3px 10px; border-radius: var(--radius); cursor: pointer; }
+.hmi-pages button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.hmi-state { color: var(--muted); font-size: 0.92em; display: inline-flex; align-items: center; gap: 4px; }
+.hmi-dirty { color: var(--muted); font-size: 0.92em; }
+.hmi-notes { padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--surface); font-size: 0.95em; }
+.hmi-notes ul { margin: 4px 0 4px 18px; padding: 0; }
+.hmi-body { flex: 1; display: flex; min-height: 0; }
+.hmi-scroll { flex: 1; overflow: auto; padding: 12px; background: var(--paper); }
+.hmi-canvas { display: grid; gap: 6px; position: relative; }
+.hmi-editing .hmi-canvas { background-image: linear-gradient(var(--line) 1px, transparent 1px); background-size: 100% 50px; }
+.hmi-empty { color: var(--muted); padding: 20px; }
+/* 촘촘히(편집이 아닐 때 — hmi.js hmiRender): 글 길이만큼만, 줄을 넘기면 다음 줄 */
+.hmi-canvas.hmi-compact { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 4px; }
+.hmi-compact .hw { flex: 0 1 auto; padding: 2px 6px; min-height: 30px; }
+.hmi-compact .hw-label { flex-basis: 100%; min-height: 0; padding: 6px 2px 2px; font-size: 0.9em; }
+.hmi-compact .hw-label:first-child { padding-top: 0; }
+.hmi-compact .hw-button, .hmi-compact .hw-switch { padding: 2px; }
+.hmi-compact .hw-btn { flex: none; padding: 4px 10px; white-space: nowrap; font-size: 0.92em; }
+.hmi-compact .hw-lab { flex: none; max-width: 18em; }
+.hmi-compact .hw-val { font-size: 1em; }
+.hmi-compact .hw-rack { flex-basis: 100%; height: 160px; }
+.hmi-compact .hw-input input { width: 5em; }
+.fv-hmislot .hmi-bar { padding: 3px 6px; gap: 4px; }
+.fv-hmislot .hmi-seg button, .fv-hmislot .hmi-pages button { padding: 2px 8px; }
+
+.hw { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.hw-lab { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.hw-val { font: 600 1.15em var(--mono); color: var(--ink); white-space: nowrap; }
+.hw-mean { color: var(--muted); font-size: 0.9em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+.hw-label { background: transparent; border: 0; border-bottom: 2px solid var(--line); border-radius: 0; padding: 4px 2px; }
+.hw-head { font-weight: 700; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hl-dot { width: 14px; height: 14px; border-radius: 50%; flex: none; background: var(--faint); border: 1px solid var(--line); }
+.hw-lamp.on .hl-dot, .hw-switch.on .hl-dot { background: var(--ok); border-color: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.hw-lamp.c-bad.on .hl-dot { background: var(--bad); border-color: var(--bad); box-shadow: 0 0 6px var(--bad); }
+.hw-lamp.c-warn.on .hl-dot { background: var(--warn); border-color: var(--warn); box-shadow: 0 0 6px var(--warn); }
+.hw-lamp.c-accent.on .hl-dot { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 6px var(--accent); }
+.hw-lamp.c-bad.on { background: var(--bad-soft); border-color: var(--bad); }
+.hw-step.on { border-color: var(--accent); background: var(--accent-soft); }
+.hw-step.alarm { border-color: var(--bad); background: var(--bad-soft); }
+.hw-button, .hw-switch { padding: 3px; }
+.hw-btn { flex: 1; align-self: stretch; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 2px 6px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface-2); color: var(--ink); font-weight: 600; cursor: pointer; min-width: 0; overflow: hidden; line-height: 1.15; font-size: 0.95em; text-align: center; }
+.hw-btn:hover { border-color: var(--accent); }
+.hw-btn:active, .hw-button.on .hw-btn { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.hw-switch.on .hw-btn { border-color: var(--ok); background: var(--ok-soft); }
+.hw-sw small { color: var(--muted); font-weight: 400; }
+.hw-input input { width: 6em; }
+.hw-now { color: var(--muted); white-space: nowrap; }
+.hw-rack { flex-direction: column; align-items: stretch; padding: 6px; }
+.hw-rack .hw-lab { flex: none; }
+.hr-grid { flex: 1; display: grid; gap: 3px; min-height: 0; grid-auto-rows: 1fr; }
+.hr-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0; border: 1px solid var(--line); border-radius: 3px; background: var(--surface-2); color: var(--muted); cursor: pointer; min-height: 0; }
+.hr-cell small { font-size: 0.75em; line-height: 1; }
+.hr-cell b { font: 600 0.9em var(--mono); color: var(--ink); line-height: 1.1; }
+.hr-cell.full { background: var(--ok-soft); border-color: var(--ok); }
+
+.hmi-editing .hmi-canvas { user-select: none; }
+.hmi-editing .hw { cursor: move; outline: 1px dashed var(--faint); }
+.hmi-editing .hw.sel { outline: 2px solid var(--accent); z-index: 2; }
+.hmi-editing .hw button, .hmi-editing .hw input { pointer-events: none; }
+.hw-rz { position: absolute; right: 0; bottom: 0; width: 12px; height: 12px; cursor: nwse-resize; background: linear-gradient(135deg, transparent 50%, var(--accent) 50%); }
+
+.hmi-props { width: 300px; flex: none; overflow: auto; border-left: 1px solid var(--line); background: var(--surface); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.hmi-props[hidden] { display: none; }
+.hp-head { display: flex; align-items: center; }
+.hp-row { display: grid; grid-template-columns: 7em 1fr; align-items: center; gap: 6px; font-size: 0.95em; }
+.hp-row > span { color: var(--muted); }
+.hp-row input[type="text"], .hp-row input[type="number"], .hp-row select, .hp-row textarea { width: 100%; box-sizing: border-box; }
+.hp-check input { justify-self: start; }
+.hp-two { display: flex; gap: 4px; }
+.hp-two input { width: 50%; }
+.hp-note { color: var(--muted); font-size: 0.88em; border-top: 1px solid var(--line); padding-top: 6px; }
+.hp-acts { display: flex; gap: 6px; justify-content: flex-end; }

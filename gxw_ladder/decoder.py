@@ -38,6 +38,8 @@ CONST_K = 0xE8
 CONST_K32 = 0xE9        # 32비트 명령의 상수(LDD= D0 K1, DMOV K1 D2 — Q02 학습용 파일로 확인). 글자로는 똑같이 K
 
 STATEMENT = 0x80        # 회로 설명문(GX Works2의 초록 글): [80][스텝 수][CP949 글자…]
+LABEL_NAME = 0xDF       # 레이블(레이블 있는 프로젝트): [df][ASCII 이름] — 장치 자리에 온다(intel_twin.gxw의 FB 본문·호출부에서 확인)
+_LABEL_RE = __import__("re").compile(rb"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?\Z")   # inst.Out(밖에서 FB 출력 읽기)도 — 실제 파일로는 확인 전
 #   둘째 바이트는 '종류'가 아니라 그 설명문이 차지하는 스텝 수였다 — factoryIO5.gxw의 설명문 여섯 개가 모두 2 + ⌈글자 바이트 수 / 2⌉
 #   (" 스토퍼" 7바이트 → 06, "첫번째 비전" 11 → 08, " 세번째 비전" 12 → 08, " 종료 및 리셋" 13 → 09). 인쇄물의 회로 번호와도 맞는다.
 
@@ -104,8 +106,9 @@ FORMS = FAMILY_FORMS["*"]            # 예전 이름
 
 def _load_tables() -> None:
     """학습용 파일로 만든 표들(tools/make_opcodes.py) — 계열마다 여러 개(1차 기본 · 2차 형식 · 3차 흐름 제어)"""
-    from . import opcodes_q02, opcodes_q02_2, opcodes_q02_3, opcodes_q03udv, opcodes_q03udv_2, opcodes_q03udv_3
-    for family, mods in (("Q02/Q02H", [opcodes_q02, opcodes_q02_3, opcodes_q02_2]), ("Q03UDV", [opcodes_q03udv, opcodes_q03udv_3, opcodes_q03udv_2])):
+    from . import opcodes_q02, opcodes_q02_2, opcodes_q02_3, opcodes_q03udv, opcodes_q03udv_2, opcodes_q03udv_3, opcodes_q03udv_4
+    for family, mods in (("Q02/Q02H", [opcodes_q02, opcodes_q02_3, opcodes_q02_2]),
+                         ("Q03UDV", [opcodes_q03udv, opcodes_q03udv_3, opcodes_q03udv_2, opcodes_q03udv_4])):
         for m in mods:
             FAMILY_OPCODES.setdefault(family, {}).update(m.CODES)
             for key, code in m.FORMS.items():
@@ -214,6 +217,7 @@ class Operand:
     text: str            # e.g. "X0", "D100", "K5"
     raw: bytes = b""
     pre: tuple = ()      # 앞에 붙는 수식 레코드들(인덱스 f0 · 자리 지정 f1 · 비트 지정 f2) — 쓸 때 raw 앞에 그대로
+    label: bool = False  # 장치가 아니라 레이블 이름(레이블·FB를 쓰는 프로젝트) — fbflat이 실제 장치로 바꾼다
 
     def __str__(self) -> str:
         return self.text
@@ -359,11 +363,12 @@ def encode_operand(text: str, family: str = "*", k32: bool = False) -> tuple[byt
 _DWORD_BASE = {"MOV", "+", "-", "*", "/", "INC", "DEC", "BCD", "BIN", "FLT", "INT", "NEG", "CML", "XCH", "SUM", "AND", "OR", "XOR", "XNR",
                "ROR", "ROL", "RCR", "RCL", "B+", "B-", "B*", "B/"}
 _DCMP_RE = __import__("re").compile(r"^(LD|AND|OR)D(=|<>|>=|<=|>|<)$")
+_BIT_LABEL_OPS = {"LD", "LDI", "AND", "ANI", "OR", "ORI", "LDP", "LDF", "ANDP", "ANDF", "ORP", "ORF", "OUT", "SET", "RST", "PLS", "PLF"}
 # 계열마다 다르다 — 2차 학습용 파일 둘(Q03UDV · Q02/Q02H)을 make_opcodes가 통째로 검사한 규칙:
 #   Q03UDV(유니버설): 인덱스 +1 · 32비트 상수 +1 · 실수 상수 +1 · 자리 지정 +1 · OUT F +1
 #   Q02/Q02H(하이 퍼포먼스): 인덱스·32비트 상수·실수 상수는 +0 · 자리 지정 +1 · OUT F +1 · Z 레지스터가 피연산자면 +1(MOV K1 Z0 = 4c-03-00)
 _EXTRA = {
-    "Q03UDV": {"g": 1, "x": 1, "k32": 1, "e": 1, "f": 1},
+    "Q03UDV": {"g": 1, "x": 1, "k32": 1, "e": 1, "f": 1, "Lb": 1, "Lp": 1},
     "Q02/Q02H": {"g": 1, "f": 1, "z": 1},
 }
 
@@ -381,8 +386,14 @@ def const32(op: str) -> bool:
     return is_dword(op) and op.rstrip("P")[1:] not in ("ROR", "ROL", "RCR", "RCL")
 
 
-def operand_class(op: str, text: str) -> str:
-    """스텝 수를 가르는 피연산자 모양: d(보통) · x(인덱스) · g(자리 지정) · G(꽉 찬 자리 지정 K4/K8) · b(비트 지정) · k32 · e · s<바이트 수> · f(OUT F)"""
+def operand_class(op: str, text: str, label: bool = False, idx: int = 0, n: int = 1) -> str:
+    """스텝 수를 가르는 피연산자 모양: d(보통) · x(인덱스) · g(자리 지정) · G(꽉 찬 자리 지정 K4/K8) · b(비트 지정) · k32 · e · s<바이트 수> · f(OUT F)
+    · 레이블(레이블 있는 프로젝트): Lb(비트 명령의 레이블 — LD _x = 00-02, +1) · Lp(타이머 코일의 설정값 레이블 — OUT T _t = 21-05, +1) · L(워드 자리, +0)
+      — intel_twin.gxw(Q03UDV)의 모든 레이블 명령에서 본 규칙"""
+    if label:
+        if idx == 0 and op in _BIT_LABEL_OPS and not (op in ("OUT", "OUTH") and n >= 2):     # OUT _tm K30(타이머 코일)는 +0
+            return "Lb"
+        return "Lp" if op in ("OUT", "OUTH") and idx == 1 else "L"
     from .plc import parse_operand
     try:
         r = parse_operand(text)
@@ -406,8 +417,13 @@ def operand_class(op: str, text: str) -> str:
     return ("x" + (cls if cls != "d" else "")) if z is not None else cls
 
 
-def signature(op: str, texts: list[str]) -> str:
-    return ",".join(operand_class(op, t) for t in texts)
+def signature(op: str, texts: list[str], labels: list[bool] | None = None) -> str:
+    labels = labels or [False] * len(texts)
+    return ",".join(operand_class(op, t, lb, k, len(texts)) for k, (t, lb) in enumerate(zip(texts, labels)))
+
+
+def ins_signature(ins: "Instruction") -> str:
+    return signature(ins.op, [o.text for o in ins.operands], [o.label for o in ins.operands])
 
 
 def sig_steps(sig: str | None, family: str = "Q03UDV") -> int:
@@ -427,6 +443,8 @@ def sig_steps(sig: str | None, family: str = "Q03UDV") -> int:
 def with_steps(code: str, steps: int) -> str:
     """코드의 스텝 수 바이트를 바꾼다. 한 바이트 코드는 1스텝이면 그대로, 늘면 스텝 바이트를 붙인다(LD X0Z0 = 00-02)"""
     parts = code.split("-")
+    if len(parts) == 2 and steps == 1 and any(parts[0] in t for t in (OPCODES, *FAMILY_OPCODES.values())):
+        return parts[0]                                   # 레이블 명령에서 본 LD _x = 00-02 → 장치 LD X0 = 00 (한 바이트 코드가 있는 명령)
     if len(parts) == 1:
         return parts[0] if steps == 1 else f"{parts[0]}-{steps:02x}"
     parts[1] = f"{steps:02x}"
@@ -482,9 +500,11 @@ def instance_code(ins: "Instruction", family: str, book: "RawBook | None" = None
             notes.append(note)
     if code is None:
         return None, notes
-    sig = signature(ins.op, [o.text for o in ins.operands])
+    sig = ins_signature(ins)
     new = adjust_code(code, ex, sig, family)
-    if family not in _EXTRA and set(sig.split(",")) - {"d", "b", "G", ""}:
+    if "L" in sig and family != "Q03UDV":
+        notes.append(f"{ins.op}: 레이블 피연산자의 스텝 수는 Q03UDV에서만 확인됨")
+    if family not in _EXTRA and set(sig.split(",")) - {"d", "b", "G", "", "L"}:
         notes.append(f"{ins.op}: 피연산자 모양에 따른 스텝 수 규칙은 Q03UDV·Q02/Q02H에서만 확인됨 — 이 CPU에서는 다를 수 있음")
     if any(c.startswith("s") and c != "s3" for c in sig.split(",")):
         notes.append(f"{ins.op}: 문자열 상수의 스텝 수는 3글자에서만 확인됨")
@@ -516,9 +536,9 @@ class RawBook:
                 continue
             if all(o.raw for o in i.operands):
                 self.ins.setdefault(str(i), (i.raw, [r for o in i.operands for r in (*o.pre, o.raw)]))
-            self.forms.setdefault(_form_key(i), (i.raw.hex("-"), signature(i.op, [o.text for o in i.operands])))
+            self.forms.setdefault(_form_key(i), (i.raw.hex("-"), ins_signature(i)))   # 레이블 명령도 제 모양(Lb …)으로 적어 두므로 장치 명령에 잘못 옮기지 않는다
             for o in i.operands:
-                if o.raw:
+                if o.raw and not o.label:
                     self.ops.setdefault((o.text, o.raw[0] in (CONST_K32, CONST_H32)), [*o.pre, o.raw])
         return self
 
@@ -570,6 +590,12 @@ def encode_program(instrs: list["Instruction"], cpu: str = "", book: RawBook | N
         rec(bytes.fromhex(code.replace("-", "")))
         k32 = const32(ins.op)
         for o in ins.operands:
+            if o.label:                                   # 레이블: [df][ASCII 이름]
+                try:
+                    rec(bytes([LABEL_NAME]) + o.text.encode("ascii"))
+                except UnicodeEncodeError:
+                    errors.append(f"스텝 {n}: 레이블 {o.text} — ASCII가 아닌 이름은 아직 확인 안 됨")
+                continue
             if (o.text, k32) in book.ops:                 # 파일에 있던 피연산자 → 그 바이트 그대로
                 for pl in book.ops[(o.text, k32)]:
                     rec(pl)
@@ -623,6 +649,9 @@ def decode_records(recs: list[bytes], family: str = "*") -> list[Instruction]:
             continue
         if payload[0] in (MOD_INDEX, MOD_DIGIT, MOD_BIT) and len(payload) == 2 and out:
             pending.append(payload)                           # 다음 장치에 붙는 수식
+            continue
+        if payload[0] == LABEL_NAME and len(payload) >= 2 and out and _LABEL_RE.match(payload[1:]):
+            out[-1].operands.append(Operand(payload[1:].decode("ascii"), payload, label=True))   # 레이블: [df + 이름] = 앞 명령의 피연산자
             continue
         opnd = _operand(payload) if len(payload) >= 2 else None
         if opnd is not None and pending:

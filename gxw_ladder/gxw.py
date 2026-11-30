@@ -25,6 +25,7 @@ class Program:
     name: str
     instructions: list[Instruction]
     raw: bytes = b""
+    src_steps: list | None = None     # 레이블·FB를 펼친 프로그램: 명령마다 인쇄본(소스 .pou)의 스텝, 펼쳐 넣은 것은 None
 
 
 @dataclass
@@ -34,6 +35,11 @@ class GxwProject:
     cpu: str = ""
     files: dict[str, bytes] = field(default_factory=dict)
     programs: list[Program] = field(default_factory=list)
+    fbs: list[str] = field(default_factory=list)          # FB(펑션 블록)인 프로그램 이름 — 레이블 있는 프로젝트
+    names: dict[str, str] = field(default_factory=dict)   # 레이블에 준 장치 → "프로그램 | 인스턴스.레이블"
+    notes: list[str] = field(default_factory=list)        # 레이블·FB를 풀며 생긴 문제
+    fbcalls: dict[str, dict] = field(default_factory=dict)        # FB 인스턴스 → {fb, prog, ins: [[핀, [이어진 것]]], outs} — 화면의 FB 상자
+    label_source: dict[str, str] = field(default_factory=dict)   # 프로그램마다 레이블 장치를 어디서: "res"(GX Works2가 컴파일한 코드) · "guess"(어림) · "plain"
 
     def program(self, name: str | None = None) -> Program:
         if not self.programs:
@@ -91,4 +97,16 @@ def load_gxw(path: str | Path) -> GxwProject:
         if fname.endswith(".Program.pou"):
             pname = fname[: -len(".Program.pou")]
             proj.programs.append(Program(pname, decode_program(data, proj.cpu), data))
+    from . import fbflat
+    if fbflat.has_labels(proj.programs):
+        # 레이블·FB를 쓰는 프로젝트: 스캔 프로그램은 레이블을 장치로 바꾸고 FB를 펼친 것으로, 맨 앞에는 모두 이은 '전체'(따로 고르지 않으면 이것이 열린다).
+        # FB 본문 프로그램은 레이블 이름 그대로 뒤에 둔다(보기용 — 혼자서는 돌지 않는다).
+        flat = fbflat.flatten(proj.programs, proj.files, cpu=proj.cpu)
+        raw = {p.name: p.raw for p in proj.programs}
+        body = {p.name: p for p in proj.programs}
+        proj.programs = ([Program(fbflat.ALL, flat["all"])] + [Program(n, flat["programs"][n], raw[n], flat["src_steps"][n]) for n in flat["order"]]
+                         + [body[n] for n in flat["fbs"]])
+        proj.fbs, proj.names, proj.notes = flat["fbs"], flat["names"], flat["errors"] + flat["notes"]
+        proj.label_source = flat["source"]
+        proj.fbcalls = flat.get("calls", {})
     return proj

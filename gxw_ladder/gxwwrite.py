@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .cfb import read_cfb, write_cfb
-from .decoder import RawBook, encode_program, family_of, find_code_span
+from .decoder import RawBook, decode_program, encode_program, family_of, find_code_span
 from .ladder import build_ladder
 
 
@@ -66,6 +66,14 @@ def _new_res(old: bytes, old_code: bytes, code: bytes, stamp: bytes) -> bytes:
     out = bytearray(old[:54] + nl + code + mid + (nl + code if n2 else struct.pack("<I", 0)) + old[p + 12 + n2:])
     # GX Works2는 .res의 시각을 바꾸지 않는다(base23b.gxw) — 그대로 둔다
     return bytes(out)
+
+
+def _res_code(old: bytes) -> bytes | None:
+    """.res의 첫 코드(GX Works2가 컴파일한 프로그램). 레이블 없는 프로그램은 .pou 코드와 같다. 형식이 다르면 None."""
+    if len(old) < 70:
+        return None
+    n1 = struct.unpack_from("<I", old, 54)[0]
+    return old[58:58 + n1] if 58 + n1 <= len(old) else None
 
 
 def _fix_history(xml: bytes, changed: dict[str, bytes]) -> bytes:
@@ -142,12 +150,22 @@ def write_gxw(template: str | Path, out: str | Path, instrs, program: str = "MAI
     pou_old = inner.get(ids[pou_name])
     a, b = find_code_span(pou_old)
     old_code = pou_old[a:b]
-    rungs = len(build_ladder(instrs if instrs[-1].op == "END" else instrs + []))
-    stamp = _systemtime(datetime.now())
-    inner.set(ids[pou_name], _new_pou(pou_old, code, rungs, stamp))
     if res_name not in ids:
         raise GxwWriteError(f"본 파일에 {res_name}이(가) 없습니다 — 이 본 파일로는 저장하지 않습니다")
-    if res_name in ids:
+    compiled_differs = _res_code(inner.get(ids[res_name])) not in (None, old_code)
+    old_labels = any(o.label for i in decode_program(pou_old, cpu) for o in i.operands)
+    unchanged = code == old_code
+    if (compiled_differs or old_labels) and not unchanged:
+        # 레이블·FB 프로그램: .pou는 레이블 그대로의 소스, .res는 GX Works2가 FB를 펼치고 레이블에 장치를 준 컴파일 결과다.
+        # 앱은 .res를 다시 만들지 못한다(GX Works2의 자동 할당·변환 정보까지) → 바뀐 프로그램은 쓰지 않는다. 바뀌지 않았으면 두 스트림 그대로.
+        why = ("FB를 부르는 레이블 프로그램이라 GX Works2가 컴파일한 코드(.res)를 다시 만들어야 합니다" if compiled_differs
+               else "레이블을 쓰는 프로그램입니다")
+        raise GxwWriteError(f"본 파일의 프로그램 '{program}'은(는) {why} — 앱이 고친 래더를 이 자리에 쓰지 않습니다. "
+                            f"레이블 없는 프로그램이나 레이블 없는 본 파일에 쓰세요(고친 것은 GX Works2에서 직접 옮기고 [전체 변환])")
+    rungs = len(build_ladder(instrs if instrs[-1].op == "END" else instrs + []))
+    stamp = _systemtime(datetime.now())
+    if not unchanged:
+        inner.set(ids[pou_name], _new_pou(pou_old, code, rungs, stamp))
         try:
             inner.set(ids[res_name], _new_res(inner.get(ids[res_name]), old_code, code, stamp))
         except GxwWriteError as e:                     # 길이가 안 맞는 .res를 남기면 GX Works2에서 래더가 잘린다 → 쓰지 않는다
@@ -159,9 +177,9 @@ def write_gxw(template: str | Path, out: str | Path, instrs, program: str = "MAI
     tmp = out.with_suffix(out.suffix + ".tmp")
     tmp.write_bytes(data)
 
-    # 다시 읽어 확인
+    # 다시 읽어 확인 — 그 프로그램의 .pou를 그대로 읽는다(레이블 있는 프로젝트는 load_gxw가 펼친 것을 주므로)
     from .gxw import load_gxw
-    back = load_gxw(tmp).program(program).instructions
+    back = decode_program(load_gxw(tmp).files[pou_name], cpu)
     from .decoder import note_text
 
     def norm(i):                                         # 설명문은 글만 본다(앞뒤 공백·CP949에 없는 글자는 쓰면서 정리된다)

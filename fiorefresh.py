@@ -115,9 +115,10 @@ def set_modbus_server_driver(path: str | Path) -> dict:
         strip = lambda sc: {t: [(x["addr"], x["name"]) for x in sc["tags"][t]] for t in factoryio.TABLES}  # noqa: E731
         if not after["modbus_server"] or strip(after) != strip(before):
             raise ValueError("고친 파일이 예상과 달라 저장하지 않았습니다 (원본은 그대로입니다)")
+        factoryio._guard(p)
         backup = p.with_name(p.name + ".bak-" + time.strftime("%Y%m%d-%H%M%S"))
         backup.write_bytes(raw)
-        tmp.replace(p)
+        factoryio._swap(tmp, p)                              # sceneguard: 세션 백업 · 기록
     finally:
         if tmp.exists():
             tmp.unlink()
@@ -173,6 +174,26 @@ def set_audio(cfg: str | Path, on: bool) -> bool:
     old = f.read_text(encoding="utf-8-sig", errors="replace") if f.exists() else ""
     lines = [ln for ln in old.splitlines() if not re.match(r"\s*audio\.enabled\b", ln)]
     new = "\n".join(lines + [f"audio.enabled = {bool(on)}"]) + "\n"
+    if new == old:
+        return False
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(new, encoding="utf-8")
+    return True
+
+
+OPC_RECONNECT_MS = 3_600_000
+
+
+def set_opc_reconnect(cfg: str | Path, ms: int = OPC_RECONNECT_MS) -> bool:
+    """auto.cfg에 'drivers.opc_client.ua_reconnect_timeout = N' 한 줄 → 바꿨으면 True.
+    Factory IO의 OPC 클라이언트에는 자동 연결 설정이 없고(config.cfg·Assembly-CSharp의 설정 열쇠로 확인), 끊기면 이 시간(기본 10초) 동안만 다시 붙으려 한다 —
+    앱을 다시 켜느라 서버가 10초 넘게 내려가 있으면 10061 한 번으로 포기하고 빨간 '!'로 남았다(사용자: "opc 자동 연결 안 됐다"). 한 시간으로 늘린다.
+    Factory IO가 **다음에 켤 때** 읽는다(config.cfg 다음에 auto.cfg를 읽는다)."""
+    import re
+    f = Path(cfg)
+    old = f.read_text(encoding="utf-8-sig", errors="replace") if f.exists() else ""
+    lines = [ln for ln in old.splitlines() if not re.match(r"\s*drivers\.opc_client\.ua_reconnect_timeout\b", ln)]
+    new = "\n".join(lines + [f"drivers.opc_client.ua_reconnect_timeout = {int(ms)}"]) + "\n"
     if new == old:
         return False
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -255,6 +276,45 @@ class Refresh(threading.Thread):
                 except Exception:  # noqa: BLE001
                     pass
 
+    def _opc_rest(self, path: str) -> None:
+        """OPC UA로 붙는 프로젝트의 뒤쪽 차례: 앱의 OPC UA 서버를 켜고 → Factory IO(OPC Client DA/UA)가 붙기를 기다린다. Modbus 연결·Run 코일은 쓰지 않는다."""
+        api = self.api
+        self._set("driver", "run", "앱의 OPC UA 서버를 켜는 중…")
+        st = api._opc.status() if getattr(api, "_opc", None) else None
+        if not st or not st.get("running"):
+            r = api.opc_start()
+            if not r.get("ok"):
+                self._set("driver", "fail", r.get("error") or "OPC UA 서버를 켜지 못했습니다")
+                raise Refresh._Fail("앱의 OPC UA 서버를 켜지 못했습니다 — " + str(r.get("error") or ""))
+        port = api._settings.get().get("opc_port", 4840)
+        url = f"opc.tcp://localhost:{port}"
+        t0 = time.time()
+
+        def joined():
+            n = (api._opc.status() if api._opc else {}).get("clients")
+            if n is None:                                          # 붙은 수를 알 수 없으면 기다리지 않는다
+                return "unknown"
+            if not n and time.time() - t0 > self.ask_after and not self.need:
+                self.need = (f"Factory IO가 아직 앱의 OPC UA 서버에 붙지 않았습니다. Factory IO에서 FILE → DRIVERS → OPC Client DA/UA → "
+                             f"서버 주소가 {url} 인지 보고 CONNECT 를 눌러 주세요. 누르면 나머지는 자동으로 이어집니다.")
+                self._set("driver", "run", "Factory IO의 CONNECT를 기다리는 중")
+            return n
+        got = self._wait(joined, self.wait_driver, 1.0)
+        asked, self.need = bool(self.need), ""
+        if self.stop.is_set():
+            return
+        if not got:
+            self._set("driver", "fail", "Factory IO가 OPC UA 서버에 붙지 않았습니다")
+            raise Refresh._Fail(f"Factory IO가 앱의 OPC UA 서버({url})에 붙지 않았습니다 — DRIVERS에서 OPC Client DA/UA를 CONNECT 한 뒤 [연결만 다시]")
+        tags = (api._opc.status() or {}).get("aliases") or 0
+        self._set("driver", "ok", f"OPC UA 서버 {url} · 이름 붙은 태그 {tags}개" + (" (CONNECT를 누른 뒤)" if asked else "") + ("" if got != "unknown" else " — 붙었는지는 확인하지 못함"))
+        if getattr(api._rt, "link", None):
+            api.fio_disconnect()                                   # 예전 작업의 Modbus 연결이 남아 있으면 끊는다(다른 장면의 주소로 쓰지 않게)
+        self._set("link", "ok", "PLC가 OPC UA 태그로 Factory IO와 값을 주고받습니다" + ("" if getattr(api._rt, "running", True) else " — PLC는 STOP입니다(RUN을 눌러야 래더가 돕니다)"))
+        self._set("run", "ok" if self.reopen else "skip", "실행 모드로 켰습니다(run) — 이 장면은 실행·정지 태그가 OPC에 없어 앱에서 ▶를 확인하지 못합니다" if self.reopen else "Factory IO에서 ▶를 누르세요")
+        self._set("check", "ok", "OPC UA로 연결됨")
+        self.summary = "Factory IO가 OPC UA로 붙었습니다"
+
     # ---- 차례
     def _main(self) -> None:
         api, ops = self.api, self.ops
@@ -267,11 +327,28 @@ class Refresh(threading.Thread):
             raise Refresh._Fail("어느 장면 파일을 열지 알 수 없습니다 — [Factory IO 장면에서 래더 만들기] 창에서 장면을 고르거나, 장면에서 만든 프로젝트를 연 뒤 하세요")
         self.path = path = str(path)
         note = Path(path).name
-        if self.reopen:
+        # OPC로 붙는 프로젝트(매핑에 opc_tags — 장면이 OPC Client DA/UA 드라이버로 저장돼 있다): 드라이버를 Modbus로 바꾸면 그 장면의 OPC 항목 연결이 쓸모없어진다 → 장면은 건드리지 않는다
+        opc = bool(rt and rt.mapping.get("opc_tags") and same_file(rt.mapping.get("scene") or "", path))
+        if self.reopen and opc:
+            note += " — OPC UA로 붙는 장면이라 드라이버를 바꾸지 않습니다"
             try:
-                d = set_modbus_server_driver(path)
-                if d["changed"]:
-                    note += " — 드라이버를 Modbus TCP/IP Server로 맞췄습니다(백업을 남김)"
+                set_time_scale(ops.auto_cfg(), api._settings.get().get("fio_speed", 4))
+                set_audio(ops.auto_cfg(), bool(api._settings.get().get("fio_audio", False)))
+            except OSError as e:
+                note += f" — auto.cfg는 못 고침({e})"
+        elif self.reopen:
+            ask = getattr(api, "_scene_auto", None)              # 설정 scene_edit(ask·auto·never) — 다른 드라이버로 저장된 장면·OPC 장면은 늘 그대로
+            allow = ask(path, "driver") if callable(ask) else "yes"
+            try:
+                if allow != "yes":
+                    if not factoryio.read_scene(path)["modbus_server"]:
+                        note += " — 드라이버는 그대로 둠(장면 파일 자동 고침이 꺼져 있거나 다른 드라이버의 장면 — Factory IO의 DRIVERS에서 Modbus TCP/IP Server를 고르세요)"
+                else:
+                    from gxw_ladder import sceneguard
+                    with sceneguard.actor("auto"):
+                        d = set_modbus_server_driver(path)
+                    if d["changed"]:
+                        note += " — 드라이버를 Modbus TCP/IP Server로 맞췄습니다(백업을 남김)"
             except (ValueError, OSError) as e:
                 note += f" — 드라이버는 그대로 둠({e})"
             try:
@@ -320,6 +397,10 @@ class Refresh(threading.Thread):
                 self._set("open", "fail", "창이 뜨지 않았습니다")
                 raise Refresh._Fail("Factory IO 창이 뜨지 않았습니다 — 직접 켜서 이 장면을 연 뒤, [연결만 다시]를 누르세요")
             self._set("open", "ok", how)
+
+        if opc:
+            self._opc_rest(path)
+            return
 
         # 4. Modbus 서버
         self._set("driver", "run", "Factory IO의 Modbus 서버를 기다리는 중…")

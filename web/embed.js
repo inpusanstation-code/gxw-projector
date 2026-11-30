@@ -14,7 +14,8 @@ function embTarget() {
   if (sd?.open) return open.length === 1 ? { body: $(".sc-view", sd), where: "scene" } : null;
   if (open.length) return null;
   const el = $("#fioView"), body = el && $(".fv-body", el);
-  if (!body || el.hidden || el.classList.contains("novid")) return null;
+  // CSS로 가려졌는지(QA 중 다른 탭)는 getClientRects로 — offsetParent는 떠 있는 창(position: fixed)이면 늘 null이라 그걸로 보면 영영 붙지 않았다
+  if (!body || el.hidden || el.classList.contains("novid") || !el.getClientRects().length) return null;
   return { body, where: "fv" };
 }
 function embRect() {

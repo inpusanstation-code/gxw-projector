@@ -441,6 +441,7 @@ def wire_controls(path: str | Path) -> dict:
     원본은 '<이름>.factoryio.bak-날짜시각'으로 남긴다. 고친 뒤 다시 읽어 예전 태그가 그대로인지 확인하고, 어긋나면 ValueError(파일은 그대로)."""
     import time as _t
     p = Path(path)
+    _guard(p)                                       # 기본 장면·읽기 전용이면 여기서 거절(sceneguard)
     raw = p.read_bytes()
     bom = raw[:3] == b"\xef\xbb\xbf"
     text = raw[3:].decode("utf-8") if bom else raw.decode("utf-8")
@@ -571,6 +572,7 @@ def add_area_cameras(path: str | Path, radius: float = 5.0, dist: float = 1.0, v
     import re
     import time as _t
     p = Path(path)
+    _guard(p)                                       # 기본 장면·읽기 전용이면 여기서 거절(sceneguard)
     raw = p.read_bytes()
     bom = raw[:3] == b"\xef\xbb\xbf"
     text = raw[3:].decode("utf-8") if bom else raw.decode("utf-8")
@@ -634,6 +636,7 @@ def _camera_edit(path: str | Path, change) -> dict:
     """<Camera> 칸만 고친다: change(block, nl, ind) → 새 block. 백업을 남기고, 다시 읽어 태그·설비가 그대로인지 확인(어긋나면 ValueError, 파일은 그대로)."""
     import time as _t
     p = Path(path)
+    _guard(p)                                       # 기본 장면·읽기 전용이면 여기서 거절(sceneguard)
     raw = p.read_bytes()
     bom = raw[:3] == b"\xef\xbb\xbf"
     text = raw[3:].decode("utf-8") if bom else raw.decode("utf-8")
@@ -742,12 +745,25 @@ def unwired_tags(path: str | Path) -> dict:
     return {"unwired": un, "faults": faults}
 
 
+def _guard(p):
+    """고치기 전에 — Factory IO 기본 장면·읽기 전용 파일이면 PermissionError(파일은 그대로)"""
+    from . import sceneguard
+    sceneguard.check(p)
+
+
 def _swap(tmp, p, tries: int = 8):
     """고친 파일을 원래 자리로 — 장면 폴더가 OneDrive 안이면 동기화가 잠깐 붙잡아 PermissionError가 난다(연달아 고칠 때) → 조금씩 기다려 다시"""
     import time as _t
+    from . import sceneguard                              # 모든 장면 고침의 문: 기본 장면·읽기 전용은 거절, 세션 첫 고침이면 백업, 끝나면 기록
+    try:
+        sceneguard.before(p)
+    except PermissionError:
+        Path(tmp).unlink(missing_ok=True)
+        raise
     for k in range(tries):
         try:
             tmp.replace(p)
+            sceneguard.record(p)
             return
         except PermissionError:
             if k == tries - 1:
@@ -764,6 +780,7 @@ def make_reversible(path: str | Path, tag_name: str) -> dict:
     import time as _t
     import uuid
     p = Path(path)
+    _guard(p)                                       # 기본 장면·읽기 전용이면 여기서 거절(sceneguard)
     raw, bom, text = _scene_text(p)
     i = text.find(f'Name="{tag_name}"')
     if i < 0:
@@ -819,6 +836,7 @@ def unwire_tags(path: str | Path, names: list) -> dict:
     import re
     import time as _t
     p = Path(path)
+    _guard(p)                                       # 기본 장면·읽기 전용이면 여기서 거절(sceneguard)
     raw, bom, text = _scene_text(p)
     before = read_scene(p)
     want = {str(n) for n in names}
@@ -849,6 +867,7 @@ def wire_tags(path: str | Path, names: list | None = None, unfault: bool = True)
     import re
     import time as _t
     p = Path(path)
+    _guard(p)                                       # 기본 장면·읽기 전용이면 여기서 거절(sceneguard)
     raw, bom, text = _scene_text(p)
     before = read_scene(p)
     want = None if names is None else {str(n) for n in names}
@@ -1005,6 +1024,7 @@ def add_parts(path: str | Path, items: list, out: str | Path | None = None, libr
     import uuid
     from xml.sax.saxutils import quoteattr
     p = Path(path)
+    _guard(out or p)                                       # 기본 장면·읽기 전용이면 여기서 거절(sceneguard)
     raw = p.read_bytes()
     bom = raw[:3] == b"\xef\xbb\xbf"
     text = raw[3:].decode("utf-8") if bom else raw.decode("utf-8")
@@ -1391,6 +1411,7 @@ def write_settings(path: str | Path, changes: list[dict]) -> dict:
     import re
     import time as _t
     p = Path(path)
+    _guard(p)                                       # 기본 장면·읽기 전용이면 여기서 거절(sceneguard)
     raw = p.read_bytes()
     bom = raw[:3] == b"\xef\xbb\xbf"
     text = raw[3:].decode("utf-8") if bom else raw.decode("utf-8")

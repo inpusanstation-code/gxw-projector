@@ -18,6 +18,10 @@ class Loaded:
     instructions: list[Instruction]
     programs: list[str] = field(default_factory=list)
     unknown: list[str] = field(default_factory=list)   # 해석하지 못한 명령 코드
+    names: dict[str, str] = field(default_factory=dict)   # 레이블에 준 장치의 이름(레이블·FB를 쓰는 .gxw) — 매핑에 이름이 없을 때 쓴다
+    fbs: list[str] = field(default_factory=list)          # FB 본문인 프로그램(혼자서는 돌지 않는다)
+    src_steps: list | None = None                         # 레이블·FB를 펼친 프로그램: 명령마다 인쇄본(소스)의 스텝 — 펼쳐 넣은 것은 None
+    fbcalls: dict = field(default_factory=dict)            # FB 인스턴스 → 입출력 핀 연결(화면의 FB 상자)
 
 
 def _looks_ascii_ladder(p: Path) -> bool:
@@ -58,7 +62,8 @@ def load_any(path: str | Path, program: str | None = None) -> Loaded:
         prog = proj.program(program)
         ins = prog.instructions
         return Loaded(str(p), f"{proj.name or p.stem} / {prog.name}", proj.cpu, ins,
-                      [x.name for x in proj.programs], sorted({i.op for i in ins if not i.known}))
+                      [x.name for x in proj.programs], sorted({i.op for i in ins if not i.known}), dict(proj.names), list(proj.fbs),
+                      prog.src_steps, dict(getattr(proj, "fbcalls", {}) or {}))
     if p.suffix.lower() == ".factoryio" or _looks_xml(p):
         # 장면 파일(XML)을 명령 목록으로 읽으면 태그 줄마다 '명령'이 되어 래더가 온통 깨져 보인다
         raise ValueError("Factory IO 장면(XML) 파일이라 명령 목록으로 읽을 수 없습니다 — "

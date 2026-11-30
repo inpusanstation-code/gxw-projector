@@ -1,4 +1,4 @@
-"""Twin-Cell 설계에서 꼭 남아 있어야 하는 고침 점검표 — 설계를 넣거나 줄을 예전 판으로 되돌린 뒤 돌린다.
+﻿"""Twin-Cell 설계에서 꼭 남아 있어야 하는 고침 점검표 — 설계를 넣거나 줄을 예전 판으로 되돌린 뒤 돌린다.
 줄을 통째로 예전 판으로 되돌리면 그 뒤에 넣은 고침이 같이 지워졌다(2026-11-29~30: 크레인 칸 번호 0 막기 · Table 2 고침이 빠져 팔레트가 랙 앞에 걸침).
 쓰기: uv run python tools/must_keep.py [설계 파일]  → 빠진 것이 있으면 종료 코드 1."""
 import json
@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SPEC = ROOT / "data" / "specs" / "Twin-Cell-ASRS_1126_282a6de0.json"
+SPEC = ROOT / "data" / "specs" / "Twin-Cell-ASRS_1126_babf7ed0.json"
 
 # (설명, 줄 이름 앞부분, 그 줄 JSON 안에 있어야 하는 글)
 LINE_CHECKS = [
@@ -45,6 +45,16 @@ LINE_CHECKS = [
     ("셀2 QC 푸셔: 두 번 밀기(벨트 없이)", "셀2 QC 푸셔", "한 번 더 밀기"),
     ("셀1 팔레트 집기 확인: 집게 감지 + 집는 자리(X2E) 빔 — 빈 팔레트 막기", "셀1 팔레트 싣기", '"type": "off", "dev": "X2E"'),
     ("셀2 팔레트 집기 확인: 집게 감지 + 집는 자리(X85) 빔", "셀2 팔레트 싣기", '"type": "off", "dev": "X85"'),
+    # 창고(2026-11-30 오전)
+    ("셀1 창고: 마지막 단계는 합류 컨베이어 가운데(XAE)까지 — 곡선 앞에서 세움", "셀1 창고(크레인 1)", "곡선 앞에서 세움"),
+    ("셀2 창고: 마지막 단계는 합류 컨베이어 가운데(XAE)까지 — 곡선 앞에서 세움", "셀2 창고(크레인 2)", "곡선 앞에서 세움"),
+    ("구역 A 8단계: X2C(옆 센서)가 못 보면 X2D까지 가도 넘김", "창고 구역 A (합류", '{"type": "on", "dev": "X2C"}, {"type": "on", "dev": "X2D"}'),
+    ("구역 A 4단계: 가운데(X2C·X2D)가 비어야 다음 팔레트", "창고 구역 A (합류", '{"type": "off", "dev": "X2C"}, {"type": "off", "dev": "X2D"}'),
+    ("크레인 2 적재: 들기·내려놓기 = 1초 + Moving Z(X94) 꺼짐", "셀2 크레인 2 적재", '{"type": "time", "sec": 1.0}, {"type": "off", "dev": "X94"}'),
+    ("크레인 2 꺼내기: 들기·내려놓기 = 1초 + Moving Z(X94) 꺼짐", "크레인 2 꺼내기", '{"type": "time", "sec": 1.0}, {"type": "off", "dev": "X94"}'),
+    ("Table 2·3 → Dock 2 시작: 크레인 2 꺼내기 팔레트가 Table 2를 떠날 때까지(D660 > 27)", "셀2 Table 2·3 → Dock 2", '"dev": "D660", "op": ">", "value": 27'),
+    ("Table 2·3 → Dock 2 시작: 크레인 1 꺼내기 팔레트가 Table 2를 떠날 때까지(D680 > 24)", "셀2 Table 2·3 → Dock 2", '"dev": "D680", "op": ">", "value": 24'),
+    ("크레인 1 꺼내기: 도크에 내려놓기 = 1초 + Moving Z(X26) 꺼짐","크레인 1 꺼내기", '{"type": "time", "sec": 1.0}, {"type": "off", "dev": "X26"}'),
 ]
 
 
@@ -62,6 +72,11 @@ def check(spec: dict) -> list:
                 "M903: 2라인 우회가 2단계에서 기다리는 동안도 위 IN Route 번갈이(D2020 < 3)"))
     m900 = next((m for m in spec.get("modes") or [] if m.get("dev") == "M900"), None)
     out.append((m900 is not None and '"D2160"' in json.dumps(m900), "M900: 1라인 우회 새 판(D2160)이 도는 동안 1라인 모드 유지"))
+    l23 = next((x for x in spec.get("lines") or [] if str(x.get("name", "")).startswith("크레인 1 꺼내기")), None)
+    out.append((l23 is not None and "D660" not in json.dumps(l23["steps"][1]["until"]),
+                "크레인 1 꺼내기 2단계: 크레인 2 꺼내기 전체(D660)를 기다리지 않음 — 그동안 입고가 통째로 섰다"))
+    out.append((not any(r.get("outs") == ["YE7"] and r.get("when") == {"type": "off", "dev": "X92"} for r in spec.get("rules") or []),
+                "규칙 'X92 꺼짐 → YE7'이 없음 — 합류 컨베이어가 늘 돌아 곡선 앞에 팔레트를 밀어 붙이지 않게"))
     hs = spec.get("hold_sets") or []
     out.append(("D100" in hs and "D116" in hs, "hold_sets: 크레인 목표 D100 · D116"))
     l40=next((x for x in (spec.get("lines") or []) if str(x.get("name","")).startswith("셀2 QC 푸셔")),None)

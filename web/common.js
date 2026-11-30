@@ -54,6 +54,7 @@ async function api(name, ...args) {
   try {
     const r = await fn(...args);
     if (r && r.ok === false && r.error) toast(r.error, true, 5000);
+    if (r && r.scene_ask && typeof sceneAsk === "function") sceneAsk(r.scene_ask, name, args);   // 앱이 장면 파일을 고쳐도 되는지 묻기(sceneedit.js)
     return r;
   } catch (e) {
     toast(`오류: ${e?.message || e}`, true, 5000);

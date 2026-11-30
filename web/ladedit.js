@@ -29,6 +29,94 @@ function clampCur() {
   if (blk.grid && c.x < d.cols) c.x = elemStart(blk.grid.rows[c.y], c.x);
 }
 
+/* ---------------- FB 접기 ----------------
+   레이블·FB를 쓰는 .gxw는 앱이 FB 본문을 부르는 자리마다 펼친다(gxw_ladder/fbflat.py) — 그 사이를 설명문 "FB fb (inst) - 본문" … "FB fb (inst) - 출력"이 감싼다.
+   사용자: "fb는 앱에서 폈다 접었다 할 수 있게". 기본은 접힘(인쇄본처럼 FB 상자 하나), 본문 줄을 누르면 펼침/접힘, 펼친 인스턴스는 localStorage gx_fb_open.
+   접힌 블록은 그리지 않고(높이 0) 커서가 건너뛴다 — 찾기·장치로 가기가 접힌 곳을 가리키면 저절로 펼친다. 실행·변환에는 아무 영향이 없다(보기만). */
+const FB_HEAD = /^FB (\S+) \((\S+)\) - 본문$/, FB_TAIL = /^FB (\S+) \((\S+)\) - 출력$/, FB_IN = /^FB (\S+) \((\S+)\) - 입력$/;
+/* FB 상자(사용자: "gxworks2처럼 fb라도 입출력 연결점을 보여 줄 수 있도록, 펼쳤을 때 fb 부분에 옅은 색깔 차이를") —
+   app.py가 보내는 P.proj.fbcalls[인스턴스] = {fb, ins: [[핀, [이어진 것]]], outs} (gxw_ladder/fbflat.py가 핀 연결을 읽음)로
+   '- 입력' 표시 자리에 상자를 그린다: 왼쪽 = 핀에 들어가는 접점·값, 오른쪽 = 핀에서 나가는 코일·값, 위 = 인스턴스 이름. 상자를 누르면 본문 펼침/접힘.
+   펼치면 본문 회로 뒤에 옅은 바탕(.fb-bg)과 끝 줄. '- 입력'·'- 출력' 설명문 줄은 상자가 대신한다. */
+const FB_PIN_H = 48, FB_TOP = 34;
+const fbIsBit = (d) => /^\/?(X|Y|M|L|B|F|SM|SB|V|S)[0-9A-F]+$/i.test(d);
+function fbBoxH(call) { return FB_TOP + Math.max(1, call.ins.length, call.outs.length) * FB_PIN_H + 12; }
+function fbDrawBox(g, fh, call, y0, fullR) {
+  const open = FBV.open.has(fh.key), n = Math.max(1, call.ins.length, call.outs.length);
+  const bx = LEFT + 3 * CW, bw = Math.max(3 * CW, 180), top = y0 + FB_TOP - 8, h = n * FB_PIN_H + 12;
+  const pinY = (k) => top + 10 + FB_PIN_H * k + FB_PIN_H / 2;
+  const R = Math.max(fullR, bx + bw + 3 * CW);
+  const hd = svgEl("g", { class: "fb-head", "data-fb": fh.key });     // 상자 · 제목만 누르면 펼침/접힘(접점·코일은 보통 래더처럼) — 먼저 그려야 핀 글이 상자 위에 보인다
+  hd.append(svgEl("rect", { class: "fb-rect" + (open ? " open" : ""), x: bx, y: top, width: bw, height: h, rx: 2 }));
+  hd.append(svgEl("text", { class: "fb-inst", x: bx + bw / 2, y: top - 4, "text-anchor": "middle" }, fh.key));
+  hd.append(svgEl("text", { class: "fb-txt", x: LEFT + 6, y: y0 + 14 }, `${open ? "▼" : "▶"} FB ${fh.fb} — 본문 회로 ${fh.n}개 · ${open ? "눌러서 접기" : "눌러서 펼치기"}`));
+  hd.append(svgEl("rect", { class: "rung-hit", x: LEFT, y: y0, width: 360, height: 20, opacity: 0 }));
+  g.append(hd);
+  call.ins.forEach(([pin, src], k) => {
+    const y = pinY(k);
+    const bits = src.filter(fbIsBit), words = src.filter((s) => !fbIsBit(s));
+    if (bits.length && !words.length) {                     // 접점(여럿이면 차례로) → 핀
+      bits.slice(0, 2).forEach((d, j) => g.append(drawContact({ op: d.startsWith("/") ? "LDI" : "LD", args: [d.replace(/^\//, "")] }, null, LEFT + j * CW, y, 1)));
+      const x0 = LEFT + Math.min(bits.length, 2) * CW;
+      g.append(svgEl("line", { class: "wire", x1: x0, y1: y, x2: bx, y2: y }));
+    } else {                                                // 값(장치·상수)이 핀으로 들어간다 — 모선에는 잇지 않는다
+      const txt = src.join(" · ") || "—";
+      g.append(svgEl("line", { class: "wire", x1: bx - 1.3 * CW, y1: y, x2: bx, y2: y }));
+      g.append(svgEl("text", { class: "op fb-val", x: bx - 1.3 * CW - 6, y: y + TXT_DY, "text-anchor": "end" }, fit(txt, 2 * CW)));
+      const m = mval(src[0] || "", bx - 1.3 * CW - 6, y + MVAL_DY, "end"); if (m) g.append(m);
+    }
+    g.append(svgEl("text", { class: "fb-pin", x: bx + 8, y: y + 4 }, fit(pin, bw / 2 - 10)));
+  });
+  call.outs.forEach(([pin, dst], k) => {
+    const y = pinY(k), d = dst[0] || "";
+    g.append(svgEl("text", { class: "fb-pin", x: bx + bw - 8, y: y + 4, "text-anchor": "end" }, fit(pin, bw / 2 - 10)));
+    if (fbIsBit(d)) g.append(drawOutput({ op: "OUT", args: [d] }, null, bx + bw, R, y));
+    else {
+      g.append(svgEl("line", { class: "wire", x1: bx + bw, y1: y, x2: bx + bw + 1.3 * CW, y2: y }));
+      g.append(svgEl("text", { class: "op fb-val", x: bx + bw + 1.3 * CW + 6, y: y + TXT_DY }, fit(d, 2 * CW)));
+      const m = mval(d, bx + bw + 1.3 * CW + 6, y + MVAL_DY, "start"); if (m) g.append(m);
+    }
+  });
+  return { h: FB_TOP + h + 4, R };
+}
+const FBV = { open: new Set(JSON.parse(lsGet("gx_fb_open") || "[]")), hidden: [], head: [] };
+function fbScan() {
+  const blocks = L.doc?.blocks || [];
+  FBV.hidden = new Array(blocks.length).fill(null); FBV.head = new Array(blocks.length).fill(null);
+  FBV.mark = new Array(blocks.length).fill(null);          // '- 입력'·'- 출력' 설명문 줄(상자가 대신한다) · 입력 핀 회로(상수 넣기 — 상자에 보이므로 접으면 숨김)
+  const calls = P.proj?.fbcalls || {};
+  let pre = null;
+  const stack = [];                                       // FB 안에서 또 FB를 부르면(겹친 FB) 바깥 것이 접히면 안쪽도 같이 숨는다
+  blocks.forEach((blk, b) => {
+    const t = blk.kind === "note" ? noteText(blk.text) : "";
+    const h = t.match(FB_HEAD), e = t.match(FB_TAIL), i = t.match(FB_IN);
+    if (i && calls[i[2]]) { FBV.mark[b] = { key: i[2], what: "in" }; pre = i[2]; if (stack.length) FBV.hidden[b] = (stack.find((s) => !FBV.open.has(s.key)) || stack[stack.length - 1]).key; return; }
+    if (pre && !h && blk.grid) FBV.mark[b] = { key: pre, what: "pre" };
+    if (h) pre = null;
+    if (e && calls[e[2]]) FBV.mark[b] = { key: e[2], what: "out" };
+    const shut = stack.find((s) => !FBV.open.has(s.key)) || stack[stack.length - 1];
+    if (h) {
+      if (stack.length) { FBV.hidden[b] = shut.key; stack.forEach((s) => s.n++); }
+      const cur = { key: h[2], fb: h[1], at: b, n: 0 }; FBV.head[b] = cur; stack.push(cur); return;
+    }
+    if (e && stack.length) { stack.pop(); if (stack.length) FBV.hidden[b] = (stack.find((s) => !FBV.open.has(s.key)) || stack[stack.length - 1]).key; return; }
+    if (stack.length) { FBV.hidden[b] = shut.key; if (blk.grid) stack.forEach((s) => s.n++); }
+  });
+}
+const fbHidden = (b) => { const k = FBV.hidden[b]; return k != null && !FBV.open.has(k); };
+function fbSet(key, open) {
+  if (open) FBV.open.add(key); else FBV.open.delete(key);
+  lsSet("gx_fb_open", JSON.stringify([...FBV.open]));
+}
+function fbToggle(key, open) {
+  fbSet(key, open ?? !FBV.open.has(key));
+  drawLadder();
+}
+function fbAll(open) {
+  for (const h of FBV.head) if (h) fbSet(h.key, open);
+  drawLadder();
+}
+
 /* ---------------- 그리기 ---------------- */
 function drawLadder() {
   const svg = $("#ladder"), pr = P.proj;
@@ -56,8 +144,35 @@ function drawLadder() {
   if (compact) { for (const blk of doc.blocks) if (blk.grid) wide = Math.max(wide, usedOf(blk)); W = Math.min(W, LEFT + wide * CW + (wide < cols ? TAIL : 0) + OUTC * CW + 24); }
   const fullR = W - 24;                                    // 설명문·포인터 줄의 폭(가장 넓은 회로까지)
   let y0 = TOPPAD;
+  fbScan();
   doc.blocks.forEach((blk, b) => {
+    const mk = FBV.mark[b];
+    const skip = fbHidden(b) || (mk && (mk.what === "in" || !FBV.open.has(mk.key)));     // '- 입력' 줄은 늘 상자가 대신 · 입력 핀 회로와 끝 줄은 펼쳤을 때만
+    if (skip) { L.geo.push({ y0, rh: 0, rows: blockRows(blk), used: cols, outX: fullR - OUTC * CW, railR: fullR, hidden: true }); return; }
     const g = svgEl("g", { class: "rung" + (blk.dirty ? " dirty" : ""), "data-b": b, "data-first": blk.first ?? "" });
+    const fh = FBV.head[b], call = fh && (P.proj?.fbcalls || {})[fh.key];
+    if (FBV.hidden[b] != null || mk?.what === "pre") {      // 펼친 FB의 안쪽: 옅은 바탕으로 구분
+      const hh = blk.grid ? blk.grid.rows.length * RH : (blk.kind === "note" ? STMT_H : 24);
+      g.append(svgEl("rect", { class: "fb-bg", x: LEFT + 1, y: y0, width: fullR - LEFT - 2, height: hh }));
+    }
+    if (mk?.what === "out") {                              // 펼친 FB의 끝 줄
+      g.append(svgEl("rect", { class: "fb-bg", x: LEFT + 1, y: y0, width: fullR - LEFT - 2, height: STMT_H }));
+      g.append(svgEl("text", { class: "fb-end", x: LEFT + 8, y: y0 + 14 }, `└ FB ${noteText(blk.text).match(FB_TAIL)[1]} (${mk.key}) 끝`));
+      L.geo.push({ y0, rh: STMT_H, rows: 1, used: cols, outX: fullR - OUTC * CW, railR: fullR }); svg.append(g); y0 += STMT_H; return;
+    }
+    if (fh && call) {                                      // GX Works2처럼 FB 상자: 입출력 연결점 + 누르면 본문 펼침/접힘
+      const r = fbDrawBox(g, fh, call, y0, fullR);
+      W = Math.max(W, r.R + 24);
+      L.geo.push({ y0, rh: r.h, rows: 1, used: cols, outX: fullR - OUTC * CW, railR: fullR }); svg.append(g); y0 += r.h; return;
+    }
+    if (fh) {                                              // FB 본문 머리: 누르면 펼침/접힘
+      const open = FBV.open.has(fh.key), h = STMT_H + 6;
+      g.classList.add("fb-head"); g.dataset.fb = fh.key;
+      g.append(svgEl("rect", { class: "rung-hit fb-box" + (open ? " open" : ""), x: LEFT + 4, y: y0 + 2, width: Math.min(fullR - LEFT - 8, 520), height: h - 4, rx: 3 }));
+      g.append(svgEl("text", { class: "fb-txt", x: LEFT + 12, y: y0 + 16 },
+        `${open ? "▼" : "▶"} FB ${fh.fb} (${fh.key}) — 본문 회로 ${fh.n}개 ${open ? "· 눌러서 접기" : "· 눌러서 펼치기"}`));
+      L.geo.push({ y0, rh: h, rows: 1, used: cols, outX: fullR - OUTC * CW, railR: fullR }); svg.append(g); y0 += h; return;
+    }
     if (!blk.grid) {                                       // 회로 설명문(초록) · 포인터 P10
       const h = blk.kind === "note" ? STMT_H : 24;
       g.append(svgEl("rect", { class: "rung-hit", x: LEFT, y: y0, width: fullR - LEFT, height: h }));
@@ -67,10 +182,10 @@ function drawLadder() {
     }
     const rows = blk.grid.rows, h = rows.length * RH;
     const midY = (y) => y0 + y * RH + RH * MID;
-    used = usedOf(blk);
+    // 좁게 보기에서도 오른쪽 끝은 한 줄로 맞춘다(사용자: "가로줄 끝나는 부분이 길이가 들쭉날쭉한데 맞춰줄 수 없나") — 모든 회로가 가장 넓은 회로(wide)에 맞춰 출력을 같은 자리에
+    used = compact && !blk.dirty ? wide : usedOf(blk);
     const bOut = used < cols ? LEFT + used * CW + TAIL : outX, bRail = bOut + OUTC * CW;      // 이 회로의 출력 칸·오른쪽 모선
     g.append(svgEl("rect", { class: "rung-hit", x: LEFT, y: y0, width: bRail - LEFT, height: h }));
-    if (compact) g.append(svgEl("line", { class: "rail", x1: bRail, y1: y0, x2: bRail, y2: y0 + h }));
     g.append(svgEl("text", { class: "step", x: LEFT - 8, y: midY(0) + 4, "text-anchor": "end" }, blk.dirty ? "*" : blk.step ?? blk.first));
     rows.forEach((row, y) => {
       const yy = midY(y);
@@ -92,7 +207,8 @@ function drawLadder() {
     L.geo.push({ y0, rh: RH, rows: rows.length, used, outX: bOut, railR: bRail, tail: TAIL }); svg.append(g); y0 += h;
   });
   svg.prepend(svgEl("line", { class: "rail", x1: LEFT, y1: 0, x2: LEFT, y2: y0 + TOPPAD }));
-  if (!compact) svg.append(svgEl("line", { class: "rail", x1: railR, y1: 0, x2: railR, y2: y0 + TOPPAD }));
+  const rightRail = compact ? (wide < cols ? LEFT + wide * CW + TAIL : outX) + OUTC * CW : railR;
+  svg.append(svgEl("line", { class: "rail", x1: rightRail, y1: 0, x2: rightRail, y2: y0 + TOPPAD }));
   svg.setAttribute("viewBox", `0 0 ${W} ${y0 + TOPPAD * 2}`);
   applyZoom(W, y0 + TOPPAD * 2);
   markSelected();
@@ -134,6 +250,7 @@ function markSelected(scroll = false) {
   if (scroll) rect.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 function setCur(b, y, x, scroll = true, extend = false) {
+  if (L.doc && fbHidden(b)) { for (let n = 0; n < 8 && fbHidden(b); n++) { fbSet(FBV.hidden[b], true); fbScan(); } L.cur = { b, y, x }; drawLadder(); }   // 겹친 FB는 바깥부터 차례로     // 접힌 FB 안을 가리키면 펼친다(찾기·장치로 가기)
   if (extend) L.anchor ||= { ...L.cur }; else L.anchor = null;         // Shift+화살표·Shift+클릭 = 범위 선택
   L.cur = { b, y, x }; clampCur();
   const blk = curBlock();
@@ -168,6 +285,8 @@ function cellFromEvent(e) {
   return { b, y: clamp(Math.floor((p.y - geo.y0) / geo.rh), 0, geo.rows - 1), x: p.x >= geo.outX ? L.dim.cols : clamp(Math.floor((p.x - LEFT) / CW), 0, Math.min(L.dim.cols - 1, geo.used ?? L.dim.cols)) };
 }
 $("#ladder").addEventListener("click", (e) => {
+  const fh = e.target.closest(".fb-head");
+  if (fh) { fbToggle(fh.dataset.fb); return; }
   const c = cellFromEvent(e);
   if (!c) return;
   if (typing(document.activeElement)) document.activeElement.blur();
@@ -699,8 +818,11 @@ function moveCur(dx, dy, extend = false) {
     x = clamp(dx > 0 ? x + w : x - 1, 0, L.doc.cols);
   }
   for (let n = Math.abs(dy); n > 0; n--) {
-    if (dy > 0) { if (y + 1 < blockRows(blocks[b])) y++; else if (b + 1 < blocks.length) { b++; y = 0; } }
-    else if (y > 0) y--; else if (b > 0) { b--; y = blockRows(blocks[b]) - 1; }
+    if (dy > 0) {
+      if (y + 1 < blockRows(blocks[b])) y++;
+      else { let k = b + 1; while (k < blocks.length && fbHidden(k)) k++; if (k < blocks.length) { b = k; y = 0; } }   // 접힌 FB는 건너뛴다
+    } else if (y > 0) y--;
+    else { let k = b - 1; while (k >= 0 && fbHidden(k)) k--; if (k >= 0) { b = k; y = blockRows(blocks[b]) - 1; } }
   }
   setCur(b, y, x, true, extend);
 }

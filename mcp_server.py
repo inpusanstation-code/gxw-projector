@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import collections
 import json
+import os
 import secrets
 import socket
 import threading
@@ -82,6 +83,9 @@ TOOLS = [
            "names": {"type": "object", "additionalProperties": {"type": "string"}}, "host": {"type": "string"}, "port": {"type": "integer"}}, ["name", "il"])),
     ("gxw_open_project", "setup", ".gxw 프로젝트나 명령 목록(.csv/.txt)을 연다. path는 이 PC의 절대 경로. program은 프로그램(POU) 이름(없으면 첫 번째).",
      _obj({"path": {"type": "string"}, "program": {"type": "string"}}, ["path"])),
+    ("gxw_work_load", "setup", "작업 세이브 파일(.gxwsave)을 불러온다 — 래더 · 매핑 · 연결 설정을 되돌리고 그 프로젝트를 연다. 지금 붙어 있는 Factory IO는 일시정지하고 연결을 끊는다(다른 장면의 주소로 쓰지 않게). "
+     "**Factory IO를 다시 열지는 않는다**(열려 있는 장면의 저장 안 한 편집이 사라질 수 있다) — 그 장면으로 열려면 사용자에게 저장했는지 묻고 gxw_fio_refresh. scene: 장면 파일이 세이브 때와 다를 때 restore | keep.",
+     _obj({"path": {"type": "string"}, "scene": {"type": "string", "enum": ["restore", "keep"]}}, ["path"])),
     ("gxw_set_mapping", "setup", "I/O 매핑을 통째로 바꿔 저장하고 바로 적용한다(주지 않은 표는 빈 표가 된다 — 먼저 gxw_get_mapping으로 받아 고칠 것).",
      _obj({"inputs": _ADDR, "outputs": _ADDR, "input_registers": _ADDR, "holding_registers": _ADDR,
            "names": {"type": "object", "additionalProperties": {"type": "string"}, "description": "{장치: 메모} 예: {\"X0\": \"시작 버튼\"}"}})),
@@ -112,16 +116,9 @@ TOOLS = [
 ]
 import agenttools      # noqa: E402 — AI가 공장을 직접 붙잡고 고칠 때의 도구(설비 켜 보기 · 점검 · 화면 · 설계 · 장면)
 TOOLS += [(n, lvl, d, _obj(props, req)) for n, lvl, d, props, req in agenttools.AGENT_TOOLS]
-# AI 팀 모드(aiteam.py) — 팀원끼리 말하기. 팀이 꺼져 있으면 거절된다. 누가 부르는지는 MCP 주소의 ?member=이름
-TOOLS += [
-    ("gxw_team_send", "read", "[AI 팀] 다른 팀원(또는 '사용자')에게 말을 보낸다. 그 팀원이 도는 중이면 다음 도구 답 끝에 붙어 바로 읽히고, 쉬고 있으면 이 말을 할 일로 새로 돌린다.",
-     _obj({"to": {"type": "string", "description": "팀원 이름(gxw_team_status) 또는 '사용자'"}, "text": {"type": "string"}}, ["to", "text"])),
-    ("gxw_team_inbox", "read", "[AI 팀] 나에게 온 새 말(읽음으로 표시). wait = 새 말이 올 때까지 기다릴 초(최대 180 — 조작 팀원에게 부탁한 답을 기다릴 때).",
-     _obj({"wait": {"type": "number", "minimum": 0, "maximum": 180}})),
-    ("gxw_team_report", "read", "[AI 팀] 지휘에게 보고(지휘가 부르면 사용자에게). 끝 보고는 앱이 자동으로 보내니, 이것은 **막혔을 때·도움이 필요할 때·중간 결과**를 바로 알릴 때.",
-     _obj({"text": {"type": "string"}}, ["text"])),
-    ("gxw_team_status", "read", "[AI 팀] 팀원 목록(이름 · 지휘/작업 · 맡은 범위 · 공장 조작 권한 · 지금 상태)과 지금 설계를 넣고 있는 팀원.", _obj()),
-]
+# AI 팀 모드(aiteam.py) — 일판 · 자리 잠금 · 팀원끼리 말하기. 팀이 꺼져 있으면 거절된다. 누가 부르는지는 MCP 주소의 ?member=이름
+import aiteam          # noqa: E402
+TOOLS += [(n, lvl, d, _obj(props, req)) for n, lvl, d, props, req in aiteam.TEAM_TOOLS]
 TOOL_LEVEL = {name: lvl for name, lvl, _, _ in TOOLS}
 
 
@@ -285,6 +282,33 @@ class Control(agenttools.AgentTools):
         r = self._ok(self.api.open_project(a["path"], a.get("program")), "열기")
         return {"opened": r["project"]["title"], "steps": r["project"]["step_total"], "unknown_codes": r["project"]["unknown"], "auto": r.get("auto")}
 
+    def gxw_work_load(self, a):
+        api = self.api
+        paused = False
+        rt = getattr(api, "_rt", None)
+        if rt and getattr(rt, "link", None) and getattr(rt.link, "connected", False):
+            try:                                             # 떠나는 작업의 공장이 제어기 없이 계속 돌지 않게
+                paused = bool(api.fio_control("pause", True).get("ok"))
+            except Exception:  # noqa: BLE001
+                paused = False
+        r = api.work_load(a["path"], a.get("scene"))
+        if r.get("need_scene"):
+            raise ToolError(f"장면 파일({r.get('scene')})이 세이브 때와 다릅니다 — scene: restore(세이브의 것으로, 지금 것은 백업) 또는 keep(지금 것 그대로)을 정해 다시 부르세요")
+        r = self._ok(r, "세이브 불러오기")
+        w = r.get("work") or {}
+        try:
+            api.fio_disconnect()
+        except Exception:  # noqa: BLE001
+            pass
+        if api._window is not None:                          # 화면도 그 프로젝트로(다시 읽으면 마지막 프로젝트가 열린다)
+            try:
+                api._window.evaluate_js("setTimeout(() => location.reload(), 50); 'ok'")
+            except Exception:  # noqa: BLE001
+                pass
+        return {"loaded": w.get("name"), "title": r["project"]["title"], "steps": r["project"]["step_total"], "unknown_codes": r["project"]["unknown"],
+                "restored": w.get("restored"), "scene": w.get("scene"), "connect": w.get("connect"), "opc": api._opc.status() if api._opc else None,
+                "factoryio_paused": paused, "note": "Factory IO는 다시 열지 않았습니다 — 이 장면으로 열려면 gxw_fio_refresh(열려 있던 장면의 저장 안 한 편집은 사라진다)"}
+
     def gxw_set_mapping(self, a):
         self._need_project()
         r = self._ok(self.api.save_mapping({k: a.get(k) or {} for k in ("inputs", "outputs", "input_registers", "holding_registers", "names")}), "매핑 저장")
@@ -391,6 +415,24 @@ class Control(agenttools.AgentTools):
         return {"steps": r["project"]["step_total"]}
 
 
+DEFAULT_PORT = 8770
+
+
+def want_port(settings: dict) -> int:
+    """설정의 mcp_port — 0은 '빈 포트 아무거나'(시험용). 예전 `int(x or 8770)`은 0을 8770으로 바꿔
+    시험이 켜져 있는 앱의 포트를 같이 붙잡았다(Windows는 SO_REUSEADDR로 두 번 열린다 → 요청이 진짜 앱으로 가 401)."""
+    v = (settings or {}).get("mcp_port")
+    try:
+        return DEFAULT_PORT if v is None or v == "" else int(v)
+    except (TypeError, ValueError):
+        return DEFAULT_PORT
+
+
+class _Server(ThreadingHTTPServer):
+    # Windows의 SO_REUSEADDR은 이미 다른 프로그램이 듣는 포트도 또 열게 해 준다 → 포트를 '가로챈' 채 조용히 뜬다. 거기서는 끈다.
+    allow_reuse_address = os.name != "nt"
+
+
 class McpServer:
     def __init__(self, api, base: Path, data: Path):
         self.api, self.base, self.file = api, base, data / "mcp.json"
@@ -479,7 +521,7 @@ class McpServer:
                 return self._send(200, r) if r is not None else self._send(202)
 
         try:
-            self.httpd = ThreadingHTTPServer(("127.0.0.1", int(port)), H)
+            self.httpd = _Server(("127.0.0.1", int(port)), H)
         except OSError as e:
             self.httpd, self.error = None, f"{port}번 포트를 열지 못했습니다 ({e}) — 설정에서 다른 포트로 바꾸세요"
             return False
@@ -567,7 +609,9 @@ class McpServer:
                     except PermissionError as e:
                         raise ToolError(str(e)) from None
                 try:
-                    result = getattr(self.control, name)(args)
+                    from gxw_ladder import sceneguard
+                    with sceneguard.actor("ai"):                   # AI가 장면 파일을 고치면 기록에 'AI'로(백업·기록은 sceneguard가)
+                        result = getattr(self.control, name)(args)
                 except BaseException:
                     if ctx:
                         tm.after(member, name, ctx, False)

@@ -90,6 +90,7 @@ const MENUS = () => [
     ["Factory IO 화면 (작은 창)", "", () => fvToggle(), false, !$("#fioView").hidden],
     ["다크 모드", "", () => saveSettings({ theme: document.documentElement.dataset.theme === "dark" ? "light" : "dark" }), false, document.documentElement.dataset.theme === "dark"],
     ["pymodbus 코드 (래더 옆)", "Ctrl+Shift+P", () => codeToggle(), !P.proj, !$("#codePane").hidden],
+    ["HMI · SCADA 화면 (조작 패널 · 감시)", "", () => show("hmi"), !P.proj, document.body.dataset.view === "hmi"],
     "-",
     ["내비게이션", "", () => togglePane("nav"), false, !$("#navPane").hidden],
     ["워치", "", () => togglePane("watch"), false, !$("#devPanel").hidden],
@@ -1192,7 +1193,7 @@ async function camTopMake(scene, redo) {
   if (redo && !confirm(redo ? "위에서 보는 카메라의 높이가 바뀌었습니다(더 높이, 더 넓게 — 컨베이어 여러 대가 한눈에).\n장면의 위 카메라를 새 높이로 다시 만들까요?\n\n· 원본은 백업하고, Factory IO에서 장면을 한 번 다시 엽니다(저장하지 않은 변경은 사라집니다)."
     : "설비마다 '바로 위에서 보는 카메라'를 장면 파일에 만들어 둘까요?\n\n· 한 번 만들면 그다음부터는 설비를 누르는 즉시 그 설비 위에서 봅니다.\n· 원본은 백업하고, Factory IO에서 장면을 한 번 다시 엽니다(저장하지 않은 변경은 사라집니다).")) return;
   TOPCAM.busy = true;
-  const r = await api("scene_top_cameras", scene || P.proj?.scene || null);
+  const r = await api("scene_top_cameras", scene || P.proj?.scene || null, !redo);   // 묻지 않고 부른 첫 만들기는 설정 '장면 파일 자동 고침'을 따른다(ask면 sceneedit.js가 묻는다)
   TOPCAM.busy = false;
   if (!r?.ok) return;
   toast(`위에서 보는 카메라 ${r.added}대를 만들었습니다 — Factory IO에서 장면을 다시 엽니다`, false, 5000);
@@ -2567,7 +2568,8 @@ async function fvLoadCtl() {
   FV.controls = r?.ok ? r.controls : [];
   const why = r?.ok ? r.why : r?.error || "";
   $("#fvWhy").hidden = !why;
-  $("#fvWhy").innerHTML = why ? `단추를 쓸 수 없는 이유: ${esc(why)}` + (r?.scene_path && /이어져 있지 않습니다/.test(why) ? ` <button class="sp-mini" data-wire>앱이 대신 이어 주기</button>` : "") : "";
+  $("#fvWhy").classList.toggle("opc", !!r?.opc);                  // OPC로 붙은 장면: 고장이 아니라 안내(파란색)
+  $("#fvWhy").innerHTML = why ? (r?.opc ? `ℹ ${esc(why)}` : `단추를 쓸 수 없는 이유: ${esc(why)}`) + (r?.scene_path && /이어져 있지 않습니다/.test(why) ? ` <button class="sp-mini" data-wire>앱이 대신 이어 주기</button>` : "") : "";
   FV.scenePath = r?.scene_path || "";
   fvPaintCtl(r?.state || {});
 }
@@ -3658,7 +3660,22 @@ function paintState() {
   $("#fioLabel").textContent = parts.length ? parts.join(" + ") : "연결 없음";
   if (opc?.running || mbs) $("#fioDot").className = "dot on";
   const os = $("#oStatus");
-  os.innerHTML = `<span class="dot ${opc?.running ? "on" : "off"}"></span> ${opc?.running ? `켜짐 · 태그 ${opc.tags}개` : "꺼짐"}`;
+  const otags = (opc?.tags || 0) + (opc?.aliases || 0);           // 장치 태그 + 이름 붙은 태그(opc_tags)
+  os.innerHTML = `<span class="dot ${opc?.running ? "on" : "off"}"></span> ${opc?.running ? `켜짐 · 태그 ${otags}개${opc.clients != null ? ` · 붙은 클라이언트 ${opc.clients}` : ""}` : "꺼짐"}`;
+  const onote = $("#oTagNote");
+  const named = !!(opc?.aliases || P.proj?.mapping?.opc_tags?.length);
+  const od = $("#oDelay");                                         // OPC 신호 지연(이 프로젝트) — 고치는 중이 아니면 지금 값으로
+  if (od && document.activeElement !== od && !od.dataset.dirty) od.value = P.proj?.mapping?.opc_delay_ms || 0;
+  if (od) od.closest(".o-delay").hidden = !named;
+  const osc = $("#oScale");                                        // PLC 시간 배율(이 프로젝트)
+  if (osc && document.activeElement !== osc) osc.value = String(Math.round(+(P.proj?.mapping?.plc_time_scale || 1)));
+  const hnote = $("#oHelpNote");
+  if (hnote) hnote.innerHTML = named
+    ? "이 프로젝트는 OPC 태그 표(아래)가 정해져 있어, Factory IO 장면의 OPC 항목 이름이 그 태그 이름과 같습니다 — 장면을 열고 CONNECT만 누르면 됩니다(끌어 놓을 필요 없음)."
+    : "OPC는 매핑 표가 필요 없습니다 — 프로그램이 쓰는 모든 장치가 태그로 나옵니다. 아래 표의 이름(메모)은 태그 설명으로 들어갑니다.";
+  if (onote) onote.innerHTML = named
+    ? `태그: 이 프로젝트의 OPC 태그 표(아래) 그대로 <code>ns=2;s=이름</code> — 예 <code>ns=2;s=Z1_EMIT</code>. 비트는 Boolean, 값은 Int32, 실수 태그는 Float(장치 값 ÷ 배율). Factory IO가 쓴 값은 PLC로, PLC 값은 태그로 갑니다.`
+    : `태그: <code>Objects / PLC / X0</code> … (NodeId <code>ns=2;s=X0</code>). 비트는 Boolean, D는 Int16. 클라이언트가 쓴 값은 PLC로, PLC 값은 태그로 갑니다.`;
   $("#oEndpoint").hidden = !opc?.running; $("#oUrl").textContent = opc?.endpoint || "";
   $("#oError").hidden = !opc?.error; $("#oError").textContent = opc?.error || "";
   const fs = $("#fStatus"), fe = $("#fError");
@@ -3914,6 +3931,18 @@ function renderMap() {
   const m = P.mapDraft || JSON.parse(JSON.stringify(P.proj.mapping));
   P.mapDraft = m;
   m.names ||= {};
+  const opcHTML = opcTagsHTML(P.proj.mapping);
+  if (opcHTML && !P.opcTabShown) {                         // OPC로 붙는 프로젝트면 연결 칸도 OPC 탭으로(한 번만 — 사용자가 바꾸면 그대로)
+    P.opcTabShown = true;
+    $$("#connTabs button").forEach((x) => x.classList.toggle("on", x.dataset.conn === "opc"));
+    $$("[data-connpane]").forEach((el) => (el.hidden = el.dataset.connpane !== "opc"));
+  }
+  // 표는 위의 연결 탭을 따른다(사용자: "opc 연결 상태인데 modbus 매핑표라고 되어 있다"): OPC 탭 = 이 프로젝트의 OPC 태그 표, Modbus 탭 = Modbus 주소 표.
+  // OPC 태그 표가 없는 프로젝트는 OPC 탭에서도 Modbus 표를 그대로 둔다(그때 OPC는 장치 이름 그대로 태그가 되어 표가 필요 없다).
+  const opcView = !!opcHTML && ($("#connTabs .on")?.dataset.conn || "opc") === "opc";
+  $("#mapTitle").textContent = opcView ? "OPC 태그" : opcHTML ? "Modbus 매핑 (이 프로젝트는 OPC로 붙습니다 — Modbus로 붙일 때만 씀)" : "I/O 매핑";
+  for (const id of ["mapAuto", "mapSave", "autoSetupBtn"]) { const b = $("#" + id); if (b) b.hidden = opcView; }
+  if (opcView) { grid.innerHTML = opcHTML; $("#mapDirty").hidden = true; return; }
   grid.innerHTML = MAP_SECTS.map(([k, title, addrH, devH]) => {
     const rows = Object.entries(m[k] || {}).sort((a, b) => a[1] - b[1]);
     return `<div class="panel map" data-sect="${k}"><h3>${title} <small>${rows.length}개</small></h3>
@@ -3922,6 +3951,24 @@ function renderMap() {
       </tbody></table><button class="btn small" data-add>+ 줄 추가</button></div>`;
   }).join("");
   $("#mapDirty").hidden = !P.mapDirty;
+}
+/* 이름 붙은 OPC 태그(매핑의 opc_tags — 다른 브리지에 맞춘 장면): 장면이 붙는 이름 그대로 네 묶음으로(사용자: "opc io 연결 내역들 여기 다 떠야 하는 거 아닌가").
+   방향은 태그의 dir(to_plc = Factory IO → PLC), 없으면 장치로 어림(X = 센서). 읽기 전용 — 태그는 팀의 태그 표(io/tag_list.csv)에서 만든 것이라 여기서 고치지 않는다. */
+function opcTagsHTML(map) {
+  const tags = map?.opc_tags || [];
+  if (!tags.length) return "";
+  const names = map.names || {};
+  const inbound = (t) => (t.dir ? t.dir === "to_plc" : /^X/i.test(t.dev));
+  const groups = [["센서 → PLC (디지털)", (t) => inbound(t) && t.type === "bit"], ["PLC → 액추에이터 (디지털)", (t) => !inbound(t) && t.type === "bit"],
+                  ["아날로그·값 → PLC", (t) => inbound(t) && t.type !== "bit"], ["PLC → 아날로그·값", (t) => !inbound(t) && t.type !== "bit"]];
+  const kind = (t) => (t.type === "float" ? `실수 ÷${t.scale || 1}` : t.type === "word" ? "정수" : "비트");
+  return `<div class="panel map-opc-head"><h3>OPC UA 태그 <small>${tags.length}개 — Factory IO는 <code>ns=2;s=이름</code>으로 붙습니다</small></h3></div>` + groups.map(([title, f]) => {
+    const rows = tags.filter(f);
+    return `<div class="panel map map-opc"><h3>${title} <small>${rows.length}개</small></h3>
+      <table><thead><tr><th>OPC 태그</th><th>PLC 장치</th><th>형식</th><th>이름(메모)</th><th>지금 값</th></tr></thead><tbody>
+      ${rows.map((t) => `<tr><td><code>${esc(t.name)}</code></td><td>${esc(t.dev)}</td><td>${kind(t)}</td><td>${esc(names[t.dev] || "")}</td><td class="val" data-val="${esc(t.dev)}"${t.type === "float" ? ` data-scale="${t.scale || 1}"` : ""}>-</td></tr>`).join("")}
+      </tbody></table></div>`;
+  }).join("");
 }
 function readMapDraft() {
   const m = { names: {} };
@@ -3971,7 +4018,9 @@ function paintMapValues(st) {
   $$("#mapGrid [data-val]").forEach((td) => {
     const d = td.dataset.val;
     if (d in st.bits) { td.textContent = st.bits[d] ? "ON" : "OFF"; td.className = "val " + (st.bits[d] ? "on" : ""); }
-    else if (d in st.words) { td.textContent = st.words[d]; td.className = "val"; }
+    else if (d in st.words) { const sc = +td.dataset.scale || 0; td.textContent = sc ? `${(st.words[d] / sc).toFixed(2)} (${st.words[d]})` : st.words[d]; td.className = "val"; }
+    else if (/^[XYMLBF][0-9A-F]+$/i.test(d)) { td.textContent = "OFF"; td.className = "val"; }     // 상태에는 켜진 비트·0 아닌 워드만 온다
+    else if (/^[DWR]\d+$/i.test(d)) { td.textContent = td.dataset.scale ? "0.00 (0)" : "0"; td.className = "val"; }
   });
 }
 
@@ -4048,6 +4097,7 @@ $("#connTabs").addEventListener("click", (e) => {
   if (!b) return;
   $$("#connTabs button").forEach((x) => x.classList.toggle("on", x === b));
   $$("[data-connpane]").forEach((el) => (el.hidden = el.dataset.connpane !== b.dataset.conn));
+  if (P.proj?.mapping?.opc_tags?.length) { if (P.mapDirty && $("#mapGrid .map[data-sect]")) P.mapDraft = readMapDraft(); renderMap(); }   // 아래 표도 그 탭의 것으로
 });
 $("#oStart").addEventListener("click", async () => {
   if (!P.proj) { toast("먼저 프로젝트를 여세요", true); return; }
@@ -4423,3 +4473,25 @@ onReady(async () => {
   new MutationObserver(fit).observe(pane, { attributes: true, attributeFilter: ["hidden"] });
   addEventListener("resize", fit); setInterval(fit, 1000); fit();
 })();
+
+/* OPC 신호 지연(app.py opc_delay_set — 이 프로젝트의 매핑에 저장, 다음 주고받기부터 바로) */
+document.addEventListener("input", (e) => { if (e.target.id === "oDelay") e.target.dataset.dirty = "1"; });
+document.addEventListener("click", async (e) => {
+  if (!e.target.closest("#oDelaySave")) return;
+  const od = $("#oDelay"), r = await api("opc_delay_set", +od.value || 0);
+  delete od.dataset.dirty;
+  if (!r?.ok) { toast(r?.error || "적용하지 못했습니다", true); return; }
+  if (P.proj?.mapping) P.proj.mapping.opc_delay_ms = r.opc_delay_ms;
+  $("#oDelayNote").textContent = r.opc_delay_ms ? `한 방향 ${r.opc_delay_ms} ms로 늦춥니다` : "늦추지 않습니다";
+  toast(r.opc_delay_ms ? `OPC 신호를 한 방향 ${r.opc_delay_ms} ms 늦춥니다 — 바로 적용` : "OPC 신호 지연을 껐습니다");
+});
+
+/* PLC 시간 배율(app.py plc_time_scale_set — Factory IO 배속과 같게: 타이머·시계 릴레이가 공장의 시간으로, OPC 신호 지연도 ÷ 배율) */
+document.addEventListener("change", async (e) => {
+  if (e.target.id !== "oScale") return;
+  const r = await api("plc_time_scale_set", +e.target.value || 1);
+  if (!r?.ok) { toast(r?.error || "적용하지 못했습니다", true); return; }
+  if (P.proj?.mapping) P.proj.mapping.plc_time_scale = r.plc_time_scale;
+  $("#oScaleNote").textContent = r.plc_time_scale !== 1 ? `타이머가 ${r.plc_time_scale}배 빨리 갑니다` : "";
+  toast(r.plc_time_scale !== 1 ? `PLC 시간 ${r.plc_time_scale}배 — Factory IO도 ${r.plc_time_scale}배속으로 돌리세요` : "PLC 시간을 실제 시간으로 되돌렸습니다");
+});

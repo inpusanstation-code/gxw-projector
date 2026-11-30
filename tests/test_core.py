@@ -147,17 +147,17 @@ def test_factoryio_link_end_to_end():
         srv.server_close()
 
 
-def test_opcua_bridge_roundtrip():
+def test_opcua_bridge_roundtrip(free_tcp_port):
     import asyncio
     import pytest
     asyncua = pytest.importorskip("asyncua")
     from gxw_ladder.opcua_server import OpcUaBridge
     plc = PLC(load_any(SAMPLE).instructions)
-    b = OpcUaBridge(lambda: plc, "127.0.0.1", 48411, period_ms=20)
+    b = OpcUaBridge(lambda: plc, "127.0.0.1", free_tcp_port, period_ms=20)
     assert b.start(), b.error
     try:
         async def client():
-            async with asyncua.Client("opc.tcp://127.0.0.1:48411/gxw-ladder/") as c:
+            async with asyncua.Client(f"opc.tcp://127.0.0.1:{free_tcp_port}/gxw-ladder/") as c:
                 await c.get_node("ns=2;s=X1").write_value(asyncua.ua.Variant(True, asyncua.ua.VariantType.Boolean))
                 for _ in range(40):
                     plc.scan(20)

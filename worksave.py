@@ -14,6 +14,7 @@
   spec.json            — 공정 설계
   mflow.json           — 흐름도 설정
   stackers.json        — 창고 칸 표
+  hmi.json             — HMI · SCADA 화면 정의(hmiscada.py)
   scene/<이름>.factoryio — Factory IO 장면 파일
 
 불러오기(restore)는 이것들을 제자리에 되돌리고 그 프로젝트를 연다. Factory IO를 그 장면으로 다시 열고 연결·실행하는 것은 화면이 이어서 한다(fioRefresh).
@@ -98,6 +99,10 @@ def pack(api, ui=None) -> tuple[dict, dict]:
         f = api_data(api) / "stackers" / (sp.stem + ".json")
         if f.exists():
             parts["stackers.json"] = f.read_bytes()
+    hf = api_data(api) / "hmi" / (mf.stem + ".json")          # HMI · SCADA 화면 정의(hmiscada.py)
+    if hf.exists():
+        parts["hmi.json"] = hf.read_bytes()
+        has["hmi"] = True
     io_n = sum(len((rt.mapping or {}).get(t) or {}) for t in ("inputs", "outputs", "input_registers", "holding_registers"))
     try:
         steps = int(api._project_json().get("step_total") or 0)
@@ -332,7 +337,8 @@ def restore(api, path, scene_mode=None) -> dict:
                             "saved_at": meta.get("saved_at") or "", "scene_at": time.strftime("%Y-%m-%d %H:%M", time.localtime(sp.stat().st_mtime))}
                 if scene_mode == "restore":
                     _backup(sp, "gxwsave-" + tag)
-                    sp.write_bytes(sbytes)
+                    from gxw_ladder import sceneguard
+                    sceneguard.write_bytes(sp, sbytes, "restore", "세이브 파일의 장면으로")     # 사용자가 [되돌리기]를 고른 것 — 기록만(sceneguard)
                     scene_note = "장면 파일을 세이브 때의 것으로 되돌렸습니다(지금 것은 백업)"
                 else:
                     scene_note = "장면 파일은 지금 것 그대로(세이브 때와 다릅니다)"
@@ -395,6 +401,13 @@ def restore(api, path, scene_mode=None) -> dict:
             maps.mkdir(parents=True, exist_ok=True)
             mf.write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
     restored = ["래더", "I/O 매핑"]
+    if "hmi.json" in parts:                                  # HMI · SCADA 화면 — 매핑 파일과 같은 이름
+        hf = data / "hmi" / (mf.stem + ".json")
+        if hf.exists() and hf.read_bytes() != parts["hmi.json"]:
+            _backup(hf, tag)
+        hf.parent.mkdir(parents=True, exist_ok=True)
+        hf.write_bytes(parts["hmi.json"])
+        restored.append("HMI · SCADA 화면")
     if scene:
         for key, f, label in (("spec.json", api._spec_file(scene), "공정 설계"), ("mflow.json", matflow.cfg_path(data, scene), "흐름도"),
                               ("stackers.json", data / "stackers" / (Path(scene).stem + ".json"), "창고 칸 표")):

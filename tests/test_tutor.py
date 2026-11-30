@@ -16,7 +16,7 @@ class FakeLLM:
     def __init__(self):
         self.calls = []
 
-    def stream(self, system, user, history=None, stop=None):
+    def stream(self, system, user, history=None, stop=None, images=None, **kw):
         self.calls.append((system, user, history))
         yield "해설 "
         yield "끝"
@@ -57,16 +57,17 @@ def test_tutor_start_streams_and_follow_up_keeps_the_first_context(api, monkeypa
     fake, sent = FakeLLM(), []
     monkeypatch.setattr(api, "_llm", lambda: fake)
     monkeypatch.setattr(api, "_js", lambda fn, *a: sent.append((fn, a)))
+    monkeypatch.setattr(api, "_fio_shot", lambda: [])        # 이 PC에 Factory IO가 떠 있어도 화면 캡처를 붙이지 않게
     r = api.tutor_start({"topic": "process"})
     assert r["ok"] and "[할 일]" in r["first"] and "[프로그램]" in r["first"]
-    for _ in range(100):
+    for _ in range(750):                                 # 스레드 기다림 — 빨리 끝나면 바로 나온다(느린 PC에서 2초는 모자랐다)
         if any(f == "onDone" for f, _a in sent):
             break
         time.sleep(0.02)
     assert [a[1] for f, a in sent if f == "onChunk"] == ["해설 ", "끝"]
     hist = [{"role": "user", "content": r["first"]}, {"role": "assistant", "content": "해설 끝"}]
     assert api.tutor_start({"topic": "process", "question": "타이머는?", "history": hist})["ok"]
-    for _ in range(100):
+    for _ in range(750):
         if len(fake.calls) == 2:
             break
         time.sleep(0.02)

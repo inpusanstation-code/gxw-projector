@@ -538,7 +538,8 @@ class PLC:
         t0 = time.perf_counter()
         now = time.monotonic()
         if dt_ms is None:
-            dt_ms = (now - self._last) * 1000.0
+            # PLC 시간 배율(time_scale): Factory IO를 4배속으로 돌릴 때 타이머·시계 릴레이도 4배 빨리 가게 — 실제 시간 대신 '공장의 시간'으로 센다
+            dt_ms = (now - self._last) * 1000.0 * (getattr(self, "time_scale", 1.0) or 1.0)
         self._last = now
         if self.stopped_by_program:
             return

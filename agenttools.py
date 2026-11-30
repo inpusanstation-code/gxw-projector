@@ -80,7 +80,8 @@ AGENT_TOOLS = [
     ("gxw_app_view", "control", "이 앱(GXW Projector) 창을 찍어 그림으로 돌려준다 — 새로 만든 화면이 실제로 어떻게 보이는지 확인할 때. "
      "open = 먼저 열 화면: qa(QA 세션 켜기) · wh_sort(설비 설정 창 열기) · equip(설비 설정 창의 tab: sort|multi|scene|align, part를 주면 그 설비의 [자세히 설정]도 편다) · close(열린 창 닫기) · reload(화면 파일을 고친 뒤 다시 읽기) · 없으면 지금 화면 그대로. "
      "QA를 켜도 밖의 AI가 조작 중인 것으로 표시해(10분) 앱의 자동 고치기·투입 방식 바꾸기는 쉰다.",
-     {"open": {"type": "string", "enum": ["qa", "wh_sort", "equip", "fio", "flow", "flow_sel", "flow_edit", "move", "dock", "embed_on", "embed_off", "shot", "close", "reload"]}, "tab": {"type": "string"}, "part": {"type": "integer"}, "line": {"type": "integer"}, "say": {"type": "string", "description": "앱 밖에서 화면을 시험할 때만: QA 칸에 이 글을 넣고 [AI에게 시키기]를 누른다(앱 안의 AI는 쓰지 말 것)"}, "wait": {"type": "number", "default": 3}, "width": {"type": "integer", "default": 1400}}, ()),
+     {"open": {"type": "string", "enum": ["qa", "wh_sort", "equip", "fio", "flow", "flow_sel", "flow_edit", "move", "dock", "embed_on", "embed_off", "shot", "close", "reload", "hmi", "io", "ladder"]},
+      "click": {"type": "string", "description": "보이는 단추 가운데 이 글자가 든 첫 단추를 누른다(예: '공장 가동') — HMI·화면 흐름 확인용"},"tab": {"type": "string"}, "part": {"type": "integer"}, "line": {"type": "integer"}, "say": {"type": "string", "description": "앱 밖에서 화면을 시험할 때만: QA 칸에 이 글을 넣고 [AI에게 시키기]를 누른다(앱 안의 AI는 쓰지 말 것)"}, "wait": {"type": "number", "default": 3}, "width": {"type": "integer", "default": 1400}}, ()),
     ("gxw_scene_add", "setup", "장면 파일에 설비를 하나 넣는다 — 장면에 이미 있는 설비(like = gxw_layout의 번호)를 **방향·높이까지 그대로 복제**해 x·z(미터, 1/8 m 칸)에 놓는다(백업). "
      "부품이 비뚤어지거나 바닥에 떨어지는 곳에 가이드(Aligner)·틀을 더할 때 — 같은 일을 잘 하고 있는 곳의 가이드를 본뜨고, 그 가이드가 제 컨베이어에서 놓인 자리만큼 옮겨 놓을 것. "
      "turn(°)을 주면 세로축으로 더 돌린다(본뜬 설비가 놓인 컨베이어 방향 → 새 컨베이어 방향만큼). 태그가 있는 설비(멈춤 날·센서 …)면 빈 Modbus 칸에 잇고 **이 프로젝트의 매핑에도 장치로 잇는다**(name = 새 태그 이름). "
@@ -309,9 +310,11 @@ def move_part(path, key: str, x=None, z=None, forward=None, y=None, fine=None) -
     nb, r = _moved(b, key, x, z, forward, y, fine)
     if nb == b:
         return {"changed": False}
+    from gxw_ladder import sceneguard
+    sceneguard.check(p)
     bak = str(p) + ".bak-" + time.strftime("%Y%m%d-%H%M%S")
     shutil.copy2(p, bak)
-    p.write_bytes(nb)
+    sceneguard.write_bytes(p, nb, "move_parts")              # 세션 백업 · 기록(sceneguard)
     return {"changed": True, "backup": bak, **r}
 
 
@@ -327,12 +330,14 @@ def move_parts(path, moves: list[dict], out=None) -> dict:
         nb = nb2
     if nb == b:
         return {"changed": 0, "path": str(out or p)}
+    from gxw_ladder import sceneguard
     if out:
-        Path(out).write_bytes(nb)
+        sceneguard.write_bytes(out, nb, "move_parts")
         return {"changed": n, "path": str(out), "backup": ""}
+    sceneguard.check(p)
     bak = str(p) + ".bak-" + time.strftime("%Y%m%d-%H%M%S")
     shutil.copy2(p, bak)
-    p.write_bytes(nb)
+    sceneguard.write_bytes(p, nb, "move_parts")              # 세션 백업 · 기록(sceneguard)
     return {"changed": n, "backup": bak, "path": str(p)}
 
 
@@ -388,12 +393,14 @@ def remove_part(path, key: str, tagged: bool = False) -> dict:
         tagged = True
     if tag_keys and not tagged:
         raise ValueError("입출력 태그가 있는 설비는 tagged=true로만 뺀다(드라이버 칸도 비운다) — 아니면 자리를 옮길 것(gxw_scene_move)")
+    from gxw_ladder import sceneguard
+    sceneguard.check(p)
     bak = str(p) + ".bak-" + time.strftime("%Y%m%d-%H%M%S")
     shutil.copy2(p, bak)
     out = text[:m.start()] + text[m.end():]
     for k in tag_keys:                            # Modbus 서버 칸의 연결을 비운다(빈 칸 = 0 GUID)
         out = out.replace(f'PointIOKey="{k}"', 'PointIOKey="00000000-0000-0000-0000-000000000000"')
-    p.write_bytes((b"\xef\xbb\xbf" if bom else b"") + out.encode("utf-8"))
+    sceneguard.write_bytes(p, (b"\xef\xbb\xbf" if bom else b"") + out.encode("utf-8"), "remove_part")
     return {"removed": True, "backup": bak, "tag_keys": tag_keys, "shared_keys": len(shared)}
 
 
@@ -812,7 +819,18 @@ class AgentTools:
               "dock": "fvToggle(true); if (typeof qaDock === 'function') qaDock(true); 'ok'",      # QA 화면에서 공장 화면을 래더 자리에                 # Factory IO 화면 창 열기(진짜 창 붙이기 확인용)
               "shot": "shotFromFio(); 'ok'",          # [이 화면을 AI에게] — 지금 Factory IO 화면을 채팅 입력칸에 붙인다
               "embed_on": "if (!EMB.on) embToggle(); 'ok'", "embed_off": "if (EMB.on) embToggle(); 'ok'",
-              "reload": "setTimeout(() => location.reload(), 50); 'ok'"}.get(a.get("open") or "")
+              "hmi": "show('hmi'); 'ok'",              # HMI · SCADA 화면 탭
+              "io": "show('io'); 'ok'",                # 연결 대상 · I/O 탭
+              "ladder": "if (typeof qaEnd === 'function' && QA.on) qaEnd(false); show('ladder'); 'ok'",
+              "reload": "setTimeout(() => location.reload(), 50); 'ok'",
+              "fb_toggle": "(() => { const h = document.querySelector('#ladder .fb-head'); if (h) fbToggle(h.dataset.fb); setTimeout(() => document.querySelector('#ladder .fb-rect')?.scrollIntoView({block: 'start'}), 300); return 'ok'; })()",
+              "ladder_fb":"if (typeof qaEnd === 'function' && QA.on) qaEnd(false); show('ladder'); setTimeout(() => document.querySelector('#ladder .fb-rect')?.scrollIntoView({block: 'center'}), 400); 'ok'",   # 래더의 첫 FB 상자로
+              # 화면 안의 상태(진짜 화면 붙이기 · 지금 화면 · HMI 자리) — 답의 text에 붙는다
+              "state": "JSON.stringify({view: document.body.dataset.view, emb: (typeof EMB !== 'undefined') ? {on: EMB.on, shown: EMB.shown, where: EMB.where, why: EMB.why, err: EMB.err, last: EMB.last} : null,"
+                       " fv: (() => { const f = document.querySelector('#fioView'); return f ? {hidden: f.hidden, novid: f.classList.contains('novid'), rects: f.getClientRects().length} : null; })(),"
+                       " docHidden: document.hidden, menus: document.querySelectorAll('.ctx-menu, .hd-pop').length, mb: (typeof MB !== 'undefined' && MB.el) ? 1 : 0,"
+                       " dialogs: [...document.querySelectorAll('dialog[open]')].map((d) => d.id || d.className), target: (typeof embTarget === 'function') ? JSON.stringify(embTarget() && embTarget().where) : null,"
+                       " hmiMap: (typeof HMIMAP !== 'undefined') ? HMIMAP.on : null, info: (document.querySelector('#fvInfo') || {}).textContent || ''})"}.get(a.get("open") or "")
         if a.get("open") == "equip":                             # 설비 설정 창의 탭(sort·multi·scene·align) — part를 주면 그 설비의 [자세히 설정]도 편다
             tab = a.get("tab") if a.get("tab") in ("sort", "multi", "scene", "align") else "sort"
             js = f"eqOpen('{tab}')"
@@ -824,11 +842,19 @@ class AgentTools:
             js = (f"fvToggle(true); fvMapToggle(true); if (!MV.flow) document.querySelector('[data-mapflow]').click(); "
                   f"setTimeout(() => {{ MV.sel = {n}; " + ("const l = (MV.lines || []).find(x => x.line === MV.sel); if (l) MV.edit = { line: l.line, parts: [...l.parts], at: 1, add: true }; " if a["open"] == "flow_edit" else "MV.edit = null; ")
                   + "mvFlowDraw(); }, 1500); 'ok'")
+        if a.get("click"):                                       # 보이는 단추 가운데 글자에 click이 든 첫 단추를 누른다(화면의 단추 흐름을 밖에서 확인할 때 — 예: HMI의 '공장 가동')
+            # 지금 보이는 화면(view) 안의 단추를 먼저, 글자가 똑같은 것을 먼저(예: SCADA 페이지 '명령'이 문서 탭 '명령 목록'보다)
+            js = ("(() => { const want = " + json.dumps(str(a["click"])[:80]) + "; const txt = (x) => (x.textContent || '').replace(/\\s+/g, ' ').trim();"
+                  " const view = document.querySelector('#view-' + (document.body.dataset.view || '')); const vis = (x) => x.offsetParent;"
+                  " const pools = [view ? [...view.querySelectorAll('button')] : [], [...document.querySelectorAll('button')]];"
+                  " for (const pool of pools) { const p = pool.filter(vis); const b = p.find((x) => txt(x) === want) || p.find((x) => txt(x).includes(want)); if (b) { b.click(); return 'clicked'; } }"
+                  " return 'none'; })()")
         if a.get("say"):                                         # QA 칸에 글을 넣고 [AI에게 시키기]를 누른 것처럼(화면의 요청 흐름을 밖에서 확인할 때)
             js = "document.querySelector('#tutorInput').value = " + json.dumps(str(a["say"])[:2000]) + "; qaSend(); 'ok'"
+        got = None
         if js:
             try:
-                api._window.evaluate_js(js)
+                got = api._window.evaluate_js(js)
             except Exception as e:  # noqa: BLE001
                 raise ToolError(f"화면을 열지 못했습니다: {e}") from None
         time.sleep(max(0.5, min(15.0, float(a.get("wait") or 3))))
@@ -839,7 +865,7 @@ class AgentTools:
             win = fioview.unminimize(win, os.getpid())
         bgra, w, h = fioview._grab_bgra(win["hwnd"], int(a.get("width") or 1400))
         data, mime = fioview.encode(bgra, w, h, 85)
-        return {"_image": (data, mime), "text": f"앱 창 {w}×{h} · {win['title']}"}
+        return {"_image": (data, mime), "text": f"앱 창 {w}×{h} · {win['title']}" + (f"\n{got}" if isinstance(got, str) and got not in ("ok", "clicked") else "")}
 
     def gxw_lost(self, a):
         import statistics

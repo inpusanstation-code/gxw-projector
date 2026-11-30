@@ -171,6 +171,20 @@ button.sb:hover { background: #D3E4F8; }
 .ladder .cursor { fill: none; stroke: #1D2FD8; stroke-width: 2; }
 .ladder .stmt { fill: var(--stmt); font-size: 11px; font-family: var(--sans); }
 .ladder .label-txt { fill: #111; font-size: 11px; font-weight: 700; }
+.ladder .fb-head { cursor: pointer; }
+.ladder .fb-box { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; }
+.ladder .fb-box.open { fill: transparent; stroke-dasharray: 4 3; }
+.ladder .fb-head:hover .fb-box { stroke-width: 2; }
+.ladder .fb-txt { fill: var(--accent); font-size: 12px; font-weight: 600; font-family: var(--sans); pointer-events: none; }
+/* FB 상자(ladedit.js fbDrawBox) — GX Works2처럼 입출력 연결점, 펼친 본문은 옅은 바탕 */
+.ladder .fb-rect { fill: var(--surface); stroke: var(--ink); stroke-width: 1.2; }
+.ladder .fb-rect.open { fill: var(--accent-soft); stroke: var(--accent); }
+.ladder .fb-head:hover .fb-rect { stroke: var(--accent); stroke-width: 2; }
+.ladder .fb-inst { fill: var(--accent); font-size: 12px; font-weight: 600; font-family: var(--sans); pointer-events: none; }
+.ladder .fb-pin { fill: var(--ink); font-size: 11px; font-family: var(--mono); pointer-events: none; }
+.ladder .fb-val { font-size: 11px; }
+.ladder .fb-bg { fill: var(--accent-soft); opacity: 0.55; pointer-events: none; }
+.ladder .fb-end { fill: var(--accent); font-size: 11px; font-family: var(--sans); pointer-events: none; }
 .ladder .el.unknown .brk, .ladder .el.unknown .mn, .ladder .el.unknown .op { stroke: var(--bad); fill: var(--bad); }
 .ladder .el.unknown .brk { fill: none; }
 .ladder .el.found .dev, .ladder .el.found .op { fill: #D93025; font-weight: 700; }
@@ -223,6 +237,12 @@ button.sb:hover { background: #D3E4F8; }
 .map-head h2 { margin: 0; font-size: 1.05rem; color: #1F3B66; }
 .map-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
 .map table { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
+.map-opc-head, .map-modbus { grid-column: 1 / -1; }
+.map-opc-head h3 { margin: 0; }
+.map-opc tbody { display: block; max-height: 340px; overflow: auto; }
+.map-opc thead, .map-opc tbody tr { display: table; width: 100%; table-layout: fixed; }
+.map-opc td, .map-opc th { padding: 2px 6px; font-size: 0.82rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-modbus > summary { cursor: pointer; color: var(--muted, #666); padding: 4px 0; }
 .map th { text-align: left; font-weight: 400; color: #333; padding: 2px 4px; background: linear-gradient(#F8F9FA, #E6E9ED); border: 1px solid #C9CDD3; }
 .map td { padding: 1px 2px; border: 1px solid #E1E4E8; }
 .map td input { border: 0; width: 100%; padding: 2px 4px; }
@@ -560,6 +580,7 @@ body.qa-dock #codeSplit { display: none; }
 .fv-state { color: var(--muted); white-space: nowrap; }
 .fv-why { flex: none; padding: 3px 6px; background: #FFF6D6; color: #6B4A00; font-size: 0.8rem; border-bottom: 1px solid #E6CF8A; }
 .fv-why[hidden] { display: none; }
+.fv-why.opc { background: var(--accent-soft); color: var(--accent); border-bottom-color: var(--accent); }
 #fioView.mouse .fv-body img { cursor: crosshair; outline: 2px solid #E07F00; outline-offset: -2px; }
 /* ---------------- 장면에서 래더 만들기 ---------------- */
 .scene-dlg { width: min(1560px, 97vw); }
@@ -1237,6 +1258,8 @@ img.cam-drag { cursor: grab; touch-action: none; user-select: none; } img.cam-dr
 body.qa-dock #fioView { left: var(--qd-l) !important; top: var(--qd-t) !important; width: var(--qd-w) !important; height: var(--qd-h) !important; right: auto !important; bottom: auto !important;
   max-width: none; max-height: none; min-width: 0; resize: none; box-shadow: none; border: 0; border-right: 1px solid var(--line); }
 body.qa-dock #fioView .fv-head { cursor: default; }
+/* QA 중에 래더가 아닌 탭(HMI·SCADA · 연결 대상·I/O · 명령 목록 …)을 열면 붙어 있던 공장 화면은 가린다 — 래더 탭으로 돌아오면 다시 보인다 */
+body.qa-dock:not([data-view="ladder"]) #fioView { display: none !important; }
 body.qa-dock #fvClose { display: none; }
 body.qa-dock #tutorPane { width: var(--tutor-w, 460px); }
 /* 아이템 추적 (items.js): 배치도의 아이템 점 · 아이템 카드 */
@@ -2447,35 +2470,25 @@ body.tp-up main { margin-right: calc(var(--tp-w) + 4px); }
 /* ---- AI 팀 모드(aiteam.js) — 색은 토큰만 ---- */
 .team-tg { display: inline-flex; gap: 2px; flex: none; }
 #teamToggle.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 700; }
-#qaAgentBox.team-on #qaAgentLog, #qaAgentBox.team-on #qaAgentNow, #qaAgentBox.team-on #manualBar { display: none !important; }
-.team-box { display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1; }
-#tutorPane:has(#qaAgentBox.team-on) #tutorList { display: none; }
-#qaAgentBox.team-on { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.team-box { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; flex: none; padding: 3px 0; }   /* 기록 창 위 한 줄 — 창을 따로 두지 않는다 */
 .team-box[hidden] { display: none; }
-#tutorPane.qa-on .team-box, #tutorPane.agent-ok .team-box { flex: 1; }
-.team-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); min-height: 20px; }
-.team-head .grow { flex: 1; }
-.team-members { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px; flex: none; }
-.tm-card { border: 1px solid var(--line); border-radius: 6px; background: var(--surface); padding: 4px 7px; font-size: 12px; cursor: pointer; min-width: 0; }
-.tm-card:hover { border-color: var(--accent); }
-.tm-card.lead { background: var(--accent-soft); }
-.tm-top { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.tm-now .grow { flex: 1; }
-.tm-now .btn { height: 18px; padding: 0 6px; font-size: 11px; }
-.tm-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
-.tm-card.st-running .tm-dot, .tm-card.st-starting .tm-dot { background: var(--ok); }
-.tm-card.st-failed .tm-dot { background: var(--bad); }
-.tm-card.st-stopped .tm-dot { background: var(--warn); }
-.tm-role, .tm-ctl { font-size: 10.5px; padding: 0 5px; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); background: var(--surface-2); flex: none; }
-.tm-ctl { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
-.tm-st { color: var(--muted); font-size: 11px; white-space: nowrap; }
-.tm-scope { color: var(--muted); font-size: 11px; line-height: 1.35; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tm-now { margin-top: 2px; color: var(--ink); font-size: 11.5px; display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 18px; }
-.tm-do { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.team-log { flex: 1; min-height: 80px; max-height: 46vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); font-size: 12px; line-height: 1.45; padding: 4px 0; }
-#tutorPane.qa-on .team-log { max-height: none; }
-.team-empty { margin: 8px 10px; color: var(--muted); }
-.team-log:has(.tl) .team-empty { display: none; }
+.team-head { display: contents; font-size: 12px; color: var(--muted); }
+.team-state { font-size: 11.5px; color: var(--muted); order: 2; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.team-head .grow { display: none; }
+#teamStopAll { order: 3; height: 20px; padding: 0 7px; font-size: 11px; }
+.team-members { display: flex; flex-wrap: wrap; gap: 4px; order: 1; min-width: 0; }
+.tm-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 240px; height: 22px; padding: 0 7px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); font-size: 11.5px; cursor: pointer; min-width: 0; }
+.tm-chip b { white-space: nowrap; flex: none; }
+.tm-chip:hover { border-color: var(--accent); }
+.tm-chip.lead { background: var(--accent-soft); }
+.tm-chip.st-running, .tm-chip.st-starting { border-color: var(--ok); }
+.tm-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
+.tm-chip.st-failed .tm-dot { background: var(--bad); }
+.tm-chip.st-stopped .tm-dot { background: var(--warn); }
+.tm-ctl { font-size: 10px; padding: 0 4px; border-radius: 7px; border: 1px solid var(--warn); color: var(--warn); background: var(--warn-soft); flex: none; }
+.tm-st { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tm-st:empty { display: none; }
+.tm-x { border: 0; background: none; color: var(--bad); font-size: 9px; cursor: pointer; padding: 0 1px; flex: none; }
 .tl { display: flex; flex-wrap: wrap; column-gap: 6px; align-items: baseline; padding: 3px 10px; border-left: 3px solid transparent; }
 .tl .al-t { color: var(--faint); font-size: 10.5px; }
 .tl-who { color: var(--muted); white-space: nowrap; }
@@ -2489,6 +2502,35 @@ body.tp-up main { margin-right: calc(var(--tp-w) + 4px); }
 .tl-msg { border-left-color: var(--line); }
 .team-to { height: 32px; max-width: 150px; flex: none; }
 .team-dlg { width: min(720px, 94vw); }
+.tm-chip.helper { border-style: dashed; }
+.team-tasks { order: 4; flex-basis: 100%; display: flex; flex-direction: column; gap: 1px; max-height: 132px; overflow-y: auto; font-size: 11.5px; }
+.tt-row { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 1px 6px; border-left: 3px solid var(--line); border-radius: 3px; background: var(--surface); }
+.tt-row.sub { margin-left: 14px; }
+.tt-row.st-running { border-left-color: var(--ok); }
+.tt-row.st-waiting, .tt-row.st-queued { border-left-color: var(--accent); }
+.tt-row.st-failed { border-left-color: var(--bad); }
+.tt-row.st-stopped { border-left-color: var(--warn); }
+.tt-row.st-done, .tt-row.st-failed, .tt-row.st-stopped { color: var(--muted); }
+.tt-id { color: var(--faint); flex: none; }
+.tt-st { flex: none; display: inline-flex; align-items: center; gap: 3px; color: var(--muted); }
+.tt-who { flex: none; white-space: nowrap; }
+.tt-x { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tt-sec { flex: none; color: var(--faint); font-size: 10.5px; }
+.tt-empty { color: var(--muted); padding: 1px 6px; }
+.team-leases { order: 5; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 11px; }
+.team-leases[hidden] { display: none; }
+.tl-lab { color: var(--muted); }
+.tl-lease { padding: 0 6px; border: 1px solid var(--warn); border-radius: 8px; background: var(--warn-soft); white-space: nowrap; }
+.tl-lease.call { border-style: dashed; background: var(--surface); }
+.tc-max { display: inline-flex; align-items: center; gap: 6px; margin: 4px 0 8px; font-size: 12.5px; }
+.tc-max input { width: 56px; }
 .tc-row { display: grid; grid-template-columns: 1fr 80px auto auto; gap: 6px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .tc-row .tc-scope { grid-column: 1 / -1; resize: vertical; }
 .tc-ctl { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+
+/* 설정 → Factory IO 장면 파일 → 최근 장면 고침 (sceneedit.js) */
+.se-table { width: 100%; border-collapse: collapse; font-size: 0.9em; margin-top: 6px; }
+.se-table th, .se-table td { border-bottom: 1px solid var(--line); padding: 3px 6px; text-align: left; vertical-align: top; }
+.se-table th { color: var(--muted); font-weight: 600; }
+.se-table small { color: var(--muted); }
+
