@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 
@@ -282,6 +283,65 @@ def sort_from_wh(ws: dict) -> dict:
             "alts": {rd: ws["alt"]} if ws.get("alt") else {}, "rules": rules, "default": default, "reader": rd}
 
 
+def sort_cfg_from_design(spec: dict, s: int, names: dict | None = None) -> dict | None:
+    """AI가 설계에 바로 넣은 분류 지점 sorts[s](→ D700+s)를 [설비 설정 → 여러 곳으로 나누기]가 고칠 수 있는 설정(ui.sorts[s] 모양)으로.
+    보낼 곳 = start_when에 `D70s = 번호`가 든 줄(번호 차례), base = 그 밖의 시작 조건. 규칙은 '비어 있으면'·'덜 보낸 쪽'이면 그 종류로, 아니면 조건 그대로(when + 글).
+    (사용자: "유저가 기준을 제시 안 하면 AI가 임의의 기준으로 분류하고, 나중에 유저가 기준을 바꿀 수 있게") — 보낼 곳이 둘 이상 안 나오면 None."""
+    sorts = spec.get("sorts") or []
+    if not 0 <= s < len(sorts) or not isinstance(sorts[s], dict):
+        return None
+    reg, so, names = flowgen.sort_reg(s), sorts[s], names or {}
+    found = {}
+    for n, ln in enumerate(spec.get("lines") or []):
+        sw = ln.get("start_when") or {}
+        cs = sw.get("conds") if sw.get("type") == "all" else [sw]
+        hit = [c for c in cs or [] if c.get("type") == "cmp" and str(c.get("dev")).upper() == reg and c.get("op", "=") == "=" and "value" in c]
+        if hit:
+            found.setdefault(int(hit[0]["value"]), (n, ln, [c for c in cs if c is not hit[0]]))
+    if len(found) < 2 or sorted(found) != list(range(len(found))):
+        return None
+    tgs = [found[i] for i in range(len(found))]
+    step = {flowgen.seq_devs(n + 1)["step"]: k for k, (n, _, _) in enumerate(tgs)}
+    done = {flowgen.seq_devs(n + 1)["done"]: k for k, (n, _, _) in enumerate(tgs)}
+    rules = []
+    for r in so.get("rules") or []:
+        w, to = r.get("when") or {}, int(r.get("to") or 0)
+        cs = w.get("conds") if w.get("type") == "all" else [w]
+        if len(cs) == 1 and cs[0].get("type") == "cmp" and step.get(str(cs[0].get("dev")).upper()) == to and cs[0].get("op") == "=" and cs[0].get("value") == 0:
+            rules.append({"kind": "idle", "to": to})
+        elif cs and all(c.get("type") == "cmp" and done.get(str(c.get("dev")).upper()) == to and c.get("op") == "<=" and c.get("ref") in done for c in cs):
+            rules.append({"kind": "fewer", "to": to})
+        elif w:
+            try:
+                txt = flowgen._cond_text(w, names)
+            except Exception:  # noqa: BLE001
+                txt = json.dumps(w, ensure_ascii=False)
+            rules.append({"kind": "raw", "when": w, "text": txt, "to": to})
+    return {"name": so.get("name") or f"분류 지점 {s + 1}", "targets": [{"line": ln.get("name") or f"줄 {n + 1}", "label": ln.get("name") or f"줄 {n + 1}", "base": base} for n, ln, base in tgs],
+            "alts": {}, "rules": rules, "default": int(so.get("default") or 0), "reader": ""}
+
+
+def with_sort_ui(spec: dict, names: dict | None = None) -> dict:
+    """설계의 분류 지점 가운데 ui.sorts에 설정이 없는 것을 채워 넣은 설계(원본은 안 바꿈) — AI가 정한 기준을 사용자가 나중에 고칠 수 있게"""
+    sorts = spec.get("sorts") or []
+    if not sorts:
+        return spec
+    ui = dict(spec.get("ui") or {})
+    us = list(ui.get("sorts") or [])
+    changed = False
+    for s in range(len(sorts)):
+        while len(us) <= s:
+            us.append(None)
+        if not us[s]:
+            c = sort_cfg_from_design(spec, s, names)
+            if c:
+                us[s], changed = c, True
+    if not changed:
+        return spec
+    ui["sorts"] = us
+    return {**spec, "ui": ui}
+
+
 def _line_index(spec: dict, name: str) -> int:
     names = [l.get("name") for l in spec.get("lines") or []]
     if name not in names:
@@ -305,6 +365,8 @@ def sort_ops(spec: dict, s: int, cfg: dict) -> list[dict]:
             cs = [{"type": "cmp", "dev": flowgen.seq_devs(idx[to] + 1)["done"], "op": "<=", "ref": flowgen.seq_devs(q + 1)["done"]} for k, q in enumerate(idx) if k != to]
         elif r.get("kind") == "idle":            # 이곳의 줄이 비어 있으면(0단계)
             cs = [{"type": "cmp", "dev": flowgen.seq_devs(idx[to] + 1)["step"], "op": "=", "value": 0}]
+        elif r.get("kind") == "raw" and isinstance(r.get("when"), dict):     # AI가 정한 조건 그대로(sort_cfg_from_design)
+            cs = [r["when"]]
         else:
             cs = conds(r.get("terms"), alts)
         if not cs:
@@ -343,6 +405,8 @@ def sort_text(cfg: dict, names: dict) -> str:
             rows.append(f"덜 보낸 쪽이면 → {lab(to)}")
         elif r.get("kind") == "idle":
             rows.append(f"{lab(to)}의 길이 비어 있으면 → {lab(to)}")
+        elif r.get("kind") == "raw":
+            rows.append(f"{r.get('text') or 'AI가 정한 조건'} → {lab(to)}")
         else:
             rows.append(" 그리고 ".join(term_text(t, names) for t in r.get("terms") or []) + f" → {lab(to)}")
     rows.append(f"그 밖에는 → {lab(int(cfg.get('default') or 0))}")

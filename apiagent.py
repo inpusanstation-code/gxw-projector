@@ -177,8 +177,10 @@ class Wire:
 class Agent(threading.Thread):
     """qaagent.Agent와 같은 모양(state·log·view·halt·summary·error·calls)"""
 
-    def __init__(self, api, goal: str = "", minutes: float = 40, wire: Wire | None = None, mode: str = "full", history: str = ""):
+    def __init__(self, api, goal: str = "", minutes: float = 40, wire: Wire | None = None, mode: str = "full", history: str = "",
+                 member: str = "", role: str = ""):
         super().__init__(daemon=True)
+        self.member, self.role = member, role             # AI 팀 모드: 팀원 이름(McpServer.call에 넘김) · 역할 지침
         self.api, self.goal, self.minutes = api, (goal or "").strip(), float(minutes)
         self.mode, self.history = mode, history
         self.state, self.log, self.summary, self.error = "starting", [], "", ""
@@ -196,14 +198,17 @@ class Agent(threading.Thread):
     _task = qaagent.Agent._task
 
     def halt(self):
+        """[멈추기] — 곧바로 '멈춤'(화면·위치 보정이 바로 풀리게), 도구 사이에서 고리를 끝낸다. 부르던 도구 하나는 끝까지 간다."""
         self._stop_ev.set()
+        if self.state in ("starting", "running"):
+            self.state = "stopped"
 
     def run(self):
         import mcp_server
         api, mcp = self.api, self.api._mcp
         try:
             self.wire = self.wire or Wire(api._llm().cfg)
-            mcp.override = "control"
+            ov_on(mcp)
             tools = tool_specs(mcp_server.TOOLS)
             msgs = [self.wire.user(self._task())]
             self.state = "running"
@@ -219,20 +224,24 @@ class Agent(threading.Thread):
                     self.state = "stopped"
                     return
                 Wire.thin_images(msgs)
-                text, calls, raw, done = self.wire.send(qaagent.PLAYBOOK, msgs, tools)
+                text, calls, raw, done = self.wire.send(qaagent.PLAYBOOK + (self.role or ""), msgs, tools)
                 msgs.append(self.wire.assistant(raw))
-                if text.strip():
+                if text.strip() and not done:                # 끝 말은 아래 'result'로 한 번만(같은 글이 AI·보고로 두 번 보이던 것)
                     self._add("say", text.strip())
                 if done:
                     self.summary = text.strip()
                     self._add("result", self.summary or "(끝 — 보고 글 없음)")
-                    self.state = "done"
+                    if not self._stop_ev.is_set():
+                        self.state = "done"
                     return
                 res = []
                 for c in calls:
+                    if self._stop_ev.is_set():                   # 멈춘 뒤에는 남은 도구를 부르지 않는다
+                        break
                     self.calls += 1
                     self._add("tool", f"{c['name']} {json.dumps(c['args'], ensure_ascii=False)[:300]}")
-                    out = mcp.call(c["name"], c["args"] if isinstance(c["args"], dict) else {})
+                    args = c["args"] if isinstance(c["args"], dict) else {}
+                    out = mcp.call(c["name"], args, self.member) if self.member else mcp.call(c["name"], args)
                     t, imgs = split_result(out)
                     if out.get("isError"):
                         self._add("error", "도구가 거절·실패: " + t[:300])
@@ -244,7 +253,22 @@ class Agent(threading.Thread):
             self.state, self.error = "failed", str(e)
             self._add("error", self.error)
         finally:
-            mcp.override = None
+            ov_off(mcp)
+
+
+def ov_on(mcp):
+    """창구 수준을 잠깐 '조작'으로 — 여럿이 같이 돌아도(AI 팀) 마지막이 끝날 때 치운다(McpServer.override_on)"""
+    if hasattr(mcp, "override_on"):
+        mcp.override_on("control")
+    else:
+        mcp.override = "control"
+
+
+def ov_off(mcp):
+    if hasattr(mcp, "override_off"):
+        mcp.override_off()
+    else:
+        mcp.override = None
 
 
 def image_b64(data: bytes) -> str:

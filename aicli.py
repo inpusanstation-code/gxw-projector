@@ -35,7 +35,7 @@ MODELS = {
     "gemini": [("", "기본 — 도구가 고르는 모델")],
 }
 LAST_MODEL: dict = {}                                        # 도구 → 마지막으로 실제 답한 모델의 정식 이름(도구가 알려 준 것 — 'claude-fable-5-2')
-_SYSTEM_ARG = "You are an assistant inside the GXW Ladder desktop app. Follow the instructions in the user message exactly and reply with text only."
+_SYSTEM_ARG = "You are an assistant inside the GXW Projector desktop app. Follow the instructions in the user message exactly and reply with text only."
 _NO_WINDOW = 0x08000000 if os.name == "nt" else 0          # CREATE_NO_WINDOW
 _NEW_CONSOLE = 0x00000010 if os.name == "nt" else 0         # CREATE_NEW_CONSOLE
 

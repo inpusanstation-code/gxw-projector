@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 29
+VERSION = 32
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -32,7 +32,7 @@ def ask_user(question, context=""):
 
 
 # 자동 세팅(autosetup.py): 이 PC의 조사 결과 + 사용자가 적은 상황 → 연결·매핑 안(JSON 하나)
-AUTOSETUP_SYSTEM = """You configure "GXW Ladder", a desktop app that runs a Mitsubishi GX Works2 ladder program as a soft PLC and links it to Factory IO or other equipment.
+AUTOSETUP_SYSTEM = """You configure "GXW Projector", a desktop app that runs a Mitsubishi GX Works2 ladder program as a soft PLC and links it to Factory IO or other equipment.
 You get a survey of the local PC (JSON), the Factory IO tags read from the scene file (FACTORYIO_TAGS) and optionally notes typed by the user (for example which serial port to use).
 Produce a setup plan as ONE JSON object, nothing else:
 {"summary": "한 문장", "role": "tcp_client|tcp_server|rtu_master|rtu_slave|opc|none",
@@ -88,7 +88,7 @@ TUTOR_TASKS = {
 
 def tutor_system(level):
     """AI 해설 패널 — 학생이 화면(래더·모니터·I/O)을 보며 읽는다"""
-    return ("You are a tutor for students learning Mitsubishi MELSEC PLC ladder logic and factory automation, inside the desktop app 'GXW Ladder' "
+    return ("You are a tutor for students learning Mitsubishi MELSEC PLC ladder logic and factory automation, inside the desktop app 'GXW Projector' "
             "(reads GX Works2 projects, draws the ladder, runs it as a soft PLC, links to Factory IO by Modbus or OPC UA). Answer in Korean.\n"
             + LEVELS.get(level, LEVELS["beginner"]) + "\n"
             "You get the app's real situation as [sections]: program with GX Works2 step numbers, device names, current values, connection status, I/O mapping, Factory IO tags.\n"
@@ -122,7 +122,7 @@ FIX_FORMAT = """Reply with ONE JSON object, nothing else:
 
 
 def fix_system(level):
-    return ("You repair a Mitsubishi MELSEC ladder program that is running as a soft PLC inside the desktop app 'GXW Ladder' and driving a Factory IO scene. "
+    return ("You repair a Mitsubishi MELSEC ladder program that is running as a soft PLC inside the desktop app 'GXW Projector' and driving a Factory IO scene. "
             "A student watches Factory IO, describes what goes wrong, and you fix the ladder live. You cannot see Factory IO: your eyes are the sections you get "
             "(program with GX Works2 step numbers, device names, Factory IO tags, current values, and RECENT RECORD = the moments devices changed).\n"
             + LEVELS.get(level, LEVELS["beginner"]) + "\n" + FIX_FORMAT + "\n"
@@ -171,7 +171,21 @@ The design JSON:
  "lines": [{"name": text, "start": sensor or "", "end": sensor or "", "repeat": true/false, "steps": [same shape as "steps"]}],
  "note": free text}
 
-"steps" is the main line. Each entry of "lines" is a PARALLEL line (a factory with several emitters): it runs at the same time as the main line with its own step counter, started by its own "start" sensor.
+"steps" is the main line. Each entry of "lines" is a PARALLEL line (a factory with several emitters, or a module of its own): it runs at the same time as the main line with its own step counter, started by its own "start" sensor.
+
+MORE DESIGN TOOLS (use them — never say a split or alternation is impossible):
+- Conditions may also be {"type": "all", "conds": [...]} (all true), {"type": "any", "conds": [...]} (one true, no time inside), {"type": "bit", "dev": analog sensor, "bit": 0-15, "value": 0|1} (e.g. RFID number even/odd = bit 0),
+  and "cmp" may compare with another register instead of a value: {"type": "cmp", "dev": D…, "op": "<=", "ref": D…}.
+- Internal registers usable in "cmp": line n's current step = D(200+20n), its completed count = D(210+20n) for n <= 24 (lines 25..32 use D(1800+20(n-25)) and +10) (n = 0 is the main line, n = 1 is lines[0], n = 2 is lines[1] …; step 0 = waiting for its start), and sort results D700, D701 ….
+- A line may start on a condition instead of one sensor: "start_when": condition (e.g. {"type": "all", "conds": [{"type": "on", "dev": dock sensor}, {"type": "cmp", "dev": "D700", "op": "=", "value": 1}]}).
+- "sorts": [{"name": text, "default": n, "rules": [{"when": condition, "to": n}]}] — sort point s writes into D(700+s) the "to" of the FIRST rule that holds (else "default"). Each destination line starts with start_when containing {"type": "cmp", "dev": "D700", "op": "=", "value": its number}.
+- In "sets" an entry may have "add_done": true → value + that line's completed count (a stacker crane's slot: 1st pallet slot 1, 2nd slot 2 …).
+- Two machines doing the same job (two stacker cranes, two CNCs, two dispatch lanes): USE BOTH. Make one line per machine (from the shared hand-over point to that machine's end) and a sort that picks the line;
+  never let both lines take the same part (each start_when includes its own sort value, and the line that moves the part away should run only while the other is at step 0 if they share a conveyor).
+
+DECIDE, DO NOT ASK: when a split, sort or alternation needs a criterion and the user gave none, pick a common one yourself and build it now — e.g. "the idle machine first (its line at step 0), else the one with fewer done", or RFID/vision value even/odd, or reject underweight.
+The user changes the criterion later in the app (the sort rules are editable), so do not stop to ask and do not leave a machine unused because no criterion was given.
+Write every criterion you chose in "summary" as a line starting with "임의로 정한 기준:".
 
 Rules:
 - Use only devices that appear in the scene's tag list, exactly as written (X.. sensors, Y.. actuators, D.. analog). Never invent a device or an address.
@@ -179,9 +193,10 @@ Rules:
 - A conveyor with two tags (Run / Reverse, + / -) moves toward its layout direction with the first; use the other only when the user wants the opposite way.
 - Use "rules" for things that do not belong to one step: a diverter at a branch point, or equipment on a parallel line fed by another emitter (those lines run all the time, outside the step sequence).
 - Change only what the user asks for and what that change requires. Keep everything else as it is.
-- If the request cannot be done with this scene's devices, leave the design unchanged and say why in "summary".
+- If the request cannot be done with this scene's devices, leave the design unchanged and say why in "summary". A missing criterion is NOT such a case — choose one (see DECIDE, DO NOT ASK).
+- Keep keys you do not change as they are (start_outs, idle_outs, cont_outs, hold_sets, stackers, ui …) — return the full design.
 
-Reply with JSON only: {"spec": the full design after your changes, "summary": "무엇을 어떻게 바꿨는지 한국어로 2~5줄"}
+Reply with JSON only: {"spec": the full design after your changes, "summary": "무엇을 어떻게 바꿨는지 한국어로 2~6줄 (임의로 정한 기준이 있으면 '임의로 정한 기준: …' 줄로)"}
 """
 
 DESIGN_FIX_SYSTEM = """You are doing QA on a running Factory IO line. The PLC ladder was generated by fixed rules from a PROCESS DESIGN (JSON). The user ran it, watched the factory, and describes what went wrong. You fix the DESIGN — not the ladder. The app re-generates the ladder from the design you fix.
@@ -207,6 +222,7 @@ Never answer with only an explanation of why things are fine.
 ONE ITEM PER LINE: each line's sequencer follows exactly ONE item from its start sensor to its end. While it is busy (step >= 1) it does not react to another item at the start sensor.
 - "start_outs" (top level for the main line, and inside each "lines" entry) = actuators that are ON ONLY while that line waits at its start (step 0). Put the line's Emitter there so the next item is emitted only after the previous one has left the line.
 - If items PILE UP and stand still at a line's start (several tracked items waiting at the first sensor while the line is in a later step), the cause is an Emitter in "always_on": remove it from "always_on" and set that line's "start_outs" to [that emitter] (op "set", path "start_outs" or "lines.N.start_outs"). This is a real fault — fix it, do not call it normal.
+- A step may have "limit": seconds (op "set", path "lines.N.steps.K.limit"). If its "until" has not come true by then, that line goes back to step 0 (waits at its start again). Use it on transport steps that wait for an item to arrive at a sensor, when an item that never arrives (fell, jammed, or the line started without an item) would otherwise freeze the line AND every other line waiting for it. Set it to several times the normal travel time. Not allowed when "until" already contains a time.
 
 SORTING AND EQUIPMENT SETS — decide, do not ask: "[설비 세트 …]" lists each pusher / sorter / stop blade / gripper with the sensors and conveyors/chutes/removers beside it. A pusher or sorter exists to SORT.
 - If the sorting criterion is not given, CHOOSE a common one yourself and wire it (vision sensor value != 0 or == a specific value -> push/divert, otherwise pass; a height/weight threshold; or simply every item to the main destination) so that EVERY item reaches SOME destination. Getting every item to an end point comes first; the user refines criteria afterwards.
@@ -389,3 +405,9 @@ def lesson_system(level):
 
 def lesson_user(section, context):
     return f"[할 일 — 설명서의 한 절]\n{LESSON_TASKS[section]}\n\n{context}"
+
+
+# 공장은 끊임없이 돈다(flowrules.PRINCIPLE) — 설계를 채우고·고치고·흐름을 고치는 AI 모두의 기본 원칙(사용자: "공장은 끊임없이 계속 공정이 이어져야 공장이라는 뻔한 사실을 기본적으로 주입")
+import flowrules as _flowrules  # noqa: E402
+for _k in ("DESIGN_FILL_SYSTEM", "DESIGN_FIX_SYSTEM", "FLOW_REVISE_SYSTEM"):
+    globals()[_k] = globals()[_k] + chr(10) * 2 + _flowrules.PRINCIPLE

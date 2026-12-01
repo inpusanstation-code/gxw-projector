@@ -663,7 +663,7 @@ def anthropic_models(key):
 
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
-APP_TITLE, APP_URL = "GXW Ladder", "https://github.com/inpusanstation-code"  # OpenRouter 사용 기록에 보이는 앱 이름
+APP_TITLE, APP_URL = "GXW Projector", "https://github.com/inpusanstation-code"  # OpenRouter 사용 기록에 보이는 앱 이름
 
 
 def openrouter_models():

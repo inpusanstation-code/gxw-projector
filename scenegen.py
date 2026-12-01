@@ -128,10 +128,83 @@ def load_scene(scene_path: str) -> dict:
     return scene
 
 
+def enforce(api, scene_path: str, scene: dict | None, spec):
+    """설계를 래더로 만들거나 저장하기 전에 앱이 늘 지키는 것(사용자: "진짜 컨베이어 무지성으로 멈추는 건 알아서 수정하게 못 하냐?"):
+    flowrules.continuous_ops(연속 투입 · 흐르기만 하는 벨트는 늘 · 흐름의 벨트는 서야 할 센서까지 늘) + turntable_guard(가운데에서 멈춘 뒤에만 돌림).
+    AI가 고치든 사용자가 고치든 설계 고치기가 고치든 — 래더를 만드는 길은 모두 여기를 지나므로 빠질 수 없다. 설정 `enforce_flow`(기본 켬)로 끈다. 실패하면 설계 그대로."""
+    if not isinstance(spec, dict):
+        return spec
+    try:
+        if api is not None and getattr(api, "_settings", None) and api._settings.get().get("enforce_flow") is False:
+            return spec
+        import flowauto
+        import flowrules
+        lay = factoryio.read_layout(scene_path, scene or load_scene(scene_path))
+        ops, _ = flowrules.continuous_ops(spec, lay)
+        new = flowauto.apply_ops(spec, ops) if ops else spec
+        ts = float((api._settings.get().get("fio_speed", 4) if api is not None and getattr(api, "_settings", None) else 4) or 4)
+        new, _ = flowrules.turntable_guard(new, lay, ts)      # 턴테이블: 정중앙까지 올리고 → 멈춘 뒤에만 돌린다
+        new, _ = flowrules.crane_hold(new, lay)               # 크레인 목표 값은 0으로 떨어지지 않게(0이면 Lift가 안 먹는다)
+        try:                                                  # 흐름도(배치도에서 정한 재료 흐름)에 걸친 컨베이어·분류기 구동도 이유 없이 서지 않게 — matflow
+            import matflow
+            from pathlib import Path as _P
+            cfg = matflow.load_cfg(_P(__file__).resolve().parent / "data", scene_path)
+            if cfg.get("item_routes") or cfg.get("routes") or cfg.get("custom") or cfg.get("links"):
+                ids = matflow.flow_parts(lay, factoryio.read_settings(scene_path), cfg)
+                ops2, _ = matflow.keep_running_ops(new, lay, ids)
+                if ops2:
+                    new = flowauto.apply_ops(new, ops2)
+        except Exception:  # noqa: BLE001
+            pass
+        # ui.step_only = '단계에서만 켜는 출력' — 앱이 늘 켬(cont_outs)·벨트 규칙을 스스로 더하지 않는다. 고장 때만 쓰는 우회·연결 컨베이어처럼 평소엔 서 있어야 하는 것
+        # (앱 AI가 연결 컨베이어의 '늘 켜기'를 빼도 앱이 말없이 되살려 한 요청을 통째로 날렸다 — 마주 오는 줄의 원료를 반대로 밀어냈다).
+        pin = {str(d).upper() for d in ((spec.get("ui") or {}).get("step_only") or [])}
+        if pin and (new is not spec or any(str(d).upper() in pin for d in spec.get("cont_outs") or [])):
+            new = dict(new)
+            # 단계에서만 켜는 출력은 '늘 돌리기'에 이미 들어 있어도 뺀다 — 흐름도 맞추기(mat_keep_running)가 연결 컨베이어의 정방향을 다시 넣어
+            # 고장 때 역방향과 같이 켜져 벨트가 섰다(2026-11-27, 사용자: "belt conveyer4m가 멈춰서")
+            new["cont_outs"] = [d for d in new.get("cont_outs") or [] if str(d).upper() not in pin]
+            old_rules = [json.dumps(r, sort_keys=True, ensure_ascii=False) for r in spec.get("rules") or []]
+            new["rules"] = [r for r in new.get("rules") or [] if json.dumps(r, sort_keys=True, ensure_ascii=False) in old_rules
+                            or not ({str(o).upper() for o in r.get("outs") or []} & pin)]
+        return new
+    except Exception:  # noqa: BLE001 — 지키기를 못 해도 래더는 만든다
+        return spec
+
+
+def enforce_diff(before: dict, after: dict) -> dict:
+    """enforce가 설계에 스스로 더한 것(AI·사용자에게 보여 줄 것) — 늘 돌리는 출력 · 규칙 · 끼워 넣은 단계. 없으면 {}"""
+    out = {}
+    try:
+        b = {str(d).upper() for d in before.get("cont_outs") or []}
+        add = [d for d in after.get("cont_outs") or [] if str(d).upper() not in b]
+        if add:
+            out["cont_outs_added"] = add
+        old = [json.dumps(r, sort_keys=True, ensure_ascii=False) for r in before.get("rules") or []]
+        rs = [r for r in after.get("rules") or [] if json.dumps(r, sort_keys=True, ensure_ascii=False) not in old]
+        if rs:
+            out["rules_added"] = [{"outs": r.get("outs"), "when": r.get("when")} for r in rs[:8]]
+        ln = []
+        if len(after.get("steps") or []) != len(before.get("steps") or []):
+            ln.append({"line": "본 흐름", "steps": [len(before.get("steps") or []), len(after.get("steps") or [])]})
+        for q, (x, y) in enumerate(zip(before.get("lines") or [], after.get("lines") or [])):
+            if len(x.get("steps") or []) != len(y.get("steps") or []):
+                ln.append({"line": y.get("name") or f"lines.{q}", "steps": [len(x.get("steps") or []), len(y.get("steps") or [])]})
+        if ln:
+            out["steps_inserted"] = ln
+        if out:
+            out["why"] = ("앱이 래더를 만들 때 늘 지키는 것(흐름의 벨트는 이유 없이 서지 않게 · 턴테이블은 가운데에서 멈춘 뒤 돌림)으로 스스로 더한 것이다. "
+                          "평소엔 서 있어야 하는 출력(고장 때만 쓰는 우회·연결 컨베이어 등)이 여기 들어갔으면 설계의 ui.step_only(출력 목록)에 넣을 것 — 그러면 앱이 그 출력을 늘 켬·벨트 규칙에 더하지 않는다.")
+    except Exception:  # noqa: BLE001
+        return {}
+    return out
+
+
 def from_spec(api, scene_path: str, spec) -> dict:
     """공정 설계 → 규칙으로 만든 래더(AI 없이, flowgen.build_il). 설계가 틀리면 ValueError(사용자에게 보일 글)."""
     import flowgen
     scene = load_scene(scene_path)
+    spec = enforce(api, scene_path, scene, spec)             # 누가 고쳤든 래더를 만들기 전에: 흐름의 벨트는 이유 없이 서지 않게 · 턴테이블은 가운데에서 멈춘 뒤에만
     norm = flowgen.normalize(spec, scene)
     r = flowgen.build_il(norm, scene)
     plan = {"summary": r["summary"], "il": r["il"], "names": r["names"], "notes": [], "unused": {}, "by": "rule", "spec": norm}
@@ -162,6 +235,12 @@ def generate(api, llm, scene_path: str, goal: str = "", spec=None, progress=None
                 hs = []
             r = flowauto.fill_design(llm, scene, layout, spec, norm["note"], hs, progress=progress,
                                      verify=lambda sp: from_spec(api, scene_path, sp)["check"]["errors"])      # 차례마다 래더로 만들어 검사 — 걸린 차례만 버린다
+            import flowrules                                 # AI가 채운 뒤에도 설비의 목적대로가 기본(조립 · 옮겨 싣기 · 벨트 · 연속 투입) — 앱이 표준으로 맞춘다
+            unit_did = []
+            try:
+                r["spec"], unit_did = flowrules.unit_setup(r["spec"], layout, float(api._settings.get().get("fio_speed", 4) or 1))
+            except ValueError:
+                pass
             if progress:
                 progress("채운 설계로 래더를 만들어 검사하는 중")
             plan = from_spec(api, scene_path, r["spec"])
@@ -171,6 +250,8 @@ def generate(api, llm, scene_path: str, goal: str = "", spec=None, progress=None
             plan["ai"] = {"summary": r["summary"], "ops": len(r["ops"]), "cannot": r["cannot"], "asked_again": r["asked_again"], "questions": r.get("questions") or [],
                           "rounds": r.get("rounds", 1), "failed": r.get("failed") or []}
             plan["notes"] = ([] if r["ops"] else ["AI가 설계에 더할 것을 찾지 못해, 설계 그대로 만들었습니다."])
+            if unit_did:
+                plan["notes"].append("설비의 목적대로 앱이 맞춘 것: " + " · ".join(unit_did))
             if r.get("failed"):                              # 일부 차례만 실패 — 된 것은 살렸다
                 plan["notes"].append(f"{r['rounds']}차례 가운데 {len(r['failed'])}차례는 채우지 못했습니다(나머지는 반영됨) — [AI로 래더 만들기]를 다시 누르면 지금 설계에서 이어서 채웁니다:\n" + "\n".join("· " + x[:300] for x in r["failed"]))
             return plan
