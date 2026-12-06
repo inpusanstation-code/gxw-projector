@@ -83,3 +83,15 @@ def test_stop_reason_and_watchdog(api):
     assert api.stop_reason()["kind"] == "user"
     api._rt.stop_info = {"at": time.time() - 99}
     assert not api._plc_watchdog() and not api._rt.running           # 사람이 세운 것은 그대로
+
+
+def test_restart_error_leaves_plc_running(api, monkeypatch):
+    assert api.new_project("P", "LD X0\nOUT Y20\n")["ok"]
+    api.plc_run(True)
+
+    def boom():
+        api._rt.running = False
+        raise RuntimeError("화면 단추 오류")
+    monkeypatch.setattr(api, "_qa_restart_impl", boom)
+    r = api.qa_restart()
+    assert r["ok"] and r["reset"] is False and "화면 단추 오류" in r["reset_error"] and api._rt.running

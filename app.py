@@ -3099,8 +3099,15 @@ class Api:
         self._resetting = time.time()
         try:
             return self._qa_restart_impl()
+        except Exception as e:  # noqa: BLE001 — 되돌리다 오류가 나도 PLC를 STOP으로 남기지 않는다(사용자 2026-12-06: 오류로 끊겨 공장이 20초 서 있었다)
+            import traceback
+            print("[qa_restart 오류] " + traceback.format_exc(), flush=True)
+            self._last_reset = {"at": time.time(), "ok": False, "by": "error", "why": f"{type(e).__name__}: {e}"}
+            return {"ok": True, "reset": False, "reset_error": f"되돌리다 오류: {type(e).__name__}: {e}"}
         finally:
             self._resetting = 0.0
+            if self._rt and not self._rt.running and not getattr(self, "_user_stop", False):
+                self._rt.running = True                        # 되돌리기가 어떻게 끝났든 PLC는 RUN(사람이 세운 것만 그대로)
 
     def _qa_restart_impl(self):
         """처음부터 다시: 줄마다 단계·복사를 0으로, Factory IO의 Run을 껐다 켠다(끄면 장면이 처음 상태로 돌아간다). Run 태그가 없으면 단계만 — reset False."""
@@ -7560,6 +7567,13 @@ class Api:
         if time.time() - float(info.get("at") or 0) < self.PLC_STOP_MAX:
             return False
         rt.running = True
+        if "restart" in str(info.get("who") or "") and self._ladder_only():   # 되돌리다 멈춘 것 — 메모리가 비었을 수 있다: 래더의 운전 신호도 다시
+            def give():
+                try:
+                    self.run_signals(auto=True, saved=self._mcp.control._start_signals(None))
+                except Exception:  # noqa: BLE001
+                    pass
+            threading.Thread(target=give, daemon=True).start()
         self._repair_note = f"PLC가 까닭 없이 STOP으로 {int(time.time() - float(info.get('at') or 0))}초 서 있어 다시 RUN에 두었습니다 (세운 곳: {info.get('who') or '모름'})"
         return True
 
