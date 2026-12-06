@@ -2580,7 +2580,7 @@ class AgentTools:
         if self._note_waiting():
             out["cut_short"] = "사용자의 새 피드백이 와서 일찍 돌아왔다(아래) — 읽고 나서 필요하면 다시 지켜볼 것"
         if a.get("stop_plc") and (not until or out["reached"]):
-            api.plc_run(False)
+            api.plc_run(False); api._ai_plc_mark()
             lay = self._lay()
             for p in lay["parts"]:                           # STOP에서는 출력이 마지막 값에 머문다 — 컨베이어를 꺼 둔다
                 if re.search(r"Conveyor|Emitter", p.get("prefab") or ""):
@@ -2628,7 +2628,7 @@ class AgentTools:
         steps = a.get("steps") or []
         if not steps or len(steps) > 24:
             raise ToolError("steps는 1~24개")
-        api.plc_run(False)
+        api.plc_run(False); api._ai_plc_mark()
         time.sleep(0.2)
         touched, out, t0 = [], [], time.time()
         last = self._read(self._inputs())
@@ -3148,7 +3148,7 @@ class AgentTools:
             return v, False
 
         hits, rows, unreached = [], [], 0
-        api.plc_run(False)
+        api.plc_run(False); api._ai_plc_mark()
         try:
             if pins.get("grab"):
                 f(pins["grab"], False)                        # 잡은 채 훑지 않게

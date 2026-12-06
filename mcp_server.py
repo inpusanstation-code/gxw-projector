@@ -548,6 +548,8 @@ class Control(agenttools.AgentTools):
     # ---- 조작
     def gxw_run(self, a):
         self._ok(self.api.plc_run(bool(a["run"])))
+        if not a["run"]:
+            self.api._ai_plc_mark()                          # AI 일이 끝나면 앱이 다시 RUN에 둔다(_ai_plc_restore)
         return {"running": bool(a["run"])}
 
     def gxw_write_device(self, a):

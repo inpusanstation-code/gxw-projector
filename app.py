@@ -2745,6 +2745,7 @@ class Api:
         team = getattr(self, "_team", None)
         if team is not None:
             self._team_pending_save()
+        self._ai_plc_restore()
         return {"ok": True, "team": team.view(since) if team is not None else None}
 
     # ---------- 끊긴 AI 일 이어 하기 ----------
@@ -3149,6 +3150,7 @@ class Api:
         linked = bool(self._rt.link and self._rt.link.connected)
         if not linked and self._rt.mapping.get("opc_tags") and self._opc:      # OPC로 붙는 프로젝트: Factory IO가 OPC 서버에 붙어 있으면 연결됨
             linked = bool((self._opc.status() or {}).get("clients"))
+        self._ai_plc_restore()
         out = {"ok": True, "run": bool(self._rt.running), "linked": linked, "design": False, "why": "", "lines": [], "emitters": [], "m0": False}
         # QA를 켤 때 Factory IO가 아직 안 떠 있어 ▶를 못 눌렀으면(그 순간의 결과) — 붙은 뒤 5초에 한 번 다시 해 보고, 되면 그 알림을 거둔다
         # (사용자: "연결된거 같은데 이러는데" — 앱을 다시 켠 직후 QA가 먼저 켜져 '제어 태그가 이어져 있지 않음'이 남아 있었다)
@@ -7397,7 +7399,31 @@ class Api:
         if not self._rt:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
         self._rt.running = bool(run)
+        if run:
+            self._ai_plc_stop = 0.0
         return {"ok": True}
+
+    # AI가 시험하느라 PLC를 세운 채 일을 끝내거나 멈추면(한도 · 사용자가 멈춤 · 앱 AI가 죽음) PLC가 STOP으로 남았다
+    # (사용자 2026-12-06: "자꾸 plc stop이 되는데") → AI 도구가 세웠으면 적어 두고, 도는 AI가 하나도 없어지면 앱이 다시 RUN에 둔다.
+    def _ai_plc_mark(self):
+        self._ai_plc_stop = time.time()
+
+    def _ai_plc_restore(self):
+        if not getattr(self, "_ai_plc_stop", 0.0) or not self._rt or self._rt.running:
+            self._ai_plc_stop = 0.0
+            return False
+        if getattr(self, "_manual", None):                   # 직접 위치 보정 중 — 사용자가 세워 둔 것
+            return False
+        team = getattr(self, "_team", None)
+        ag = getattr(self, "_agent", None)
+        if (team is not None and team.any_running()) or (ag is not None and getattr(ag, "state", "") in ("starting", "running")):
+            return False
+        if time.time() - self._ai_plc_stop < 3.0:
+            return False
+        self._ai_plc_stop = 0.0
+        self._rt.running = True
+        self._repair_note = "AI가 시험하느라 세워 둔 PLC를 AI 일이 끝나 다시 RUN에 두었습니다"
+        return True
 
     def plc_force(self, dev, value=None, on=True):
         """강제 ON/OFF·강제 값 (on=False면 풀기, dev=None이면 모두 풀기)"""
