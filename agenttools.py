@@ -2660,7 +2660,16 @@ class AgentTools:
             for d in touched:                                # STOP에서는 출력이 마지막 값에 머문다 — 꺼 둔다
                 v = rt.plc.read(d)
                 rt.plc.force(d, 0 if not isinstance(v, bool) and d[0] == "D" else False)
-            res["released"] = "이 도구가 켠 출력을 꺼 두었다(강제로 꺼진 채 — gxw_start가 모두 푼다)"
+            # 예전엔 출력을 강제로 꺼 둔 채 PLC를 STOP으로 남겨 gxw_start를 부를 때까지 공장이 서 있었다
+            # (사용자 2026-12-06: "아직도 계속 이유없이 plc를 멈추는데") → 시험이 끝나면 강제를 풀고 RUN으로 되돌린다. 이어서 시험하려면 release: false.
+            for d in touched:
+                try:
+                    rt.plc.unforce(d)
+                except Exception:  # noqa: BLE001
+                    pass
+            api.plc_run(True)
+            res["plc"] = "RUN"
+            res["released"] = "이 도구가 켠 출력을 끄고 강제를 풀어 PLC를 다시 RUN에 두었다 — 래더가 지금 단계에서 이어 간다(어긋났으면 gxw_start)"
         if a.get("camera") is not None:
             shot = self.gxw_screenshot({"camera": a["camera"]})
             res_text = json.dumps(res, ensure_ascii=False, indent=1)

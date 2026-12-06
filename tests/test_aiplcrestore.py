@@ -35,10 +35,30 @@ def test_restore_after_ai(api):
 def test_reset_leaves_plc_running_unless_user_stopped(api, monkeypatch):
     assert api.new_project("P", "LD X0\nOUT Y20\n")["ok"]
     monkeypatch.setattr(api, "_fio_pid", lambda: None)
-    monkeypatch.setattr(api, "_fio_scene_reset", lambda pid: {"ok": False, "why": "시험"})
+    monkeypatch.setattr(api, "_fio_scene_reset", lambda pid, **k: {"ok": False, "why": "시험"})
     api.plc_run(False); api._ai_plc_mark()                           # AI 시험이 세워 둔 채 리셋
     api._restart_by_screen(None, 0)
     assert api._rt.running
     api.plc_run(False)                                               # 사람이 세운 것은 그대로
     api._restart_by_screen(None, 0)
     assert not api._rt.running
+
+
+def test_one_zone_waiting_while_factory_moves_is_not_a_stall(api, monkeypatch):
+    assert api.new_project("P", "LD X0\nOUT Y20\n")["ok"]
+    api.plc_run(True)
+    monkeypatch.setattr(api, "_ladder_only", lambda: True)
+    monkeypatch.setattr(api, "_ladder_steps", lambda: [("D200", "구역 2")])
+    api._rt.plc.write("D200", 10)
+    t0 = time.time()
+    api._ladder_stalls(now=t0)
+
+    class Rec:
+        events = [(t0 + 100, "X10", True)]
+
+        def stop(self):
+            pass
+    monkeypatch.setattr(api, "_rec", Rec())
+    assert api._ladder_stalls(now=t0 + 120) == []                    # 다른 센서가 바뀌는 중 — 90초로는 '섰다'가 아니다
+    Rec.events = [(t0 + 1, "X10", True)]
+    assert api._ladder_stalls(now=t0 + 120)                           # 공장이 얼었다 — 섰다

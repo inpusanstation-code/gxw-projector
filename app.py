@@ -1643,7 +1643,7 @@ class Api:
             return {"ok": False, "error": "구독 CLI 가운데 자율 QA는 Claude Code로만 됩니다(Codex·Gemini CLI는 도구 연결 옵션을 확인하지 못함) — "
                                           "API 키로 연결한 AI(Claude API·OpenAI 호환·Gemini·OpenRouter·Ollama)는 앱이 직접 도구를 쥐여 줍니다"}
         scene, why = self._design()
-        if not scene:
+        if not scene and not self._ladder_only():             # 래더를 그대로 돌리는 프로젝트(intel_twin 등)는 공정 설계 없이 AI가 래더를 직접 고친다
             return {"ok": False, "error": why}
         # mode ask = QA 칸에 적은 요청 하나(피드백 · 래더 수정 · 조건 추가)를 도구를 쥔 AI가 직접 한다 — 예전의 '수정안만 내는 AI'는 태그 잇기·실험을 못 해
         # "아무리 해달라고 해도 안 됐다"(사용자). full = 공장 전체를 끝까지.
@@ -1896,6 +1896,13 @@ class Api:
         seen = self.__dict__.setdefault("_lsteps_seen", {})
         plc, out = self._rt.plc, []
         grace = self._in_reset_grace()
+        # 공장이 실제로 얼어 있나 — 어느 센서(X)든 최근에 바뀌었으면 다른 구역은 돌고 있다: 한 구역이 오래 같은 단계인 것은 대개 정상 대기다
+        # (사용자 2026-12-06: 구역 2(제작 요청 대기)·구역 3(부품 대기)을 '섰다'로 보고 앱이 공장을 계속 다시 시작해 PLC가 자꾸 STOP이었다)
+        # → 센서가 하나라도 바뀌는 동안은 STALL_SEC의 3배를 넘어야 '섰다'로 본다
+        ev = list(getattr(getattr(self, "_rec", None), "events", None) or [])[-800:]
+        lastx = max((t for t, d, _v in ev if str(d)[:1] == "X"), default=0.0)
+        moving = bool(lastx) and now - lastx < 30.0
+        limit = self.STALL_SEC * (3.0 if moving else 1.0)
         for d, nm in self._ladder_steps():
             try:
                 v = int(plc.read(d))
@@ -1905,7 +1912,7 @@ class Api:
             if grace or not old or old[0] != v:               # 리셋 직후 — 시계를 지금부터
                 seen[d] = (v, now)
                 continue
-            if v != 0 and now - old[1] >= self.STALL_SEC:
+            if v != 0 and now - old[1] >= limit:
                 out.append({"dev": d, "name": nm, "value": v, "secs": int(now - old[1])})
         return out
 
@@ -2236,6 +2243,60 @@ class Api:
     def _in_reset_grace(self) -> bool:
         return time.time() < getattr(self, "_reset_grace_until", 0)
 
+    # ---------- 화면으로 판단(visjudge) — 시간·센서 신호는 '볼 까닭'일 뿐, 고장인지는 Factory IO 화면을 AI가 보고 정한다 ----------
+    # (사용자 2026-12-06: "시간을 기준으로 하지 말고 … 컨베이어가 막히거나 pallet이 엎어지거나 item들이 삐뚤어져서 길을 막거나 … 시각적인 정보를 기준으로 공장 재가동을 판단")
+    VIS_TTL = 180.0                                          # 같은 의심에 대한 판단을 이만큼 기억(정상 대기로 본 것은 그동안 다시 묻지 않는다)
+
+    def _vis_for(self, key: str, reason: str):
+        """그 의심(key)에 대한 화면 판단 → dict | None(아직 — 뒤에서 묻는 중). AI 연결이 없거나 화면을 못 찍으면 restart False."""
+        import visjudge
+        if not key:
+            return None
+        cache = self.__dict__.setdefault("_vis_cache", {})
+        c = cache.get(key)
+        now = time.time()
+        if c and c.get("done") and now - c["at"] < self.VIS_TTL:
+            return c["v"]
+        if c and not c.get("done") and now - c["at"] < 300:
+            return None
+        cache[key] = {"at": now, "done": False}
+        if os.environ.get("PYTEST_CURRENT_TEST") and not getattr(self, "_vis_test", None):
+            cache[key] = {"at": now, "done": True, "v": {"restart": False, "problems": [], "summary": "시험 중 — 화면 판단 안 함"}}
+            return cache[key]["v"]
+
+        def run():
+            v = None
+            try:
+                if getattr(self, "_vis_test", None):
+                    v = self._vis_test(key, reason)
+                else:
+                    shots = self._fio_shot()
+                    time.sleep(1.2)
+                    shots += self._fio_shot()
+                    v = visjudge.judge(self._llm(), shots, reason)
+                    v["images"] = shots
+            except Exception as e:  # noqa: BLE001
+                v = {"restart": False, "problems": [], "summary": f"화면 판단 실패: {e}"[:200]}
+            cache[key] = {"at": time.time(), "done": True, "v": v}
+            self._vis_last = {"at": time.time(), "key": key, "reason": reason[:200], "restart": bool(v.get("restart")),
+                              "summary": v.get("summary") or "", "problems": v.get("problems") or []}
+        if getattr(self, "_vis_test", None):
+            run()
+            return cache[key]["v"]
+        threading.Thread(target=run, daemon=True).start()
+        return None
+
+    def _vis_images(self, v) -> list:
+        """화면 판단에 쓴 그림을 team_send의 images 모양(data URL)으로"""
+        import base64
+        out = []
+        for b, mime in (v.get("images") or [])[-2:]:
+            try:
+                out.append(f"data:{mime};base64," + base64.b64encode(b).decode("ascii"))
+            except Exception:  # noqa: BLE001
+                pass
+        return out
+
     def _ladder_guide(self, a, name: str, now: float, state: dict | None = None) -> str:
         """시험이 의미 없어졌으면(걸림·쌓임 · 단계가 섬 · 사건이 안 옴) 같은 막힘은 1분에 한 번 '고치고 다시 시작'을 일러 주고 시험 도구를 막는다"""
         if name in ("gxw_start", "gxw_fio_button", "gxw_fio_refresh"):
@@ -2246,6 +2307,9 @@ class Api:
         except Exception:  # noqa: BLE001
             return ""
         if not m or m["reason"] == "missed":                 # 사건이 안 온 것은 gxw_watch의 답(missed)이 이미 말했다
+            return ""
+        v = self._vis_for(m["key"], m["text"])                # 신호는 의심일 뿐 — 화면에서 고장의 모습이 보일 때만 막고 일러 준다
+        if not v or not v.get("restart"):
             return ""
         h = self.__dict__.setdefault("_mless_hint", {})
         if now - h.get(m["key"], 0.0) < 60:
@@ -2263,7 +2327,8 @@ class Api:
         if m["reason"] == "bunch":
             reg += (" — 뭉침이다: 투입 간격(Emitter 간격 · gxw_pace)과 '앞 벨트(가공기 입구)가 비어야 보낸다'(한 벨트에 하나 · 가공기가 바쁘면 입구 앞에서 세움) 조건을 고칠 것."
                     " 일부러 버퍼로 쓰는 자리면 설정 bunch_ok에 그 센서를 넣는다.")
-        return (f"\n\n[앱의 안내 — 시험이 의미 없어짐] {m['text']}. 이 공장에서는 더 시험해도 뜻이 없다(막힌 물건 뒤로는 무엇을 해도 같다). "
+        seen_txt = "; ".join(f"{p['where']}: {p['what']}" for p in (v.get("problems") or [])[:4])
+        return (f"\n\n[앱의 안내 — 화면에서 고장이 보임] {v.get('summary') or ''} ({seen_txt}) · 신호: {m['text']}. 이 공장에서는 더 시험해도 뜻이 없다(막힌 물건 뒤로는 무엇을 해도 같다). "
                 "→ 더 지켜보지 말고: ① 그 자리를 한 번만 본다(gxw_screenshot · gxw_read_devices)" + reg + " 원인 하나를 정해 고친다"
                 "(gxw_ladder_edit · gxw_design_apply · 장면 도구) — 고치면 앱이 그 자리에서 공장을 다시 시작한다(답에 붙음) "
                 "② 고칠 것이 없으면(떨어진·엎어진 물건만 치우면 되면) **gxw_fio_button {button: reset}** 또는 gxw_start로 재가동 "
@@ -2547,6 +2612,17 @@ class Api:
         team = getattr(self, "_team", None)
         ag = getattr(self, "_agent", None)
         if not held and ((team is not None and team.any_running()) or (ag and ag.state in ("starting", "running")) or getattr(self, "_manual", None)):
+            if getattr(self, "_manual", None):
+                return {"action": "busy", "key": key}
+            v = self._vis_for(key, a["why"])                  # AI가 일하는 중이어도 화면에서 고장이 보이면 그 AI에게 바로 알린다(한 번)
+            told = self.__dict__.setdefault("_vis_told", set())
+            if v and v.get("restart") and key not in told:
+                told.add(key)
+                import visjudge
+                try:
+                    self.team_send({"text": visjudge.task_text(v, a["why"]), "images": self._vis_images(v), "shown": "앱이 화면에서 찾은 고장"})
+                except Exception:  # noqa: BLE001
+                    pass
             return {"action": "busy", "key": key}
         if held and getattr(self, "_manual", None):
             return {"action": "busy", "key": key}             # 사용자가 직접 위치 보정 중이면 잡아 둔 동안에도 건드리지 않는다             # AI가 일하는 중(그 AI에게는 _ladder_guide가 '고치고 다시 시작'을 일러 준다) · 직접 위치 보정 중
@@ -2561,6 +2637,26 @@ class Api:
             self._ar_last = {"at": now, "ok": False, "limit": True, "text": msg}
             self._ar_tell(msg, key)
             return {"action": "limit", "key": key, "n": n}
+        # 다시 시작은 화면을 보고 정한다 — 고장의 모습이 안 보이면(정상 대기) 아무것도 하지 않는다(PLC도 안 세운다)
+        v = self._vis_for(key, a["why"])
+        if v is None:
+            return {"action": "looking", "key": key}
+        if not v.get("restart"):
+            return {"action": "visual_ok", "key": key, "summary": v.get("summary") or ""}
+        # 보였다 → 앱 AI에게 '고치고(래더·설비 자리) 다시 시작'을 시킨다. AI를 못 쓰면 그때만 앱이 리셋한다.
+        import visjudge
+        task = visjudge.task_text(v, a["why"])
+        try:
+            sent = self.team_send({"text": task, "images": self._vis_images(v), "shown": "앱이 화면에서 찾은 고장 — 고치고 다시 시작"})
+        except Exception as e:  # noqa: BLE001
+            sent = {"ok": False, "error": str(e)}
+        if isinstance(sent, dict) and sent.get("ok"):
+            cnt[key] = {"n": n + 1, "at": now}
+            seen.pop(key, None)
+            msg = f"앱이 화면에서 고장을 보고 AI에게 고치고 다시 시작하게 했다({n + 1}/{self.AUTO_RESET_MAX}) — {v.get('summary') or a['why'][:120]}"
+            self._ar_last = {"at": now, "ok": True, "text": msg, "n": n + 1, "visual": True}
+            self._ar_tell(msg, key)
+            return {"action": "ai_fix", "key": key, "n": n + 1, "visual": v}
         r = self.restart_verified()
         ok = not (isinstance(r, dict) and r.get("scene_not_reset"))
         cnt[key] = {"n": n + 1, "at": now}
@@ -2721,7 +2817,7 @@ class Api:
         if left > 0:
             return {"ok": False, "error": f"밖에서 다른 AI가 이 공장을 고치는 중입니다(약 {int(left // 60) + 1}분 남음) — 끝난 뒤 다시 시키세요"}
         scene, why = self._design()
-        if not scene:
+        if not scene and not self._ladder_only():             # 래더를 그대로 돌리는 프로젝트(intel_twin 등)는 공정 설계 없이 AI가 래더를 직접 고친다
             return {"ok": False, "error": why}
         text = str(req.get("text") or "").strip()[:6000]
         if not text:
@@ -3084,7 +3180,8 @@ class Api:
         # Reset(↺) → 정말 처음으로 돌아갔는지 화면으로 확인 → 안 됐으면 한 번 더 → 정지(■) → 실행(▶) → 그래도 안 되면 장면 다시 열기(_fio_scene_reset).
         # 예전엔 Reset을 누르고 실행 단추가 그대로 초록이면 '되돌렸다'고 했다 — 실제로는 안 먹어(Time elapsed 678초 그대로, 벨트에 물건 그대로)
         # PLC 메모리만 0이 된 채 막힌 공장에서 래더가 처음부터 돌았다(2026-12-01). **확인된 리셋일 때만** 메모리를 비운다.
-        r = self._fio_scene_reset(pid)
+        # OPC로 붙는 장면은 Factory IO를 닫고 다시 열면 OPC 연결이 끊기고 그동안(최대 5분) PLC가 STOP으로 서 있었다 — 단추로만 되돌린다
+        r = self._fio_scene_reset(pid, refresh=not self._rt.mapping.get("opc_tags"))
         ladder_only = self._ladder_only()
         try:
             if r.get("ok"):
@@ -3152,7 +3249,8 @@ class Api:
         if not linked and self._rt.mapping.get("opc_tags") and self._opc:      # OPC로 붙는 프로젝트: Factory IO가 OPC 서버에 붙어 있으면 연결됨
             linked = bool((self._opc.status() or {}).get("clients"))
         self._ai_plc_restore()
-        out = {"ok": True, "run": bool(self._rt.running), "linked": linked, "design": False, "why": "", "lines": [], "emitters": [], "m0": False}
+        out = {"ok": True, "run": bool(self._rt.running), "linked": linked, "design": False, "why": "", "lines": [], "emitters": [], "m0": False,
+               "ai_stop": bool(getattr(self, "_ai_plc_stop", 0.0)), "user_stop": bool(getattr(self, "_user_stop", False))}
         # QA를 켤 때 Factory IO가 아직 안 떠 있어 ▶를 못 눌렀으면(그 순간의 결과) — 붙은 뒤 5초에 한 번 다시 해 보고, 되면 그 알림을 거둔다
         # (사용자: "연결된거 같은데 이러는데" — 앱을 다시 켠 직후 QA가 먼저 켜져 '제어 태그가 이어져 있지 않음'이 남아 있었다)
         if getattr(self, "_qa_run_bad", False) and out["linked"] and time.time() - getattr(self, "_qa_run_try", 0.0) >= 5:
@@ -7407,6 +7505,8 @@ class Api:
 
     # AI가 시험하느라 PLC를 세운 채 일을 끝내거나 멈추면(한도 · 사용자가 멈춤 · 앱 AI가 죽음) PLC가 STOP으로 남았다
     # (사용자 2026-12-06: "자꾸 plc stop이 되는데") → AI 도구가 세웠으면 적어 두고, 도는 AI가 하나도 없어지면 앱이 다시 RUN에 둔다.
+    AI_STOP_MAX = 90.0                                        # AI 도구가 세운 STOP을 AI가 일하는 동안에도 이만큼 넘게 두지 않는다(이어서 시험하면 그때마다 다시 셈)
+
     def _ai_plc_mark(self):
         self._ai_plc_stop = time.time()
         self._user_stop = False
@@ -7419,7 +7519,8 @@ class Api:
             return False
         team = getattr(self, "_team", None)
         ag = getattr(self, "_agent", None)
-        if (team is not None and team.any_running()) or (ag is not None and getattr(ag, "state", "") in ("starting", "running")):
+        busy = (team is not None and team.any_running()) or (ag is not None and getattr(ag, "state", "") in ("starting", "running"))
+        if busy and time.time() - self._ai_plc_stop < self.AI_STOP_MAX:   # AI가 일하는 중이어도 세운 지 오래면(시험을 잊음) 되돌린다
             return False
         if time.time() - self._ai_plc_stop < 3.0:
             return False

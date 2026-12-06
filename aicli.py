@@ -104,16 +104,37 @@ def _prompt_text(msgs):
     return "\n\n".join(parts)
 
 
-def _args(tool, exe, model, out_file):
+def _args(tool, exe, model, out_file, images=False):
     if tool == "claude":
         # json = 답 글(result)과 **실제로 답한 모델**(modelUsage의 열쇠)을 같이 준다(2.1.x에서 확인) — text로는 어떤 모델이 답했는지 알 수 없다
-        a = [exe, "-p", "--output-format", "json", "--tools", "", "--no-session-persistence", "--system-prompt", _SYSTEM_ARG]
+        # 그림이 있으면 빈 작업 폴더에 그림 파일을 두고 Read 도구만 켠다(Claude Code의 Read는 그림을 본다) — 다른 도구는 그대로 끔
+        a = [exe, "-p", "--output-format", "json", "--tools", "Read" if images else "", "--no-session-persistence", "--system-prompt", _SYSTEM_ARG]
+        if images:
+            a += ["--allowedTools", "Read"]
         return a + (["--model", model] if model else [])
     if tool == "codex":
         a = [exe, "exec", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never", "-o", out_file]
         return a + (["-m", model] if model else []) + ["-"]
     a = [exe, "-p", "Follow the instructions above and reply."]   # gemini: 표준 입력 글 + 이 글
     return a + (["-m", model] if model else [])
+
+
+def _write_images(msgs, work) -> list:
+    """메시지에 붙은 그림({data base64, mime})을 작업 폴더에 파일로 → 파일 이름 목록(12장까지)"""
+    import base64
+    names = []
+    for m in msgs:
+        for b in m.get("images") or []:
+            if len(names) >= 12:
+                break
+            try:
+                ext = {"image/png": "png", "image/webp": "webp", "image/gif": "gif"}.get(str(b.get("mime") or ""), "jpg")
+                name = f"shot{len(names) + 1}.{ext}"
+                (Path(work) / name).write_bytes(base64.b64decode(b["data"]))
+                names.append(name)
+            except (KeyError, ValueError, TypeError, OSError):
+                continue
+    return names
 
 
 def run(tool, msgs, model="", timeout=180):
@@ -126,8 +147,13 @@ def run(tool, msgs, model="", timeout=180):
         raise CliError(f"{t['name']}이(가) 이 PC에 없습니다. 설정 → AI 연결 → 구독 플랜에서 설치 명령을 확인하세요: {t['install']}")
     with tempfile.TemporaryDirectory(prefix="gxw-ai-") as work:   # 빈 폴더에서 돌린다 — 도구가 앱 파일을 보지 않게
         out_file = str(Path(work) / "answer.txt")
+        files = _write_images(msgs, work) if tool == "claude" else []
+        prompt = _prompt_text(msgs)
+        if files:
+            prompt += ("\n\n[Images]\nBefore answering, open each of these image files with the Read tool and look at them carefully "
+                       "(they are screenshots referred to above): " + ", ".join(files))
         try:
-            r = subprocess.run(_args(tool, exe, (model or "").strip(), out_file), input=_prompt_text(msgs).encode("utf-8"),
+            r = subprocess.run(_args(tool, exe, (model or "").strip(), out_file, bool(files)), input=prompt.encode("utf-8"),
                                capture_output=True, cwd=work, timeout=max(timeout, 120), creationflags=_NO_WINDOW)
         except subprocess.TimeoutExpired:
             raise CliError(f"{t['name']} 응답 시간이 초과됐습니다.") from None

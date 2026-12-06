@@ -3260,8 +3260,8 @@ function qaNowHTML(r) {
       + `<div class="qa2-acts"><button class="btn primary" data-qapress>시작 버튼 눌러 주기</button><button class="btn small" data-qarestart>다시 붙이기 (연결 · RUN · ▶)</button></div>`);
   }
   if (r.run && r.m0 && typeof qaItemCard === "function") { const h = qaItemCard(r, box); if (h) return applied + h; }   // 아이템을 짚었거나 멈춘 아이템이 있다
-  if (!r.run && typeof AGENT !== "undefined" && AGENT.on) return applied + box("todo", "…", "AI가 시험하느라 PLC를 세워 두었습니다", `<div class="qa2-sub">설비를 하나씩 켜 보는 중입니다 — 끝나면 AI가 처음부터 다시 돌립니다. 그동안 [다시 붙이기]는 누르지 마세요(AI의 시험과 부딪힙니다).</div>`);   // 사용자: "plc 작성중이라 이러는거냐?"
-  if (!r.run || !r.m0) return applied + box("bad", "!", r.run ? "운전 중이 아닙니다 (M0 꺼짐)" : "PLC가 STOP입니다", `<div class="qa2-acts"><button class="btn primary small" data-qarestart>다시 붙이기 (연결 · RUN · ▶)</button></div>`);
+  if (!r.run && r.ai_stop) return applied + box("todo", "…", "AI가 시험하느라 PLC를 세워 두었습니다", `<div class="qa2-sub">설비를 하나씩 켜 보는 중입니다 — 끝나면 AI가 처음부터 다시 돌립니다. 그동안 [다시 붙이기]는 누르지 마세요(AI의 시험과 부딪힙니다).</div>`);   // 사용자: "plc 작성중이라 이러는거냐?"
+  if (!r.run || !r.m0) return applied + box("bad", "!", r.run ? "운전 중이 아닙니다 (M0 꺼짐)" : r.user_stop ? "PLC가 STOP입니다 (직접 세움)" : "PLC가 STOP입니다 (앱이 공장을 되돌리는 중이거나 다시 붙이는 중)", `<div class="qa2-acts"><button class="btn primary small" data-qarestart>다시 붙이기 (연결 · RUN · ▶)</button></div>`);
   if (off.length) return applied + box("todo", "①", `Emitter ${off.length}대가 꺼져 있어 부품이 나오지 않습니다`, `<div class="qa2-sub">${off.map((e) => esc((e.name || e.dev).split(" | ")[0])).join(", ")}</div><div class="qa2-acts"><button class="btn primary" data-qaemfix>AI에게 모두 켜게 고치게</button></div>`);
   const x = qaTargetZone(r);
   if (!x) {                                                  // 아직 구역을 안 골랐다 → 고르게 한다(멈춘 곳이 있으면 맨 앞 것을 권한다)

@@ -149,7 +149,7 @@ def wire_images(msgs, provider):
     - Claude API: content = [{type: image, source: {type: base64, media_type, data}}, {type: text}] (그림이 글 앞)
     - Ollama: 메시지의 images = [base64] (그대로)
     - OpenAI 호환(OpenAI·OpenRouter·Gemini의 OpenAI 호환 주소): content = [{type: text}, {type: image_url, image_url: {url: data:…}}]
-    - 구독 CLI: 그림을 못 보낸다 → 뗀다"""
+    - 구독 CLI: Claude Code면 그림 파일로(Read 도구로 보게), Codex·Gemini CLI는 뗀다"""
     if not any(m.get("images") for m in msgs):
         return msgs
     out = []
@@ -160,7 +160,7 @@ def wire_images(msgs, provider):
         elif provider == "ollama":
             out.append({**m, "images": [b["data"] for b in imgs]})
         elif provider == "cli":
-            out.append({"role": m["role"], "content": m["content"]})
+            out.append(m)                                # 그대로 — aicli가 Claude Code면 그림 파일로 넘기고(Read 도구), 다른 CLI면 뗀다
         elif provider == "anthropic":
             out.append({"role": m["role"], "content": [
                 *({"type": "image", "source": {"type": "base64", "media_type": b["mime"], "data": b["data"]}} for b in imgs),

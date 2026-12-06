@@ -55,7 +55,7 @@ def test_images_take_each_providers_shape():
     o = llm.wire_images(msgs, "openai")[-1]["content"]
     assert o[0] == {"type": "text", "text": "질문"} and o[1]["image_url"]["url"] == f"data:image/jpeg;base64,{b64}"
     assert llm.wire_images(msgs, "ollama")[-1]["images"][0] == b64 and llm.wire_images(msgs, "ollama")[-1]["content"] == "질문"
-    assert llm.wire_images(msgs, "cli")[-1] == {"role": "user", "content": "질문"}
+    assert llm.wire_images(msgs, "cli")[-1]["images"] and llm.wire_images(msgs, "cli")[-1]["content"] == "질문"   # Claude Code는 그림 파일로 본다(aicli)
     plain = llm._messages("sys", "질문", None)
     assert llm.wire_images(plain, "anthropic") is plain                  # 그림이 없으면 손대지 않는다
 
