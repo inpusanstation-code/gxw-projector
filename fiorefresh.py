@@ -269,6 +269,14 @@ class Refresh(threading.Thread):
             for s in self.steps:
                 if s["state"] in ("wait", "run"):
                     s["state"] = "skip"
+            try:                                              # Factory IO가 새 창으로 다시 열렸다 → 앱 화면 자리에 다시 붙이라고 알린다(예전엔 [진짜 화면]을 껐다 켜야 붙었다)
+                if hasattr(self.api, "_fio_pid_at"):
+                    self.api._fio_pid_at = 0                  # 기억해 둔 예전 프로세스 번호를 버린다
+                emb = getattr(self.api, "_embed", None)
+                if emb is not None and hasattr(emb, "reattach"):
+                    emb.reattach()
+            except Exception:  # noqa: BLE001
+                pass
             if self.app_hwnd:                                 # 끝나면 늘 앱으로(실패해도 — 무엇을 할지는 앱의 진행 카드에 적혀 있다), 10초 동안 Factory IO가 도로 나오면 다시
                 try:
                     from gxw_ladder import fioview

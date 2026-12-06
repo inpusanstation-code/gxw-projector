@@ -20,6 +20,7 @@
 """
 import collections
 import json
+import math
 import os
 import re
 import shutil
@@ -73,6 +74,11 @@ OPCODE_FILE = DATA / "opcodes.json"             # 사용자가 가르친 명령 
 GRID_COLS = 9                                   # 래더 격자의 접점 칸 수(가장 넓은 회로가 더 넓으면 그만큼)
 
 DEFAULTS = {
+    "auto_reset": True,                         # 막힌 공장(걸림·쌓임·선 단계)이 오래 그대로면 앱이 스스로 확인되는 리셋(같은 막힘에 3번까지)
+    "bunch_sec": 10,                            # 뭉침 판정 — 컨베이어·가공기 앞에 물건이 붙어 이만큼(1배속 실제 초) 서 있으면 시험이 의미 없음
+    "bunch_reset_sec": 30,                      # 걸림·뭉침이 이만큼 그대로면 앱이 자동 리셋(같은 막힘 3번까지)
+    "bunch_ok": [],                             # 뭉침으로 보지 않는 센서(일부러 버퍼로 쓰는 자리 — 장치 목록 · 매핑의 bunch_ok도)
+    "auto_reset_hold_sec": 90,                  # 밖의 AI가 잡아 둔 동안: 막힘이 이만큼 그대로이고 잡아 둔 쪽이 고치지·리셋하지 않았으면 앱이 리셋
     # AI
     "provider": "gemini",                       # gemini | ollama | anthropic | openrouter | openai | cli(구독 플랜)
     "cli_tool": "claude",                       # 구독 플랜 도구: claude(Claude Code) | codex(ChatGPT) | gemini(Gemini CLI)
@@ -116,6 +122,7 @@ DEFAULTS = {
     "fix_auto": False,                          # 문제 고치기: AI의 수정안을 확인 없이 바로 적용(기본은 확인 후 적용)
     "ai_enabled": False,                        # AI 도우미(질문 창) — 이 앱은 조작·제어 도구라 기본은 숨김
     "open_autorun": False,                      # 파일을 열면 바로 RUN
+    "resume_mode": "reset",                     # 앱을 다시 켤 때: reset = 앱이 꺼진 동안 공장이 계속 돌았으면(일시정지 못 함 · OPC 저장소가 출력을 붙잡음) PLC 메모리를 되살리지 않고 확인되는 리셋으로 처음부터 / resume = 늘 되살림
     "open_autoconnect": "none",                 # 파일을 열면 연결: none | modbus | opc | both
     # Modbus 역할 (ModbusHD처럼 네 가지): 마스터 쪽 = TCP 클라이언트(tcp) | RTU 마스터(rtu), 슬레이브 쪽 = TCP 서버(tcp) | RTU 슬레이브(rtu)
     "mb_role": "tcp_client",                    # 화면에서 마지막으로 고른 역할 (tcp_client | tcp_server | rtu_master | rtu_slave)
@@ -674,7 +681,17 @@ class Api:
         from gxw_ladder import fioview
         if not fioview.WINDOWS:
             return {"ok": False, "error": "Windows에서만 됩니다"}
+        if time.time() < getattr(self, "_embed_hold", 0):    # 앱이 Factory IO의 실행 단추를 누르는 중(_restart_by_screen) — 잠깐 붙이지 않는다
+            return {"ok": True, "held": True}
         try:
+            why = getattr(self._embed, "stuck", lambda: "")() if self._embed is not None else ""
+            if why:
+                # 붙이는 고리를 쓸 수 없다(응답 없는 Factory IO 창을 기다리다 멈춤 · 스레드가 끝남 · 꺼짐) — 버리고 새로 띄운다(예전엔 [진짜 화면]을 껐다 켜야 붙었다).
+                # 화면(embed.js)이 붙어 있는 동안에도 2초마다 부른다 — 그래서 고리가 죽어도 여기서 살아난다
+                import fioembed
+                fioembed._log(f"새 Embed로 바꾼다 — {why}")
+                self._embed.abandon()
+                self._embed = None
             if self._embed is None:
                 import fioembed
                 self._embed = fioembed.Embed(DATA / "fio_embed.json", self._fio_pid)
@@ -1681,7 +1698,7 @@ class Api:
     # ---------- 앱의 안내: 수습하지 말고 다시 시작 ----------
     # (사용자: "공장이 수습할 수 없을 정도가 되고, 수정안을 시험해 보다가 수습이 힘들어지면 앱 AI가 쓸데없이 시간 지체하지 말고 공장 재시작해서 수정 사항 검증·재수정·개선을 신속하게")
     # 지침(PLAYBOOK의 [수습하지 말고 다시 시작])만으로는 AI가 엉킨 공장을 붙들고 있을 수 있다 → 도구를 부를 때마다 앱이 상태를 보고, 때가 되면 그 도구의 답 끝에 붙여 준다.
-    GUIDE_CHANGE = ("gxw_design_apply", "gxw_apply_program", "gxw_routine", "gxw_sort", "gxw_sort_rules", "gxw_split_line", "gxw_triggers", "gxw_scene_settings",
+    GUIDE_CHANGE = ("gxw_design_apply", "gxw_apply_program", "gxw_ladder_edit", "gxw_routine", "gxw_sort", "gxw_sort_rules", "gxw_split_line", "gxw_triggers", "gxw_scene_settings",
                     "gxw_scene_move", "gxw_scene_add", "gxw_scene_remove", "gxw_align", "gxw_fit_part", "gxw_pace", "gxw_takt")
     GUIDE_MESS = ("gxw_try", "gxw_pulse", "gxw_force", "gxw_write_device", "gxw_selfcheck")
     GUIDE_LOOK = ("gxw_watch", "gxw_repeat", "gxw_burst", "gxw_screenshot", "gxw_views", "gxw_flow_state", "gxw_lost", "gxw_read_devices", "gxw_recent_events", "gxw_app_view")
@@ -1692,9 +1709,18 @@ class Api:
         ④ 마지막 시작에서 8분이 넘었는데 그동안 끝까지 간 것이 하나도 안 늘음. 안내는 3분에 한 번, gxw_start를 부르면 모두 처음으로."""
         a = getattr(self, "_agent", None)
         if not a or a.state not in ("starting", "running"):
-            self._guide = None
-            return ""
+            # AI 팀(지금은 이것이 기본 길)의 팀원이 부른 것 — 예전엔 _agent만 봐서 팀 AI에게는 앱의 안내가 하나도 안 갔다
+            tl = getattr(self, "_tl", None)
+            team, me = getattr(self, "_team", None), getattr(tl, "member", "") if tl is not None else ""
+            a = team.agents.get(me) if team is not None and me else None
+            if not a or getattr(a, "state", "") not in ("starting", "running"):
+                if not (team is not None and team.any_running()):
+                    self._guide = None
+                return ""
         now = time.time() if now is None else now
+        stall = self._ladder_guide(a, name, now) if hasattr(self, "_ladder_guide") else ""            # 래더를 그대로 돌리는 프로젝트: 단계 레지스터가 한참 그대로인 구역
+        if stall:
+            return stall
         g = getattr(self, "_guide", None)
         if not g or g.get("agent") is not a:
             g = self._guide = {"agent": a, "start": now, "change": 0.0, "mess": 0, "hint": 0.0, "chk": 0.0, "done0": None, "done": None, "stalled": []}
@@ -1764,7 +1790,7 @@ class Api:
         except Exception:  # noqa: BLE001
             pass
         return ("\n\n[앱의 안내 — 다시 시작] " + why + ". 제자리에서 수습하려고 시간을 쓰지 말 것: 지금까지 알아낸 원인을 한 줄로 정리하고(고칠 것이 있으면 먼저 넣고) "
-                "**바로 gxw_start**로 처음부터 돌려, gxw_watch로 그 구간이 지나가는지만 본다 → 안 되면 고쳐서 다시 gxw_start. (지침의 [수습하지 말고 다시 시작])")
+                "**바로 gxw_start**로 처음부터 돌려, gxw_watch {expect}로 그 구간의 사건만 기다린다(시간을 채우지 말 것) → missed면 고쳐서 다시 gxw_start. 길이 막힌 공장에서는 더 시험하지 않는다. (지침의 [수습하지 말고 다시 시작] · [시간이 아니라 사건을 기다린다])")
 
     def agent_note_text(self) -> str:
         """아직 안 읽힌 피드백을 AI에게 줄 글로(읽음으로 표시) — 없으면 ''"""
@@ -1802,29 +1828,856 @@ class Api:
             a.halt()
         return {"ok": True}
 
-    # ---------- AI 팀 모드(aiteam.py): 요청마다 일 하나 · 여럿이 동시에 · 자리 잠금으로 부딪치지 않게 ----------
+    # ---------- 래더를 그대로 돌리는 프로젝트(설계에서 만든 래더가 아님) ----------
+    @property
+    def _tl(self):
+        tl = self.__dict__.get("_tl_obj")
+        if tl is None:
+            tl = self.__dict__["_tl_obj"] = threading.local()
+        return tl
+
+    def _ladder_only(self) -> bool:
+        """지금 래더가 공정 설계(flowgen)에서 나온 것이 아닌가 — 사용자의 .gxw·CSV를 그대로 돌리는 프로젝트.
+        (설계에서 만든 래더에는 줄마다 '단계 복사' 설명문이 있다 — 최적화해도 남는다.) 그런 프로젝트에 설계 넣기를 하면 래더가 통째로 바뀐다 → AI는 래더를 직접 고친다."""
+        L = self._loaded
+        if not L:
+            return False
+        ins = L.instructions
+        key = (id(ins), len(ins))
+        c = self.__dict__.get("_lo_cache")
+        if c and c[0] == key:
+            return c[1]
+        v = not any("단계 복사" in str(i) for i in ins if str(i).startswith("NOTE"))
+        self.__dict__["_lo_cache"] = (key, v)
+        return v
+
+    # ---------- 래더를 그대로 돌리는 프로젝트의 '선 구역' ----------
+    # (사용자 2026-12-01: 원료가 가공기 앞에 쌓여 겹친 화면 — "이거 공장 난장판인데 계속 돌리는데 이거 일부러 이러는거냐?" →
+    #  "앱ai가 공정을 제대로 돌게 만들어야 하는 건데 자꾸 외부ai가 들어가게 만들면 어떻하냐")
+    # 설계 프로젝트는 줄마다 단계·기다리는 센서를 앱이 알아 막힘을 잡는데, .gxw를 그대로 돌리면 그 표가 없어 앱이 공장이 선 것을 몰랐다 → 앱 AI가 엉킨 공장에서 계속 일했다.
+    # 래더에서 '단계 레지스터'(MOV 상수로 여러 값이 들어가고 = 비교로 쓰이는 D)를 찾아 그 값이 바뀐 때를 적는다.
+    STALL_SEC = 90.0                                         # 0이 아닌 단계가 이만큼 그대로면 '섰다'(1배속 기준 — 가공·크레인 한 바퀴보다 길게)
+
+    def _ladder_steps(self) -> list:
+        """단계 레지스터로 보이는 D 장치들 [(장치, 이름)] — 래더가 바뀌면 다시 찾는다"""
+        L = self._loaded
+        if not L:
+            return []
+        ins = L.instructions
+        key = (id(ins), len(ins))
+        c = self.__dict__.get("_lsteps_cache")
+        if c and c[0] == key:
+            return c[1]
+        movs, cmps = {}, set()
+        for i in ins:
+            op, ops = str(i.op).upper(), [o.text.upper() for o in i.operands]
+            if op in ("MOV", "MOVP") and len(ops) == 2 and re.match(r"^K\d+$", ops[0]) and re.match(r"^D\d+$", ops[1]):
+                movs.setdefault(ops[1], set()).add(int(ops[0][1:]))
+            elif re.match(r"^(LD|AND|OR)(=|<>|>=|<=|>|<)$", op):
+                cmps.update(o for o in ops if re.match(r"^D\d+$", o))
+        names = {}
+        try:
+            names = {str(k).upper(): str(v) for k, v in (self._rt.mapping.get("names") or {}).items()} if self._rt else {}
+        except Exception:  # noqa: BLE001
+            pass
+        out = [(d, names.get(d, "")) for d, vals in movs.items() if len(vals) >= 3 and d in cmps and not d.startswith("D9")]
+        out.sort(key=lambda x: int(x[0][1:]))
+        out = out[:40]
+        self.__dict__["_lsteps_cache"] = (key, out)
+        return out
+
+    def _ladder_stalls(self, now: float | None = None) -> list:
+        """단계 레지스터마다 지금 값과 그 값이 된 뒤 지난 초 → 0이 아니고 STALL_SEC 넘게 그대로인 것 [{dev, name, value, secs}]"""
+        if not self._ladder_only() or not self._rt or not self._rt.running:
+            return []
+        now = time.time() if now is None else now
+        seen = self.__dict__.setdefault("_lsteps_seen", {})
+        plc, out = self._rt.plc, []
+        grace = self._in_reset_grace()
+        for d, nm in self._ladder_steps():
+            try:
+                v = int(plc.read(d))
+            except Exception:  # noqa: BLE001
+                continue
+            old = seen.get(d)
+            if grace or not old or old[0] != v:               # 리셋 직후 — 시계를 지금부터
+                seen[d] = (v, now)
+                continue
+            if v != 0 and now - old[1] >= self.STALL_SEC:
+                out.append({"dev": d, "name": nm, "value": v, "secs": int(now - old[1])})
+        return out
+
+    # ---------- 시험이 의미 없어짐(쌓임·걸림 · 단계가 섬 · 사건이 안 옴) → AI에게 고치고 다시 시작하게 ----------
+    # (사용자 2026-12-01: "test 돌리다가 공정이 막히거나 컨베이어에 여러 아이템이 걸려서 더 이상 test가 의미가 없어지면 알아서 관련 사항 수정하고 공장 재가동하도록")
+    # 걸림 = 부품을 보는 센서가 그 센서가 놓인 컨베이어의 구동이 켜진 채 JAM_SEC 넘게 '있음' — 벨트는 도는데 물건이 안 나간다(밀림·끼임).
+    # 쌓임 = 한 컨베이어 위 센서 둘 넘게가 구동이 켜진 채 함께 오래 '있음'.
+    # 뭉침(bunch, 2026-12-01 — 사용자: "컨베이어나 CNC에 material이 뭉쳐도 reset 안 하고 있다") = 구동이 꺼져 있어도 물건이 붙어 서 있다:
+    #   ① 한 벨트 위 부품 센서 둘 넘게가 함께 BUNCH_SEC 넘게 '있음'(한 벨트에 하나 — 사용자 규칙 위반)
+    #   ② 바로 이어진 두 벨트의 끝 센서·입구 센서가 함께 '있음'(붙어 섬)
+    #   ③ 가공기가 바쁜(Busy) 동안 입구 센서와 그 앞 벨트 센서가 함께 '있음'(다음 원료가 너무 일찍 옴)
+    #   일부러 버퍼로 쓰는 자리는 설정·매핑의 bunch_ok(장치 목록)로 뺀다.
+    JAM_SEC = 20.0                                           # 1배속 기준 실제 초 — PLC 시간 배율(plc_time_scale)만큼 짧게 본다(빨리 돌면 물건도 빨리 지나가야 한다)
+    JAM_RESTART_SEC = 90.0                                   # 고치는 도구 없이 걸림이 이만큼 그대로면 화면에 '앱 AI를 시켜 고치고 다시 시작'을 알린다(restart_by_app)
+    BUNCH_SEC = 10.0                                         # 뭉침 — 1배속 기준 실제 초(배율만큼 짧게)
+    BUNCH_RESET_SEC = 30.0                                   # 걸림·뭉침이 이만큼 그대로면 앱이 자동 리셋(설정 bunch_reset_sec)
+    BUNCH_JOIN = 0.9                                         # 두 벨트의 끝과 입구가 이만큼 안이면 '바로 이어진' 벨트
+    BUNCH_END = 1.3                                          # 끝·입구 센서 = 벨트 끝에서 이만큼 안
+    JAM_SENSOR = re.compile(r"Photoelectric|Capacitive|Inductive|LightArray", re.I)
+
+    def _time_scale(self) -> float:
+        try:
+            return max(1.0, float((self._rt.mapping.get("plc_time_scale") if self._rt else 1) or 1))
+        except (TypeError, ValueError):
+            return 1.0
+
+    def _jam_sec(self) -> float:
+        return max(8.0, self.JAM_SEC / self._time_scale())
+
+    def _bunch_sec(self) -> float:
+        try:
+            b = float(self._settings.get().get("bunch_sec", self.BUNCH_SEC) or self.BUNCH_SEC)
+        except (TypeError, ValueError):
+            b = self.BUNCH_SEC
+        return max(4.0, b / self._time_scale())
+
+    def _bunch_reset_sec(self) -> float:
+        try:
+            return max(5.0, float(self._settings.get().get("bunch_reset_sec", self.BUNCH_RESET_SEC) or self.BUNCH_RESET_SEC))
+        except (TypeError, ValueError):
+            return self.BUNCH_RESET_SEC
+
+    def _bunch_ok(self) -> set:
+        """뭉침으로 안 보는 장치(일부러 버퍼로 쓰는 자리) — 설정 bunch_ok + 매핑 bunch_ok"""
+        out = set()
+        for src in (self._settings.get().get("bunch_ok"), (self._rt.mapping.get("bunch_ok") if self._rt else None)):
+            if isinstance(src, str):
+                src = re.split(r"[\s,]+", src)
+            for d in src or []:
+                if str(d).strip():
+                    out.add(str(d).strip().upper())
+        return out
+
+    def _jam_map(self) -> list:
+        """[{carrier(설비 번호), cname, drives[Y…], sensors[{dev, name, inv, x, z}], geo{x, z, fx, fz, len, tt}}] — 부품을 보는 2진 센서와 그 센서가 놓인 컨베이어·턴테이블의 구동 출력(장면·매핑이 그대로면 기억)"""
+        import flowrules
+        try:
+            ctx = self._part_ctx()
+        except Exception:  # noqa: BLE001
+            ctx = None
+        lay = (ctx or {}).get("layout") if isinstance(ctx, dict) else None
+        if not lay:
+            return []
+        c = self.__dict__.get("_jam_map_cache")
+        if c and c[0] is lay:
+            return c[1]
+        P = lay.get("parts") or []
+        by = {}
+        for sp in P:
+            pf = str(sp.get("prefab") or "")
+            if not self.JAM_SENSOR.search(pf):
+                continue
+            xs = [t for t in sp.get("tags") or [] if t.get("table") == "inputs" and str(t.get("device") or "").startswith("X")]
+            if not xs:
+                continue
+            try:
+                ci = flowrules._carrier_of_sensor(lay, sp)
+            except Exception:  # noqa: BLE001
+                ci = None
+            if ci is None:
+                continue
+            q = next((p for p in P if p.get("i") == ci), None)
+            if q is None:
+                continue
+            ent = by.get(ci)
+            if ent is None:
+                drives = [t["device"] for t in q.get("tags") or [] if t.get("table") == "outputs" and str(t.get("device") or "").startswith("Y")
+                          and not re.search(r"turn|limit|rotat", (t.get("role") or "") + " " + str(t.get("name") or ""), re.I)]
+                nm = str((q.get("tags") or [{}])[0].get("name") or "").split("|")[0].strip() or str(q.get("group") or q.get("prefab") or f"설비 {ci}")
+                try:
+                    tt = bool(flowrules._is_tt(q))
+                except Exception:  # noqa: BLE001
+                    tt = False
+                geo = {"x": float(q.get("x") or 0), "z": float(q.get("z") or 0), "fx": float(q.get("fx") or 0), "fz": float(q.get("fz") or 0),
+                       "len": float(q.get("len") or 0), "tt": tt}
+                ent = by[ci] = {"carrier": ci, "cname": nm, "drives": drives, "sensors": [], "geo": geo}   # 구동이 없는 설비도 둔다(뭉침은 구동과 상관없다)
+            inv = bool(re.search(r"Retroreflective", pf, re.I))           # 반사형은 물건이 빛을 가리면 꺼진다(평소 켜짐)
+            for t in xs[:1] if not re.search(r"LightArray", pf, re.I) else xs:
+                ent["sensors"].append({"dev": t["device"], "name": str(t.get("name") or ""), "inv": inv,
+                                       "x": float(sp.get("x") or 0), "z": float(sp.get("z") or 0)})
+        out = list(by.values())
+        try:
+            mach = flowrules.machines(lay)
+        except Exception:  # noqa: BLE001
+            mach = []
+        self.__dict__["_jam_map_cache"] = (lay, out)
+        self.__dict__["_jam_mach_cache"] = (lay, mach)
+        return out
+
+    def _jam_machines(self) -> list:
+        c = self.__dict__.get("_jam_mach_cache")
+        return c[1] if c else []
+
+    @staticmethod
+    def _belt_ends(g: dict):
+        """(입구 끝, 나가는 끝) 점 — 턴테이블·길이 없는 것은 가운데 하나"""
+        h = (g.get("len") or 0) / 2
+        if g.get("tt") or h <= 0:
+            p = (g["x"], g["z"])
+            return p, p
+        return (g["x"] - g["fx"] * h, g["z"] - g["fz"] * h), (g["x"] + g["fx"] * h, g["z"] + g["fz"] * h)
+
+    def _jam_check(self, now: float | None = None) -> list:
+        """걸림·쌓임·뭉침 [{kind jam|pile|bunch, where(뭉침: belt|join|machine), carrier, cname, sensors[장치], names, drives, secs, since}] — 래더 그대로 · 설계 프로젝트 모두(배치가 있으면)"""
+        seen = self.__dict__.setdefault("_jam_seen", {})
+        if not self._loaded or not self._rt or not self._rt.running or self._in_reset_grace():
+            seen.clear()
+            return []
+        now = time.time() if now is None else now
+        plc = self._rt.plc
+        ev = list(getattr(getattr(self, "_rec", None), "events", None) or [])[-1500:]
+        lastev = {}
+        for t, d, _v in ev:
+            lastev[d] = t
+
+        def held(key, state, devs):
+            """state가 지금까지 그대로인 때부터 지난 초(state가 거짓이면 0) — 기록(_rec)에 그 사이 변화가 있으면 그때부터"""
+            old = seen.get(key)
+            if not old or old[0] != state:
+                seen[key] = (state, now)
+                return 0.0
+            since = max([old[1]] + [lastev[d] for d in devs if d in lastev and lastev[d] > old[1]])
+            return (now - since) if state else 0.0
+
+        lim, out = self._jam_sec(), []
+        blim, ok_devs = self._bunch_sec(), self._bunch_ok()
+        ents = self._jam_map()
+        occ_at = {}                                            # 장치 → (그대로 '있음'인 초, 센서, 벨트)
+        reported = set()
+        for ent in ents:
+            busy = []
+            for s in ent["sensors"]:
+                try:
+                    v = bool(plc.read(s["dev"]))
+                except Exception:  # noqa: BLE001
+                    continue
+                occ = (not v) if s["inv"] else v
+                ssec = held("sen:" + s["dev"], occ, [s["dev"]])
+                if occ:
+                    occ_at[s["dev"]] = (ssec, s, ent)
+                if occ and ssec >= lim:
+                    busy.append((s, ssec))
+            if not ent["drives"]:
+                continue
+            try:
+                dv = [bool(plc.read(d)) for d in ent["drives"]]
+            except Exception:  # noqa: BLE001
+                continue
+            run = any(dv) and not (len(dv) >= 2 and all(dv))             # 정·역이 같이 켜지면 벨트는 선다
+            dsec = held("drv:" + str(ent["carrier"]), run, ent["drives"])
+            if not busy or dsec < lim:
+                continue
+            secs = min(dsec, min(x[1] for x in busy))
+            reported.add(ent["carrier"])
+            out.append({"kind": "pile" if len(busy) >= 2 else "jam", "carrier": ent["carrier"], "cname": ent["cname"],
+                        "sensors": [s["dev"] for s, _ in busy], "names": [s["name"].split("|")[-1].strip() for s, _ in busy],
+                        "drives": ent["drives"], "secs": int(secs), "since": now - secs})
+
+        def nm(s):
+            return s["name"].split("|")[-1].strip()
+
+        def add_bunch(where, cars, items, why):
+            secs = min(x[0] for x in items)
+            out.append({"kind": "bunch", "where": where, "carrier": cars[0]["carrier"], "cname": " → ".join(dict.fromkeys(c["cname"] for c in cars)),
+                        "sensors": [x[1]["dev"] for x in items], "names": [nm(x[1]) for x in items],
+                        "drives": [d for c in cars for d in c["drives"]], "secs": int(secs), "since": now - secs, "why": why})
+            for c in cars:
+                reported.add(c["carrier"])
+
+        held_b = {d: x for d, x in occ_at.items() if x[0] >= blim and d.upper() not in ok_devs}
+        # ① 한 벨트 위에 둘 넘게
+        for ent in ents:
+            if ent["carrier"] in reported:
+                continue
+            its = [held_b[s["dev"]] for s in ent["sensors"] if s["dev"] in held_b]
+            if len(its) >= 2:
+                add_bunch("belt", [ent], its, "한 벨트에 물건이 둘 넘게 붙어 서 있다")
+
+        def near(s, p):
+            return math.hypot(s["x"] - p[0], s["z"] - p[1]) <= self.BUNCH_END
+
+        # ② 바로 이어진 두 벨트의 끝 · 입구에 함께
+        for A in ents:
+            if A["carrier"] in reported:
+                continue
+            _ain, aout = self._belt_ends(A["geo"])
+            for B in ents:
+                if B is A or B["carrier"] in reported or A["carrier"] in reported:
+                    continue
+                bin_, _bout = self._belt_ends(B["geo"])
+                if math.hypot(aout[0] - bin_[0], aout[1] - bin_[1]) > self.BUNCH_JOIN + (0.6 if B["geo"].get("tt") or A["geo"].get("tt") else 0):
+                    continue
+                sa = [held_b[s["dev"]] for s in A["sensors"] if s["dev"] in held_b and near(s, aout)]
+                sb = [held_b[s["dev"]] for s in B["sensors"] if s["dev"] in held_b and (B["geo"].get("tt") or near(s, bin_))]
+                if sa and sb:
+                    add_bunch("join", [A, B], [sa[0], sb[0]], "이어진 벨트의 끝과 입구에 물건이 붙어 서 있다")
+        # ③ 가공기가 바쁜 동안 입구와 그 앞 벨트에 함께
+        car_of = {s["dev"]: e for e in ents for s in e["sensors"]}
+        for m in self._jam_machines():
+            ent_c = (m.get("entry") or {})
+            edev = ent_c.get("dev")
+            if not edev or not m.get("busy"):
+                continue
+            try:
+                bv = bool(plc.read(m["busy"]))
+                ev_ = bool(plc.read(edev))
+            except Exception:  # noqa: BLE001
+                continue
+            bsec = held("busy:" + m["busy"], bv, [m["busy"]])
+            eocc = ev_ if ent_c.get("type", "on") == "on" else not ev_
+            esec = held("ent:" + edev, eocc, [edev])
+            if not (bv and eocc) or min(bsec, esec) < blim or edev.upper() in ok_devs:
+                continue
+            E = car_of.get(edev)
+            if E is None:
+                continue
+            feeders = [E]
+            ein, _eo = self._belt_ends(E["geo"])
+            for B in ents:
+                if B is E:
+                    continue
+                _bi, bo = self._belt_ends(B["geo"])
+                if math.hypot(bo[0] - ein[0], bo[1] - ein[1]) <= self.BUNCH_JOIN + 0.6:
+                    feeders.append(B)
+            prev = [held_b[s["dev"]] for f in feeders for s in f["sensors"] if s["dev"] in held_b and s["dev"] != edev]
+            if prev:
+                ent_item = (min(bsec, esec), {"dev": edev, "name": str(m.get("name") or "") + " | 입구"}, E)
+                add_bunch("machine", feeders[:2], [ent_item, prev[0]], f"가공기 '{m.get('name')}'가 바쁜 동안 다음 원료가 입구 앞에 와 붙었다(투입이 너무 이르다)")
+        out.sort(key=lambda j: ({"pile": 0, "jam": 1, "bunch": 2}.get(j["kind"], 3), -j["secs"]))
+        return out
+
+    def _meaningless(self, now: float | None = None, state: dict | None = None) -> dict | None:
+        """시험이 의미 없어졌나 — {reason stall|jam|missed, key, text, devs, restart_by_app} 또는 None (2초 기억)"""
+        now = time.time() if now is None else now
+        c = self.__dict__.get("_mless_cache")
+        if c and state is None and now - c[0] < 2.0:
+            return c[1]
+        res = None
+        try:
+            jams = self._jam_check(now)
+        except Exception:  # noqa: BLE001
+            jams = []
+        if jams and jams[0]["kind"] == "bunch":
+            j = jams[0]
+            sens = ", ".join(f"{d}({n})" if n else d for d, n in zip(j["sensors"], j["names"]))
+            more = f" 외 {len(jams) - 1}곳" if len(jams) > 1 else ""
+            fix_at = getattr(self, "_fix_at", 0) or 0
+            res = {"reason": "bunch", "key": "bunch:" + str(j["cname"]) + ":" + ",".join(sorted(j["sensors"])),
+                   "text": f"뭉침 — {j['cname']}: {j.get('why') or '물건이 붙어 서 있다'} — 센서 {sens}가 {j['secs']}초째 함께 '있음'{more}",
+                   "devs": j["sensors"] + j["drives"], "where": j.get("where"),
+                   "restart_by_app": j["secs"] >= self._bunch_reset_sec() and fix_at < j["since"]}
+        elif jams:
+            j = jams[0]
+            sens = ", ".join(f"{d}({n})" if n else d for d, n in zip(j["sensors"], j["names"]))
+            what = "여러 물건이 밀려 쌓였다" if j["kind"] == "pile" else "물건이 걸려 안 나간다"
+            more = f" 외 {len(jams) - 1}곳" if len(jams) > 1 else ""
+            fix_at = getattr(self, "_fix_at", 0) or 0
+            res = {"reason": "jam", "key": "jam:" + str(j["cname"]) + ":" + ",".join(sorted(j["sensors"])),
+                   "text": f"{j['cname']} 컨베이어에 {what} — 구동({', '.join(j['drives'])})이 켜진 채 센서 {sens}가 {j['secs']}초째 그대로{more}",
+                   "devs": j["sensors"] + j["drives"],
+                   "restart_by_app": j["secs"] >= self.JAM_RESTART_SEC and fix_at < j["since"]}
+        if res is None:
+            try:
+                st = self._ladder_stalls(now)
+            except Exception:  # noqa: BLE001
+                st = []
+            if st:
+                where = ", ".join(f"{x['dev']}{('(' + x['name'] + ')') if x['name'] else ''} = {x['value']}단계 {x['secs']}초" for x in st[:5])
+                res = {"reason": "stall", "key": "stall:" + ",".join(f"{x['dev']}={x['value']}" for x in st[:5]),
+                       "text": "공정이 섰다 — 래더의 단계 레지스터가 한참 그대로: " + where, "devs": [x["dev"] for x in st[:5]], "restart_by_app": False}
+        if res is None and self._loaded and self._rt and self._rt.running and not self._in_reset_grace():
+            try:                                              # 설계 프로젝트: 센서를 기다리며 한참 선 줄 · 사라진 아이템
+                if not self._ladder_only():
+                    qs = state if state is not None else self.qa_state()
+                    if isinstance(qs, dict) and qs.get("ok"):
+                        ls = [l for l in qs.get("lines") or [] if 1 <= (l.get("k") or 0) <= (l.get("n") or 0)
+                              and (l.get("wait") or {}).get("type") not in (None, "time", "cmp") and (l.get("secs") or 0) >= 60]
+                        if ls:
+                            where = ", ".join(f"'{l.get('name')}' {l.get('k')}/{l.get('n')}단계 {(l.get('wait') or {}).get('dev') or ''} {int(l.get('secs') or 0)}초" for l in ls[:4])
+                            res = {"reason": "stall", "key": "stall:" + ",".join(f"{l.get('name')}={l.get('k')}" for l in ls[:4]),
+                                   "text": "공정이 섰다 — 센서를 기다리며 선 줄: " + where,
+                                   "devs": [str((l.get("wait") or {}).get("dev") or "") for l in ls[:4] if (l.get("wait") or {}).get("dev")], "restart_by_app": False}
+            except Exception:  # noqa: BLE001
+                pass
+        if res is None and not self._in_reset_grace():
+            blk = getattr(self, "_blocked", None)
+            if blk and now - blk.get("at", 0) <= 900:
+                w = str(blk.get("what") or "")
+                res = {"reason": "missed", "key": "missed:" + w[:80], "text": "기다리던 사건이 안 일어났다 — " + w[:160], "devs": [], "restart_by_app": False}
+        if state is None:
+            self.__dict__["_mless_cache"] = (now, res)
+        return res
+
+    RESET_GRACE_SEC = 20.0                                   # 확인된 리셋 뒤 이만큼은 멈춤·걸림 판정을 하지 않는다
+
+    def _meaningless_reset(self, ok: bool = True):
+        """공장을 다시 시작했다 — 걸림·단계 기록을 처음부터. ok(확인된 리셋)면 막힘 표시도 풀고 RESET_GRACE_SEC 동안 멈춤 판정을 쉰다
+        (2026-12-01: 리셋 전후 단계 값이 같으면(D100 = 10 → 10) 리셋 직후인데도 '90초 넘게 서 있음'으로 보고 gxw_watch expect를 막았다)"""
+        self.__dict__["_lsteps_seen"] = {}
+        self.__dict__["_jam_seen"] = {}
+        self.__dict__["_mless_cache"] = None
+        if ok:
+            self.__dict__["_ar_seen"] = {}
+            self._blocked = None
+            self._ar_hold_note = ""
+            self._reset_grace_until = time.time() + self.RESET_GRACE_SEC
+
+    def _in_reset_grace(self) -> bool:
+        return time.time() < getattr(self, "_reset_grace_until", 0)
+
+    def _ladder_guide(self, a, name: str, now: float, state: dict | None = None) -> str:
+        """시험이 의미 없어졌으면(걸림·쌓임 · 단계가 섬 · 사건이 안 옴) 같은 막힘은 1분에 한 번 '고치고 다시 시작'을 일러 주고 시험 도구를 막는다"""
+        if name in ("gxw_start", "gxw_fio_button", "gxw_fio_refresh"):
+            self._meaningless_reset(ok=False)                 # 성공한 리셋이면 그 도구가 이미 ok=True로 비웠다(유예 시간 그대로)
+            return ""
+        try:
+            m = self._meaningless(now, state)
+        except Exception:  # noqa: BLE001
+            return ""
+        if not m or m["reason"] == "missed":                 # 사건이 안 온 것은 gxw_watch의 답(missed)이 이미 말했다
+            return ""
+        h = self.__dict__.setdefault("_mless_hint", {})
+        if now - h.get(m["key"], 0.0) < 60:
+            return ""
+        h[m["key"]] = now
+        self._lsteps_hint = now
+        self._blocked = {"at": now, "what": m["text"][:160], "reason": m["reason"]}
+        try:
+            a._add("info", {"stall": "앱의 안내: 공정이 섰습니다", "bunch": "앱의 안내: 컨베이어·가공기 앞에 물건이 뭉쳤습니다"}.get(m["reason"], "앱의 안내: 컨베이어에 물건이 걸렸습니다")
+                   + f"({m['text']}) — 원인을 고치고 공장을 다시 시작하라고 AI에게 알렸습니다")
+        except Exception:  # noqa: BLE001
+            pass
+        reg = (" 그 단계가 무엇을 기다리는지 그 레지스터로 회로를 찾아(gxw_program {find: 'D…'})" if m["reason"] == "stall" and self._ladder_only()
+               else " 그 컨베이어·센서를 움직이는 회로·단계를 찾아(래더 그대로면 gxw_program {find: '그 장치'} · 설계면 gxw_design_get · gxw_units)")
+        if m["reason"] == "bunch":
+            reg += (" — 뭉침이다: 투입 간격(Emitter 간격 · gxw_pace)과 '앞 벨트(가공기 입구)가 비어야 보낸다'(한 벨트에 하나 · 가공기가 바쁘면 입구 앞에서 세움) 조건을 고칠 것."
+                    " 일부러 버퍼로 쓰는 자리면 설정 bunch_ok에 그 센서를 넣는다.")
+        return (f"\n\n[앱의 안내 — 시험이 의미 없어짐] {m['text']}. 이 공장에서는 더 시험해도 뜻이 없다(막힌 물건 뒤로는 무엇을 해도 같다). "
+                "→ 더 지켜보지 말고: ① 그 자리를 한 번만 본다(gxw_screenshot · gxw_read_devices)" + reg + " 원인 하나를 정해 고친다"
+                "(gxw_ladder_edit · gxw_design_apply · 장면 도구) — 고치면 앱이 그 자리에서 공장을 다시 시작한다(답에 붙음) "
+                "② 고칠 것이 없으면(떨어진·엎어진 물건만 치우면 되면) **gxw_fio_button {button: reset}** 또는 gxw_start로 재가동 "
+                "③ 다시 시작한 뒤 gxw_watch {expect: [...]}로 그 구간의 사건이 차례로 일어나는지 확인한다. 그 전까지 앱은 지켜보기·시험 도구를 받지 않는다.")
+
+    def ladder_stall_poll(self):
+        """화면이 몇 초마다 — 선 구역 · 걸린 컨베이어 · 시험이 의미 없어졌나(앱 AI가 쉬고 있으면 화면이 이것으로 AI를 깨워 고치고 다시 시작하게 한다)"""
+        try:
+            st = self._ladder_stalls()
+        except Exception:  # noqa: BLE001
+            st = []
+        try:
+            jams = self._jam_check()
+        except Exception:  # noqa: BLE001
+            jams = []
+        try:
+            m = self._meaningless()
+        except Exception:  # noqa: BLE001
+            m = None
+        return {"ok": True, "ladder_only": bool(self._loaded and self._ladder_only()), "stalls": st, "auto_reset": getattr(self, "_ar_last", None),
+                "jams": [{k: v for k, v in j.items() if k != "since"} for j in jams], "meaningless": m}
+
+    def auto_restart_after_fix(self) -> dict:
+        """막힌 공장에서 고치는 도구가 성공한 직후 — gxw_start와 같은 길로 다시 시작(장면 되돌리기 + 저장된 시작 신호). mcp_server.call이 부른다."""
+        r = self._mcp.control.gxw_start({})
+        self._meaningless_reset(ok=not (isinstance(r, dict) and r.get("scene_not_reset")))
+        return r if isinstance(r, dict) else {"result": r}
+
+    # ---------- 확인되는 리셋 (2026-12-01) ----------
+    # Reset(↺) 단추를 누르고 '실행 단추가 그대로 초록'이면 되돌렸다고 했던 것이 거짓말이 됐다(라이브: 답은 'Reset을 눌렀다', 화면은 Time elapsed 678초 그대로 · 벨트에 물건 그대로).
+    # 누르기 전 두 장(그사이 움직임 = 보통의 변화) · 누른 뒤 한 장을 찍어, 누른 뒤의 변화가 보통보다 뚜렷이 크면(물건이 사라지고 설비가 제자리로) 리셋된 것으로 본다.
+    # 확인이 안 되면 한 번 더 → 정지(■) → 실행(▶)(실행 단추가 꺼졌다 켜지는 것을 보므로 확인된다) → 그래도 안 되면 장면을 다시 연다(fiorefresh).
+    RESET_MIN_DIFF = 5.0                                     # 0~255 회색의 평균 차 — 이보다 작은 변화는 리셋으로 보지 않는다
+
+    def _fio_frame(self, pid=None):
+        """비교용 작은 회색 그림(96×54, 위 도구 막대 8%는 뺌) → list | None. 시험 중에는 찍지 않는다(시험이 이것을 바꿔 끼운다)"""
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return None
+        try:
+            import io as _io
+            from PIL import Image
+            from gxw_ladder import fioview
+            g = fioview.grab(480, pid, quality=80)
+            im = Image.open(_io.BytesIO(g["data"])).convert("L")
+            w, h = im.size
+            return list(im.crop((0, int(h * 0.08), w, h)).resize((96, 54)).getdata())
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
+    def _frame_diff(a, b):
+        if not a or not b or len(a) != len(b):
+            return None
+        return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+
+    def _reset_seen(self, f0, f1, f2, dt: float) -> tuple:
+        """누르기 전 두 장(0.4초 간격) · 누른 뒤 한 장 → (리셋이 보였나, 근거 글)"""
+        noise, jump = self._frame_diff(f0, f1), self._frame_diff(f1, f2)
+        if noise is None or jump is None:
+            return False, "화면을 찍지 못해 리셋됐는지 확인하지 못했다"
+        need = max(self.RESET_MIN_DIFF, 2.0 * noise * max(1.0, dt / 0.4) + 2.0)
+        ok = jump >= need
+        return ok, f"화면 변화 {jump:.1f}(보통 {noise:.1f}/0.4초 · 리셋으로 볼 기준 {need:.1f}) — " + ("처음 상태로 바뀐 것이 보였다" if ok else "리셋된 흔적이 없다")
+
+    def _fio_reset_by_refresh(self) -> dict:
+        """마지막 수단 — Factory IO를 닫고 장면을 다시 연다(새로 고침이 끝날 때까지 기다림, 많아야 5분 반)"""
+        if os.environ.get("PYTEST_CURRENT_TEST") and not getattr(self, "_reset_refresh_test", False):
+            return {"ok": False, "why": "시험 중 — 장면 다시 열기는 하지 않는다"}
+        try:
+            r = self.fio_refresh_start({"reopen": True})
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "why": f"장면 다시 열기 실패 ({type(e).__name__}: {e})"}
+        if not r.get("ok"):
+            return {"ok": False, "why": "장면 다시 열기를 시작하지 못했다: " + str(r.get("error") or r.get("scene_ask") and "장면 파일을 고쳐도 되는지 사용자에게 물어야 한다" or "")}
+        end = time.time() + 330
+        while time.time() < end:
+            v = (self.fio_refresh_poll() or {}).get("refresh") or {}
+            if v.get("state") != "running":
+                return {"ok": v.get("state") == "done", "why": "" if v.get("state") == "done" else "장면 다시 열기: " + str(v.get("summary") or v.get("state"))}
+            time.sleep(1.0)
+        return {"ok": False, "why": "장면 다시 열기가 5분 안에 끝나지 않았다"}
+
+    def _fio_scene_reset(self, pid=None, button: str = "reset", refresh: bool = True, force: bool = False) -> dict:
+        """Factory IO 장면을 **확인된** 처음 상태로 → {ok, by reset|stop-run|refresh, why, tries[…]}.
+        button reset = Reset(↺) 한 번(화면으로 확인) / stop_run = ■ → ▶ 한 번 → 확인이 안 되면 그때만 장면 다시 열기 한 번.
+        45초 안에 확인된 리셋이 있었으면 누르지 않고 skipped — force면(AI가 일부러 다른 단추를 고름) 그 쿨다운을 건너뛴다."""
+        from gxw_ladder import fioview
+        shot = str(DATA / "fio_toolbar.png")
+
+        def press(kind):
+            f = fioview.sim_reset if kind == "reset" else fioview.run_toggle_reset
+            r = f(pid, shot=shot)
+            if not r.get("ok") and not r.get("stopped") and getattr(self, "_embed", None) is not None:
+                # 앱의 화면 자리에 붙여 줄여 놓은 Factory IO 창에는 실행·정지 단추가 안 보인다 → 잠깐 떼어 누른다(다시 붙이기는 화면이 스스로)
+                self._embed_hold = time.time() + 12
+                with self._embed.lock:
+                    rect = self._embed.rect
+                try:
+                    self.fio_embed_off()
+                    time.sleep(1.5)
+                    r = f(pid, shot=shot)
+                finally:
+                    self._embed_hold = 0
+                    # 다시 붙이기를 화면에 맡기면 안 된다 — embed.js는 화면 칸 네모가 바뀔 때만 fio_embed를 다시 불러,
+                    # 파이썬 쪽에서 뗀 뒤로는 영영 안 붙었다(2026-12-01, 사용자: "factory io 화면 또 안 붙었다"). 뗀 쪽이 같은 자리로 다시 붙인다.
+                    try:
+                        self.fio_embed(rect)
+                    except Exception:  # noqa: BLE001
+                        pass
+            return r
+        tries = []
+        # 리셋은 한 번만(2026-12-01, 사용자: "reset해야 하면 한 번만 해라 뭔 3-4번을 연달아서 하냐") — 예전엔 Reset ↺ 두 번 → ■▶ → 장면 다시 열기를
+        # 잇달아 눌러 공장이 서너 번 처음으로 돌아갔다. 이제 단추 한 번 → 확인이 안 되면 그때만 장면 다시 열기 한 번.
+        # 다른 길(앱의 자동 리셋 · AI의 gxw_start · gxw_fio_button)이 방금(45초 안) 확인된 리셋을 했으면 또 누르지 않는다.
+        lr = getattr(self, "_last_scene_reset", None)
+        if not force and lr and lr.get("ok") and time.time() - lr.get("at", 0) < 45:
+            return {"ok": True, "by": lr.get("by"), "why": f"{int(time.time() - lr['at'])}초 전에 이미 처음으로 돌렸다 — 다시 누르지 않음", "tries": [], "skipped": True}
+        order = ["reset"] if button == "reset" else ["stop-run"]
+        for kind in order:
+            if kind == "reset":
+                f0 = self._fio_frame(pid)
+                time.sleep(0.4)
+                f1 = self._fio_frame(pid)
+                t1 = time.time()
+                r = press("reset")
+                if not r.get("ok"):
+                    tries.append({"button": "reset", "pressed": False, "why": r.get("why") or "누르지 못했다"})
+                    if r.get("stopped"):                      # 누르다 멈춰 버렸다 — 다음은 ■ → ▶가 아니라 ▶가 필요하다(stop-run이 못 하면 다시 열기)
+                        continue
+                    continue
+                time.sleep(0.6)
+                f2 = self._fio_frame(pid)
+                ok, why = self._reset_seen(f0, f1, f2, time.time() - t1)
+                tries.append({"button": "reset", "pressed": True, "verified": ok, "why": why})
+                if ok:
+                    self._last_scene_reset = {"ok": True, "by": "reset", "at": time.time()}
+                    return {"ok": True, "by": "reset", "why": why, "tries": tries}
+            else:
+                r = press("stop-run")
+                tries.append({"button": "stop-run", "ok": bool(r.get("ok")), "why": r.get("why") or ("정지 → 실행이 확인됐다" if r.get("ok") else "")})
+                if r.get("ok"):
+                    self._last_scene_reset = {"ok": True, "by": "stop-run", "at": time.time()}
+                    return {"ok": True, "by": "stop-run", "why": "정지(■) → 실행(▶)을 눌러 실행 단추가 꺼졌다 켜지는 것을 확인했다", "tries": tries}
+        if refresh:
+            rr = self._fio_reset_by_refresh()
+            tries.append({"button": "refresh", "ok": bool(rr.get("ok")), "why": rr.get("why") or "장면을 다시 열었다"})
+            if rr.get("ok"):
+                self._last_scene_reset = {"ok": True, "by": "refresh", "at": time.time()}
+                return {"ok": True, "by": "refresh", "why": "Factory IO를 닫고 장면을 다시 열었다", "tries": tries}
+        whys = [t["why"] for t in tries if t.get("why")]
+        return {"ok": False, "why": " → ".join(whys[-3:]) or "Factory IO 장면을 되돌리지 못했다", "tries": tries}
+
+    # ---------- 공장 판정 · 앱의 자동 리셋 ----------
+    BAD_VERDICTS = ("jammed", "bunch", "stalled", "floor", "not_reset")
+    AUTO_RESET_MAX = 3                                       # 같은 막힘에 잇달아 하는 자동 리셋 — 그 뒤엔 알리기만(고치지 않고 리셋만 되풀이하지 않게)
+
+    def assess(self, look: bool = True, now: float | None = None) -> dict:
+        """지금 공장이 시험할 만한가 → {verdict ok|jammed|bunch|stalled|floor|not_reset|unknown, why, evidence{…}, next, key}"""
+        now = time.time() if now is None else now
+        ev = {}
+        if not self._loaded or not self._rt:
+            return {"verdict": "unknown", "why": "프로젝트가 열려 있지 않다", "evidence": ev, "next": "프로젝트를 연다", "key": ""}
+        lr = getattr(self, "_last_reset", None)
+        if lr:
+            ev["last_reset"] = {"secs_ago": int(now - lr.get("at", now)), "ok": bool(lr.get("ok")), "by": lr.get("by") or "", "why": str(lr.get("why") or "")[:160]}
+        if not self._rt.running:
+            return {"verdict": "unknown", "why": "PLC가 STOP이다 — 공장이 돌지 않는다", "evidence": ev, "next": "gxw_start로 처음부터", "key": ""}
+        try:
+            jams = self._jam_check(now)
+        except Exception:  # noqa: BLE001
+            jams = []
+        if jams:
+            ev["jams"] = [{k: v for k, v in j.items() if k != "since"} for j in jams[:4]]
+        try:
+            st = self._ladder_stalls(now) if self._ladder_only() else []
+        except Exception:  # noqa: BLE001
+            st = []
+        if st:
+            ev["stalls"] = st[:5]
+        try:
+            m = self._meaningless(now)
+        except Exception:  # noqa: BLE001
+            m = None
+        blk = getattr(self, "_blocked", None)
+        if blk and now - blk.get("at", 0) <= 900:
+            ev["blocked"] = {"what": blk.get("what"), "secs": int(now - blk.get("at", now))}
+        if look:
+            f0 = self._fio_frame()
+            if f0 is not None:
+                time.sleep(1.5)
+                d = self._frame_diff(f0, self._fio_frame())
+                if d is not None:
+                    ev["screen"] = {"motion": round(d, 2), "moving": d >= 1.0}
+        nxt = "고칠 것을 고친 뒤(또는 떨어진 물건만이면 바로) gxw_assess {act: true} 또는 gxw_start로 확인된 리셋 → gxw_watch {expect}로 그 구간 확인"
+        if lr and not lr.get("ok") and now - lr.get("at", 0) < 900:
+            return {"verdict": "not_reset", "why": "마지막 다시 시작에서 Factory IO 장면이 처음으로 돌아가지 않았다 — " + str(lr.get("why") or "")[:120],
+                    "evidence": ev, "next": "gxw_assess {act: true}(확인되는 리셋 — 안 되면 장면 다시 열기). 그것도 안 되면 사용자에게 ■ → ▶를 부탁", "key": "not_reset"}
+        if m and m.get("reason") == "jam":
+            return {"verdict": "jammed", "why": m["text"], "evidence": ev, "next": nxt, "key": m["key"], "restart_by_app": bool(m.get("restart_by_app"))}
+        if m and m.get("reason") == "bunch":
+            return {"verdict": "bunch", "why": m["text"], "evidence": ev, "key": m["key"], "restart_by_app": bool(m.get("restart_by_app")),
+                    "next": "그 시험은 끝 — 곧바로 gxw_assess {act: true}(확인되는 리셋) 뒤 원인을 고칠 것: 투입 간격(Emitter 간격 · gxw_pace) · "
+                            "'앞 벨트(가공기 입구)가 비어야 보냄'(한 벨트에 하나) 조건 → gxw_watch {expect}로 그 구간 확인"}
+        if m and m.get("reason") == "stall":
+            return {"verdict": "stalled", "why": m["text"], "evidence": ev, "next": nxt, "key": m["key"]}
+        if m and m.get("reason") == "missed":
+            return {"verdict": "stalled", "why": m["text"], "evidence": ev, "next": nxt, "key": m["key"]}
+        sc = ev.get("screen")
+        sig = self._signal_motion(now)
+        ev["signals"] = sig
+        # 화면 변화만으로 unknown을 내지 않는다(2026-12-01: 위에서 넓게 찍은 화면은 물건이 작아 잘 도는 공장도 변화 0.25로 나왔다) —
+        # 신호(최근 X 입력 변화 · 단계 레지스터)가 움직이면 ok, 신호도 화면도 안 움직일 때만 unknown
+        if sc and not sc["moving"] and not sig["moving"]:
+            try:
+                ys = [k for k, v in self._rt.plc.bits.items() if k.startswith("Y") and v]
+            except Exception:  # noqa: BLE001
+                ys = []
+            if ys:
+                return {"verdict": "unknown", "why": f"출력이 {len(ys)}개 켜져 있는데 화면에 움직임이 거의 없다(변화 {sc['motion']}) — Factory IO가 멈췄거나(일시정지·편집) 화면이 가려졌을 수 있다",
+                        "evidence": ev, "next": "gxw_screenshot으로 한 번 볼 것", "key": ""}
+        return {"verdict": "ok", "why": "걸림·쌓임·뭉침·선 단계가 없다" + (" · 화면도 움직인다" if sc and sc["moving"] else "")
+                + (f" · 신호가 움직인다(최근 {sig['window']}초 X 변화 {sig['x_changes']}번" + (" · 단계 레지스터 움직임" if sig["steps_moving"] else "") + ")" if sig["moving"] else ""), "evidence": ev,
+                "next": "시험해도 된다 — gxw_watch {expect}로", "key": ""}
+
+    SIGNAL_WINDOW = 10.0
+
+    def _signal_motion(self, now: float | None = None) -> dict:
+        """최근 SIGNAL_WINDOW초 동안 X 입력이 바뀌었나 · 단계 레지스터가 바뀌었나 → {moving, x_changes, steps_moving, window}"""
+        now = time.time() if now is None else now
+        w = self.SIGNAL_WINDOW
+        ev = list(getattr(getattr(self, "_rec", None), "events", None) or [])[-3000:]
+        xs = sum(1 for t, d, _v in ev if str(d)[:1] == "X" and now - t <= w)
+        steps = False
+        try:
+            regs = {d for d, _ in self._ladder_steps()} if self._ladder_only() else set()
+        except Exception:  # noqa: BLE001
+            regs = set()
+        if regs:
+            steps = any(now - t <= w for t, d, _v in ev if d in regs)      # 기록(_rec)은 D 레지스터의 바뀐 순간도 적는다
+        return {"moving": xs > 0 or steps, "x_changes": xs, "steps_moving": steps, "window": int(w)}
+
+    def restart_verified(self) -> dict:
+        """확인되는 리셋으로 처음부터 + 저장된 시작 신호(gxw_start와 같은 길) → gxw_start의 답"""
+        r = self._mcp.control.gxw_start({})
+        self._meaningless_reset(ok=not (isinstance(r, dict) and r.get("scene_not_reset")))
+        return r if isinstance(r, dict) else {"result": r}
+
+    def _auto_reset_tick(self, now: float | None = None) -> dict:
+        """앱이 몇 초마다 — 막힘·쌓임이 오래 그대로면 AI가 없어도 확인되는 리셋. 밖의 AI가 잡아 둔 동안(_outside_until)은 알리기만.
+        → {action none|wait|held|limit|busy|reset, …}"""
+        now = time.time() if now is None else now
+        if not bool(self._settings.get().get("auto_reset", True)):
+            return {"action": "none", "why": "설정 auto_reset 꺼짐"}
+        if not self._loaded or not self._rt or not self._rt.running:
+            return {"action": "none"}
+        a = self.assess(look=False, now=now)
+        seen = self.__dict__.setdefault("_ar_seen", {})
+        if a["verdict"] not in ("jammed", "bunch", "stalled") or a.get("key", "").startswith("missed:"):
+            seen.clear()
+            self._ar_hold_note = ""
+            return {"action": "none", "verdict": a["verdict"]}
+        key = a["key"]
+        t0 = seen.setdefault(key, now)
+        # 걸림·뭉침은 BUNCH_RESET_SEC(기본 30초) 뒤 — 90초는 길었다(2026-12-01, 사용자: "material이 뭉쳐도 reset 안 하고 있다") · 선 단계는 JAM_RESTART_SEC / 3
+        wait = self._bunch_reset_sec() if a["verdict"] in ("jammed", "bunch") else self.JAM_RESTART_SEC / 3
+        if now - t0 < wait:
+            return {"action": "wait", "key": key, "left": int(wait - (now - t0))}
+        held = getattr(self, "_outside_until", 0) > now
+        if held:
+            # 잡아 둔 쪽이 기록만 하는 동안 막힌 공장이 몇 분씩 방치됐다(2026-12-01, 사용자가 또 화냄) — 막힘이 auto_reset_hold_sec(기본 90초) 넘게
+            # 그대로이고 그동안 잡아 둔 쪽이 고치는 도구·리셋을 안 불렀으면 앱이 확인되는 리셋을 한다(같은 막힘 3번 한도는 그대로)
+            try:
+                hold_sec = float(self._settings.get().get("auto_reset_hold_sec", 90) or 90)
+            except (TypeError, ValueError):
+                hold_sec = 90.0
+            touched = (getattr(self, "_fix_at", 0) or 0) > t0
+            if now - t0 < max(wait, hold_sec) or touched:
+                self._ar_hold_note = f"[앱의 안내 — 공장이 막혔다 → reset] {a['why'][:200]} — 밖에서 잡아 둔 중이라 앱이 아직 리셋하지 않았다. 고치고 gxw_assess {{act: true}} 또는 gxw_start로 확인된 리셋을 할 것" \
+                    + ("." if touched else f"(고치거나 리셋하지 않고 {int(max(wait, hold_sec))}초 넘게 그대로면 앱이 리셋한다).")
+                return {"action": "held", "key": key, "left": max(0, int(max(wait, hold_sec) - (now - t0))), "touched": touched}
+        team = getattr(self, "_team", None)
+        ag = getattr(self, "_agent", None)
+        if not held and ((team is not None and team.any_running()) or (ag and ag.state in ("starting", "running")) or getattr(self, "_manual", None)):
+            return {"action": "busy", "key": key}
+        if held and getattr(self, "_manual", None):
+            return {"action": "busy", "key": key}             # 사용자가 직접 위치 보정 중이면 잡아 둔 동안에도 건드리지 않는다             # AI가 일하는 중(그 AI에게는 _ladder_guide가 '고치고 다시 시작'을 일러 준다) · 직접 위치 보정 중
+        cnt = self.__dict__.setdefault("_ar_count", {})
+        last_fix = getattr(self, "_fix_at", 0) or 0
+        c = cnt.get(key)
+        if c and last_fix > c["at"]:
+            c = None                                          # 그사이 무엇을 고쳤다 — 다시 셀 수 있다
+        n = (c or {}).get("n", 0)
+        if n >= self.AUTO_RESET_MAX:
+            msg = f"같은 막힘에 앱이 {n}번 리셋했는데 또 막혔다 — 고치지 않고 리셋만 되풀이하지 않는다: {a['why'][:160]}"
+            self._ar_last = {"at": now, "ok": False, "limit": True, "text": msg}
+            self._ar_tell(msg, key)
+            return {"action": "limit", "key": key, "n": n}
+        r = self.restart_verified()
+        ok = not (isinstance(r, dict) and r.get("scene_not_reset"))
+        cnt[key] = {"n": n + 1, "at": now}
+        seen.pop(key, None)
+        msg = (f"앱이 막힌 공장을 다시 시작했다({n + 1}/{self.AUTO_RESET_MAX}) — {a['why'][:160]}" + (f" · {r.get('reset_by')}" if isinstance(r, dict) and r.get("reset_by") else "")
+               if ok else f"앱이 막힌 공장을 다시 시작하려 했지만 장면을 처음으로 못 돌렸다 — {str(r.get('scene_not_reset'))[:200]}")
+        self._ar_last = {"at": now, "ok": ok, "text": msg, "n": n + 1}
+        self._ar_tell(msg, key)
+        if held:                                              # 잡아 둔 쪽의 다음 도구 답에 꼭 한 번(1분 제한 없이)
+            self._ar_hold_reset_note = ("[앱이 막힌 공장을 리셋했다 — 시험을 처음부터] " + msg[:260]
+                                        + " — 하던 기록·시험은 리셋 전의 것이다. 원인을 고친 뒤 gxw_watch {expect}로 그 구간을 다시 볼 것.")
+            self._ar_hold_note = ""
+        return {"action": "reset", "key": key, "ok": ok, "n": n + 1, "result": r, "held": held}
+
+    def _ar_tell(self, msg: str, key: str):
+        last = self.__dict__.setdefault("_ar_told", {})
+        if last.get(key) == msg:
+            return
+        last[key] = msg
+        team = getattr(self, "_team", None)
+        if team is not None:
+            try:
+                import aiteam
+                team.post(aiteam.APP, aiteam.USER, msg, "notice")
+            except Exception:  # noqa: BLE001
+                pass
+
+    def auto_reset_hold_note(self) -> str:
+        """밖에서 잡아 둔 AI의 도구 답에 붙일 '공장이 막혔다' 안내(1분에 한 번)"""
+        r = getattr(self, "_ar_hold_reset_note", "")
+        if r:
+            self._ar_hold_reset_note = ""
+            return "\n\n" + r
+        t = getattr(self, "_ar_hold_note", "")
+        if not t or time.time() - getattr(self, "_ar_hold_told", 0) < 60:
+            return ""
+        self._ar_hold_told = time.time()
+        return "\n\n" + t
+
+    def _auto_reset_loop(self):
+        while True:
+            time.sleep(5.0)
+            try:
+                self._auto_reset_tick()
+            except Exception:  # noqa: BLE001
+                pass
+
+    # ---------- 밖의 AI가 잡아 두기(gxw_agent_hold) ----------
+    def outside_hold(self, minutes: float) -> dict:
+        """앱 AI(팀 · 한 명)를 멈추고 minutes 동안 새로 못 뜨게 — 끊긴 일은 ai_pending에 남겨 나중에 이어 하기. 0 = 풀기. 다시 부르면 그 시점부터 연장."""
+        mins = max(0.0, min(120.0, float(minutes)))
+        stopped = False
+        if mins > 0:
+            team = getattr(self, "_team", None)
+            if team is not None and (team.any_running() or any(team.open_state(t) for t in team.tasks)):
+                self._pending_key = None
+                self._team_pending_save()                     # 멈추기 전에 하던 일을 적어 둔다
+                try:
+                    d = json.loads(self._team_pending_file().read_text(encoding="utf-8"))
+                    self._hold_items = [i for i in d.get("items") or [] if isinstance(i, dict)]
+                except (OSError, ValueError):
+                    self._hold_items = []
+            if not getattr(self, "_mcp_inner", False):
+                if team is not None and any(team.open_state(t) for t in team.tasks) and not team.any_running():
+                    try:
+                        team.stop()                           # 기다리던 일도 — 잡아 둔 동안 뜨지 않게
+                        stopped = True
+                    except Exception:  # noqa: BLE001
+                        pass
+                stopped = bool(self._halt_agent()) or stopped
+        self._outside_until = time.time() + mins * 60 if mins else 0
+        self._agent_hold = max(getattr(self, "_agent_hold", 0), self._outside_until)
+        if not mins:
+            self._ar_hold_note = ""
+        until = time.strftime("%H:%M:%S", time.localtime(self._outside_until)) if mins else ""
+        return {"hold_minutes": mins, "stopped_app_ai": stopped, "until": until,
+                "kept_for_resume": len(getattr(self, "_hold_items", None) or []),
+                "note": (f"{until}까지 앱의 AI는 새로 시작하지 않고(사용자가 시켜도 '밖에서 작업 중'으로 답함) 앱의 자동 리셋도 쉰다. "
+                         "더 필요하면 끝나기 전에 gxw_agent_hold를 다시 불러 연장할 것(그 시점부터 minutes). 끝나면 minutes: 0으로 풀 것"
+                         + (" · 멈춘 앱 AI의 일은 ai_pending에 남겨 두었다(다음에 이어서 할지 묻는다)" if getattr(self, "_hold_items", None) else ""))
+                if mins else "풀었다 — 앱의 AI·자동 리셋이 다시 움직인다"}
+
+    def agent_project_note(self) -> str:
+        """AI의 할 일 글 끝에 붙일, 이 프로젝트의 특이 사항"""
+        try:
+            if not self._ladder_only():
+                return ""
+            total = self._project_json()["step_total"]
+        except Exception:  # noqa: BLE001
+            return ""
+        return ("\n\n[이 프로젝트는 래더를 그대로 돌린다 — 공정 설계에서 만든 래더가 아니다] 사용자의 래더(" + str(total) + "스텝)가 그대로 PLC에서 돈다. "
+                "고칠 것은 **래더 그 자체**다: gxw_program {find: '장치 번호 · 장치 이름 · 설명문의 말'}(또는 {from, to})로 그 회로만 읽고 → "
+                "gxw_ladder_edit {edits: [{step, action, il}], note}로 회로 단위로 고친다 → 돌려서 확인. 인자 없는 gxw_program은 차례(설명문)를 준다. "
+                "설계 도구(gxw_design_apply · gxw_units apply · gxw_unit_setup …)는 이 래더를 통째로 바꾸므로 앱이 막는다 — gxw_design_get의 설계는 배치에서 어림한 참고일 뿐. "
+                "**사용자에게 CSV·파일을 내보내 달라고 하지 말 것**(래더는 이미 앱에 있고, 위 두 도구로 어느 구간이든 읽고 고칠 수 있다). "
+                "단계·흐름은 gxw_flow_state가 아니라 래더의 단계 레지스터(설명문·장치 이름에서 찾는다)를 gxw_read_devices·gxw_watch로 본다."
+                + (("\n앱이 찾은 단계 레지스터(구역마다 지금 몇 단계인지 — 이것이 " + str(int(self.STALL_SEC)) + "초 넘게 0이 아닌 값에 머물면 앱이 '공정이 섰다'고 알리고 시험 도구를 막는다): "
+                    + ", ".join(f"{d}{('(' + n + ')') if n else ''}" for d, n in self._ladder_steps()[:24])) if self._ladder_steps() else ""))
+
+    # ---------- AI 팀(aiteam.py): 보낸 말마다 일 하나 · 지휘 + 일이 몰리면 '작업 N'을 더 띄워 동시에 · 자리 잠금으로 부딪치지 않게 ----------
     def team_info(self):
         import aiteam
         s = self._settings.get()
-        cur = aiteam.clean_members(s.get("ai_team") or [])
-        return {"ok": True, "members": cur, "default": aiteam.DEFAULT_MEMBERS, "user": aiteam.USER, "any": aiteam.ANY,
+        return {"ok": True, "members": aiteam.clean_members(None), "default": aiteam.DEFAULT_MEMBERS, "user": aiteam.USER, "any": aiteam.ANY,
                 "max": aiteam.clean_max(s.get("ai_team_max"))}
 
     def team_save(self, req):
         """req = 팀원 목록 또는 {members, max}"""
         import aiteam
-        members, mx = (req.get("members"), req.get("max")) if isinstance(req, dict) else (req, None)
-        cur = aiteam.clean_members(members)
+        mx = req.get("max") if isinstance(req, dict) else None
+        cur = aiteam.clean_members(None)                      # 팀원을 범위로 나누지 않는다(지휘 + 일이 몰리면 띄우는 '작업 N') — 정하는 것은 동시 수뿐
         why = aiteam.check_members(cur)
         if why:
             return {"ok": False, "error": why}
         mx = aiteam.clean_max(mx if mx is not None else self._settings.get().get("ai_team_max"))
         team = getattr(self, "_team", None)
-        if team is not None and team.any_running():
-            return {"ok": False, "error": "팀이 일하는 중에는 바꿀 수 없습니다 — 일을 마친 뒤(또는 멈춘 뒤) 바꾸세요"}
-        self._settings.update(ai_team=cur, ai_team_max=mx)
+        self._settings.update(ai_team_max=mx)
         if team is not None:
-            team.members, team.max_parallel = cur, mx
+            team.max_parallel = mx                            # 일하는 중에도 바로(다음에 띄울 때부터)
         return {"ok": True, "members": cur, "max": mx}
 
     def _team_agent(self, team, m, task, role):
@@ -1839,15 +2692,15 @@ class Api:
         """팀을 만든다(없으면). 창구를 먼저 켜 둔다 — 팀원 여럿이 동시에 켜면 서로의 서버를 다시 시작해 끊는다"""
         import aiteam
         team = getattr(self, "_team", None)
-        members = aiteam.clean_members(self._settings.get().get("ai_team") or [])
+        members = aiteam.clean_members(None)
         why = aiteam.check_members(members)
         if why:
             return None, why
         mx = aiteam.clean_max(self._settings.get().get("ai_team_max"))
         if team is None:
             team = self._team = aiteam.Team(self, members, self._team_agent, base=Path(__file__).resolve().parent, max_parallel=mx)
-        elif not team.any_running():
-            team.members, team.max_parallel = members, mx     # 설정에서 바꾼 팀원(이름·범위)·동시 수를 다음 일부터
+        else:
+            team.max_parallel = mx
         mcp = getattr(self, "_mcp", None)
         if mcp is not None and not mcp.httpd:
             if not mcp.start(mcp_server.want_port(self._settings.get())):
@@ -1859,12 +2712,12 @@ class Api:
         req = req if isinstance(req, dict) else {}
         if not self._loaded or not self._rt:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
-        a = getattr(self, "_agent", None)
-        if a and a.state in ("starting", "running"):
-            return {"ok": False, "error": "AI 한 명이 일하는 중입니다 — 끝난 뒤(또는 멈춘 뒤) 팀에게 시키세요"}
         s = self._settings.get()
         if s.get("provider") == "cli" and s.get("cli_tool", "claude") != "claude":
-            return {"ok": False, "error": "구독 CLI 가운데 AI 팀은 Claude Code로만 됩니다 — API 키로 연결한 AI도 됩니다"}
+            return {"ok": False, "error": "구독 CLI 가운데 도구를 쥔 AI는 Claude Code로만 됩니다 — API 키로 연결한 AI도 됩니다"}
+        left = getattr(self, "_outside_until", 0) - time.time()
+        if left > 0:
+            return {"ok": False, "error": f"밖에서 다른 AI가 이 공장을 고치는 중입니다(약 {int(left // 60) + 1}분 남음) — 끝난 뒤 다시 시키세요"}
         scene, why = self._design()
         if not scene:
             return {"ok": False, "error": why}
@@ -1879,12 +2732,141 @@ class Api:
             first = len(getattr(self, "_user_imgs", None) or []) + 1
             self._user_imgs = list(getattr(self, "_user_imgs", None) or []) + imgs
             text += "\n\n" + f"[사용자가 그림 {len(imgs)}장을 붙였다 — gxw_user_images(n={first}…{first + len(imgs) - 1})로 먼저 볼 것]"
-        m = team.user_says(text, str(req.get("to") or ""))
-        return {"ok": True, "id": m["id"], "to": m["to"], "team": team.view(0)}
+        a = getattr(self, "_agent", None)
+        if a and a.state in ("starting", "running"):          # 예전 방식으로 돌던 AI 한 명이 아직 일하는 중 — 그 AI에게 피드백으로
+            return self.qa_agent_note(text)
+        m = team.user_says(text, str(req.get("to") or ""), str(req.get("shown") or ""))
+        self._team_pending_save()
+        return {"ok": True, "id": m["id"], "to": m["to"], "team": team.view(int(req.get("since") or 0))}
 
     def team_poll(self, since=0):
         team = getattr(self, "_team", None)
+        if team is not None:
+            self._team_pending_save()
         return {"ok": True, "team": team.view(since) if team is not None else None}
+
+    # ---------- 끊긴 AI 일 이어 하기 ----------
+    # (사용자 2026-12-01: "ai에게 지시했던일이 있었는데 앱이 꺼졌으면 다음에 다시 켰을때 끊어진 작업을 이어서 하게 할거냐고 물어보게 … 이어서 하겠다고 하면 다시 ai에게 이어서 하도록 지시")
+    # 아직 안 끝난 사용자의 요청(기다림·하는 중·맡긴 결과 기다림)을 data/ai_pending.json에 적어 둔다 — 끝나거나 사용자가 멈추면 빠진다.
+    # 앱이 꺼지면(끄기·죽음) 파일이 남고, 다음에 켰을 때 화면이 team_pending으로 물어본다.
+    def _team_pending_file(self):
+        return DATA / "ai_pending.json"
+
+    # 이어 하기 화면에 '무엇을 이어서 하는지'를 보이려고 — 사용자가 처음 시킨 요청(origin) · 앱이 이어서 시킨 까닭(why) · 종류(kind_label)
+    # (사용자 2026-12-01: "뭘 이어서 하는지 자세한 내용을 설명하게 해" — '일 #20' 같은 번호는 앱을 다시 켜면 사라진다)
+    _APP_HEAD = re.compile(r"^(?:\s*(?:\(이어서(?:\s*\d+번째)?\)|\(앱이 이어서(?:\s*\d+/\d+)?\)|\[앱이[^\]]*\]))+\s*")
+
+    @staticmethod
+    def _quoted(text, label):
+        m = re.search(label + r': "([\s\S]*?)"\.?(?=\s|$)', str(text or ""))
+        return m.group(1).strip() if m else ""
+
+    def _pending_origin(self, team, t, shown, text, depth=0):
+        """(origin, why, kind_label)"""
+        raw_show = str(shown or "")
+        raw_text = re.sub(r"^(?:\s*\[앱이 꺼지면서 끊긴 일을 이어서 한다[^\]]*\]\s*)+", "", str(text or ""))
+        head = raw_show + " " + raw_text[:40]
+        kind = ("앱이 이어서 다시 시험" if re.search(r"[\(\[]앱이 이어서\s*\d+/\d+[\)\]]", head)
+                else "앱이 이어서 고치게 함" if re.search(r"[\(\[]앱이 이어서[\)\]]", head) else "")
+        why = (self._quoted(raw_text, "찾은 것") or self._quoted(raw_text, "방금 보고"))
+        if not why:
+            m = re.search(r"—\s*(?:찾은 것|아직 안 됨):\s*(.+?)\s*→", raw_show)
+            why = m.group(1).strip() if m else ""
+        origin = ""
+        m = re.search(r"「([\s\S]+?)」", raw_show)
+        if m:
+            origin = m.group(1)
+        if not origin:
+            m = re.search(r"일 #(\d+)", raw_show) if kind else None
+            pt = team.task(int(m.group(1))) if (m and team is not None and depth < 6) else None
+            if pt is not None and pt is not t:
+                pm = next((x for x in team.msgs if x.get("task") == pt["id"] and x["kind"] == "user"), None)
+                origin = self._pending_origin(team, pt, (pm or {}).get("show") or pt["text"], pt["text"], depth + 1)[0]
+        if not origin and kind:
+            origin = self._quoted(raw_text, "처음 요청")
+        if not origin and not kind:
+            origin = re.sub(r"\s+—\s+끊기기 직전:[\s\S]*$", "", self._APP_HEAD.sub("", raw_show or raw_text))
+        origin = re.sub(r"\n\n\[[\s\S]*$", "", self._APP_HEAD.sub("", origin)).strip()
+        return origin[:600], why.replace("\n", " ")[:300], kind
+
+    def _team_pending_save(self):
+        team = getattr(self, "_team", None)
+        if team is None or getattr(self, "_closing", False):
+            return
+        try:
+            proj = self._loaded.path if self._loaded else ""
+            items = []
+            for t in team.tasks:
+                if t["kind"] != "user" or not team.open_state(t):
+                    continue
+                msg = next((m for m in team.msgs if m.get("task") == t["id"] and m["kind"] == "user"), None)
+                notes = [str(n)[:1500] for n in t.get("notes") or []]
+                # 이어 하기를 거듭하면 "(이어서) (이어서) …"와 이어 하기 머리말이 겹겹이 쌓였다(사용자: "앱 껐다 켰을 때 뭘 이어서 하는지를 제대로 보여줘야 할 거 아니냐")
+                # → 겹친 것을 떼어 처음 요청만 남기고, 몇 번째인지(resumed)와 끊기기 직전 AI가 하던 말(last)을 같이 적는다
+                shown, n_shown = re.subn(r"^(?:\s*\(이어서(?:\s*\d+번째)?\)\s*)+", "", ((msg or {}).get("show") or t["text"]))
+                shown = re.sub(r"\s+—\s+끊기기 직전:[\s\S]*$", "", shown)
+                text = re.sub(r"^(?:\s*\[앱이 꺼지면서 끊긴 일을 이어서 한다[^\]]*\]\s*)+", "", t["text"])
+                text = re.sub(r"\n\[끊기기 직전[^\]]*\][\s\S]*$", "", text)
+                prev = next((x for x in getattr(self, "_pending_prev", []) if x.get("shown") == shown), {})
+                a = team.agents.get(t.get("owner") or "")
+                says = [str(l.get("text") or "").strip() for l in (getattr(a, "log", None) or []) if l.get("kind") == "say"][-3:]
+                says = [re.sub(r"^\s*\**\[답[^\]]*\]\**\s*", "", x).replace("\n", " ")[:240] for x in says if x]
+                origin, why, kind_label = self._pending_origin(team, t, (msg or {}).get("show") or t["text"], t["text"])
+                origin, why, kind_label = prev.get("origin") or origin, why or prev.get("why") or "", kind_label or prev.get("kind_label") or ""
+                items.append({"origin": origin, "why": why, "kind_label": kind_label,
+                              "text": text[:6000], "shown": shown.strip()[:600], "notes": notes[-6:], "at": t["at"], "owner": t.get("owner") or "",
+                              "resumed": max(prev.get("resumed", 0), (re.search(r"\(이어서 (\d+)번째\)", ((msg or {}).get("show") or "")) and int(re.search(r"\(이어서 (\d+)번째\)", (msg or {}).get("show") or "").group(1))) or n_shown),
+                              "last": says or prev.get("last") or [], "sec": int(time.time() - (t.get("t0") or time.time())) if t.get("t0") else 0})
+            have = {i.get("shown") for i in items}
+            for h in getattr(self, "_hold_items", None) or []:   # 밖의 AI가 잡아 두며(gxw_agent_hold) 멈춘 일 — 멈춰서 일판에서 빠졌어도 이어 하기에 남긴다
+                if h.get("shown") not in have:
+                    items.append(h)
+            key = json.dumps([proj, [(i["at"], len(i.get("notes") or [])) for i in items]])
+            if key == getattr(self, "_pending_key", None):
+                return
+            self._pending_key = key
+            f = self._team_pending_file()
+            if not items:
+                if f.exists():
+                    f.unlink()
+                return
+            tmp = f.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"project": proj, "saved": time.time(), "items": items}, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, f)
+        except Exception:  # noqa: BLE001 — 적어 두지 못해도 일은 계속
+            pass
+
+    def _team_pending_save_now(self):
+        """끄기 직전 한 번 더 적는다(마지막 poll 뒤에 온 말까지)"""
+        self._closing, self._pending_key = False, None
+        try:
+            self._team_pending_save()
+        finally:
+            self._closing = True
+
+    def team_pending(self):
+        """앱이 꺼지며 끊긴 AI 일(이 프로젝트의 것 · 지금 팀이 하고 있지 않은 것) → {ok, items[{text, shown, notes, at}], saved}"""
+        team = getattr(self, "_team", None)
+        if team is not None and (team.any_running() or any(team.open_state(t) for t in team.tasks)):
+            return {"ok": True, "items": []}
+        try:
+            d = json.loads(self._team_pending_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"ok": True, "items": []}
+        proj = self._loaded.path if self._loaded else ""
+        if not proj or os.path.normcase(str(d.get("project") or "")) != os.path.normcase(proj):
+            return {"ok": True, "items": []}                  # 다른 프로젝트의 일 — 그 프로젝트를 열었을 때 묻는다
+        self._pending_prev = [i for i in d.get("items") or [] if isinstance(i, dict)]
+        return {"ok": True, "items": [i for i in d.get("items") or [] if isinstance(i, dict) and i.get("text")], "saved": d.get("saved")}
+
+    def team_pending_clear(self):
+        self._hold_items = []
+        try:
+            self._team_pending_file().unlink()
+        except OSError:
+            pass
+        self._pending_key = None
+        return {"ok": True}
 
     def team_stop(self, name=""):
         """팀 전체(이름 없음) · 그 팀원 한 명(이름) · 그 일 하나('#12')를 멈춘다"""
@@ -2026,11 +3008,28 @@ class Api:
         # 뒤따라온 것은 받아 줄 줄이 없어(앞의 것이 그 줄을 쓰는 중) 분류기에 걸리거나 바닥에 떨어졌다(사용자: "아이템이 가운데 걸려서 있는데").
         # 차례: 먼저 Factory IO를 세우고(가공기가 Start를 쥔 채 멈추게 — Start부터 떼면 가공기가 Busy인 채 남는 일이 있었다) 그다음 래더를 세워 출력을 끈다.
         plc = self._rt.plc
+        screen = False                                       # 제어 태그로 못 되돌리는 장면(OPC로 붙는 장면 등) → 화면의 실행 단추로
+        r0 = {}
         try:
             self.fio_controls()
-            reset = bool(self.fio_control("run", False).get("ok"))
+            r0 = self.fio_control("run", False)
+            reset = bool(r0.get("ok")) and not r0.get("skipped")
+            screen = bool(r0.get("ok")) and bool(r0.get("skipped"))      # 제어 태그가 없는 장면만 — Factory IO가 없거나 못 붙었으면 화면을 누르지 않는다
         except Exception:  # noqa: BLE001
             reset = False
+        if not reset and not screen and self._rt.mapping.get("opc_tags"):
+            screen = True                                     # OPC로 붙는 장면인데 제어 태그 조사가 실패했다(_fio_ctl 없음) — 그래도 화면 단추로(예전엔 아래로 빠져 단계만 0이 됐다)
+        lk = self._rt.link
+        fio_on = bool(lk and getattr(lk, "connected", False)) or bool(self._rt.mapping.get("opc_tags"))
+        if not reset and not screen and fio_on:
+            # Factory IO에 붙어 있는데 장면을 되돌리지 못했다 — PLC 메모리·단계를 건드리지 않는다(예전엔 여기서도 줄의 단계를 0으로 만들어, 물건이 벨트에 남은 채 래더만 처음으로 돌았다)
+            self._last_reset = {"at": time.time(), "ok": False, "by": "tag"}
+            return {"ok": True, "reset": False,
+                    "reset_error": (r0.get("error") if isinstance(r0, dict) else "") or "Factory IO의 실행(Run) 태그로 장면을 되돌리지 못했다 — PLC 메모리는 그대로 두었다"}
+        if screen:
+            # 예전엔 여기서 '되돌렸다'고만 하고 장면은 그대로였다 — 막힌 팔레트가 남은 공장에서 AI가 계속 시험했다
+            # (사용자 2026-12-01: "ai가 길이 막혔는데 왜 자꾸 되지도 않는 환경에서 테스트를 하게 하니"). 래더를 세우고 → 화면의 ■ → ▶ → PLC 메모리를 비우고 다시 돌린다.
+            return self._restart_by_screen(scene, n)
         if reset:
             time.sleep(0.4)                                  # Factory IO가 멈출 시간
             self._rt.running = False
@@ -2063,7 +3062,73 @@ class Api:
         if getattr(self, "_tracker", None):
             self._tracker.reset(quiet=3.0)                   # 장면이 처음 상태로 돌아갔다 — 아이템도 처음부터(리셋되는 몇 초의 센서 변화는 세지 않는다)
         self._qa_seen = {}                                   # 통과한 구역(_qa_far)은 그대로 둔다 — 다시 돌려도 앞에서 풀어 놓은 구역은 '통과'로 남는다
+        if reset:
+            self._last_reset = {"at": time.time(), "ok": True, "by": "tag"}
         return {"ok": True, "reset": reset}
+
+    def _restart_by_screen(self, scene, n):
+        """제어 태그가 없는 장면의 '처음부터 다시' — Factory IO 화면의 정지(■)·실행(▶) 단추를 진짜 마우스로 눌러 장면을 처음 상태로, 그동안 래더를 세우고 PLC 메모리를 비운다.
+        래더를 그대로 돌리는 프로젝트(_ladder_only)는 모든 장치를 0으로(강제는 그대로) — 래더의 단계 레지스터가 어디인지 앱은 모른다. 설계 프로젝트는 줄의 단계·완료만."""
+        import flowgen
+        from gxw_ladder import fioview
+        plc = self._rt.plc
+        was = self._rt.running
+        self._rt.running = False
+        time.sleep(0.15)
+        try:
+            pid = self._fio_pid()
+        except Exception:  # noqa: BLE001
+            pid = None
+        # Reset(↺) → 정말 처음으로 돌아갔는지 화면으로 확인 → 안 됐으면 한 번 더 → 정지(■) → 실행(▶) → 그래도 안 되면 장면 다시 열기(_fio_scene_reset).
+        # 예전엔 Reset을 누르고 실행 단추가 그대로 초록이면 '되돌렸다'고 했다 — 실제로는 안 먹어(Time elapsed 678초 그대로, 벨트에 물건 그대로)
+        # PLC 메모리만 0이 된 채 막힌 공장에서 래더가 처음부터 돌았다(2026-12-01). **확인된 리셋일 때만** 메모리를 비운다.
+        r = self._fio_scene_reset(pid)
+        ladder_only = self._ladder_only()
+        try:
+            if r.get("ok"):
+                if ladder_only:
+                    with plc.lock:
+                        forced = set(plc.forced)
+                        for nm in list(plc.bits):
+                            if nm not in forced:
+                                plc.bits[nm] = False
+                        for nm in list(plc.words):
+                            if nm not in forced:
+                                plc.words[nm] = 0
+                        plc.timer_acc_ms.clear()
+                        plc.contact_state.clear()
+                        plc.power.clear()
+                        plc.stopped_by_program = False
+                    plc.quiet_edges = True                   # 비운 직후 켜져 있던 입력이 헛 펄스를 내지 않게
+                else:
+                    with plc.lock:
+                        for nm in list(plc.bits):
+                            if nm.startswith("Y") and nm not in plc.forced:
+                                plc.bits[nm] = False
+                    for q in range(n):
+                        sd = flowgen.seq_devs(q)
+                        for d in (sd["step"], sd["copy"], sd["done"]):
+                            try:
+                                plc.write(d, 0)
+                            except Exception:  # noqa: BLE001
+                                pass
+                    self._stacker_clear()
+                time.sleep(1.5)                              # 장면이 처음 상태로 돌아가는 동안의 센서 깜빡임을 넘긴다
+        except Exception:  # noqa: BLE001
+            pass
+        self._rt.running = True if (was or r.get("ok")) else was
+        if getattr(self, "_tracker", None):
+            self._tracker.reset(quiet=3.0)
+        self._qa_seen = {}
+        if r.get("ok"):                                      # 장면을 실제로 되돌렸을 때만 막힘을 푼다(못 되돌렸으면 막힌 부품이 그대로다)
+            self._blocked = None
+        out = {"ok": True, "reset": bool(r.get("ok")), "by": "screen", "button": r.get("by") or "stop-run", "tries": r.get("tries") or []}
+        if not r.get("ok"):
+            out["reset_error"] = r.get("why") or "화면의 실행 단추로 되돌리지 못했습니다"
+        if ladder_only and r.get("ok"):
+            out["memory_cleared"] = True
+        self._last_reset = {"at": time.time(), "ok": bool(r.get("ok")), "by": r.get("by") or "", "why": r.get("why") or ""}
+        return out
 
     def qa_state(self):
         """QA 상황판: 줄마다 지금 몇 단계인지 · 무엇을 기다리는지(그 장치의 지금 값) · 그 단계에 머문 시간 · 완료 횟수, Emitter가 켜져 있는지. 화면이 0.7초마다 묻는다."""
@@ -2795,9 +3860,16 @@ class Api:
 
     def _halt_agent(self):
         """도구를 쥔 AI가 하는 중이면 멈춘다 → 멈췄으면 True(사용자가 공장을 직접 만지려 할 때 [멈추기]를 따로 누르지 않게)"""
+        team, hit = getattr(self, "_team", None), False
+        if team is not None and team.any_running():
+            try:
+                team.stop()
+                hit = True
+            except Exception:  # noqa: BLE001
+                pass
         a = getattr(self, "_agent", None)
         if not a or a.state not in ("starting", "running"):
-            return False
+            return hit
         try:
             a.halt()
         except Exception:  # noqa: BLE001
@@ -4975,10 +6047,21 @@ class Api:
         if s.get("open_autoconnect") in ("opc", "both"):
             r = self.opc_start()
             auto["opc"] = r.get("ok", False) or r.get("error", "")
-        if s.get("open_autorun") or (resumed and resumed.get("running")):
+        if resumed and resumed.get("reset"):                # 앱이 꺼진 동안 공장이 돌았다 — 메모리를 되살리지 않았다 → 연결이 붙으면 확인되는 리셋으로 처음부터(그 전에는 RUN하지 않는다)
+            auto["reset"] = resumed.get("why")
+            threading.Thread(target=self._resume_reset, args=(resumed,), daemon=True).start()
+        elif s.get("open_autorun") or (resumed and resumed.get("running")):
             self._rt.running = True
             auto["run"] = True
-        if resumed and resumed.get("paused"):              # 앱이 꺼지며 멈춰 둔 공장을 이어서 — 연결이 붙고 PLC가 돈 뒤 일시정지를 푼다
+        if resumed and resumed.get("paused") and resumed.get("pause_by") == "screen":   # OPC 장면: 화면의 ‖로 멈춰 두었다 — 저장소에 다시 붙으면 같은 자리를 눌러 푼다
+            def unpause_screen():
+                for _ in range(40):
+                    time.sleep(0.5)
+                    if self._opc is not None and self._opc.status().get("running"):
+                        break
+                self._fio_pause_screen(False, resumed.get("pause_at"))
+            threading.Thread(target=unpause_screen, daemon=True).start()
+        elif resumed and resumed.get("paused"):              # 앱이 꺼지며 멈춰 둔 공장을 이어서 — 연결이 붙고 PLC가 돈 뒤 일시정지를 푼다
             def unpause():
                 for _ in range(20):
                     time.sleep(1)
@@ -5023,13 +6106,56 @@ class Api:
         except Exception:  # noqa: BLE001
             return False
 
-    def _plc_keep_now(self, paused=False):
+    def _fio_pause_screen(self, on, at=None) -> dict:
+        """OPC 장면(제어 태그 없음)의 일시정지 — Factory IO 화면의 ‖ 단추를 누른다(fioview.sim_pause). 풀 때는 앞서 누른 자리(at)."""
+        try:
+            from gxw_ladder import fioview
+            return fioview.sim_pause(self._fio_pid(), at=at if not on else None)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "why": str(e)}
+
+    def _opc_store_peek(self) -> dict | None:
+        """떠 있는 OPC 저장소의 상태(앱이 안 온 동안 출력을 몇 초 붙잡았나 · 안전 정지했나) — 저장소가 없으면 None"""
+        try:
+            from gxw_ladder import opcstore
+            s = self._settings.get()
+            return opcstore.peek(s["opc_host"], int(s["opc_port"]) + 9)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _safe_shutdown(self) -> dict:
+        """앱이 꺼진다: Factory IO를 멈추고(Modbus면 Pause 태그 · OPC 장면이면 화면의 ‖) → 이름 붙은 태그 프로젝트면 OPC 저장소에 '안전 정지'
+        (PLC → Factory IO 비트 출력을 모두 0 — 저장소는 앱이 꺼져도 출력을 마지막 값으로 붙잡아, 앱이 꺼진 동안 Emitter가 원료를 계속 내 컨베이어에 뭉쳤다
+        — 2026-12-01) → PLC 메모리 저장(멈췄는지 · 안전 정지했는지도). → {pause_by, safe}"""
+        rt = self._rt
+        named = bool(rt and rt.mapping.get("opc_tags"))
+        running = bool(rt and rt.running)
+        pause_by, pause_at = "", None
+        if running and rt.link and getattr(rt.link, "connected", False) and self._fio_pause_direct(True):
+            pause_by = "tag"
+        elif running and named and self._opc is not None:
+            r = self._fio_pause_screen(True)
+            if r.get("ok"):
+                pause_by, pause_at = "screen", r.get("at")
+        safe = None
+        if named and self._opc is not None and hasattr(self._opc, "safe_stop"):
+            try:
+                safe = self._opc.safe_stop()
+            except Exception:  # noqa: BLE001
+                safe = None
+        self._keep_final = True
+        self._plc_keep_now(paused=pause_by, pause_at=pause_at, safe=bool(safe))
+        return {"pause_by": pause_by, "safe": safe}
+
+    def _plc_keep_now(self, paused=False, pause_at=None, safe=False):
         rt, f = self._rt, self._plc_state_file()
         if not rt or not f:
             return
         p = rt.plc
         with p.lock:
-            d = {"t": time.time(), "running": bool(rt.running), "paused_by_app": bool(paused), "fio_pid": getattr(self, "_fio_pid_cache", None),
+            d = {"t": time.time(), "running": bool(rt.running), "paused_by_app": bool(paused),
+                 "pause_by": paused if isinstance(paused, str) else ("tag" if paused else ""), "pause_at": pause_at, "safe_stopped": bool(safe),
+                 "fio_pid": getattr(self, "_fio_pid_cache", None),
                  "bits": {k: v for k, v in p.bits.items() if v}, "words": {k: v for k, v in p.words.items() if v},
                  "timers": dict(p.timer_acc_ms), "forced": sorted(p.forced)}
         try:
@@ -5052,7 +6178,7 @@ class Api:
                     if n % 15 == 0:                              # Factory IO pid는 30초마다(tasklist가 느리다)
                         self._fio_pid_cache = self._fio_pid()
                     n += 1
-                    if self._rt and self._rt.running:
+                    if self._rt and self._rt.running and not getattr(self, "_keep_final", False):   # 끌 때 쓴 마지막 판(일시정지·안전 정지)을 덮지 않게
                         self._plc_keep_now()
                 except Exception:  # noqa: BLE001
                     pass
@@ -5072,6 +6198,12 @@ class Api:
         self._fio_pid_cache = pid
         if not pid or d.get("fio_pid") != pid:
             return None
+        age = round(time.time() - float(d.get("t") or 0))
+        pause_by = d.get("pause_by") or ("tag" if d.get("paused_by_app") else "")
+        if str(self._settings.get().get("resume_mode") or "reset") != "resume":
+            why = self._ran_meanwhile(d)
+            if why:                                              # 공장이 앱 없이 돌았다 — 되살린 메모리는 실물과 어긋난다 → 처음부터(확인되는 리셋)
+                return {"reset": True, "why": why, "age": age, "pause_by": pause_by, "pause_at": d.get("pause_at")}
         p = self._rt.plc
         with p.lock:
             for k in p.bits:
@@ -5085,7 +6217,43 @@ class Api:
             p.timer_acc_ms.update({k: float(v) for k, v in (d.get("timers") or {}).items()})
             p.forced = set(d.get("forced") or [])
             p.quiet_edges = True                                 # 되살린 순간 켜져 있던 조건이 헛 펄스를 내지 않게
-        return {"running": bool(d.get("running")), "paused": bool(d.get("paused_by_app")), "age": round(time.time() - float(d.get("t") or 0))}
+        return {"running": bool(d.get("running")), "paused": bool(d.get("paused_by_app")), "pause_by": pause_by, "pause_at": d.get("pause_at"), "age": age}
+
+    def _ran_meanwhile(self, d) -> str:
+        """앱이 꺼진 동안 공장이 계속 돌았나 → 이유 글('' = 아님). PLC가 STOP이었으면 돌 것이 없다."""
+        if not d.get("running"):
+            return ""
+        if not d.get("paused_by_app"):
+            return "앱이 꺼지는 동안 Factory IO를 일시정지하지 못했다(갑자기 꺼졌거나 일시정지 단추·태그가 없음) — 그사이 공장이 계속 돌았다"
+        if self._rt is not None and self._rt.mapping.get("opc_tags"):
+            pk = self._opc_store_peek()
+            held = float((pk or {}).get("held") or 0)
+            if held > 0.5:
+                return f"OPC 저장소가 앱 없이 출력을 {held:.1f}초 마지막 값으로 붙잡고 있었다 — 그사이 원료가 나왔을 수 있다"
+        return ""
+
+    def _resume_reset(self, resumed) -> dict:
+        """앱을 다시 켰는데 공장이 그사이 돌았다 → 연결을 기다려 일시정지를 풀고 확인되는 리셋(restart_verified) → 결과(_resume_reset_last)"""
+        rt = self._rt
+        for _ in range(40):
+            if rt is not self._rt:
+                return {}
+            o, lk = self._opc, (rt.link if rt else None)
+            if (o is not None and o.status().get("running")) or (lk and getattr(lk, "connected", False)):
+                break
+            if o is None and lk is None and not (rt and rt.mapping.get("opc_tags")):
+                break
+            time.sleep(0.5)
+        if resumed.get("pause_by") == "screen":
+            self._fio_pause_screen(False, resumed.get("pause_at"))
+        elif resumed.get("pause_by") == "tag":
+            self._fio_pause_direct(False)
+        try:
+            r = self.restart_verified()
+        except Exception as e:  # noqa: BLE001
+            r = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        self._resume_reset_last = {"at": time.time(), "why": resumed.get("why"), "result": r}
+        return r
 
     # ---------- 작업 세이브 파일 (worksave.py): 래더 · I/O 매핑 · 장면 · 설계 · 흐름도 · 연결 설정을 파일 하나로 ----------
     def _work_auto(self):
@@ -6299,6 +7467,10 @@ class Api:
         if not isinstance(d, dict) or not isinstance(d.get("pages"), list):
             d, made = self._hmi_make(), True
             hmiscada.save(f, d)
+        try:
+            hmiscada.annotate_live(d, self.run_signals_table())   # 스위치에 '실제로 공정을 돌리는 비트'(저장하지 않음 — 볼 때마다)
+        except Exception:  # noqa: BLE001
+            pass
         return {"ok": True, "def": d, "file": str(f), "made": made}
 
     def hmi_generate(self, taglist=None):
@@ -6341,6 +7513,11 @@ class Api:
             d["taglist"] = str(defn["taglist"])
         d["edited"] = True
         hmiscada.save(self._hmi_file(), d)
+        try:
+            d = json.loads(json.dumps(d))                     # 저장본에는 live를 넣지 않는다 — 돌려주는 것에만
+            hmiscada.annotate_live(d, self.run_signals_table())
+        except Exception:  # noqa: BLE001
+            pass
         return {"ok": True, "def": d}
 
     def hmi_press(self, w):
@@ -6354,6 +7531,144 @@ class Api:
         except (ValueError, TypeError) as e:
             return {"ok": False, "error": str(e)}
         return r
+
+
+    # ---------- 운전 신호(래더가 공장을 돌리는 비트) — HMI·SCADA 단추 길로 켠다 ----------
+    # (사용자 2026-12-01: "공장 안 돈다고 reset만 할 게 아니라 래더상에서 공장을 돌리는 신호를 주는 게 뭔지 보고 HMI·SCADA 버튼을 활성화하는 식으로")
+    def _hmi_def(self) -> dict | None:
+        """HMI 정의 — 파일이 있으면 그것, 없으면 만들되 저장하지 않는다"""
+        import hmiscada
+        try:
+            f = self._hmi_file()
+            d = hmiscada.load(f) if f.exists() else None
+            if isinstance(d, dict) and isinstance(d.get("pages"), list):
+                return d
+            return self._hmi_make()
+        except Exception:  # noqa: BLE001
+            return None
+
+    def run_signals_table(self) -> list:
+        """래더에서 찾은 운전 신호 표(값 없이) — 래더·HMI 정의가 바뀌면 다시"""
+        import hmiscada
+        L = self._loaded
+        if not L or not self._rt:
+            return []
+        ins = L.instructions
+        defn = self._hmi_def()
+        key = (id(ins), len(ins), json.dumps(defn, ensure_ascii=False, sort_keys=True)[:200000] if defn else "")
+        c = self.__dict__.get("_runsig_cache")
+        if c and c[0] == key:
+            return c[1]
+        names = dict((self._rt.mapping or {}).get("names") or {}) if self._rt else {}
+        for k, v in (getattr(L, "names", None) or {}).items():
+            names.setdefault(k, v)
+        t = hmiscada.run_signals(ins, names, defn)
+        self.__dict__["_runsig_cache"] = (key, t)
+        return t
+
+    def _runsig_read(self, dev):
+        try:
+            return self._rt.plc.read(dev)
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def run_signals(self, press=None, auto: bool = False, saved=None, wait: float = 2.5) -> dict:
+        """운전 신호 표 + 지금 값. press = [비트 · 이름 · 입력 장치 · 단추 글자] 또는 auto(운전 유지·자동 생산 가운데 꺼진 것)면
+        그 비트를 켜는 HMI/SCADA 단추를 눌러 켠다(hmiscada.press — 펄스·토글 규칙 그대로) → 켜졌는지 다시 읽어 표로.
+        saved = 예전 저장 신호([{device, value, pulse}]) — 표에서 누를 것을 못 찾았거나 누른 뒤에도 운전 비트가 꺼져 있으면 그것을 같은 장치의 단추 길로(없으면 직접 씀)."""
+        import hmiscada
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        plc = self._rt.plc
+        table = self.run_signals_table()
+        rd = self._runsig_read
+        pressed, skipped = [], []
+        want = [str(x).strip() for x in (press or []) if str(x).strip()]
+
+        def match(r):
+            if not want:
+                return False
+            keys = {r["bit"].upper(), (r.get("name") or "").upper()}
+            for x in r["inputs"]:
+                keys |= {x["dev"].upper(), ((x.get("widget") or {}).get("label") or "").upper(), (x.get("name") or "").upper()}
+            return any(w.upper() in keys or (len(w) >= 2 and any(w.upper() in k for k in keys if k)) for w in want)
+
+        targets = [r for r in table if match(r)] if want else ([r for r in table if r.get("auto")] if auto else [])
+        for r in targets:
+            st = hmiscada.run_state([r], rd)[0]
+            if st["on"]:
+                skipped.append({"bit": r["bit"], "why": "이미 켜짐"})
+                continue
+            if st["blocked"]:
+                skipped.append({"bit": r["bit"], "why": "끊는 조건이 걸려 있음: " + "; ".join(st["why_off"])})
+                continue
+            x = hmiscada.best_input(r)
+            if not x:
+                skipped.append({"bit": r["bit"], "why": "켜는 입력을 못 찾음"})
+                continue
+            act = dict(x.get("action") or {})
+            if not hmiscada.press_target(act, x["dev"], rd):
+                skipped.append({"bit": r["bit"], "why": f"{x['dev']}는 이미 켜져 있는데 {r['bit']}이(가) 꺼짐 — 다른 조건(래더)을 볼 것"})
+                continue
+            try:
+                hmiscada.press(plc, act, x["dev"], value=x.get("value") if act.get("mode") == "cmd" else None)
+            except Exception as e:  # noqa: BLE001
+                skipped.append({"bit": r["bit"], "why": f"누르지 못함: {e}"})
+                continue
+            w = x.get("widget") or {}
+            pressed.append({"bit": r["bit"], "dev": x["dev"], "mode": act.get("mode"),
+                            "button": (f"{w.get('panel', '').upper()} '{w.get('label')}' ({w.get('page')})" if w else f"{x['dev']} (단추 없음 — 같은 방식으로 직접)")})
+            t0 = time.time()
+            while time.time() - t0 < wait and self._rt.running:   # 앞 신호가 들어간 뒤 다음 것(뒤 비트가 앞 비트에 걸리기도 한다)
+                if rd(r["bit"]):
+                    break
+                time.sleep(0.05)
+        used_saved = []
+        rows = hmiscada.run_state(table, rd)
+        core_off = [r for r in rows if r.get("auto") and not r["on"]]
+        if saved and (auto or want) and (not targets or core_off):
+            widx = hmiscada._widget_index(self._hmi_def())
+            for s in saved:
+                dev, val = str(s.get("device") or "").upper(), s.get("value", 1)
+                c = hmiscada._pick_widget(widx.get(dev, []), int(val) if hmiscada.is_word(dev) else None)
+                try:
+                    if c:
+                        act = dict(c[2].get("action") or {})
+                        if act.get("mode") == "toggle" and not hmiscada.press_target(act, dev, rd):
+                            continue
+                        hmiscada.press(plc, act, dev)
+                        used_saved.append(f"{c[0].upper()} '{c[2].get('label')}' ({dev})")
+                    else:
+                        plc.write(dev, val)
+                        if s.get("pulse"):
+                            def _off(d=dev, sec=float(s["pulse"])):
+                                time.sleep(sec)
+                                try:
+                                    plc.write(d, 0)
+                                except Exception:  # noqa: BLE001
+                                    pass
+                            threading.Thread(target=_off, daemon=True).start()
+                        used_saved.append(f"{dev} = {val}" + (f" ({s['pulse']}초 뒤 0)" if s.get("pulse") else ""))
+                except Exception as e:  # noqa: BLE001
+                    used_saved.append(f"{dev}: {e}")
+            if used_saved:
+                time.sleep(min(wait, 1.5))
+            rows = hmiscada.run_state(table, rd)
+        out = {"ok": True, "running": bool(self._rt.running), "table": rows, "text": hmiscada.run_table_text(rows)}
+        if pressed:
+            out["pressed"] = pressed
+        if skipped:
+            out["skipped"] = skipped
+        if used_saved:
+            out["saved_signals"] = used_saved
+        if (auto or want) and not self._rt.running:
+            out["note"] = "PLC가 STOP이라 래더가 신호를 받지 않는다 — gxw_run {run: true} 뒤 다시"
+        off = [r for r in rows if r.get("auto") and not r["on"]]
+        if off:
+            out["still_off"] = [{"bit": r["bit"], "name": r.get("name"), "why": r.get("why_off")} for r in off]
+        if not table:
+            out["note"] = (out.get("note", "") + " " if out.get("note") else "") + "래더에서 HMI·SCADA·버튼으로 켜는 운전 비트를 찾지 못했다(설계로 만든 래더면 시작 버튼 · gxw_start)."
+        return out
 
     # ---------- Factory IO ----------
     def _serial_opener(self, port):
@@ -6775,12 +8090,18 @@ class Api:
     def shutdown(self):
         self._work_auto()                            # 끄기 전에 하던 작업을 세이브 파일로
         try:                                         # 끄기 직전: Factory IO를 일시정지로 멈춰 두고(그동안 부품이 센서를 지나가 버리지 않게) PLC 메모리를 저장 — 다시 켜면 되살리고 일시정지를 푼다
-            paused = bool(self._rt and self._rt.running and self._rt.link and self._rt.link.connected) and self._fio_pause_direct(True)
-            self._plc_keep_now(paused=paused)
+            self._safe_shutdown()
         except Exception:  # noqa: BLE001
             pass
+        self._closing = True                         # 끊긴 AI 일(ai_pending.json)은 지우지 않는다 — 다음에 켤 때 이어서 할지 묻는다
         if getattr(self, "_agent", None):
             self._agent.halt()
+        try:
+            if getattr(self, "_team", None) is not None:
+                self._team_pending_save_now()
+                self._team.stop()                    # 팀의 AI 프로세스가 앱 없이 남지 않게
+        except Exception:  # noqa: BLE001
+            pass
         if self._trial:
             self._trial.stop.set()
         if self._stream:
@@ -6862,6 +8183,7 @@ def main():
     except Exception:  # noqa: BLE001
         pass
     threading.Thread(target=api._update_loop, daemon=True).start()
+    threading.Thread(target=api._auto_reset_loop, daemon=True).start()     # 막힌 공장을 앱이 스스로 확인되는 리셋(설정 auto_reset)
     api._mcp_apply()
     s = api._settings.get()
     if s["reopen_last"] and s["recent"]:

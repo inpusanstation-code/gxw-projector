@@ -37,28 +37,28 @@ DEFAULT_MAX = 4                                               # 동시에 일하
 HOLD_DEFAULT, HOLD_MAX = 300.0, 1200.0                        # 일부러 잡아 두는 자리(초) — 기본 5분, 많아야 20분
 CALL_MAX = 900.0                                              # 도구 하나가 자리를 잡는 최대 시간(그보다 길면 저절로 풀린다)
 
+# 사용자(2026-12-01): "지휘 세션 말고는 다른건 굳이 저렇게 업무를 분할할 필요 없이 그냥 일이 몰리면 한꺼번에 다 일하는 구조로" —
+# 팀원을 범위로 나누지 않는다. 지휘 한 명 + 일이 몰리면 앱이 '작업 N'을 max_parallel까지 띄운다(모두 같은 일을 할 수 있다).
 DEFAULT_MEMBERS = [
-    {"name": "조율", "role": COORD, "scope": "큰 요청을 나눠 맡기고 결과를 모아 보고 — 작은 일은 직접 한다"},
-    {"name": "조작", "role": WORKER, "scope": "공장 조작 · 고장 우회 · 원료 투입 · 처음부터 다시 돌려 확인"},
-    {"name": "창고", "role": WORKER, "scope": "창고 — 스태커 크레인 · RFID 분류 · 입고·출하 길"},
-    {"name": "조립·QC", "role": WORKER, "scope": "조립 스테이션 · QC(비전·푸셔) · 팔레트 싣기"},
+    {"name": "지휘", "role": COORD, "scope": ""},
 ]
+HELPER = "작업"
 
 # ---- 도구 → 쓰는 자리 -----------------------------------------------------------------
-FACTORY_TOOLS = {"gxw_start", "gxw_run", "gxw_reset", "gxw_repeat", "gxw_transfer_test", "gxw_try", "gxw_selfcheck", "gxw_fio_speed",
+FACTORY_TOOLS = {"gxw_pick_probe", "gxw_fio_button", "gxw_start", "gxw_run", "gxw_reset", "gxw_repeat", "gxw_transfer_test", "gxw_try", "gxw_selfcheck", "gxw_fio_speed",
                  "gxw_connect", "gxw_disconnect", "gxw_open_project", "gxw_new_project"}
 DEVICE_TOOLS = {"gxw_force", "gxw_write_device", "gxw_pulse"}
 BROADCAST_WHAT = {"gxw_start": "공장을 처음부터 다시 돌립니다(리셋 → RUN → 시작)", "gxw_reset": "모든 장치를 0으로 돌립니다(리셋)",
                   "gxw_run": "PLC를 RUN/STOP 합니다", "gxw_force": "장치를 강제합니다", "gxw_write_device": "장치 값을 씁니다",
                   "gxw_fio_refresh": "Factory IO를 닫고 다시 엽니다(새로 고침)", "gxw_repeat": "공장을 여러 번 처음부터 돌려 봅니다",
                   "gxw_transfer_test": "넘겨주기 시험으로 공장을 돌립니다", "gxw_failover": "고장 대체 공정을 바꿉니다",
-                  "gxw_try": "PLC를 STOP에 두고 설비를 하나씩 켜 봅니다", "gxw_selfcheck": "PLC를 STOP에 두고 설비를 점검합니다",
+                  "gxw_try": "PLC를 STOP에 두고 설비를 하나씩 켜 봅니다", "gxw_pick_probe": "PLC를 STOP에 두고 집게를 강제로 움직여 집는 자리를 찾습니다", "gxw_selfcheck": "PLC를 STOP에 두고 설비를 점검합니다",
                   "gxw_disconnect": "연결을 끊습니다", "gxw_open_project": "다른 프로젝트를 엽니다", "gxw_new_project": "새 프로젝트를 엽니다"}
-DESIGN_ALWAYS = {"gxw_design_apply", "gxw_apply_program", "gxw_revert_program", "gxw_split_line", "gxw_flow_rebuild", "gxw_ladder_opt"}
+DESIGN_ALWAYS = {"gxw_design_apply", "gxw_apply_program", "gxw_ladder_edit", "gxw_revert_program", "gxw_split_line", "gxw_flow_rebuild", "gxw_ladder_opt"}
 DESIGN_IF = {"gxw_proven", "gxw_routine", "gxw_sort", "gxw_sort_rules", "gxw_triggers", "gxw_units", "gxw_unit_setup", "gxw_crane",
              "gxw_block_sensors", "gxw_shared", "gxw_route", "gxw_station", "gxw_continuity", "gxw_stacker", "gxw_template",
-             "gxw_pace", "gxw_takt", "gxw_failover"}
-APPLY_KEYS = ("apply", "opts", "cfg", "changes", "simple", "path", "auto", "set", "fix", "restore", "build", "ops", "rules", "remove")
+             "gxw_pace", "gxw_takt", "gxw_failover", "gxw_ladder_diff"}
+APPLY_KEYS = ("apply", "opts", "cfg", "changes", "simple", "path", "auto", "set", "fix", "restore", "build", "ops", "rules", "remove", "revert")
 READ_ONLY_ACTIONS = ("survey", "dry", "list", "show", "get", "info")
 MAIN_KEYS = ("steps", "start", "end", "repeat")               # 본 흐름(설계의 맨 위 줄)
 
@@ -78,6 +78,8 @@ def is_scene_edit(name: str, args: dict | None) -> bool:
     a = args or {}
     if name == "gxw_scene_settings":
         return bool(a.get("changes"))
+    if name == "gxw_scene_history":                          # 보기만이면 장면을 잠그지 않는다
+        return bool(a.get("revert"))
     if name.startswith("gxw_scene_") or name == "gxw_align_entry":
         return True
     return name in ("gxw_align", "gxw_fit_part") and bool(a.get("apply"))
@@ -289,9 +291,10 @@ def check_members(members: list[dict]) -> str:
 
 # ---- 지침(팀원마다 AI의 지침 끝에 붙는다) ------------------------------------------------
 def role_text(m: dict, members: list[dict]) -> str:
-    team = "\n".join(f"- {x['name']}{' (조율)' if x['role'] == COORD else ''}: {x['scope'] or '(무엇이든)'}" for x in members)
-    txt = (f"\n\n[AI 팀 모드] 이 앱에서는 AI 여러 명이 한 공장에서 사용자의 요청 여러 개를 **동시에** 처리한다. 너는 '{m['name']}'이다. 팀(잘 맞는 범위):\n{team}\n"
-           "범위는 '잘 맞는 일'일 뿐 벽이 아니다 — 모두 같은 도구를 쓴다(공장 조작 · 강제 · 처음부터 다시 · 장면 고치기 · 설계 넣기 포함).\n"
+    team = " · ".join(f"{x['name']}{'(지휘)' if x['role'] == COORD else ''}" + (f" — {x['scope']}" if x.get("scope") else "") for x in members)
+    txt = (f"\n\n[AI 팀 모드] 이 앱에서는 AI 여러 명이 한 공장에서 사용자의 요청·피드백 여러 개를 **동시에** 처리한다. 너는 '{m['name']}'이다. 지금 팀: {team}\n"
+           "업무를 나눠 맡지 않는다 — 누구나 무슨 일이든 하고 모두 같은 도구를 쓴다(공장 조작 · 강제 · 처음부터 다시 · 장면 고치기 · 설계·래더 넣기 포함). "
+           "사용자는 **빠른 반영**을 바란다: 맡은 말 하나를 바로 고치고 → 돌려 확인하고 → 짧게 보고한다. 시간을 채워 지켜보지 말고 일어나야 할 사건을 gxw_watch {expect}로 기다린다 — missed · hopeless(길이 막힘)면 그 공장에서 더 시험하지 말고 고친 뒤 gxw_start부터.\n"
            "1) 일판: gxw_team_board로 지금 누가 무슨 일을 하는지, 누가 무슨 자리를 잡고 있는지 본다. 같은 일을 이미 다른 팀원이 하고 있으면 하지 말고 묻거나 돕는다.\n"
            "   네 일의 일부를 맡기려면 gxw_team_task {text, to?}(to를 안 주면 누구나) — 맡긴 결과가 모두 올 때까지 네 일은 '기다림'이 되고, 결과가 오면 앱이 너를 다시 부른다(그러니 맡겼으면 기다리지 말고 끝내도 된다).\n"
            "   일판에 남은 일을 네가 같이 처리하겠으면 gxw_team_claim {task}, 끝나면 gxw_team_done {task, result}.\n"
@@ -307,8 +310,8 @@ def role_text(m: dict, members: list[dict]) -> str:
            "다른 팀원·사용자가 보낸 말은 도구 답 끝에 [팀 메시지]로도 붙어 온다 — 읽고 반영할 것.\n"
            "6) 끝나면 **마지막 답이 그 일을 시킨 쪽(사용자 또는 팀원)에게 보고로 간다**: 한 일 · 숫자로 결과(끝까지 간 수 · 서 있는 줄 수 · 바꾼 자리 수) · 남은 것. 한국어로 짧게.")
     if m["role"] == COORD:
-        txt += ("\n[너는 조율도 잘 한다] 요청이 크면(여러 구역 · 여러 일) gxw_team_task로 나눠 맡기고(같은 범위를 둘에게 주지 않음), 결과가 오면 모아 사용자에게 보고한다. "
-                "작은 일·물어본 것은 직접 바로 한다.")
+        txt += ("\n[너는 지휘다] 요청이 크면(여러 구역 · 여러 일) gxw_team_task로 나눠 맡기고(같은 자리를 둘에게 주지 않음), 결과가 오면 모아 사용자에게 보고한다. "
+                "작은 일·물어본 것은 직접 바로 한다. 네가 일하는 동안 사용자가 새로 보낸 말은 앱이 다른 팀원에게 바로 맡긴다 — 일판에서 보고 겹치지 않게 할 것.")
     return txt
 
 
@@ -385,7 +388,7 @@ class Team:
             t = {"id": (self.tasks[-1]["id"] + 1) if self.tasks else 1, "text": str(text or "").strip()[:6000], "frm": frm,
                  "to": (self.member(to) or {}).get("name", "") if to and to != ANY else "", "parent": par["id"] if par else None,
                  "root": par["root"] if par else None, "kind": kind, "state": "queued", "owner": "", "at": time.time(),
-                 "t0": 0.0, "t1": 0.0, "result": "", "runs": 0, "resume": False, "notes": []}
+                 "t0": 0.0, "t1": 0.0, "result": "", "runs": 0, "resume": False, "notes": [], "fixes": 0}
             if t["root"] is None:
                 t["root"] = t["id"]
             self.tasks.append(t)
@@ -401,11 +404,12 @@ class Team:
         return t["state"] in ("queued", "running", "waiting")
 
     # ---- 메시지
-    def post(self, frm: str, to: str, text: str, kind: str = "msg", task: int | None = None) -> dict:
+    def post(self, frm: str, to: str, text: str, kind: str = "msg", task: int | None = None, show: str = "") -> dict:
         """kind: user(사용자의 말) · msg(팀원끼리) · report(보고) · notice(알림)"""
         with self._cv:
             m = {"id": (self.msgs[-1]["id"] + 1) if self.msgs else 1, "at": time.time(), "frm": frm, "to": to,
-                 "text": str(text or "").strip()[:4000], "kind": kind, "read": to == USER, "task": task}
+                 "text": str(text or "").strip()[:4000], "kind": kind, "read": to == USER, "task": task,
+                 "show": str(show or "").strip()[:2000]}                # 화면에 보일 글(사용자가 적은 그대로 — text에는 앱이 붙인 설비·흐름 내용이 더 있다)
             self.msgs.append(m)
             del self.msgs[:-MAX_MSGS]
             self._cv.notify_all()
@@ -541,38 +545,36 @@ class Team:
             if not self.on and not self.any_running():
                 return
 
-    def _score(self, m: dict, t: dict) -> float:
-        words = re.findall(r"[0-9A-Za-z가-힣]{2,}", m.get("scope") or "")
-        s = sum(1.0 for w in set(words) if w in t["text"])
-        if m["role"] == COORD and (len(t["text"]) > 160 or t["text"].count("\n") >= 2):
-            s += 0.5                                                   # 큰 요청은 조율이 나누기 좋다
-        if m.get("helper"):
-            s -= 0.1
-        return s
-
     def _pick(self, t: dict, taken: set) -> dict | None:
+        """그 일을 맡을 팀원 — 범위로 고르지 않는다: 쉬는 팀원 가운데 앞사람(지휘가 쉬면 지휘), 모두 바쁘면 '작업 N'을 더 띄운다(max_parallel까지)"""
         if self.n_running() >= self.max_parallel:                  # 이번 틱에 고른 팀원도 이미 '켜는 중'으로 센다
             return None
         if t["to"]:
             m = self.member(t["to"])
             return m if m and not self.running(m["name"]) and m["name"] not in taken else None
         free = [m for m in self.everyone if not self.running(m["name"]) and m["name"] not in taken
+                and not (t["kind"] == "sub" and m["name"] == t["frm"])                               # 나눠 맡긴 일을 맡긴 사람이 도로 받지 않는다
                 and not any(x["to"] == m["name"] and x["state"] == "queued" for x in self.tasks)]   # 그 팀원에게 온 일이 먼저
         if free:
-            return max(free, key=lambda m: (self._score(m, t), -self.everyone.index(m)))
+            return free[0]
         n = len(self.helpers) + 1
-        h = {"name": f"팀원 {n}", "role": WORKER, "scope": "", "helper": True}
+        h = {"name": f"{HELPER} {n}", "role": WORKER, "scope": "", "helper": True}
         while self.member(h["name"]):
             n += 1
-            h["name"] = f"팀원 {n}"
+            h["name"] = f"{HELPER} {n}"
         self.helpers.append(h)
         return h
+
+    LIMIT_RE = re.compile(r"hit your .{0,20}limit|usage limit|rate limit|limit reached|credit balance|not logged in|invalid api key", re.I)
 
     def tick(self):
         starts = []
         with self._lock:
             self._reap()
-            if self.on:
+            if self.on and time.time() < getattr(self, "limit_until", 0):      # AI 연결이 막힌 동안은 새로 띄우지 않는다(띄우자마자 실패하고 또 띄웠다)
+                for t in [x for x in self.tasks if x["state"] == "queued"]:
+                    self._close(t, "failed", "AI 연결이 막혀(사용 한도 등) 시작하지 않았습니다 — 풀린 뒤 다시 말하세요.")
+            elif self.on:
                 taken: set = set()
                 for t in [x for x in self.tasks if x["state"] == "queued"]:
                     root = self.task(t["root"]) or t
@@ -597,6 +599,17 @@ class Team:
         return ("\n[지금 일판 — 같은 일을 두 번 하지 말 것]\n" + "\n".join(rows) if rows else "") + \
                ("\n[지금 다른 팀원이 잡은 자리]\n" + "\n".join(locks) if locks else "")
 
+    def _recent_text(self, t: dict) -> str:
+        """앞서 끝난 사용자 요청과 그 보고(많아야 3개) — "그거 말고 반대로" 같은 이어지는 말이 통하게"""
+        done = [x for x in self.tasks if x is not t and x["kind"] == "user" and not self.open_state(x) and x["result"]][-3:]
+        if not done:
+            return ""
+        return "\n[앞서 끝난 요청 — 이어지는 말일 수 있다]\n" + "\n".join(f"- 일 #{x['id']} ({x['owner'] or '-'}) 요청: {x['text'][:300]}\n  보고: {x['result'][:700]}" for x in done) + "\n"
+
+    def waiting_note(self, name: str) -> bool:
+        """그 팀원에게 아직 안 읽힌 사용자의 말이 있는가 — 지켜보는 도구(gxw_watch 등)가 일찍 돌아와 읽게"""
+        return any(m["to"] == name and not m["read"] and m["kind"] == "user" for m in self.msgs[-60:])
+
     def _prepare(self, m: dict, t: dict):
         name = m["name"]
         t.update(state="running", owner=name, t0=time.time())
@@ -616,6 +629,7 @@ class Team:
                     + "\n".join(f"- 일 #{k['id']} ({k['owner'] or '-'} · {STATE_KO.get(k['state'], k['state'])}): {k['text'][:120]}\n  → {k['result'][:1500]}" for k in kids) + "\n")
                    if t["resume"] and kids else "")
                 + (f"\n[너에게 온 말]\n{self.fmt(said)}\n" if said else "")
+                + self._recent_text(t)
                 + (f"\n[그 사이 온 알림]\n{self.fmt(notices)}\n" if notices else "")
                 + self._board_text(name)
                 + "\n\n하는 말과 마지막 보고는 한국어로. 먼저 gxw_flow_state로 지금 상태를 읽을 것(설계를 고칠 거면 gxw_design_get부터).")
@@ -638,6 +652,8 @@ class Team:
             t = self.task(tid)
             st = getattr(a, "state", "")
             text = (getattr(a, "summary", "") or "").strip() or (getattr(a, "error", "") or "").strip() or "(보고 글 없음)"
+            if self.LIMIT_RE.search(text):
+                self.limit_until = time.time() + 20 * 60           # 다시 확인은 20분 뒤(사용자가 다시 말하면 그때 한 번은 띄워 본다 — user_says가 푼다)
             for x in [self.task(i) for i in self.claimed.pop(name, [])]:   # 같이 가져가(claim) 처리한 일 — 끝냈다고 안 적었으면 끝 보고가 결과
                 if x and x["state"] == "running" and x["owner"] == name:
                     self._close(x, "done" if st == "done" else "failed", text)
@@ -661,20 +677,26 @@ class Team:
         if par is not None and par["state"] == "waiting" and not any(self.open_state(k) for k in self.children(par)):
             par.update(state="queued", to=par["owner"], resume=True)    # 모든 결과가 왔다 → 맡긴 팀원이 마무리
 
-    def user_says(self, text: str, to: str = "") -> dict:
+    def user_says(self, text: str, to: str = "", shown: str = "") -> dict:
         """사용자의 말. 받는 사람이 일하는 중이면 그 팀원에게 바로(다음 도구 답에), 아니면 새 일(누구나 / 그 팀원)."""
         m = self.member(to) if to and to != ANY else None
         with self._lock:
             self.on = True
+            if not str(text or "").startswith("[앱이"):           # 사용자가 직접 말했으면 한도 쉼을 풀고 한 번 해 본다(앱이 시킨 것은 그대로 쉰다)
+                self.limit_until = 0
+            if m is None and self.n_running() >= self.max_parallel:   # 모두 바쁘고 더 띄울 수 없다 — 줄 세워 기다리게 하지 않고, 일하는 팀원에게 바로 읽힌다(덧붙인 말이 적은 쪽 · 같으면 지휘)
+                run = [x for x in self.everyone if self.running(x["name"])]
+                if run:
+                    m = min(run, key=lambda x: (len((self.task(self.cur.get(x["name"])) or {}).get("notes") or []), x["role"] != COORD))
             if m and self.running(m["name"]):
                 t = self.task(self.cur.get(m["name"]))
                 if t is not None:
                     t["notes"].append(str(text or "").strip()[:2000])
-                msg = self.post(USER, m["name"], text, "user", task=t["id"] if t else None)
+                msg = self.post(USER, m["name"], text, "user", task=t["id"] if t else None, show=shown)
                 self.ensure_loop()
                 return msg
             t = self.new_task(text, USER, m["name"] if m else "", kind="user")
-            msg = self.post(USER, m["name"] if m else ANY, text, "user", task=t["id"])
+            msg = self.post(USER, m["name"] if m else ANY, text, "user", task=t["id"], show=shown)
         self.ensure_loop()
         return msg
 
@@ -773,6 +795,10 @@ class Team:
 
     def after(self, member: str, name: str, ctx: dict, ok: bool) -> str:
         """도구를 부른 뒤 — 자리를 풀고, 설계를 넣었으면 누가 무엇을 바꿨는지 적고 점검표로 견준다. 그 팀원의 답 끝에 붙일 글"""
+        if ok and (name in DESIGN_ALWAYS or name.startswith("gxw_scene_") or (ctx or {}).get("write")):
+            t = self._my_task(member)                                  # 이 일이 무언가를 고쳤다(화면이 '진단만 하고 끝냄'을 가린다)
+            if t is not None:
+                t["fixes"] = t.get("fixes", 0) + 1
         if not ctx:
             return ""
         note = ""
@@ -914,7 +940,7 @@ class Team:
 
     def _task_view(self, t: dict) -> dict:
         now = time.time()
-        return {k: t[k] for k in ("id", "text", "frm", "to", "parent", "root", "kind", "state", "owner", "result", "runs")} | {
+        return {k: t[k] for k in ("id", "text", "frm", "to", "parent", "root", "kind", "state", "owner", "result", "runs")} | {"fixes": t.get("fixes", 0),
             "sec": int((t["t1"] or now) - t["t0"]) if t["t0"] else 0, "at": t["at"], "kids": [k["id"] for k in self.children(t)]}
 
     def board(self, me: str = "") -> dict:
@@ -941,14 +967,14 @@ class Team:
                 run = self.running(m["name"])
                 mem.append({**m, "helper": bool(m.get("helper")), "state": getattr(a, "state", "idle") if a else "idle",
                             "sec": round(time.time() - a.t0) if a and getattr(a, "t0", None) else 0, "task": self.cur.get(m["name"]) if run else None,
-                            "doing": ({"kind": last["kind"], "text": last["text"][:200]} if last and run else None),
+                            "doing": ({"kind": last["kind"], "text": last["text"][:1500 if last["kind"] == "tool" else 200]} if last and run else None),
                             "calls": getattr(a, "calls", 0) if a else 0, "model": getattr(a, "model", "") if a else ""})
             since = int(since or 0)
             tasks = [self._task_view(t) for t in self.tasks[-40:]]
             for t in tasks:
                 t["result"] = t["result"][:1500]
             return {"on": self.on, "members": mem, "tasks": tasks, "leases": self._lease_view(),
-                    "msgs": [{k: x[k] for k in ("id", "at", "frm", "to", "text", "kind", "task")} for x in self.msgs if x["id"] > since],
+                    "msgs": [{**{k: x[k] for k in ("id", "at", "frm", "to", "kind", "task")}, "text": x.get("show") or x["text"]} for x in self.msgs if x["id"] > since],
                     "last": self.msgs[-1]["id"] if self.msgs else 0, "budget": self.budget, "max_parallel": self.max_parallel,
                     "running": self.n_running(), "busy": self.any_running() or any(t["state"] in ("queued", "waiting") for t in self.tasks)}
 

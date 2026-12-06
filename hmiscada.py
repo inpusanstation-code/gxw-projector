@@ -751,3 +751,267 @@ def press(plc, action: dict, dev: str, *, scale: float = 0.0, value=None, sleep=
         plc.write(dev, v)
         return {"ok": True, "mode": mode, "value": v}
     raise ValueError(f"모르는 누르기 방식: {mode}")
+
+
+# ---------------------------------------------------------------- 운전 신호: 래더에서 공장을 돌리는 비트 찾기
+# (사용자 2026-12-01: "공장 안 돈다고 reset만 할 게 아니라 래더상에서 공장을 돌리는 신호를 주는 게 뭔지 보고 HMI·SCADA 버튼을 활성화하는 식으로")
+# 래더 그대로 프로젝트(intel_twin 등)는 공장이 돌려면 운전 유지(M0 = X0 or M0 or D9050=1, 끊는 것 X1 · D9051) · 자동 생산(M42 = M40 or D9063=1) 같은
+# 비트가 켜져야 한다. 그 비트를 켜는 입력(X 버튼 · HMI의 M · SCADA의 D 지령)과 그 입력의 HMI/SCADA 단추를 짝지어 표로 만든다.
+_CONTACT = {"LD", "LDI", "AND", "ANI", "OR", "ORI", "LDP", "LDF", "ANDP", "ANDF", "ORP", "ORF"}
+_NEGC = {"LDI", "ANI", "ORI"}
+_CMPOP = re.compile(r"^(LD|AND|OR)(=|<>|>=|<=|>|<)$")
+_RUN_EXCL = re.compile(r"RESET|RST|리셋|STOP|정지|비상|EMG|FAULT|ALM|고장|불량|DEFECT|TEST|시험|시연|수동|MANUAL|JOG|수량|COUNT|CLEAR|CLR|재고", re.I)
+_RUN_AUTO = re.compile(r"AUTO|자동", re.I)
+_RUN_LINE = re.compile(r"START|시작|제작|요청|REQ|LINE|라인", re.I)
+_STOP_NAME = re.compile(r"STOP|정지|비상|EMG", re.I)
+_HMI_NAME = re.compile(r"HMI|SCADA|버튼|스위치|(^|[_\s])(PB|SW)($|[_\s])", re.I)
+KIND_KO = {"run": "운전 유지", "auto": "자동 생산(모드)", "mode": "모드", "line": "라인·제작 시작", "cmd": "지령"}
+_KIND_ORDER = {"run": 0, "auto": 1, "mode": 2, "line": 3, "cmd": 4}
+
+
+def _ins_tuple(i) -> tuple[str, list[str]]:
+    if isinstance(i, str):
+        p = i.strip().split()
+        return (p[0].upper() if p else "", [x.upper() for x in p[1:]])
+    return (str(getattr(i, "op", "")).upper(), [str(getattr(o, "text", o)).upper() for o in (getattr(i, "operands", None) or [])])
+
+
+def _rungs(instrs) -> list[tuple[list, list]]:
+    """명령 목록 → 회로마다 (접점들, 출력들). 접점 = (장치, 부정, (비교, 값) | None), 출력 = (명령, 장치).
+    설명문·라벨에서 끊고, 출력 뒤의 LD에서 새 회로 — 블록(ANB·ORB·MPS)은 펼쳐서 본다(어림)."""
+    out, cts, outs, seen_out = [], [], [], False
+
+    def flush():
+        nonlocal cts, outs, seen_out
+        if cts or outs:
+            out.append((cts, outs))
+        cts, outs, seen_out = [], [], False
+    for i in instrs:
+        op, ops = _ins_tuple(i)
+        if not op or op == "NOTE" or op.endswith(":") or re.match(r"^P\d+$", op):
+            flush()
+            continue
+        load = op.startswith("LD") and op not in ("LDD",)
+        if load and seen_out:
+            flush()
+        if op in _CONTACT and ops:
+            cts.append((ops[0], op in _NEGC, None))
+        elif _CMPOP.match(op) and len(ops) == 2:
+            a, b = ops
+            m = re.match(r"^K(-?\d+)$", b)
+            if m and _WORD.match(a):
+                cts.append((a, False, (_CMPOP.match(op).group(2), int(m.group(1)))))
+        elif op in ("ANB", "ORB", "MPS", "MRD", "MPP", "INV"):
+            pass
+        else:
+            seen_out = True
+            if op in ("OUT", "SET", "RST") and ops:
+                outs.append((op, ops[0]))
+    flush()
+    return out
+
+
+def _widget_index(defn: dict | None) -> dict:
+    """장치 → [(쪽 종류, 쪽 제목, 위젯)] — 누를 수 있는 것(버튼·스위치·숫자 넣기)만, HMI 쪽 먼저"""
+    idx: dict[str, list] = {}
+    for pg in (defn or {}).get("pages") or []:
+        for w in pg.get("widgets") or []:
+            if w.get("type") in ("button", "switch") and w.get("dev"):
+                idx.setdefault(norm_dev(w["dev"]), []).append((pg.get("kind") or "hmi", str(pg.get("title") or ""), w))
+    for v in idx.values():
+        v.sort(key=lambda t: 0 if t[0] == "hmi" else 1)
+    return idx
+
+
+def _pick_widget(cands: list, want: int | None):
+    for kind, title, w in cands:
+        a = w.get("action") or {}
+        if want is None:
+            if a.get("mode") in (None, "pulse", "toggle", "set") and int(a.get("value", 1) or 0) != 0 or a.get("mode") == "toggle":
+                return kind, title, w
+        else:
+            if int(a.get("value", 1) if a.get("value") not in (None, "") else 1) == want and a.get("mode") in ("cmd", "toggle", "set", None):
+                return kind, title, w
+    return None
+
+
+def run_signals(instrs, names: dict | None = None, defn: dict | None = None, limit: int = 16) -> list[dict]:
+    """래더에서 '공장을 돌리는 비트'와 그것을 켜는 입력·끊는 조건 → 표(줄마다 dict). 값은 넣지 않는다(run_state)."""
+    names = {norm_dev(k): str(v) for k, v in (names or {}).items()}
+    widx = _widget_index(defn)
+    rungs = _rungs(instrs)
+    driven = {d for _c, outs in rungs for op, d in outs if op in ("OUT", "SET")}   # 래더가 스스로 켜는 비트 — 사람이 주는 입력이 아니다
+    uses: dict[str, int] = {}
+    for cts, _o in rungs:
+        for d, _n, _c in cts:
+            uses[d] = uses.get(d, 0) + 1
+
+    def nm(d):
+        return names.get(d, "")
+
+    def op_input(d):
+        if d in widx or is_cmd(d):
+            return True
+        if d in driven:
+            return False
+        n = nm(d)
+        if d.startswith("X") and (_BTN.search(n) or _SW.search(n)):
+            return True
+        return bool(n and _HMI_NAME.search(n))
+
+    rows: dict[str, dict] = {}
+    for cts, outs in rungs:
+        for op, b in outs:
+            if not re.match(r"^(M|L|B)\d+$", b):
+                continue
+            r = rows.setdefault(b, {"bit": b, "name": nm(b), "latch": False, "inputs": [], "stops": [], "_rst": []})
+            if op == "RST":
+                r["_rst"].append(cts)
+                continue
+            for d, neg, cmp in cts:
+                if d == b and not neg and cmp is None:
+                    r["latch"] = True
+                elif neg and cmp is None:
+                    r["stops"].append({"dev": d, "name": nm(d), "when": 1})
+                elif cmp and cmp[0] == "<>":
+                    r["stops"].append({"dev": d, "name": nm(d), "when": cmp[1]})
+                elif cmp is None and d.startswith("X") and _STOP_NAME.search(nm(d)):
+                    r["stops"].append({"dev": d, "name": nm(d), "when": 0})
+                elif op_input(d) and (cmp is None or cmp[0] == "="):
+                    want = cmp[1] if cmp else None
+                    if not any(x["dev"] == d and x.get("value") == want for x in r["inputs"]):
+                        r["inputs"].append({"dev": d, "name": nm(d), "value": want})
+    table = []
+    for b, r in rows.items():
+        for cts in r.pop("_rst"):                             # RST 회로의 조건 = 끊는 조건
+            for d, neg, cmp in cts:
+                if cmp is None and not neg:
+                    r["stops"].append({"dev": d, "name": nm(d), "when": 1})
+        if not r["inputs"]:
+            continue
+        texts = [r["name"]] + [x["name"] for x in r["inputs"]]
+        if _RUN_EXCL.search(r["name"] or ""):
+            continue                                          # 리셋·정지·고장 시험·수량 같은 것은 '돌리는 신호'가 아니다
+        named = [t for t in texts[1:] if t]
+        if named and len(named) == len(texts) - 1 and all(_RUN_EXCL.search(t) for t in named):
+            continue
+        wtypes = []
+        for x in r["inputs"]:
+            c = _pick_widget(widx.get(x["dev"], []), x["value"])
+            if c:
+                kind, title, w = c
+                x["widget"] = {"id": w.get("id"), "page": title, "panel": kind, "label": w.get("label") or "", "type": w.get("type")}
+                x["action"] = dict(w.get("action") or {"mode": "toggle" if w.get("type") == "switch" else ("cmd" if is_word(x["dev"]) else "pulse")})
+                wtypes.append(w.get("type"))
+                texts.append(w.get("label") or "")
+            elif is_word(x["dev"]):
+                v = x["value"] if x["value"] is not None else 1
+                x["action"] = {"mode": "cmd", "value": v, "ms": 1000, "ack": b} if r["latch"] else {"mode": "toggle", "value": v}
+            else:
+                x["action"] = {"mode": "pulse", "ms": 500} if r["latch"] else {"mode": "toggle", **({"force": True} if x["dev"].startswith("X") else {})}
+        if r["latch"]:
+            kind = "run"
+        elif _RUN_AUTO.search(" ".join(t for t in texts if t)):
+            kind = "auto"
+        elif "switch" in wtypes or any((x.get("action") or {}).get("mode") == "toggle" for x in r["inputs"] if x.get("widget")):
+            kind = "mode"
+        elif _RUN_LINE.search(" ".join(t for t in texts if t)):
+            kind = "line"
+        else:
+            kind = "cmd"
+        r.update(kind=kind, kind_ko=KIND_KO[kind], uses=uses.get(b, 0), auto=kind in ("run", "auto"))
+        r["inputs"].sort(key=_input_rank)
+        seen = set()
+        r["stops"] = [s for s in r["stops"] if not ((s["dev"], s["when"]) in seen or seen.add((s["dev"], s["when"])))]
+        table.append(r)
+    table.sort(key=lambda r: (_KIND_ORDER[r["kind"]], -r["uses"], _dev_key(r["bit"])))
+    return table[:limit]
+
+
+def _input_rank(x: dict):
+    w = x.get("widget")
+    if w:
+        return (0 if w.get("panel") == "hmi" else 1, 0)
+    d = x["dev"]
+    return (2, 0 if is_cmd(d) else 1 if d.startswith("M") else 2)
+
+
+def _cond_text(dev: str, name: str, when) -> str:
+    who = f"{name}({dev})" if name else dev
+    if is_word(dev):
+        return f"{who} = {when}"
+    return f"{who} {'켜짐' if when else '꺼짐'}"
+
+
+def run_state(table: list[dict], read) -> list[dict]:
+    """표에 지금 값을 채운다 — read(장치) → 값. 꺼진 비트에는 why_off(지금 걸린 끊는 조건)."""
+    out = []
+    for r in table:
+        r = json.loads(json.dumps(r))
+        r["on"] = bool(read(r["bit"]))
+        for x in r["inputs"]:
+            v = read(x["dev"])
+            x["now"] = int(v) if not isinstance(v, bool) else int(v)
+            x["text"] = _cond_text(x["dev"], x.get("name", ""), x["value"] if x["value"] is not None else 1)
+        why = []
+        for s in r["stops"]:
+            v = read(s["dev"])
+            v = int(v) if not isinstance(v, bool) else int(v)
+            s["active"] = (v == s["when"]) if is_word(s["dev"]) else (bool(v) == bool(s["when"]))
+            s["text"] = _cond_text(s["dev"], s.get("name", ""), s["when"])
+            if s["active"]:
+                why.append(s["text"] + " → 끊김")
+        r["blocked"] = bool(why)
+        if not r["on"]:
+            r["why_off"] = why or ["켜는 입력이 하나도 안 들어옴 — " + " / ".join(x["text"] for x in r["inputs"][:3])]
+        out.append(r)
+    return out
+
+
+def best_input(row: dict) -> dict | None:
+    return (row.get("inputs") or [None])[0]
+
+
+def press_target(action: dict, dev: str, read) -> bool:
+    """이 입력을 눌러야 하는가 — 토글은 이미 켜진(목표 값) 것을 누르면 꺼지니 누르지 않는다"""
+    a = action or {}
+    if a.get("mode") == "toggle":
+        v = read(dev)
+        if is_word(dev):
+            return int(v or 0) != int(a.get("value") or 1)
+        return not bool(v)
+    return True
+
+
+def annotate_live(defn: dict, table: list[dict]) -> dict:
+    """스위치 위젯에 '실제로 공정을 돌리는 비트'를 붙인다(live) — HMI 스위치 M40이 꺼져 있어도 SCADA 지령으로 M42가 켜질 수 있어
+    스위치만 보면 '꺼짐'으로 보였다. 화면이 둘 다 보인다(스위치 꺼짐 · 실제 켜짐)."""
+    by = {}
+    for r in table:
+        for x in r.get("inputs") or []:
+            by.setdefault(x["dev"], r)
+    for pg in (defn or {}).get("pages") or []:
+        for w in pg.get("widgets") or []:
+            r = by.get(norm_dev(w.get("dev")))
+            if r and w.get("type") == "switch" and r["bit"] != norm_dev(w.get("dev")):
+                w["live"] = r["bit"]
+                w["live_label"] = r.get("name") or r["bit"]
+                others = [x for x in r["inputs"] if x["dev"] != norm_dev(w.get("dev"))]
+                if others:
+                    w["live_note"] = "그 밖에 켜는 것: " + " · ".join(
+                        (x.get("widget") or {}).get("label") or x.get("name") or x["dev"] for x in others[:3])
+    return defn
+
+
+def run_table_text(rows: list[dict]) -> list[str]:
+    """사람이 읽는 한 줄씩"""
+    out = []
+    for r in rows:
+        ins = " / ".join(((x.get("widget") or {}).get("label") or x.get("name") or x["dev"])
+                         + (f"[{(x.get('widget') or {}).get('panel', '').upper()}]" if x.get("widget") else "") for x in r["inputs"][:4])
+        st = "켜짐" if r.get("on") else "꺼짐"
+        line = f"{r['kind_ko']} {r.get('name') or r['bit']}({r['bit']}) = {st} ← {ins}"
+        if not r.get("on") and r.get("why_off"):
+            line += " · 꺼진 까닭: " + "; ".join(r["why_off"][:3])
+        out.append(line)
+    return out

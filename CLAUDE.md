@@ -544,6 +544,17 @@
   붙이기 전 모양은 `data/fio_embed.json` → 앱이 갑자기 꺼지면 다음에 켤 때 `fioembed.recover`가 되돌린다(확인: 강제 종료 → 다시 켜기 → 테두리·최대화 복구). Factory IO가 전체 화면(테두리 없는 창)이면 붙이지 않는다.
   **이 PC에서 확인**: 붙이기 · 끄기 · 다시 켜기 · 창이 열리면 숨고 닫히면 돌아옴 · 앱이 다른 프로그램 뒤에 있어도 같이 붙어 있음. **사용자가 직접 마우스로 돌려 본 것은 아님**(창이 진짜 창이니 될 것). 붙어 있는 동안 그림 위의 앱 기능(눌러서 아이템 짚기 `qaVideoClick` · 끌어서 저장 카메라 넘기기)은 안 먹는다(진짜 창이 덮는다) — 그 기능이 필요하면 [진짜 화면]을 끈다.
   AI 도구 **gxw_camera_mouse**(`fioview.mouse_gesture` — 진짜 마우스로 rotate·pan·zoom 뒤 화면을 찍어 줌; 잠깐 Factory IO를 맨 위로 올리고 커서를 옮겼다 되돌린다 · 민감해서 dx 20~60부터). 영상의 목표 `fiostream.FPS` 30. gxw_app_view `open: fio|dock|embed_on|embed_off`. tests/test_embed.py.
+- **Factory IO가 다시 열리면 스스로 다시 붙는다**(2026-12-01, 사용자: "또 안 붙었다" — 새로 고침·장면 다시 열기 뒤 새 창(0x14cf0000 최대화 보통 창)이 앱을 덮고, [진짜 화면]을 껐다 켜야 붙었다):
+  `Embed._stale`(0.08초 고리마다) = 창이 닫힘 · 같은 창인데 테두리·두꺼운 틀이 되살아남(Unity가 로딩 뒤 모양을 되돌림) · 다른 프로세스 · (1초마다) 숨음 · 같은 Factory IO의 더 큰 테두리 있는 창이 따로 생김 → `_drop`(되돌리지 않고 놓음) → 다시 찾아 붙임.
+  예전에 붙였던 것과 다른 창은 `SETTLE` 2초 지켜본 뒤 붙이고, 저장 모양(data/fio_embed.json)은 새 창 기준. `fiorefresh.Refresh.run`이 끝날 때 `api._fio_pid_at = 0`(기억한 pid 버림) + `_embed.reattach()`.
+  tests/test_embedreattach.py(가짜 user32 — 창 바뀜 · 모양 되돌림 · 숨은 로딩 창 · 알림).
+  **그래도 안 붙었다(같은 날 05:33 — 장면 다시 열기 뒤 14초+)**: data/fio_embed.json에 새 창이 적혀 있는데 창은 테두리 그대로 = 상태 파일을 쓴 직후 SetWindowLong에서 고리가 멈춘 것으로 본다(장면을 여는 Unity 주 스레드가 메시지를 안 받으면 다른 프로세스 창의 모양 바꾸기는 그때까지 기다린다 — 코드로 본 추정).
+  → 붙이기 전 `_responsive`(SendMessageTimeout WM_NULL 300 ms, SMTO_ABORTIFHUNG)가 답할 때까지 기다림 · Factory IO 창의 SetWindowPos는 모두 SWP_ASYNCWINDOWPOS · 되돌리기도 응답 없으면 건너뜀 ·
+  고리가 5초 넘게 못 돌면 `Api.fio_embed`가 버리고 새 Embed(`stuck`·`abandon`) · 멈춘 Embed가 테두리를 뗀 창은 상태 파일로 알아봐 Alt+Enter 없이 이어받음 · data/app.log에 'embed: …'(붙임 · 놓음 · 응답 없음 기다림 · 알림 · 고리 오류 · 새 Embed로 바꿈).
+  **세 번째(14:47)**: 진짜 원인은 `_fio_scene_reset`의 press()가 단추를 못 누르면 `fio_embed_off`로 Embed를 없애고 다시 붙이기를 화면에 맡긴 것 — embed.js는 네모가 바뀔 때만 다시 불렀다.
+  → 지휘가 press()에서 rect를 기억해 finally에서 `fio_embed(rect)` · embed.js는 네모가 같아도 붙어 있으면 2초 · 못 붙었으면 1.5초마다 fio_embed를 부르고(앞 호출이 8초 넘게 안 오면 다시) ·
+  `Embed.stuck()` = 이유(꺼짐 · 스레드 끝남 · 5초 넘게 못 돎) → Api.fio_embed가 새로 띄움 · Factory IO 창에 하는 ShowWindow는 ShowWindowAsync · 'embed:' 로그에 고리 시작/끝 · 끔. tests/test_embedreattach.py 10개.
+  **실제 앱에서는 앱을 다시 켠 뒤부터 — 확인 전.**
 - **래더 만들기 창에도 진짜 화면**(2026-11-25, 사용자: "레더 생성 부분 화면도 qa처럼 factory io 앱 자체를 이식한 상태가 되게"): embed.js `embTarget` — `#sceneDlg`가 열려 있고 다른 창이 없으면 그 창의 `.sc-view`가 붙일 자리
   (그 밖의 dialog가 열려 있으면 숨김, 예전처럼 Factory IO 화면 창 `.fv-body`는 창이 하나도 없을 때). 붙어 있는 동안 `body.sc-embedded` — `scLiveTick`이 찍기를 멈추고, 화면 칸을 52%로 키우고 저장 카메라 고르기·만들기를 숨긴다.
   미리보기에서 가짜 fio_embed로 확인(열면 그 칸의 네모를 보냄 · 다른 창이 뜨면 null · 닫으면 null). **실제 앱에서 붙는 모습은 확인 전.**
@@ -1043,7 +1054,7 @@
   Twin-Cell에서: 재료 4줄 + 분류 갈래 6 · 결합 2(Assembly·Assembly 2) · 싣기 2(Pallet gantry 1·2) · 적재 1(Warehouse) · 출하 Warehouse → WH Dock … Dispatch 4 → WH Shipped pallet. 미리보기에서 두 배치도·선 긋기·출하 라인 판을 확인, tests/test_matflow.py.
   **확인 전**: 실제 앱(pywebview)에서 끌어 긋기 · [이 흐름대로 래더 맞추기]로 AI가 설계를 맞추는 것 · Warehouse 2(B pallet bypass로 빠져 적재가 안 잡힘 — 선을 그어야 함) · 집게의 결합/싣기 자동 판단은 어림(재료 이름·남은 길이).
 - 내비게이션·워치 창은 닫힌 것이 기본(`gx_nav_show`·`gx_watch_show` = "1"일 때만 연다).
-- `aiteam.py` + `web/aiteam.js` — **AI 팀 모드**(2026-11-30, 사용자: "여러개의 세션을 … 지휘감독 보고 하는 세션이랑, 밑에서 작업하고 속한 세션에 보고하는 세션으로 나눠서"):
+- `aiteam.py` + `web/aiteam.js` — **AI 팀 모드**(2026-12-01에 바뀜 — 맨 끝 절)(2026-11-30, 사용자: "여러개의 세션을 … 지휘감독 보고 하는 세션이랑, 밑에서 작업하고 속한 세션에 보고하는 세션으로 나눠서"):
   지휘 1 + 작업 팀원 N(설정 `ai_team`, 기본 = 지휘 · 조작(조작 권한) · 창고 · 조립·QC). `Api.team_send({text, to, images})`(기본 지휘에게) · `team_poll(since)` · `team_stop(name)` · `team_info`·`team_save`.
   팀원마다 qaagent(구독 Claude Code — MCP 주소 `?member=이름`) 또는 apiagent(`McpServer.call(…, member)`)를 mode "team"으로, 역할 지침(`aiteam.role_text`)을 PLAYBOOK 끝에.
   메시지 함 `Team.msgs`: 도는 팀원에게 온 말은 **다음 도구 답 끝에** `[팀 메시지]`로, 쉬는 팀원은 그 말을 할 일로 새로 돌림. 작업 팀원 끝 보고 → 지휘 함 → 지휘 다시 깨움, 지휘 끝 보고 → 사용자. 한 요청에 `budget` 30번까지.
@@ -2036,7 +2047,7 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   누르기: 비트 = 0.5초 강제 후 풂(X0 가동 등 Factory IO가 덮어써도 됨) · D9xxx 명령 = 1을 쓰고 응답 비트나 1초 뒤 0 · 토글(D9063 자동) · 숫자. 편집 모드(끌기·크기·속성·페이지·자동으로 다시 만들기(.bak)·저장). `data/hmi/<매핑 이름>.json`, 세이브에 `hmi.json`. API hmi_get·hmi_generate·hmi_pick_taglist·hmi_save·hmi_press. 격리 미리보기에서 X0 → M0, D9051 → M0 끔, D9063 → M42·zone1 10 확인.
   QA에 붙은 Factory IO 화면(qa-dock)이 다른 탭을 덮어서, HMI 탭을 열면 qaDock(false)(hmi.js의 show 감싸기 — 미리보기에서 확인, **실제 앱 창에서는 앱을 다시 켠 뒤 확인 전**).
 - **장면 파일 보호**(NOTES_scene.md): `gxw_ladder/sceneguard.py`(모든 장면 쓰기 = 기본 장면·읽기 전용 거절 · 세션마다 `.gxw-orig-<시각>` 백업 · `data/scene_edits.log`) · 설정 `scene_edit` ask(기본, 장면마다 한 번 묻고 `scene_edit_ok`에 기억)|auto|never — 앱이 스스로 하는 위 카메라·제어 태그·드라이버 바꾸기·속도 맞추기에. OPC 프로젝트 장면·다른 드라이버 장면·기본 장면은 절대 자동으로 안 고침. 설정 화면 '최근 장면 고침' [되돌리기]. `web/sceneedit.js`, tests/test_sceneguard.py.
-- **앱 AI 팀**(NOTES_aiteam.md): 요청 하나 = 할 일 하나, '누구나'에게 보내면 쉬는 팀원이 맡고 모두 바쁘면 도우미를 `ai_team_max`(기본 4)까지 · 조작 권한 한 명 규칙 없앰 → 도구가 건드리는 것(공장 전체·장치·설계 줄·설계 전체·장면·카메라)마다 잠금(20초 기다린 뒤 누가 쥐었는지 알려 거절, `gxw_team_lock`) · 설계 줄은 읽은 판 비교(다른 팀원이 바꾼 줄은 거절) · 할 일 판 MCP(gxw_team_board·task·claim·done·lock·unlock). 가짜 AI로만 시험 — **실제 AI 여럿 동시 실행은 확인 전.**
+- **앱 AI 팀**(2026-12-01에 바뀜 — 맨 끝 절)(NOTES_aiteam.md): 요청 하나 = 할 일 하나, '누구나'에게 보내면 쉬는 팀원이 맡고 모두 바쁘면 도우미를 `ai_team_max`(기본 4)까지 · 조작 권한 한 명 규칙 없앰 → 도구가 건드리는 것(공장 전체·장치·설계 줄·설계 전체·장면·카메라)마다 잠금(20초 기다린 뒤 누가 쥐었는지 알려 거절, `gxw_team_lock`) · 설계 줄은 읽은 판 비교(다른 팀원이 바꾼 줄은 거절) · 할 일 판 MCP(gxw_team_board·task·claim·done·lock·unlock). 가짜 AI로만 시험 — **실제 AI 여럿 동시 실행은 확인 전.**
 - **레이블·FB**(NOTES_fb.md): GX Works2가 실제로 준 레이블 장치는 `<프로그램>.res`의 첫 코드 덩이(컴파일된 판 — FB가 이미 펼쳐져 있음)에 있다 → `fbflat`이 그 규칙(장치에 바로 이어진 핀은 그 장치를 그대로, 상수 핀만 장치+회로, 안쪽 레이블은 범위 끝에서 아래로 M9215~·D13311~·T2047~)으로 펼쳐 `.res`와 명령마다 맞춰 본다(intel_twin FB 프로그램 7개 모두 일치 → '전체' 6025 → **5247스텝**). `.res`가 없거나 낡으면 예전 차례 추정 + notes. 실행 순서 = `Param.wpa`. 중첩 FB·VAR_IN_OUT·`inst.Pin`·전역 레이블 등. `src_steps`(인쇄본 스텝). 레이블 레코드 쓰기(손 안 댄 FB 프로그램은 .pou·.res 바이트 그대로, 고친 레이블 프로그램은 거절).
   intel_twin 매핑의 예전 추정 이름 226개(M6000~·D10000~·T1000~)는 지움(`.bak-before-fbnames`) — 새 이름은 앱이 읽을 때 채운다.
 - gxw_app_view `open`에 hmi · io · ladder.
@@ -2107,3 +2118,73 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
 - **창고 쪽 엎어짐도 지연 때문**: 크레인 FB(zone 7 stacker)는 움직임을 지시하고 0.5초(T2015) 뒤 Moving Z(X103)가 꺼졌는지로 끝을 본다 — 지연 250 ms × 2 + Factory IO 갱신이면 왕복 ~0.54초라 움직이기 시작한 신호가 오기 전에 "끝났다"로 읽고 다음 스텝으로(팔레트가 엎어지고 D700 900 · 원인 3 크레인 에러 · 스텝 70). 왼쪽 집기는 늦어야(≥ 0.5초) 되고 크레인은 왕복 0.5초 안이어야 된다 → intel_twin 지연 **180 ms**(왕복 ~0.4초, GX 브리지와 비슷). 180 ms로 5분: 입고 2장 더(D905 2 → 4), 크레인·집기 고장 없음.
 
 - **오늘 만든 AI 도구 · 다음에 만들 도구 · 진단 스크립트 정리 = `docs/ai_tools_2026-11-30.md`**, 스크립트는 `tools/diag/`(앱의 조작 창구 · OPC 저장소에 붙음). 다음 AI는 거기 4절(다음에 만들 도구)부터.
+
+## AI 팀을 기본 길로 · 래더 그대로 돌리는 프로젝트 고치기 · 사건 기다리기 (2026-12-01)
+사용자: "여러개의 ai세션들이 여러개의 유저 피드백 빨리빨리 동시에 읽고 적용 … 너무 피드백 반영이 느리다. 지휘 세션 말고는 … 업무를 분할할 필요 없이 그냥 일이 몰리면 한꺼번에 다 일하는 구조로. AI팀 버튼을 따로두는것도 무슨 의미" ·
+"레더 고치는데 왜 굳이 csv를 찾는거임?" · "시간을 정해두지 말고 의도했던 event가 일어나는 것을 기다리고 결과를 보고 즉시 공정, 레더 등을 수정하거나 재시작하게".
+- **느렸던 까닭**: [AI 팀]이 꺼진 채(기본) AI 한 명이 피드백 #1~#4를 '다음 도구 답'에서 하나씩 읽고 있었다. → **팀이 유일한 길**(web/aiteam.js가 `qaSend`·`qaAgentAsk`를 감싸 모두 `team_send`로): [AI 팀] 단추 · 받는 사람 · 팀원 범위(조작/창고/조립·QC)를 없앰.
+  팀 = `지휘` 한 명(aiteam.DEFAULT_MEMBERS) + 일이 몰리면 앱이 `작업 N`을 `ai_team_max`(⚙, 기본 4)까지 띄움. `_pick`은 범위 점수 없이 쉬는 팀원 앞사람부터(첫 말 = 지휘), AI가 일하는 중에 보낸 말은 대기에 안 올리고 곧바로 새 일.
+  모두 바쁘고 더 못 띄우면 `user_says`가 일하는 팀원(덧붙인 말이 적은 쪽)에게 바로 읽힘 + 지켜보는 도구가 일찍 돌아옴(`Team.waiting_note` ← agenttools `_note_waiting`, 부른 팀원은 `api._tl.member` 스레드 지역). 일 글에 앞서 끝난 요청 3개(`_recent_text`).
+  화면: 상태 줄 `#qaAgentState`·[멈추기] `#qaAgentStop`(= team_stop)을 팀이 그리고 `AGENT.on = 팀이 일하는 중`(자동 고치기 등이 그것을 본다). 설정 `ai_team`(이름·범위)은 더 안 읽는다. [직접 위치 보정](`_halt_agent`)은 팀도 멈춘다.
+  없어진 것(팀 길에서): 진단만 하고 끝낸 일 잇기(qaAgentDiagOnly) · 피드백 `#n` 짝짓기 · AGENT_TEST 띠의 시험 설명 — 필요하면 팀 기록에서 다시.
+- **CSV를 찾은 까닭**: intel_twin처럼 설계 없이 .gxw 래더(5천 스텝)를 그대로 돌리는 프로젝트 — gxw_program은 통째로만 주고 gxw_apply_program은 통째로만 받아 AI가 "끝까지 못 읽어 못 고쳤다 · CSV로 내보내 달라"고 했다.
+  `Api._ladder_only()`(래더에 flowgen의 '단계 복사' 설명문이 없음) → ① `gxw_program {find | from, to}`(그 회로들만 + 장치 이름, 명령 1500개 넘는 프로그램을 통째로 달라면 차례(설명문)만) ② 새 도구 **`gxw_ladder_edit {edits[{step, action replace|insert_before|insert_after|delete, il}], note}`**(fixer.build — 회로 단위, 검사에 걸리면 하나도 안 넣음, 되돌리기에 쌓음)
+  ③ 그런 프로젝트에서 설계를 쓰는 도구(aiteam.is_design_write)는 mcp_server.call이 거절(`LADDER_ONLY` — 설계의 래더로 통째로 바뀌는 것을 막음, `ladder_overwrite: true`로만) ④ 할 일 글 끝 `Api.agent_project_note()` · gxw_design_get의 `ladder_only` · PLAYBOOK '[래더를 그대로 돌리는 프로젝트]'.
+- **사건 기다리기**: `gxw_watch {expect: [{device, value, op?, within?, what?}]}` — 사건이 차례대로 일어나는 즉시 돌아오고(reached · 사건마다 걸린 초), within(기본 20초) 안에 안 일어나면 그 자리에서 `missed`. PLAYBOOK '[시간이 아니라 사건을 기다린다]'(N분 지켜보기 금지 · 보고·권하는 요청에도 시간을 쓰지 않음).
+- tests/test_ladderedit.py(예제 .gxw로 네 가지) · tests/test_aiteam.py(기본 팀 · 모두 바쁠 때). **확인 전**: 실제 앱 화면(미리보기는 이 PC의 진짜 공장·AI에 붙을 수 있어 안 띄움 — node 문법 확인만) · 실제 AI 여럿이 동시에 도는 것 · 실제 AI가 gxw_ladder_edit·expect를 쓰는 것. **앱을 다시 켜야 적용.**
+
+## AI 팀을 기본 동작으로 · 래더 그대로 프로젝트의 회로 단위 고침 · 사건 기다리기 (2026-12-01)
+- **AI 팀 = 지휘 한 명 + 일이 몰리면 '작업 N'**(사용자: "지휘 세션 말고는 굳이 업무를 분할할 필요 없이 일이 몰리면 한꺼번에 다 일하는 구조로 … AI팀 버튼을 따로 두는 것도 무슨 의미"):
+  `aiteam.DEFAULT_MEMBERS` = 지휘 하나(범위로 나눈 조작·창고·조립·QC 팀원은 없앴다). `Team._pick` = 범위로 고르지 않고 쉬는 팀원 가운데 앞사람(지휘가 쉬면 지휘), 모두 바쁘면 `HELPER` '작업 N'을 `ai_team_max`(max_parallel)까지 더 띄운다.
+  `Team.user_says` = 받는 사람이 일하는 중이면 그 팀원의 다음 도구 답에 바로, **모두 바쁘고 더 못 띄우면 줄 세우지 않고 일하는 팀원에게 바로**(덧붙인 말이 적은 쪽 · 같으면 지휘).
+  `waiting_note(name)` = 그 팀원에게 안 읽힌 사용자의 말이 있나 → agenttools `_note_waiting`이 보고 gxw_watch 등이 일찍 돌아와 읽는다. `_recent_text` = 앞서 끝난 요청·보고 3개를 새 일에 붙인다("그거 말고 반대로"가 통하게).
+  app.py `team_info`·`team_save`·`team_send`·`team_poll`·`team_stop` · `_halt_agent`가 팀이 도는 중이면 팀도 멈춘다(직접 위치 보정 등). [AI 팀] 단추는 없애고 기본 동작으로 — 화면(`web/aiteam.js`)은 다른 세션이 하는 중.
+- **래더를 그대로 돌리는 프로젝트는 래더를 회로 단위로 고친다**(사용자: "레더 고치는데 왜 굳이 csv를 찾는거임? 이전에 이런거 없이도 잘했잖아"): `Api._ladder_only()` = 지금 래더에 flowgen의 '단계 복사' 설명문이 하나도 없음(사용자의 .gxw·CSV — intel_twin 등).
+  `Api.agent_project_note()` = 그런 프로젝트면 AI의 할 일 글 끝에 "[이 프로젝트는 래더를 그대로 돌린다 …] gxw_program {find} → gxw_ladder_edit · 설계 도구는 막힘 · CSV를 달라고 하지 말 것 · 단계는 래더의 단계 레지스터를 gxw_read_devices·gxw_watch로".
+  새 도구(mcp_server): **gxw_program**(read — 인자 없으면 큰 프로그램은 차례(설명문)만 · `find`(장치 · 장치 이름 · 설명문의 말) · `from`/`to` = 그 회로만) · **gxw_ladder_edit**(control — `edits[{step, action replace|insert_before|delete, il}]` + note, 회로 단위, 편집본 저장 · [되돌리기]).
+  설계를 쓰는 도구(`aiteam.is_design_write`)는 래더 그대로 프로젝트에서 `LADDER_ONLY`로 거절(`ladder_overwrite`로만 넘음), gxw_design_get의 답 앞에도 그 글.
+  화면(items.js): AGENT_NOW·AGENT_DID('래더를 고쳤습니다 — note · N곳')·AGENT_DOING·AGENT_TEST에 두 도구 · `qaAgentDiagOnly` 뒤 이어서 시키는 글에 '래더 그대로 프로젝트면 gxw_program find → gxw_ladder_edit'.
+- **시간이 아니라 사건을 기다린다**(사용자: "시간을 정해두면 의미없이 시간만 보내게 되는 일이 잦아지잖아, 시간을 정해두지 말고 의도했던 event가 일어나는 것을 기다리고 결과를 보고 즉시 공정, 레더 등을 수정하거나 재시작하게 해"):
+  `gxw_watch {expect[{device, value, op, within(기본 20 · 1~300초), what}]}`(12개까지) = 사건을 차례로 맞춰(지금 값 또는 방금 지나간 짧은 펄스) 다 일어나면 곧바로 돌아오고, 한 사건이 within 안에 안 오면 `missed{event, dev, now, waited, index, of}`.
+  expect를 주면 seconds는 필요 없다(예전 seconds 방식·문제면 일찍 돌아오기는 그대로). qaagent.PLAYBOOK '[시간이 아니라 사건을 기다린다 …]'·'[래더를 그대로 돌리는 프로젝트 …]' 문단 + 남아 있던 '10분쯤 지켜본다'(5-2의 ⑤) · '지켜볼 때 gxw_lost'를 expect로 확인 · missed면 그때 gxw_lost로 고침.
+  화면: gxw_watch에 expect가 있으면 '기다리는 사건: what → what …' · 걸리는 시간 = within의 합.
+- **확인한 것**: 파이썬 쪽 기존 시험 통과(AI 팀 25개 포함 · test_agent · test_agentnote · test_agentguide) · items.js 문법(node --check). **확인 전**: 새 도구의 시험과 팀 화면은 다른 세션이 하는 중 · **실제 앱·실제 AI로는 확인 전 — 앱을 다시 켜야 적용.**
+
+- **끊긴 AI 일 이어 하기**(같은 날, 사용자: "앱이 꺼졌으면 다음에 다시 켰을때 끊어진 작업을 이어서 하게 할거냐고 물어보게 … 이어서 하겠다고 하면 다시 ai에게 이어서 하도록 지시"):
+  `Api._team_pending_save`(team_send · team_poll마다 — 아직 안 끝난 사용자 요청과 덧붙인 말을 `data/ai_pending.json`에, 끝나거나 사용자가 멈추면 빠짐; 끌 때(shutdown `_closing`)는 지우지 않고 팀의 AI 프로세스를 멈춤)
+  → 다시 켜면 aiteam.js `teamResumeAsk`(3.5초 뒤, `Api.team_pending` — 같은 프로젝트일 때만)가 기록 창 위 `#teamResume`에 "끊긴 AI 일 N개 — 이어서 할까요?" [이어서 하기] = 요청마다 '끊긴 데서 이어서(지금 상태를 먼저 읽고 된 것은 다시 하지 말 것)'를 붙여 `teamAsk` / [이어서 하지 않기] = `team_pending_clear`.
+  AI가 어디까지 했는지는 남기지 않는다(요청 글만). tests/test_ladderedit.py. **실제 앱에서 껐다 켜 묻는 것은 확인 전**(넣은 때 앱 AI 둘이 일하는 중이라 다시 켜지 않았다 — 다음에 켠 뒤부터 기록된다).
+- **'처음부터 다시'가 OPC 장면을 실제로 되돌린다 · 막히면 시험을 막는다**(같은 날, 사용자: "event 기준으로 공정 길이 막혀서 진행이 불가하면 빨리 재시작 … 왜 자꾸 되지도 않는 환경에서 테스트를" · "알아서 factory io 재시작 버튼도 누르게"):
+  원인 = `qa_restart`가 OPC 장면에서 `fio_control`의 skipped를 '되돌렸다'로 세어 **장면은 그대로**였다(막힌 팔레트가 남은 채 AI가 계속 시험). → `Api._restart_by_screen` = 래더 세움 → `fioview.run_toggle_reset`(도구 막대의 초록 ■을 진짜 마우스로 눌러 정지 → 같은 자리 ▶, 초록 단추로 확인)
+  → 래더 그대로 프로젝트는 PLC 메모리 전부 0(강제는 그대로) → RUN. `gxw_start {signals}` = 래더의 시작 신호를 한 번 주면 `data/start_signals.json`에 프로젝트마다 기억해 다음부터 스스로(intel_twin: D9050 0.6초 펄스 · D9063 = 1 저장함).
+  막힘: gxw_watch의 missed·hopeless → `api._blocked` → gxw_start 전에는 gxw_watch·gxw_takt·gxw_transfer_test·until 있는 gxw_burst 거절(mcp_server `BLOCKED_TOOLS`).
+  **실제로 확인**(intel_twin): gxw_start → 장면이 처음 상태(컨베이어 위 팔레트 없음 · 탱크 빔)로, 신호까지 줘서 M0·M42 켜지고 zone 1·2가 투입 단계.
+  **확인 전 · 남은 것**: 도구 막대가 찍힌 그림에 안 보일 때가 있다(같은 창인데 메뉴만 — 까닭 모름; 그때는 창을 앞으로 가져와 한 번 더 보고, 그래도 없으면 scene_not_reset으로 답한다) ·
+  Factory IO의 **Reset 단추**(사용자: "reset the simulation 버튼도 … 알아서 누르게")는 아직 따로 누르지 않는다 — 자리를 재려고 다음 다시 시작 때 도구 막대 그림을 `data/fio_toolbar.png`에 남긴다(■ → ▶가 같은 일을 한다).
+- **Reset(↺) 단추를 앱이 누른다**(같은 날, 사용자: "reset the simulation 버튼도 … 알아서 누르게" → "마저 붙여"): `fioview.green_boxes`(초록 ■의 자리와 폭) · `sim_reset` = ■에서 오른쪽으로 단추 둘(‖ 다음)이 ↺ — 이 PC의 실제 화면(창 1822 px: ■ 1245 · ‖ 1295 · ↺ 1345 · ⏱ 1395)에서 잼.
+  `_restart_by_screen`은 Reset 한 번을 먼저, 못 누르면 ■ → ▶. gxw_start의 답 `reset_by`. **실제 확인**: gxw_start → "Reset(↺) 단추를 눌렀다" · Factory IO 통계의 Time elapsed가 17초로 다시 셈 · 실행 중(초록 ■) · OPC 연결 그대로 · 시작 신호 뒤 M0·M42 켜짐.
+  도구 막대가 안 찍히던 까닭 = **DPI**: 이 PC는 150%라 DPI를 모르는 프로세스(시험용 python)의 PrintWindow는 창의 왼쪽 1214 px만 찍는다(도구 막대는 오른쪽). 앱 프로세스에서는 다 찍힌다 — 밖에서 화면을 볼 때는 `SetProcessDPIAware` + ImageGrab(scratchpad shot.py 방식).
+  시험 중(PYTEST_CURRENT_TEST)에는 sim_reset·run_toggle_reset이 진짜 창을 누르지 않는다. Factory IO 왼쪽 아래에 통계 표시(FPS·Time elapsed)가 켜져 있었다 — 누가 켰는지 모름(이 기능의 클릭 자리와는 다름).
+- **AI 도구 `gxw_fio_button {button: reset | stop_run}`**(같은 날, 사용자: "앱ai가 reset버튼도 활용하게 하라는 말(필요하면 ai도구 추가)이었는데"): 예전엔 Reset이 gxw_start 안에서만 눌렸다(장면 + PLC 메모리 + 시작 신호를 한꺼번에).
+  이 도구는 Factory IO의 Reset(↺)(또는 ■ → ▶)만 누르고 PLC 상태는 그대로 — 떨어지거나 끼인 물건만 치우고 래더는 지금 단계에서 이어 갈 때, gxw_start가 scene_not_reset일 때 한 번 더. 막힘 표시를 푼다 · 팀 잠금은 'factory' · PLAYBOOK·AGENT_NOW/DID/TEST에 넣음.
+  tests/test_ladderedit.py(가짜 단추). **앱 AI가 실제로 이 도구를 골라 쓰는 것은 확인 전.** 같은 날 '항상 위' 버그(단추를 누르려고 Factory IO를 잠깐 TOPMOST로 올린 사이 화면 붙이기가 앱을 그 뒤에 끼워 둘 다 항상 위가 됨)도 고침 — fioembed `_no_topmost` · fioview `PIN_UNTIL`.
+- **공장이 서면 앱 AI가 스스로 고치고 다시 시작**(같은 날, 사용자: 원료가 가공기 앞에 쌓인 화면 — "공장 난장판인데 계속 돌리는데 일부러 이러는거냐" · "앱ai가 공정을 제대로 돌게 만들어야 하는 건데 자꾸 외부ai가 들어가게" ·
+  "길막히거나 테스트에서 만족 안 되는 event 나오면 곧바로 수정하고 재시작하는 프로세스가 앱ai 자체적으로 시작되게 … 전에는 이 정도는 아니었는데"):
+  **더 나빠진 까닭(내가 한 것)**: ① 보내는 길을 팀 하나로 바꾸면서 앱의 안내(`agent_guide_text` — 다시 시작하라 · 그만 보고 고쳐라)가 `_agent`(AI 한 명)만 봐서 **팀 AI에게는 하나도 안 갔다** ② 오늘 앱을 여러 번 다시 켜 "공장 전체를 맡김"이 6번 끊기고 이어졌다
+  ③ 래더를 그대로 돌리는 프로젝트(intel_twin)는 원래부터 앱이 '공장이 섰다'를 몰랐다(줄 표가 없음 — 설계 프로젝트만 qaItemAuto가 자동으로 고치게 했다).
+  고침: `Api._ladder_steps`(래더에서 단계 레지스터 = MOV 상수 셋 넘게 + = 비교에 쓰이는 D — intel_twin: D100~D1400 구역 단계 + FB 안쪽) · `_ladder_stalls`(0이 아닌 값에 `STALL_SEC` 90초 넘게)
+  → AI가 일하는 중이면 `_ladder_guide`가 도구 답에 "[앱의 안내 — 공정이 섰다]"(보기 → gxw_program find → gxw_ladder_edit → gxw_fio_button reset · gxw_start → expect)를 붙이고 `_blocked`(시험 도구 거절) · `_hopeless`도 이것으로
+  · AI가 쉬고 있으면 aiteam.js `teamStallWatch`(5초마다 `Api.ladder_stall_poll`)가 앱 AI에게 "[앱이 시킴 — 공정이 섰다]"로 시킨다(같은 막힘 3번까지 · `gx_item_auto` "0"이면 안 함 · 직접 위치 보정 중엔 안 함).
+  `agent_guide_text`는 팀원(`_tl.member` → team.agents)에게도 안내를 준다. 할 일 글(agent_project_note)에 찾은 단계 레지스터 목록. tests/test_ladderedit.py.
+  **확인 전**: 실제 공장에서 90초 기준이 정상 대기(하류를 기다리는 구역)를 막힘으로 잘못 보지 않는지 · 앱 AI가 이 안내대로 고치고 Reset하는 고리가 실제로 도는지.
+- **고치고 시험했는데 또 실패하면 곧바로 다음 고리**(같은 날, 사용자: "바닥에 아이템이 떨어지지 않게 하라는 요청을 했으면 … 아이템이 또 떨어지면 원인 분석, 재가동 프로세스로 곧바로 넘어가야 할 거 아니냐 왜 넋놓고 가만히 있냐고"):
+  ① mcp_server: 고치는 도구(`FIX_TOOLS` · gxw_scene_*)가 성공하면 `api._fix_at` → 그 뒤 gxw_watch를 expect/until 없이(시간만 채우는 지켜보기) 부르면 거절 — "이 고침이 맞았으면 일어나야 할 사건으로 확인하라"(missed면 막힘 → reset → 다시).
+  ② aiteam.js `teamUnfinished`: 사용자가 시킨 일이 '아직 안 됨'(결론에 안 됐·일부만·실패 · 또/다시 떨어 · 여전히 · 확인 못 …)으로 끝나면 앱이 곧바로 "[앱이 이어서 n/3]"으로 다시 시킨다(reset → expect로 끊기는 곳 → 고치기 → 다시, 같은 고침 되풀이 금지) — 한 요청에 3번까지, gx_item_auto "0"·직접 위치 보정 중이면 안 함.
+  tests/test_ladderedit.py. **확인 전**: 앱 AI가 실제로 이 고리를 끝까지 도는지 · 보고 글의 '아직 안 됨' 판정이 맞는지(정규식 어림).
+- **이어 하기가 무엇을 잇는지 보이게**(같은 날, 사용자: 시킨 일이 "(이어서) ×8 공장 전체를 맡김"으로만 보인 화면 — "앱 껐다 켰을 때 뭘 이어서 하는지를 제대로 보여줘야 할 거 아니냐"):
+  `_team_pending_save`가 겹친 "(이어서)"·이어 하기 머리말을 떼고 처음 요청만(shown · text) + `resumed`(몇 번 이어 했나) + `last`(끊기기 직전 그 팀원 AI가 한 말 3줄). 묻는 상자는 요청 이름 굵게 · "(앞서 N번 이어 함)" · "끊기기 직전: …",
+  이어서 하면 AI에게 그 말을 "[끊기기 직전 AI가 한 말 — 여기까지 하고 있었다]"로 주고 기록 줄은 "(이어서 N번째) 요청 — 끊기기 직전: …". tests/test_ladderedit.py.
+- **AI 연결이 한도에 걸리면 앱이 스스로 시키지 않는다**(같은 날, 사용자: "You've hit your 5-hour limit"가 수십 줄 쌓인 화면 — "얘 왜이러나"):
+  원인 = `teamStallWatch`가 5초마다 보는데 시킨 일이 한도로 곧바로 실패해 또 시켰고, 선 장치들의 **묶음**을 열쇠로 세어 장치가 하나 더 서면 새 막힘으로 보고 3번 한도가 처음부터였다.
+  고침: aiteam.js `teamLimitCheck`(보고 글의 hit your … limit · usage limit · rate limit · not logged in … → `TEAM.limitUntil` = 'resets 12:40pm'의 시각 또는 30분, 알림·기록 한 줄) · `teamLimited()`면 공정이 섰음 · 아직 안 됨 · 진단만 잇기를 모두 쉼 ·
+  공정이 섰음은 **장치마다** 3번 · 한 번 시킨 뒤 90초는 안 시킴. aiteam.py `Team.LIMIT_RE` → `limit_until` 20분 동안 새 팀원을 안 띄우고 큐의 일은 실패로(사용자가 직접 말하면 한 번은 해 봄). tests/test_aiteam.py.
