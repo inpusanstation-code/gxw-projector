@@ -486,7 +486,8 @@ async function qaAgentTick() {
     toast(r.agent.state === "done" ? "AI가 끝냈습니다 — 보고를 보세요" : r.agent.error || "AI가 멈췄습니다", r.agent.state !== "done", 6000);
     if (typeof fixRefresh === "function") { try { await fixRefresh(); } catch (e) { /* 다음에 */ } }
     if (QA.notes.length && r.agent.state !== "stopped") { QA.typed = true; const n = QA.notes.splice(0); QA.pendingImgs = [...(QA.pendingImgs || []), ...qaNotesTakeImgs()]; qaNotesPaint(); qaAgentAsk(n.join("\n"), n.join(" / ")); }
-    else if (!MANUAL.on && qaAgentDiagOnly(r.agent)) {                     // 진단만 하고 끝냄("○○ 단계가 없습니다")·고친 것 없음 → 앱이 한 번 이어서 시킨다
+    else if (!MANUAL.on && qaAgentDiagOnly(r.agent) && qaAutoBudget()) {
+      qaAutoSpend();                     // 진단만 하고 끝냄("○○ 단계가 없습니다")·고친 것 없음 → 앱이 한 번 이어서 시킨다
       AGENT.pushedFor = AGENT.goal;
       const found = AGENT.lastText.replace(/\s+/g, " ").slice(0, 600);
       qaAgentLine("info", "앱: AI가 찾기만 하고 고치지 않아 이어서 고치게 합니다", Date.now() / 1000);
@@ -544,15 +545,30 @@ document.addEventListener("click", (e) => {
   });
 });
 
+/* 자동으로 띄우는 AI는 한 시간에 몇 번까지(2026-12-06 사용자: "앱이 토큰을 너무 무식하게 많이 먹는다") — 자동 고치기 한 번이 AI 대화 하나(수십 차례 · 차례마다 지침·도구 목록을 다시 읽음)라,
+   아이템·구간마다 3번씩 따로 세던 예전엔 멈춘 곳이 많으면 끝없이 돌았다. 사용자가 직접 시킨 것은 세지 않는다. localStorage gx_auto_hour(기본 4, 0 = 자동 안 함). */
+function qaAutoBudget() {
+  const max = Number(lsGet("gx_auto_hour") ?? 4);
+  const now = Date.now(); QA.autoRuns = (QA.autoRuns || []).filter((t) => now - t < 3600e3);
+  if (QA.autoRuns.length < max) return true;
+  if (!QA.autoCapToast || now - QA.autoCapToast > 600e3) {
+    QA.autoCapToast = now;
+    toast(max ? `자동 고치기는 한 시간에 ${max}번까지만 합니다(토큰 절약) — 더 고치려면 아래 칸에 적어 직접 시키세요` : "자동 고치기가 꺼져 있습니다(gx_auto_hour = 0)", true, 8000);
+  }
+  return false;
+}
+function qaAutoSpend() { (QA.autoRuns ||= []).push(Date.now()); }
 function qaItemAuto(items) {
   if (AGENT.on) return;
   if (!QA.on || !qaItemAutoOn() || QA.busy || Tutor.busy || QA.itemAuto) return;
+  if (!(QA.st?.lines || []).some(qaStalled) && !items.some((x) => x.stuck && !x.done) && !(QA.st?.timing || []).length) return;
   if (!["idle", "applied"].includes(QA.fix.state) || Date.now() - (QA.autoAt || 0) < 20000) return;   // 방금 고쳐 다시 돌렸으면 잠깐 지켜본다
+  if (!qaAutoBudget()) return;
   const stuck = items.filter((x) => x.stuck && !x.done).sort((a, b) => b.secs - a.secs);
   for (const it of stuck) {
     const k = qaItemKey(it), n = (QA.itemTries[k] || []).length;
     if (n >= QA_ITEM_MAX) { if (!(QA.gaveUp ||= {})[k]) { QA.gaveUp[k] = true; toast(`아이템 #${it.id}의 구간은 AI가 ${n}번 고쳐도 풀리지 않았습니다 — 무엇이 보이는지 적어서 다시 시키거나 설비 위치를 확인하세요`, true, 9000); } continue; }
-    QA.itemAuto = true;
+    QA.itemAuto = true; qaAutoSpend();
     qaPickItem(it.id, true).then(() => { if (QA.item === it.id) qaItemSend("", true); else QA.itemAuto = false; });
     return;
   }
@@ -561,7 +577,7 @@ function qaItemAuto(items) {
   for (const f of QA.st?.timing || []) {
     const k = "timing:" + f.dev, n = (QA.itemTries[k] || []).length;
     if (n >= QA_ITEM_MAX) continue;
-    QA.itemAuto = true; QA.itemKey = k;
+    QA.itemAuto = true; QA.itemKey = k; qaAutoSpend();
     qaFixAsk("앱이 기록에서 헛도는 설비를 찾았다(줄은 멈추지 않았지만 부품과 어긋나게 움직인다):\n" + (QA.st.timing || []).map((x) => "- " + x.text).join("\n")
       + "\n이 설비가 움직이는 때를 부품이 실제로 와 있을 때로 고쳐라(그 단계의 until을 부품을 보는 센서로, 집기 전에 기다리는 단계, 집은 뒤 '집힌 것 있음'을 기다리기). 기록에서 센서가 켜지는 때를 확인하고 고칠 것."
       + qaItemTriesText(k), `자동 · 헛도는 설비 · ${(f.name || f.dev).split(" | ").pop()}`);
@@ -572,7 +588,7 @@ function qaItemAuto(items) {
   for (const l of (QA.st?.lines || []).filter(qaStalled).sort((a, b) => b.secs - a.secs)) {
     const k = `line:${l.name}:${l.k}`, n = (QA.itemTries[k] || []).length;
     if (n >= QA_ITEM_MAX) continue;
-    QA.itemAuto = true; QA.itemKey = k;
+    QA.itemAuto = true; QA.itemKey = k; qaAutoSpend();
     qaFixAsk(qaProblem(l) + "\n앱이 이 줄이 멈춘 것을 알아채고 스스로 묻는다. 목표는 부품이 흐름대로 끝까지 가는 것 — 고침 없이 끝내지 말 것." + qaItemTriesText(k), `자동 · 멈춘 줄 · ${l.name} ${l.k}/${l.n}단계`);
     return;
   }

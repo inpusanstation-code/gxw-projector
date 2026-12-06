@@ -39,7 +39,7 @@ PLAYBOOK = """너는 GXW Projector 앱에 연결된 QA 기술자다. 앱의 도�
 흐르기만 하는 컨베이어는 cont_outs(연속 투입 때 늘 돎), 연속 투입은 켜 두고(feed_cont), 긴 줄은 gxw_split_line으로 설비·구역마다 나눈다.
 설비는 목적이 정해져 있다(집게 = 부품을 받침에 옮겨 실음 · 위치 결정기/클램프 = 부품을 바로 세워 붙잡음 · 푸셔 = 골라 밀어냄 · 멈춤 날 = 줄 세움 · 리프트 = 층 옮김) — 흐름은 그 목적대로 잇는다:
 받침(팔레트)은 제품 하나에 한 장 — 제품이 집는 자리에 닿기 전에 놓는 자리에 와 있게 미리 부르되(아래 [운반구]) 받침 Emitter를 늘·대기 중에 켜 두지 않는다, 집게는 집는 자리·놓는 자리 센서가 둘 다 켜져야 시작하고, 잡기는 Item detected로, 클램프는 Clamped로 넘어간다.
-gxw_design_get의 unit_roles(설비마다 목적·순서·곁의 센서)를 보고 설계 단계를 그 순서대로 맞춘다. 분류 설비(푸셔·팝업 휠·체인 트랜스퍼·피벗 암)는 기준이 없으면 앱이 정한 임의 기준(비전 색 · 높이(라이트 커튼) · RFID 번호 짝/홀)으로 나누고, RFID 리더는 물품이 서면 일련번호를 읽는다(Command 1 → Execute) — 사용자가 기준을 말하면 그것으로 바꾼다. 가공기는 원료가 입구에 오면 Start를 가공이 끝날 때까지 붙잡는다. 엘리베이터·팔레타이저·3축(아날로그) 집게는 앱 표준이 없다 — gxw_units의 할 일과 설명서대로 짠다. 조립 스테이션(같은 이름의 집게 + 클램프 + 자리 센서)은 받는 부품을 맞춰 붙잡고 → 얹을 부품이 다 올 때까지 기다려 붙잡고 → 집힌 것을 확인해 얹고 → 풀어 내보낸다 — 한 줄이 맡는다(gxw_station, 어기면 apply). gxw_design_get의 continuity(끊김 점검)에 남은 것이 있으면 그것부터. 멈춤을 남겨 두면 보고에 그 이유(공정/병목)를 적는다.
+gxw_design_get {roles: true}의 unit_roles(설비마다 목적·순서·곁의 센서)를 보고 설계 단계를 그 순서대로 맞춘다. 분류 설비(푸셔·팝업 휠·체인 트랜스퍼·피벗 암)는 기준이 없으면 앱이 정한 임의 기준(비전 색 · 높이(라이트 커튼) · RFID 번호 짝/홀)으로 나누고, RFID 리더는 물품이 서면 일련번호를 읽는다(Command 1 → Execute) — 사용자가 기준을 말하면 그것으로 바꾼다. 가공기는 원료가 입구에 오면 Start를 가공이 끝날 때까지 붙잡는다. 엘리베이터·팔레타이저·3축(아날로그) 집게는 앱 표준이 없다 — gxw_units의 할 일과 설명서대로 짠다. 조립 스테이션(같은 이름의 집게 + 클램프 + 자리 센서)은 받는 부품을 맞춰 붙잡고 → 얹을 부품이 다 올 때까지 기다려 붙잡고 → 집힌 것을 확인해 얹고 → 풀어 내보낸다 — 한 줄이 맡는다(gxw_station, 어기면 apply). gxw_design_get의 continuity(끊김 점검)에 남은 것이 있으면 그것부터. 멈춤을 남겨 두면 보고에 그 이유(공정/병목)를 적는다.
 
 [일하는 순서]
 1. gxw_status · gxw_flow_state · gxw_design_get으로 지금 상태와 설계를 읽는다. 연결이 안 돼 있으면 gxw_connect(role tcp_client).
@@ -318,6 +318,86 @@ gxw_design_get의 unit_roles(설비마다 목적·순서·곁의 센서)를 보�
 """
 
 
+# ---- 지침 줄이기(설정 agent_lean, 기본 켬) ------------------------------------------------------
+# PLAYBOOK이 3만 8천 자(≈ 토큰 수와 비슷)라 요청 하나마다 통째로 들어갔다. 특수 상황의 절(고장 대체 공정 · 검증된 판을 고칠지)은
+# 머리 줄만 남기고 전문은 gxw_guide {topic}으로, '확인된 사실'은 항목마다 첫머리만 남긴 차례로 둔다(무엇이 있는지는 AI가 안다).
+GUIDE_FULL = {"proven": "[잘 돌던 것을 고칠까", "failover": "[고장 때의 대체 공정", "failover_app": "[고장 대체 공정 — 앱의 절차", "facts": "[실제 공장에서 확인된 사실"}
+GUIDE_INDEX = {"facts"}
+
+
+def _sections(text: str) -> dict:
+    """{주제: (시작 줄, 끝 줄)} — 절은 '['로 시작하는 줄부터 다음 '['로 시작하는 줄 앞까지"""
+    lines = text.split("\n")
+    heads = [i for i, l in enumerate(lines) if l.lstrip().startswith("[")]
+    out = {}
+    for key, head in GUIDE_FULL.items():
+        for n, i in enumerate(heads):
+            if lines[i].startswith(head):
+                out[key] = (i, heads[n + 1] if n + 1 < len(heads) else len(lines))
+                break
+    return out
+
+
+def _index_line(l: str) -> str:
+    t = l[2:].strip()
+    for m in (" → ", " — ", ": ", " = "):
+        j = t.find(m)
+        if 12 <= j <= 90:
+            return "- " + t[:j]
+    return "- " + t[:80] + ("…" if len(t) > 80 else "")
+
+
+def lean_playbook(text: str = PLAYBOOK) -> str:
+    lines = text.split("\n")
+    secs = sorted(_sections(text).items(), key=lambda kv: -kv[1][0])
+    for key, (a, b) in secs:
+        head = lines[a]
+        title = head[:head.index("]") + 1] if "]" in head else head[:60]
+        if key in GUIDE_INDEX:
+            body = [_index_line(l) for l in lines[a + 1:b] if l.startswith("- ")]
+            new = [f"{title} — 항목의 첫머리만. 그 설비·상황을 다루기 전에 gxw_guide {{topic: \"{key}\"}}로 전문을 볼 것.", *body, ""]
+        else:
+            new = [f"{title} — 이 상황이면 먼저 gxw_guide {{topic: \"{key}\"}}로 전문을 볼 것.", ""]
+        lines[a:b] = new
+    return "\n".join(lines)
+
+
+def guide(topic: str = "") -> dict:
+    lines, secs = PLAYBOOK.split("\n"), _sections(PLAYBOOK)
+    if topic not in secs:
+        return {"topics": {k: lines[a][:80] for k, (a, b) in secs.items()}, "note": "topic에 이 열쇠 가운데 하나를 준다"}
+    a, b = secs[topic]
+    return {"topic": topic, "text": "\n".join(lines[a:b]).strip()}
+
+
+def add_usage(agent, u: dict | None):
+    if not u:
+        return
+    tot = getattr(agent, "usage", None) or {"in": 0, "cache_read": 0, "cache_write": 0, "out": 0, "turns": 0}
+    for k in ("in", "cache_read", "cache_write", "out"):
+        tot[k] = tot.get(k, 0) + int(u.get(k) or 0)
+    tot["turns"] = tot.get("turns", 0) + 1
+    agent.usage = tot
+
+
+def usage_text(u: dict | None, cost: float | None = None) -> str:
+    """끝난 뒤 기록에 한 줄 — 사용자가 요청 하나에 토큰이 얼마나 들었는지 보게"""
+    if not u:
+        return "토큰 사용량: 알 수 없음"
+    total = u.get("in", 0) + u.get("cache_read", 0) + u.get("cache_write", 0)
+    s = (f"토큰 사용량: 읽은 것 {total:,} (그 가운데 캐시에서 {u.get('cache_read', 0):,} · 새로 캐시 {u.get('cache_write', 0):,}) · "
+         f"쓴 것 {u.get('out', 0):,}" + (f" · 차례 {u['turns']}" if u.get("turns") else ""))
+    return s + (f" · 약 ${cost:.2f}" if cost else "")
+
+
+def playbook(api=None) -> str:
+    try:
+        lean = bool(api._settings.get().get("agent_lean", True)) if api is not None else True
+    except Exception:  # noqa: BLE001
+        lean = True
+    return lean_playbook() if lean else PLAYBOOK
+
+
 class Agent(threading.Thread):
     """state: starting | running | done | failed | stopped.  log[{t, kind say|tool|result|error|info, text}]"""
 
@@ -328,6 +408,7 @@ class Agent(threading.Thread):
         self.mode, self.history = mode, history       # ask = 사용자가 QA 칸에 적은 요청 하나만 / full = 공장 전체를 끝까지
         self.state, self.log, self.summary, self.error = "starting", [], "", ""
         self.model = ""                                       # 실제로 답하는 모델(도구가 첫 줄에 알려 준다)
+        self.usage = None                                     # 끝 줄(result)의 토큰 사용량
         self.t0, self.calls, self.proc = time.time(), 0, None
         self._stop_ev = threading.Event()
         self._started_mcp = False
@@ -335,7 +416,7 @@ class Agent(threading.Thread):
     # ---- 화면이 묻는 것
     def view(self, since: int = 0) -> dict:
         return {"state": self.state, "sec": round(time.time() - self.t0), "calls": self.calls, "summary": self.summary, "error": self.error,
-                "n": len(self.log), "log": self.log[int(since or 0):], "model": self.model}
+                "n": len(self.log), "log": self.log[int(since or 0):], "model": self.model, "usage": getattr(self, "usage", None)}
 
     def halt(self):
         """[멈추기] — **프로세스 나무째** 끝내고 곧바로 '멈춤'으로(사용자: "직접 위치 보정 하려고 멈추기 해도 'AI가 공장을 붙잡고 있습니다'").
@@ -403,7 +484,7 @@ class Agent(threading.Thread):
             url = mcp.url + (f"?member={quote(self.member)}" if getattr(self, "member", "") else "")
             cfg.write_text(json.dumps({"mcpServers": {SERVER: {"type": "http", "url": url, "headers": {"Authorization": f"Bearer {mcp.token}"}}}}), encoding="utf-8")
             book = Path(work) / "playbook.txt"
-            book.write_text(PLAYBOOK + (getattr(self, "role", "") or ""), encoding="utf-8")
+            book.write_text(playbook(api) + (getattr(self, "role", "") or ""), encoding="utf-8")
             model = (api._settings.get().get("cli_model") or "").strip()
             cmd = [exe, "-p", "--output-format", "stream-json", "--verbose", "--mcp-config", str(cfg), "--strict-mcp-config",
                    "--allowedTools", f"mcp__{SERVER}", "--tools", "", "--no-session-persistence", "--system-prompt-file", str(book)]
@@ -483,3 +564,9 @@ class Agent(threading.Thread):
             if ev.get("is_error"):
                 self.error = self.summary[:400] or "AI가 오류로 끝났습니다"
             self._add("result", self.summary or "(끝 — 보고 글 없음)")
+            u = ev.get("usage") or {}
+            if u:
+                self.usage = {"in": int(u.get("input_tokens") or 0), "cache_read": int(u.get("cache_read_input_tokens") or 0),
+                              "cache_write": int(u.get("cache_creation_input_tokens") or 0), "out": int(u.get("output_tokens") or 0),
+                              "turns": int(ev.get("num_turns") or 0)}
+                self._add("info", usage_text(self.usage, ev.get("total_cost_usd")))

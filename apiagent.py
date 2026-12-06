@@ -25,12 +25,15 @@ import qaagent
 
 MAX_TURNS = 120
 KEEP_IMAGES = 2
+KEEP_RESULTS, OLD_RESULT_CAP = 6, 1500     # 마지막 6번의 도구 답만 전문, 그 앞은 앞부분 1500자만(대화가 길어질수록 매 차례 다시 들어가던 것)
 
 
-def tool_specs(tools) -> list[dict]:
-    """mcp_server.TOOLS → [{name, description, schema}]"""
+def tool_specs(tools, lean: bool = False) -> list[dict]:
+    """mcp_server.TOOLS → [{name, description, schema}] — lean이면 설명은 앞부분만(전문은 gxw_guide)"""
+    import mcp_server
     out = []
     for name, lvl, desc, schema in tools:
+        desc = mcp_server.short_desc(desc) if lean else desc
         sc = json.loads(json.dumps(schema or {"type": "object", "properties": {}}))
         sc.setdefault("type", "object")
         sc.setdefault("properties", {})
@@ -56,7 +59,7 @@ class Wire:
     """공급자별 요청 모양. send(system, msgs, tools) → (말, [ {id, name, args} ], 끝났나)"""
 
     def __init__(self, cfg: dict):
-        self.cfg, self.p = cfg, cfg.get("provider", "ollama")
+        self.cfg, self.p, self.usage = cfg, cfg.get("provider", "ollama"), None
         if self.p not in ("anthropic", "openai", "openrouter", "gemini", "ollama"):
             raise llm.LLMError("자율 QA를 API로 돌리려면 설정 → AI 연결에서 Claude API · OpenAI 호환 · Gemini · OpenRouter · Ollama 가운데 하나를 고르세요")
 
@@ -110,6 +113,28 @@ class Wire:
             if has:
                 seen += 1
 
+    @staticmethod
+    def thin_results(msgs, keep=KEEP_RESULTS, cap=OLD_RESULT_CAP):
+        """오래된 도구 답의 글을 줄인다 — Claude 형식(tool_result 블록)과 OpenAI 형식(role tool) 둘 다"""
+        seen = 0
+        cut = lambda t: t if len(t) <= cap else t[:cap] + f"\n…[앞 차례의 답이라 {len(t) - cap}자를 줄였다 — 필요하면 그 도구를 다시 부를 것]"   # noqa: E731
+        for m in reversed(msgs):
+            if m.get("role") == "tool":
+                seen += 1
+                if seen > keep and isinstance(m.get("content"), str):
+                    m["content"] = cut(m["content"])
+                continue
+            c = m.get("content")
+            if m.get("role") != "user" or not isinstance(c, list):
+                continue
+            for b in c:
+                if isinstance(b, dict) and b.get("type") == "tool_result":
+                    seen += 1
+                    if seen > keep and isinstance(b.get("content"), list):
+                        for x in b["content"]:
+                            if x.get("type") == "text":
+                                x["text"] = cut(str(x.get("text") or ""))
+
     # ---- 보내기
     def send(self, system, msgs, tools, timeout=300):
         return self._anthropic(system, msgs, tools, timeout) if self.p == "anthropic" else self._openai(system, msgs, tools, timeout)
@@ -118,17 +143,43 @@ class Wire:
         key = self.cfg.get("anthropic_key")
         if not key:
             raise llm.LLMError("설정에서 Anthropic API 키를 입력하세요.")
-        body = {"model": self.cfg.get("anthropic_model"), "max_tokens": 16000, "system": system, "messages": msgs,
-                "tools": [{"name": t["name"], "description": t["description"], "input_schema": t["schema"]} for t in tools]}
+        # 프롬프트 캐시: 지침·도구 목록(수만 토큰)은 차례마다 같다 → 캐시해 두면 다시 읽을 때 값의 10분의 1.
+        # 대화의 마지막 블록에도 표시해 앞 차례까지를 이어서 캐시한다(표시는 많아야 4곳).
+        tl = [{"name": t["name"], "description": t["description"], "input_schema": t["schema"]} for t in tools]
+        if tl:
+            tl[-1] = {**tl[-1], "cache_control": {"type": "ephemeral"}}
+        body = {"model": self.cfg.get("anthropic_model"), "max_tokens": 16000,
+                "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+                "messages": self._cache_tail(msgs), "tools": tl}
         r = requests.post(llm.ANTHROPIC_URL + "/messages", json=body, timeout=timeout,
                           headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
         llm._busy(r, "Claude API")
         if r.status_code >= 400:
             raise llm.LLMError(f"Claude API 오류 {r.status_code}: {r.text[:300]}")
         d = r.json()
+        u = d.get("usage") or {}
+        self.usage = {"in": int(u.get("input_tokens") or 0), "cache_read": int(u.get("cache_read_input_tokens") or 0),
+                      "cache_write": int(u.get("cache_creation_input_tokens") or 0), "out": int(u.get("output_tokens") or 0)}
         text = "".join(b.get("text", "") for b in d.get("content") or [] if b.get("type") == "text")
         calls = [{"id": b["id"], "name": b["name"], "args": b.get("input") or {}} for b in d.get("content") or [] if b.get("type") == "tool_use"]
         return text, calls, {"role": "assistant", "content": d.get("content") or []}, not calls
+
+    @staticmethod
+    def _cache_tail(msgs):
+        """보낼 사본 — 마지막 메시지의 마지막 블록에 cache_control(원래 대화는 건드리지 않음)"""
+        if not msgs:
+            return msgs
+        out = list(msgs)
+        last = dict(out[-1])
+        c = last.get("content")
+        if isinstance(c, str):
+            c = [{"type": "text", "text": c}]
+        if isinstance(c, list) and c and isinstance(c[-1], dict):
+            c = list(c)
+            c[-1] = {**c[-1], "cache_control": {"type": "ephemeral"}}
+            last["content"] = c
+            out[-1] = last
+        return out
 
     def _endpoint(self):
         p, c = self.p, self.cfg
@@ -159,6 +210,9 @@ class Wire:
         d = r.json()
         if d.get("error"):
             raise llm.LLMError(f"{self.p}: {str(d['error'])[:300]}")
+        u = d.get("usage") or {}
+        self.usage = {"in": int(u.get("prompt_tokens") or 0), "cache_read": int((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0),
+                      "cache_write": 0, "out": int(u.get("completion_tokens") or 0)}
         m = ((d.get("choices") or [{}])[0].get("message")) or {}
         calls = []
         for tc in m.get("tool_calls") or []:
@@ -184,7 +238,7 @@ class Agent(threading.Thread):
         self.api, self.goal, self.minutes = api, (goal or "").strip(), float(minutes)
         self.mode, self.history = mode, history
         self.state, self.log, self.summary, self.error = "starting", [], "", ""
-        self.t0, self.calls = time.time(), 0
+        self.t0, self.calls, self.usage = time.time(), 0, None
         self._stop_ev = threading.Event()
         self.wire = wire
         try:                                                  # 이번에 답하는 모델(설정에서 고른 이름 그대로 — API는 그 이름으로 부른다)
@@ -209,7 +263,7 @@ class Agent(threading.Thread):
         try:
             self.wire = self.wire or Wire(api._llm().cfg)
             ov_on(mcp)
-            tools = tool_specs(mcp_server.TOOLS)
+            tools = tool_specs(mcp_server.TOOLS, lean=mcp.lean() if hasattr(mcp, "lean") else True)
             msgs = [self.wire.user(self._task())]
             self.state = "running"
             self._add("info", f"AI({self.wire.p})가 공장을 붙잡았습니다 — 도구를 부르는 대로 여기에 적힙니다")
@@ -224,13 +278,16 @@ class Agent(threading.Thread):
                     self.state = "stopped"
                     return
                 Wire.thin_images(msgs)
-                text, calls, raw, done = self.wire.send(qaagent.PLAYBOOK + (self.role or ""), msgs, tools)
+                Wire.thin_results(msgs)
+                text, calls, raw, done = self.wire.send(qaagent.playbook(api) + (self.role or ""), msgs, tools)
+                qaagent.add_usage(self, getattr(self.wire, "usage", None))
                 msgs.append(self.wire.assistant(raw))
                 if text.strip() and not done:                # 끝 말은 아래 'result'로 한 번만(같은 글이 AI·보고로 두 번 보이던 것)
                     self._add("say", text.strip())
                 if done:
                     self.summary = text.strip()
                     self._add("result", self.summary or "(끝 — 보고 글 없음)")
+                    self._add("info", qaagent.usage_text(self.usage))
                     if not self._stop_ev.is_set():
                         self.state = "done"
                     return

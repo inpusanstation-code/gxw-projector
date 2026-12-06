@@ -132,7 +132,32 @@ TOOLS += [(n, lvl, d, _obj(props, req)) for n, lvl, d, props, req in agenttools.
 # AI 팀 모드(aiteam.py) — 일판 · 자리 잠금 · 팀원끼리 말하기. 팀이 꺼져 있으면 거절된다. 누가 부르는지는 MCP 주소의 ?member=이름
 import aiteam          # noqa: E402
 TOOLS += [(n, lvl, d, _obj(props, req)) for n, lvl, d, props, req in aiteam.TEAM_TOOLS]
+TOOLS += [("gxw_guide", "read", "줄여 보낸 것의 전문: tool = 도구 이름 → 그 도구의 설명 전부와 입력 틀 / topic = 지침 주제(이름 없이 부르면 목록) → 그 절 전문. "
+            "도구 설명 끝에 '(자세히: gxw_guide)'가 붙어 있으면 처음 쓰기 전에 한 번 볼 것.",
+            _obj({"tool": {"type": "string"}, "topic": {"type": "string"}}))]
 TOOL_LEVEL = {name: lvl for name, lvl, _, _ in TOOLS}
+
+# ---- 토큰 줄이기(설정 agent_lean, 기본 켬) — 2026-12-06 사용자: "앱이 토큰을 너무 무식하게 많이 먹는다"
+# 도구 98개의 설명·입력 틀만 약 6만 자(한국어는 거의 글자당 1토큰)였고, AI가 부르는 대화마다 통째로 다시 들어갔다.
+# 목록에는 설명의 앞부분만 보내고 전문은 gxw_guide로. 도구 답은 들여쓰기 없는 JSON + 길이 한도.
+DESC_CAP = 300
+RESULT_MAX = 16000
+
+
+def short_desc(d: str, cap: int = DESC_CAP) -> str:
+    d = str(d or "")
+    if len(d) <= cap:
+        return d
+    cut = max(d.rfind(m, 0, cap) for m in (". ", " — ", "다. ", ". \n", " · "))
+    cut = cut if cut > cap // 3 else cap
+    return d[:cut].rstrip(" —·.") + " … (자세히: gxw_guide)"
+
+
+def fit_result(text: str, limit: int = RESULT_MAX) -> str:
+    if len(text) <= limit:
+        return text
+    return (text[:limit] + f"\n…[답이 길어 {len(text) - limit}자를 잘랐다 — 필요한 부분만 다시 물을 것"
+            "(find · near · at · path · line 같은 좁히는 인자를 쓰면 된다)]")
 
 
 class ToolError(Exception):
@@ -171,6 +196,16 @@ class Control(agenttools.AgentTools):
             raise ToolError("열린 프로젝트가 없습니다 — gxw_open_project로 먼저 여세요 (gxw_probe가 최근 파일을 알려 줍니다)")
 
     # ---- 보기
+    def gxw_guide(self, a):
+        import qaagent
+        name, topic = str(a.get("tool") or "").strip(), str(a.get("topic") or "").strip()
+        if name:
+            t = next((t for t in TOOLS if t[0] == name), None)
+            if not t:
+                raise ToolError(f"없는 도구: {name}")
+            return {"tool": name, "level": t[1], "description": t[2], "input": t[3]}
+        return qaagent.guide(topic)
+
     def gxw_status(self, a):
         api = self.api
         out = {"ai_level": api._settings.get().get("mcp_level", "off"), "project": None}
@@ -725,6 +760,12 @@ class McpServer:
     def override_users(self) -> int:
         return self._ov_n
 
+    def lean(self) -> bool:
+        try:
+            return bool(self.api._settings.get().get("agent_lean", True))
+        except Exception:  # noqa: BLE001
+            return True
+
     def handle(self, msg, member: str = ""):
         if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
             return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "invalid request"}}
@@ -739,7 +780,9 @@ class McpServer:
         if method == "ping":
             return ok({})
         if method == "tools/list":
-            return ok({"tools": [{"name": n, "description": f"[{LEVEL_KO[lvl]}] {d}", "inputSchema": schema} for n, lvl, d, schema in TOOLS]})
+            lean = self.lean()
+            return ok({"tools": [{"name": n, "description": f"[{LEVEL_KO[lvl]}] {short_desc(d) if lean else d}", "inputSchema": schema}
+                                 for n, lvl, d, schema in TOOLS]})
         if method == "tools/call":
             return ok(self.call(params.get("name"), params.get("arguments") or {}, member))
         return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}
@@ -862,7 +905,11 @@ class McpServer:
                 data, mime = result["_image"]
                 return {"content": [{"type": "image", "data": base64.b64encode(data).decode(), "mimeType": mime},
                                     {"type": "text", "text": str(result.get("text") or "") + note}], "isError": False}
-            text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, indent=1)
+            if self.lean():
+                text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+                text = fit_result(text)
+            else:
+                text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, indent=1)
             return {"content": [{"type": "text", "text": text + note}], "isError": False}
         except ToolError as e:
             entry["error"] = str(e)

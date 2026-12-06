@@ -1065,6 +1065,16 @@
   화면: QA 입력칸 위 상태 줄 [AI 팀](`gx_team_on`)·⚙ 팀 구성 창 → 팀원 카드 · 팀 기록(누가 → 누구) · 받는 사람 `#teamTo`, 켜져 있으면 qaSend가 팀에게. tests/test_aiteam.py(가짜 AI).
   **실제 AI(구독·API 키)로 팀을 돌려 본 것은 확인 전**(이 PC의 앱·공장은 다른 세션이 시험 중이라 안 건드림 — 미리보기는 가짜 api로 화면만 봄).
 
+- **토큰 줄이기(2026-12-06, 설정 `agent_lean` 기본 켬)** — 사용자: "앱이 토큰을 너무 무식하게 많이 먹는다 그에비해 앱의 퍼포먼스가 너무 저조하다".
+  잰 것: AI 요청 하나마다 들어가는 고정분 = 지침 PLAYBOOK 3만 8천 자 + 도구 98개 설명·입력 틀 6만 1천 자(한국어는 거의 글자당 1토큰), 그 위에 도구 답(설계 전체 JSON을 들여쓰기해서 · unit_roles 1만 2천 자 · 길이 한도 없음)이 차례마다 쌓이고,
+  QA의 '멈추면 AI가 자동으로'가 구간마다 3번씩 따로 세어 사실상 끝없이 AI 대화를 새로 띄웠다. API 키 길(apiagent)은 프롬프트 캐시도 없었다.
+  고친 것: ① `mcp_server.short_desc` — 도구 목록에는 설명 앞부분(300자)만, 전문은 새 도구 **gxw_guide {tool}** ② `qaagent.lean_playbook`·`guide` — 특수 상황 절(검증된 판 고치기 · 고장 대체 공정 둘)은 머리 줄만,
+  '확인된 사실'은 항목 첫머리 차례만 남기고 전문은 **gxw_guide {topic}**(proven · failover · failover_app · facts) ③ 도구 답은 들여쓰기 없는 JSON + 1만 6천 자 한도(`fit_result` — 좁히는 인자로 다시 물으라고)
+  ④ gxw_design_get: text(단계 목록과 같은 내용)·unit_roles는 물을 때만(`text`·`roles`), `path`로 그 줄만 ⑤ apiagent: Claude API에 `cache_control`(지침 · 도구 목록 끝 · 대화 끝) · 마지막 6번 말고는 도구 답을 1500자로 줄임(`thin_results`)
+  ⑥ 화면 찍기 기본 폭 1280 → 1024 ⑦ 자동으로 띄우는 AI는 한 시간에 4번까지(`qaAutoBudget`, localStorage `gx_auto_hour`, 0 = 안 함 — 사용자가 직접 시킨 것은 안 셈) ⑧ 끝날 때 기록에 토큰 사용량 한 줄(`usage_text` — CLI의 result 줄 usage·total_cost_usd / API 응답의 usage).
+  고정분 9만 9천 → 7만 7천 자. **실제 AI로 돌려 품질이 떨어지지 않는지(gxw_guide를 제때 부르는지)는 PC에서 확인 전** — 떨어지면 설정 `agent_lean`을 false로 두면 예전 그대로. tests/test_lean.py.
+  CLI-Anything(HKUDS)은 GUI 앱의 소스에서 Click CLI를 만들어 주는 생성기다 — 이 앱은 이미 AI용 창구(MCP 도구)가 있어 바꿔 얻는 것이 적다고 판단했다(사용자에게 설명함).
+
 ## 구조 (스타터 키트에서 시작)
 - `app.py` — pywebview 창과 `Api`(화면이 부르는 파이썬). 화면 호출은 `_js()` 줄로만.
 - `llm.py` — AI 연결(Gemini / Ollama / Claude / OpenRouter / OpenAI 호환), 붐빔 재시도, JSON 수리, 스트리밍, 이어 묻기 history.

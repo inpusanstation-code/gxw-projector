@@ -24,7 +24,11 @@ AGENT_TOOLS = [
      "답: 찾을 것마다 맞는 설비(종류·이름·장치·자리)와 래더 회로(스텝·설명문), 그리고 바로 쓸 수 있는 link 예시. 끝 보고를 쓰기 전에 부를 것.",
      {"queries": {"type": "array", "items": {"type": "string"}, "maxItems": 20}}, ("queries",)),
     ("gxw_flow_state", "read", "공정의 지금 상태: 운전 중인가, 줄마다 몇 단계(k/n)·단계 이름·무엇을 기다리는가·그 단계에 머문 초·끝까지 간 횟수. 공장이 끝까지 도는지는 '끝까지 간 횟수'가 느는 것으로 본다.", {}, ()),
-    ("gxw_design_get", "read", "이 프로젝트의 공정 설계: 글(text)과 단계 목록(path = 고칠 때 쓰는 자리 'steps.23' · 'lines.0.steps.2', name, outs, sets, until). 래더는 이 설계에서 규칙으로 만들어진다 — 래더를 직접 고치지 말고 설계를 고칠 것.", {}, ()),
+    ("gxw_design_get", "read", "이 프로젝트의 공정 설계: 단계 목록(path = 고칠 때 쓰는 자리 'steps.23' · 'lines.0.steps.2', name, outs, sets, until). 래더는 이 설계에서 규칙으로 만들어진다 — 래더를 직접 고치지 말고 설계를 고칠 것. "
+     "큰 설계는 길다 — 고칠 곳만 보려면 path(앞부분 'top' · 'steps' · 'lines.3' · 'stackers.0')를 준다. "
+     "text = 설계를 사람 글로도, roles = 설비마다 목적·표준 순서(unit_roles).",
+     {"path": {"type": "string", "description": "이 자리로 시작하는 것만 — 'lines.3' · 'steps' · 'stackers' · 'top'"},
+      "text": {"type": "boolean", "default": False}, "roles": {"type": "boolean", "default": False}}, ()),
     ("gxw_layout", "read", "설비 배치: 설비마다 번호·종류(prefab)·자리(x, z 미터)·높이·향하는 쪽(fx, fz)·동작 방식·태그(장치·이름·원래 뜻 role). near(장치 이름) 또는 at([x, z] 미터)와 radius(미터)를 주면 그 곁의 것만 — "
      "그때는 태그 없는 설비(가이드 Aligner·틀·FreeRoller …)도 나온다(부품이 비뚤어지거나 떨어지는 곳을 볼 때).",
      {"near": {"type": "string"}, "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "radius": {"type": "number", "default": 3}}, ()),
@@ -35,7 +39,7 @@ AGENT_TOOLS = [
     ("gxw_screenshot", "read", "Factory IO 화면을 한 장 찍어 그림으로 돌려준다. camera(저장된 카메라 번호)를 주면 그 카메라로 바꾼 뒤 찍는다. near(장치 이름)를 주면 그 설비에 가장 가까운 위 카메라로. "
      "crop([x0, y0, x1, y1] 0~1)을 주면 화면의 그 부분만 크게(작은 것 — 부품이 돌아갔는지·가이드 끝과 입구 틀 — 을 볼 때). "
      "설비가 실제로 어디에 있고 부품이 어디에 서 있는지는 이것으로 확인할 것(짐작 금지). 다른 것(앱의 따라가기·사용자)이 카메라를 바꿀 수 있으니 찍을 때마다 camera를 줄 것.",
-     {"camera": {"type": "integer"}, "near": {"type": "string"}, "width": {"type": "integer", "default": 1280},
+     {"camera": {"type": "integer"}, "near": {"type": "string"}, "width": {"type": "integer", "default": 1024},
       "crop": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}}, ()),
     ("gxw_try", "control", "손으로 해 보기: PLC를 STOP에 두고 steps[{device, value, seconds}]를 **차례로 켜 둔 채**(앞 것을 풀지 않고) 진행하며, 차례마다 바뀐 센서(되돌림 신호·Detected·Clamped …)를 돌려준다. "
      "집게·클램프·크레인처럼 여러 출력을 순서대로 맞춰야 하는 설비의 올바른 순서를 찾을 때 — 한 차례에서 기대한 신호가 안 오면 그 차례에서 멈추고 무엇이 안 왔는지 알려 준다(expect). "
@@ -147,7 +151,7 @@ AGENT_TOOLS = [
      "at = 창 안의 자리 [0~1, 0~1](기본 가운데). 하는 동안(0.5초쯤) 사용자의 마우스 커서가 Factory IO 창으로 갔다 돌아온다 — 꼭 필요할 때만, 한 번에 조금씩. "
      "앱의 '아이템 따라가기'나 gxw_screenshot의 camera는 저장된 카메라로 다시 바꾸므로, 이렇게 맞춘 구도는 그 전까지만 남는다.",
      {"kind": {"type": "string", "enum": ["rotate", "pan", "zoom"]}, "dx": {"type": "integer", "default": 0}, "dy": {"type": "integer", "default": 0},
-      "wheel": {"type": "integer", "default": 0}, "at": {"type": "array", "items": {"type": "number"}}, "width": {"type": "integer", "default": 1280}}, ()),
+      "wheel": {"type": "integer", "default": 0}, "at": {"type": "array", "items": {"type": "number"}}, "width": {"type": "integer", "default": 1024}}, ()),
     ("gxw_ladder_opt", "control", "래더 최적화(ladopt.py) — 일하는 래더는 그대로 두고, 동작이 같은 더 짧은 판(회로 설명문 유지)을 계산한다: 크기(전·후 스텝)와 시뮬레이터로 같은 동작인지 확인한 결과. "
      "try=true면 그 최적화 판을 PLC에 넣어 돌려 본다(장치 값·RUN·연결 그대로, 편집본·설계는 안 바뀜), try=false면 원래 판으로 돌아간다. 사용자가 저장할 때 옵션으로 쓰는 것이다 — 설계를 고칠 때는 원래 판에서.",
      {"try": {"type": "boolean"}}, ()),
@@ -583,11 +587,30 @@ class AgentTools:
         try:                                         # 끊김 점검(flowrules — 공정·병목 말고 이유 없이 서는 곳) — PLAYBOOK의 기본 원칙
             import flowrules
             c = flowrules.check(spec, self._lay())
-            out["unit_roles"] = flowrules.roles_text(self._lay())[:12000]          # 설비의 목적·표준 순서(이 장면의 장치 이름으로)
+            if a.get("roles"):                       # 1만 2천 자까지 — 물을 때만(토큰 줄이기)
+                out["unit_roles"] = flowrules.roles_text(self._lay())[:12000]          # 설비의 목적·표준 순서(이 장면의 장치 이름으로)
             out["continuity"] = {"issues": [i["text"] for i in c["issues"]], "stops": c["stops"],
                                  "fix": "AI 없이 고칠 것: feed_cont true + stops를 cont_outs에(gxw_design_apply) · 긴 줄은 gxw_split_line"} if c["issues"] else {"issues": []}
         except Exception:  # noqa: BLE001
             pass
+        if not a.get("text") and getattr(self.api, "_mcp", None) is not None and self.api._mcp.lean():
+            out.pop("text", None)                    # 단계 목록과 같은 내용 — 물을 때만
+        want = str(a.get("path") or "").strip().strip(".")
+        if want:                                     # 그 자리만(큰 설계를 통째로 받지 않게)
+            keep = {"scene": out["scene"], "path": want}
+            for k in ("continuity", "unit_roles", "text"):
+                if k in out:
+                    keep[k] = out[k]
+            if want == "top":
+                keep["top"] = out["top"]
+            else:
+                head = want.split(".")[0]
+                rows = out.get(head)
+                if isinstance(rows, list):
+                    keep[head] = [r for r in rows if (rp := str(r.get("path", ""))) == want or rp.startswith(want + ".") or want.startswith(rp + ".")]
+                else:
+                    raise ToolError(f"path는 'top' · 'steps' · 'lines.N' · 'stackers.N' 가운데 하나로 시작한다: {want}")
+            return keep
         return out
 
     def gxw_ref(self, a):
@@ -685,7 +708,7 @@ class AgentTools:
             time.sleep(1.0)
         crop = a.get("crop")
         try:
-            g = fioview.grab(1920 if crop else max(480, min(1920, int(a.get("width") or 1280))), self.api._fio_pid(), quality=85 if crop else 80)
+            g = fioview.grab(1920 if crop else max(480, min(1920, int(a.get("width") or 1024))), self.api._fio_pid(), quality=85 if crop else 80)
         except Exception as e:  # noqa: BLE001
             raise ToolError(f"화면을 찍지 못했습니다: {e}") from None
         data, mime, w, h = g["data"], g["mime"], g["w"], g["h"]
@@ -1800,7 +1823,7 @@ class AgentTools:
         try:
             fioview.mouse_gesture(kind, lim(a.get("dx"), 600), lim(a.get("dy"), 600), lim(a.get("wheel"), 12), api._fio_pid(), at)
             time.sleep(0.35)
-            g = fioview.grab(int(a.get("width") or 1280), api._fio_pid(), 80)
+            g = fioview.grab(int(a.get("width") or 1024), api._fio_pid(), 80)
         except fioview.ViewError as e:
             raise ToolError(str(e)) from None
         return {"_image": (g["data"], g["mime"]), "text": f"카메라 {kind} dx {lim(a.get('dx'), 600)} dy {lim(a.get('dy'), 600)} 휠 {lim(a.get('wheel'), 12)} 뒤의 화면 {g['w']}×{g['h']}"}
