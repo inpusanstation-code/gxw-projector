@@ -30,3 +30,15 @@ def test_restore_after_ai(api):
     assert api._ai_plc_restore() and api._rt.running
     api.plc_run(False)                                               # 사용자가 세운 것은 건드리지 않는다
     assert not api._ai_plc_restore() and not api._rt.running
+
+
+def test_reset_leaves_plc_running_unless_user_stopped(api, monkeypatch):
+    assert api.new_project("P", "LD X0\nOUT Y20\n")["ok"]
+    monkeypatch.setattr(api, "_fio_pid", lambda: None)
+    monkeypatch.setattr(api, "_fio_scene_reset", lambda pid: {"ok": False, "why": "시험"})
+    api.plc_run(False); api._ai_plc_mark()                           # AI 시험이 세워 둔 채 리셋
+    api._restart_by_screen(None, 0)
+    assert api._rt.running
+    api.plc_run(False)                                               # 사람이 세운 것은 그대로
+    api._restart_by_screen(None, 0)
+    assert not api._rt.running

@@ -3075,7 +3075,6 @@ class Api:
         import flowgen
         from gxw_ladder import fioview
         plc = self._rt.plc
-        was = self._rt.running
         self._rt.running = False
         time.sleep(0.15)
         try:
@@ -3119,7 +3118,9 @@ class Api:
                 time.sleep(1.5)                              # 장면이 처음 상태로 돌아가는 동안의 센서 깜빡임을 넘긴다
         except Exception:  # noqa: BLE001
             pass
-        self._rt.running = True if (was or r.get("ok")) else was
+        # 리셋이 끝나면 PLC는 RUN — 사용자가 손으로 세워 둔 것만 STOP으로 둔다
+        # (사용자 2026-12-06: "계속 공장리셋하니까 plc가 끊긴다" — 앞서 AI 시험이 세워 둔 채 리셋하면 was가 False라 STOP으로 남았고, 장면 다시 열기가 실패해도 그랬다)
+        self._rt.running = not getattr(self, "_user_stop", False)
         if getattr(self, "_tracker", None):
             self._tracker.reset(quiet=3.0)
         self._qa_seen = {}
@@ -7399,6 +7400,7 @@ class Api:
         if not self._rt:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
         self._rt.running = bool(run)
+        self._user_stop = not run                             # 사람이 세운 STOP인가(AI 도구가 세우면 _ai_plc_mark가 풂) — 리셋 뒤 RUN으로 되돌릴지 정한다
         if run:
             self._ai_plc_stop = 0.0
         return {"ok": True}
@@ -7407,6 +7409,7 @@ class Api:
     # (사용자 2026-12-06: "자꾸 plc stop이 되는데") → AI 도구가 세웠으면 적어 두고, 도는 AI가 하나도 없어지면 앱이 다시 RUN에 둔다.
     def _ai_plc_mark(self):
         self._ai_plc_stop = time.time()
+        self._user_stop = False
 
     def _ai_plc_restore(self):
         if not getattr(self, "_ai_plc_stop", 0.0) or not self._rt or self._rt.running:
