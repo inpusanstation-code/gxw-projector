@@ -110,7 +110,18 @@ def test_scene_without_design_borrows_the_closest_one(api, tmp_path):
     b.write_text(scene_xml(), encoding="utf-8")
     assert api.new_project("LineA", "LD X0\nOUT Y20\n", str(a))["ok"]
     assert api.scene_spec_save(str(a), SPEC)["ok"]
-    assert api.new_project("LineB", "LD X0\nOUT Y20\n", str(b))["ok"]             # 같은 공장을 다른 이름으로 저장한 장면 — 설계가 없다
+    assert api.new_project("LineB", 'NOTE "단계 복사"\nLD X0\nOUT Y20\n', str(b))["ok"]   # 설계(flowgen)에서 나온 래더 — 래더 그대로 프로젝트는 가져오지 않는다             # 같은 공장을 다른 이름으로 저장한 장면 — 설계가 없다
     assert not api._spec_file(str(b)).exists()
     info = api.design_info()
     assert info["has"] and api._spec_file(str(b)).exists() and "A" in api._repair_note
+
+
+def test_ladder_only_project_does_not_borrow(api, tmp_path):
+    """래더를 그대로 돌리는 프로젝트(.gxw·CSV — intel_twin 등)는 다른 장면의 설계를 끌어오지 않는다."""
+    a, b = tmp_path / "A.factoryio", tmp_path / "A_copy.factoryio"
+    a.write_text(scene_xml(), encoding="utf-8")
+    b.write_text(scene_xml(), encoding="utf-8")
+    assert api.new_project("LineA", "LD X0\nOUT Y20\n", str(a))["ok"]
+    assert api.scene_spec_save(str(a), SPEC)["ok"]
+    assert api.new_project("Plain", "LD X0\nOUT Y20\n", str(b))["ok"]
+    assert not api.design_info().get("has") and not api._spec_file(str(b)).exists()

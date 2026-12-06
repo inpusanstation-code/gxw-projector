@@ -1125,7 +1125,9 @@ class Api:
         if not scene or not Path(scene).is_file():
             return None, "이 프로젝트에 이어진 Factory IO 장면이 없습니다 — [Factory IO 장면에서 래더 만들기]로 만든 프로젝트에서 쓸 수 있습니다"
         spec = self._spec_load(scene)
-        if not spec or not isinstance(spec.get("steps"), list):
+        if (not spec or not isinstance(spec.get("steps"), list)) and not self._rt.mapping.get("opc_tags") and not self._ladder_only():
+            # 래더를 그대로 돌리는 프로젝트(intel_twin 등 — OPC 이름 태그 · flowgen 래더가 아님)에는 다른 장면의 설계를 가져오지 않는다
+            # (2026-12-06: intel_twin이 Twin-Cell 장면에 잘못 이어져 Twin-Cell 설계를 끌어왔다)
             spec = self._design_bootstrap(scene)             # 설계가 없는 장면(장면을 다른 이름으로 저장해 이은 것 등) → 비슷한 장면의 설계를 가져오거나 배치에서 잡는다
         if not spec or not isinstance(spec.get("steps"), list):
             return None, "이 장면에 저장해 둔 공정 설계가 없습니다 — 공정 설계 창에서 설계를 만들어 [설계대로 래더 만들기]로 연 프로젝트에서 쓸 수 있습니다"
