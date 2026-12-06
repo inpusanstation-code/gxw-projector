@@ -102,6 +102,9 @@ AGENT_TOOLS = [
     ("gxw_scene_remove", "setup", "장면 파일에서 설비 하나를 뺀다(백업). part = gxw_layout의 번호. 태그 없는 설비(가이드 Aligner·틀·장식)는 그냥, "
      "태그 있는 설비(센서·위치 결정기 …)는 tagged=true로 — Modbus 칸 연결을 비우고 프로젝트 매핑에서도 장치를 지운다. **설계가 그 장치를 쓰고 있으면 빼지 않는다**(먼저 gxw_design_apply로 단계에서 뺄 것). 뺀 뒤 gxw_fio_refresh.",
      {"part": {"type": "integer"}, "tagged": {"type": "boolean", "default": False}}, ("part",)),
+    ("gxw_scene_link", "setup", "이 프로젝트에 이어진 Factory IO 장면 파일을 바꾼다(래더·I/O 매핑은 그대로, 장면 연결만) — Factory IO에 열린 장면과 앱에 이어진 장면이 다를 때 "
+     "(배치도·걸림 판단·설비 제안이 엉뚱한 장면을 보고 있다). path = 장면 파일 경로, 또는 name = 파일 이름(예: twin_pj_2) — 이름이면 프로젝트 파일 곁 폴더·최근 장면에서 찾는다. 인자 없이 = 지금 이어진 장면과 후보 목록.",
+     {"path": {"type": "string"}, "name": {"type": "string"}}, ()),
     ("gxw_scene_wire", "setup", "장면에 있는 설비의 태그 가운데 **드라이버(Modbus 서버)에 안 이어진 것**을 잇는다 — 푸셔·컨베이어·센서가 gxw_layout에 있는데 그 출력/입력 장치가 없을 때"
      "(설계에 '그 장치가 없다'고 못 쓰는 경우). names를 안 주면 목록만: unwired(안 이어진 태그) · faults(Factory IO에서 고장·강제 값이 켜진 태그 — 신호를 줘도 안 움직이는 원인). "
      "names[태그 이름]를 주면 장면 파일에 잇고(백업) 프로젝트 매핑에 새 장치를 넣는다, unfault(기본 true)면 고장·강제도 끈다. 그 뒤 gxw_fio_refresh → 새 장치를 gxw_design_apply로 설계에.",
@@ -2617,6 +2620,45 @@ class AgentTools:
             ch += self._changes(1.0, last, names, t0)
         return {"device": dev, "name": names.get(dev, ""), "value": val, "held": sec, "kept": bool(a.get("keep")),
                 "sensor_changes": ch[:80] or "바뀐 센서가 없다 — 이 설비가 움직이지 않았거나(막힘·고장), 움직여도 센서가 보는 것이 없다"}
+
+    def gxw_scene_link(self, a):
+        """이어진 장면 바꾸기 — Api.scene_swap(mode keep: 주소 그대로)"""
+        from mcp_server import ToolError
+        self._need_project()
+        api = self.api
+        cur = str(api._rt.mapping.get("scene") or "")
+        roots = []
+        lp = Path(str(getattr(api._loaded, "path", "") or ""))
+        if lp.parent.exists():
+            roots += [lp.parent, lp.parent.parent]
+        if cur:
+            roots.append(Path(cur).parent)
+        roots.append(Path.home() / "Documents" / "Factory IO" / "My Scenes")
+        cands = []
+        for r in roots:
+            try:
+                for f in list(r.glob("*.factoryio")) + list(r.glob("*/*.factoryio")):
+                    if str(f) not in cands:
+                        cands.append(str(f))
+            except OSError:
+                pass
+        path = str(a.get("path") or "").strip()
+        name = str(a.get("name") or "").strip()
+        if not path and name:
+            want = name.lower().removesuffix(".factoryio")
+            hit = [c for c in cands if Path(c).stem.lower() == want] or [c for c in cands if want in Path(c).stem.lower()]
+            if not hit:
+                raise ToolError(f"'{name}' 장면 파일을 못 찾았다 — 후보: " + ", ".join(Path(c).name for c in cands[:20]))
+            path = hit[0]
+        if not path:
+            return {"linked": cur, "candidates": cands[:40]}
+        if not Path(path).is_file():
+            raise ToolError(f"파일이 없다: {path}")
+        r = api.scene_swap(path, "keep")
+        if not r.get("ok"):
+            raise ToolError(r.get("error") or "장면을 바꾸지 못했다")
+        return {"linked": path, "old": cur, "result": {k: r.get(k) for k in ("copied", "missing", "added", "pruned") if k in r},
+                "next": "배치도·판단이 이제 이 장면을 본다. Factory IO에 같은 장면이 열려 있으면 그대로 진행."}
 
     def gxw_try(self, a):
         from mcp_server import ToolError

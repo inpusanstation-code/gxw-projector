@@ -6749,7 +6749,8 @@ class Api:
                 kept.append(what)
             shutil.copyfile(src, dst)
             copied.append(what)
-        if old:
+        # 래더를 그대로 돌리는 프로젝트(intel_twin 등 OPC 이름 태그 프로젝트)는 예전 장면의 설계·흐름도를 옮기지 않는다(엉뚱한 장면에 잘못 이어졌던 것을 바로잡을 때 그 장면의 설계가 따라오지 않게)
+        if old and not self._rt.mapping.get("opc_tags"):
             try:
                 self._stacker_save(force=True)                # 지금 랙의 칸 표를 먼저 파일로
             except Exception:  # noqa: BLE001

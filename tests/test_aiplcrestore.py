@@ -95,3 +95,14 @@ def test_restart_error_leaves_plc_running(api, monkeypatch):
     monkeypatch.setattr(api, "_qa_restart_impl", boom)
     r = api.qa_restart()
     assert r["ok"] and r["reset"] is False and "화면 단추 오류" in r["reset_error"] and api._rt.running
+
+
+def test_scene_link_tool_finds_by_name(api, tmp_path):
+    from test_factoryio import scene_xml
+    a = tmp_path / "Wrong.factoryio"; a.write_text(scene_xml(), encoding="utf-8")
+    proj = tmp_path / "proj"; proj.mkdir()
+    b = proj / "twin_pj_2.factoryio"; b.write_text(scene_xml(), encoding="utf-8")
+    assert api.new_project("P", "LD X0\nOUT Y20\n", str(a))["ok"]
+    api._loaded.path = str(proj / "intel_twin.gxw")
+    r = api._mcp.control.gxw_scene_link({"name": "twin_pj_2"})
+    assert r["linked"] == str(b) and api._rt.mapping["scene"] == str(b)
