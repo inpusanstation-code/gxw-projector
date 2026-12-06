@@ -62,3 +62,24 @@ def test_one_zone_waiting_while_factory_moves_is_not_a_stall(api, monkeypatch):
     assert api._ladder_stalls(now=t0 + 120) == []                    # 다른 센서가 바뀌는 중 — 90초로는 '섰다'가 아니다
     Rec.events = [(t0 + 1, "X10", True)]
     assert api._ladder_stalls(now=t0 + 120)                           # 공장이 얼었다 — 섰다
+
+
+def test_stop_reason_and_watchdog(api):
+    assert api.new_project("P", "LD X0\nOUT Y20\n")["ok"]
+    api.plc_run(True)
+    assert api.stop_reason() is None
+    api.plc_run(False); api._ai_plc_mark("AI가 설비를 하나씩 켜 보는 시험 중")
+    w = api.stop_reason()
+    assert w["kind"] == "need" and "필요해서" in w["title"] and "시험" in w["title"]
+    api._ai_plc_stop = 0.0
+    api._resetting = time.time()
+    assert api.stop_reason()["kind"] == "fix"
+    api._resetting = 0.0
+    api._rt.stop_info = {"at": time.time() - 30, "who": "app.py:1 x"}
+    w = api.stop_reason()
+    assert w["kind"] == "unknown" and "app.py" in w["detail"]
+    assert api._plc_watchdog() and api._rt.running                  # 까닭 없는 STOP은 20초 넘으면 RUN
+    api.plc_run(False)
+    assert api.stop_reason()["kind"] == "user"
+    api._rt.stop_info = {"at": time.time() - 99}
+    assert not api._plc_watchdog() and not api._rt.running           # 사람이 세운 것은 그대로

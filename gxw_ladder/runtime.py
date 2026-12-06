@@ -195,6 +195,25 @@ class ServerLink:
 
 
 class Runtime:
+    # PLC를 누가 세웠나 — running을 False로 바꾼 곳(파일:줄 · 함수)을 남긴다(사용자 2026-12-06: "아직도 앱이 자꾸 plc를 멈추는데" — 어디서 세우는지 알 수 없었다)
+    @property
+    def running(self) -> bool:
+        return self.__dict__.get("_running", True)
+
+    @running.setter
+    def running(self, v) -> None:
+        v = bool(v)
+        if not v and self.__dict__.get("_running", True):
+            import traceback
+            fr = [f for f in traceback.extract_stack()[:-1] if "runtime.py" not in f.filename][-4:]
+            who = " ← ".join(f"{f.filename.replace(chr(92), '/').rsplit('/', 1)[-1]}:{f.lineno} {f.name}" for f in reversed(fr))
+            self.__dict__["stop_info"] = {"at": time.time(), "who": who}
+            try:
+                print(f"[PLC STOP] {time.strftime('%H:%M:%S')} {who}", flush=True)
+            except Exception:   # noqa: BLE001
+                pass
+        self.__dict__["_running"] = v
+
     def __init__(self, instrs: list[Instruction], mapping: dict | None = None, link: bool = False):
         self.plc = PLC(instrs)
         self.mapping = mapping or auto_mapping(instrs)

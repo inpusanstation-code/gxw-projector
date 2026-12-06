@@ -3260,8 +3260,11 @@ function qaNowHTML(r) {
       + `<div class="qa2-acts"><button class="btn primary" data-qapress>시작 버튼 눌러 주기</button><button class="btn small" data-qarestart>다시 붙이기 (연결 · RUN · ▶)</button></div>`);
   }
   if (r.run && r.m0 && typeof qaItemCard === "function") { const h = qaItemCard(r, box); if (h) return applied + h; }   // 아이템을 짚었거나 멈춘 아이템이 있다
-  if (!r.run && r.ai_stop) return applied + box("todo", "…", "AI가 시험하느라 PLC를 세워 두었습니다", `<div class="qa2-sub">설비를 하나씩 켜 보는 중입니다 — 끝나면 AI가 처음부터 다시 돌립니다. 그동안 [다시 붙이기]는 누르지 마세요(AI의 시험과 부딪힙니다).</div>`);   // 사용자: "plc 작성중이라 이러는거냐?"
-  if (!r.run || !r.m0) return applied + box("bad", "!", r.run ? "운전 중이 아닙니다 (M0 꺼짐)" : r.user_stop ? "PLC가 STOP입니다 (직접 세움)" : "PLC가 STOP입니다 (앱이 공장을 되돌리는 중이거나 다시 붙이는 중)", `<div class="qa2-acts"><button class="btn primary small" data-qarestart>다시 붙이기 (연결 · RUN · ▶)</button></div>`);
+  if (!r.run && r.stop_reason) {                              // 멈춘 까닭을 분명히(사용자: "필요해서 멈춘 거다, 수정 중이라 멈춘 거다 확실하게 보이게")
+    const w = r.stop_reason, busy = w.kind === "need" || w.kind === "fix";
+    return applied + stopReasonHTML(w) + (busy ? "" : `<div class="qa2-acts"><button class="btn primary small" data-qarestart>다시 붙이기 (연결 · RUN · ▶)</button></div>`);
+  }
+  if (!r.run || !r.m0) return applied + box("bad", "!", r.run ? "운전 중이 아닙니다 (M0 꺼짐)" : "PLC가 STOP입니다", `<div class="qa2-acts"><button class="btn primary small" data-qarestart>다시 붙이기 (연결 · RUN · ▶)</button></div>`);
   if (off.length) return applied + box("todo", "①", `Emitter ${off.length}대가 꺼져 있어 부품이 나오지 않습니다`, `<div class="qa2-sub">${off.map((e) => esc((e.name || e.dev).split(" | ")[0])).join(", ")}</div><div class="qa2-acts"><button class="btn primary" data-qaemfix>AI에게 모두 켜게 고치게</button></div>`);
   const x = qaTargetZone(r);
   if (!x) {                                                  // 아직 구역을 안 골랐다 → 고르게 한다(멈춘 곳이 있으면 맨 앞 것을 권한다)
@@ -3316,7 +3319,7 @@ function qaRestore() {
   else if (v.zone) { const l = QA.st.lines[v.zone.li], zi = (l?.zones || []).findIndex((z, n, a) => z.name === v.zone.name && a.filter((x) => x.name === z.name).indexOf(z) === (v.zone.occ || 0)); if (zi >= 0) { qaSetTarget(v.zone.li, zi, true); toast(`지난번 QA를 이어 갑니다 — ${l.name} · ${v.zone.name} 구역`, false, 6000); } }
 }
 function qaHealthText(r) {                                   // 머리 줄의 상태 — '돌아가는 중'은 정말 돌 때만(사용자: "정지 상태인데 정지 상태인지 인지도 못하고 있고")
-  if (!r.run) return typeof AGENT !== "undefined" && AGENT.on ? "■ AI가 시험 중 — PLC를 세워 둠" : "■ PLC가 STOP입니다";
+  if (!r.run) return r.stop_reason ? `■ PLC STOP — ${r.stop_reason.title}` : "■ PLC가 STOP입니다";
   if (r.design && !r.m0) return "■ 운전이 꺼져 있습니다 (시작 버튼)";
   const work = typeof qaAgentWork === "function" && qaAgentWork();        // AI가 고치는 중 = 멈춰 보여도 고장이 아니다
   if (work) { const n = (r.lines || []).filter(qaStalled).length; return work[0] + (n ? ` (지금 서 있는 줄 ${n}개는 고치는 과정)` : ""); }
@@ -3637,11 +3640,20 @@ async function pollState(once = false) {
   if (!once) pollTimer = setTimeout(pollState, P.state?.running || P.state?.link || P.state?.mbserver ? 150 : 500);
   else pollTimer = setTimeout(pollState, 150);
 }
+const STOP_KIND = { need: "필요해서 멈춤", fix: "수정 중", user: "직접 세움", unknown: "까닭 없음 — 곧 RUN" };
+function stopReasonHTML(w) {                                  // 멈춘 까닭 띠 — 고장이 아님을 분명히
+  if (!w) return "";
+  const ic = { need: "⏸", fix: "🔧", user: "✋", unknown: "⚠" }[w.kind] || "■";
+  return `<div class="stop-why ${esc(w.kind)}"><span class="sw-ic">${ic}</span><div><b>PLC STOP — ${esc(w.title)}</b><div class="sw-d">${esc(w.detail)}${w.since ? ` · ${w.since}초째` : ""}</div></div></div>`;
+}
 function paintState() {
   const st = P.state;
   const running = !!st?.running;
   $("#plcDot").className = "dot " + (running ? "on" : "off");
-  $("#plcLabel").textContent = !st ? "STOP" : st.stopped ? "STOP (명령)" : running ? "RUN" : "STOP";
+  const why = !running ? st?.stop_reason : null;          // 왜 멈췄나 — 필요해서 · 수정 중 · 직접 · 까닭 없음(사용자: "확실하게 보이게")
+  $("#plcLabel").textContent = !st ? "STOP" : st.stopped ? "STOP (명령)" : running ? "RUN" : why ? `STOP · ${STOP_KIND[why.kind] || ""}` : "STOP";
+  $("#plcChip").dataset.why = why?.kind || "";
+  $("#plcChip").title = why ? `${why.title}\n${why.detail}` : "PLC RUN/STOP (F5)";
   $("#runIcon").textContent = running ? "■" : "▶";
   $("#runText").textContent = running ? "STOP" : "RUN";
   $("#runBtn").classList.toggle("running", running);

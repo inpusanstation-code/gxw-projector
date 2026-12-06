@@ -198,7 +198,7 @@ function hmiWordOf(dev, k) { const m = /^([A-Z]+)(\d+)$/i.exec(dev || ""); retur
 function hmiPaint() {
   const pg = hmiCur(); if (!pg) return;
   const st = P.state;
-  $("#hmiState").innerHTML = !st ? "" : st.running ? `<span class="dot on"></span> PLC RUN` : `<span class="dot off"></span> PLC STOP — 눌러도 래더가 돌지 않습니다`;
+  $("#hmiState").innerHTML = !st ? "" : st.running ? `<span class="dot on"></span> PLC RUN` : st.stop_reason ? `<span class="stop-why-mini ${esc(st.stop_reason.kind)}" title="${esc(st.stop_reason.detail)}">PLC STOP — ${esc(st.stop_reason.title)}</span>` : `<span class="dot off"></span> PLC STOP — 눌러도 래더가 돌지 않습니다`;
   const byId = {}; for (const w of pg.widgets) byId[w.id] = w;
   for (const el of $$("#hmiCanvas [data-wid]")) {
     const w = byId[el.dataset.wid]; if (!w || w.type === "label") continue;
@@ -227,7 +227,7 @@ async function hmiPress(w, value) {
   const r = await api("hmi_press", { dev: w.dev, action, scale: w.scale || 0, value });
   if (!r?.ok) return;
   if (r.mode === "pulse" || r.mode === "cmd") { HMI.pressed[w.id] = 1; setTimeout(() => { delete HMI.pressed[w.id]; hmiPaint(); }, Math.min(r.ms || 500, 3000)); }
-  if (!P.state?.running) toast("PLC가 STOP이라 래더가 받지 않습니다 — 온라인 → PLC RUN", true, 4000);
+  if (!P.state?.running) toast(P.state?.stop_reason ? `PLC STOP — ${P.state.stop_reason.title}: ${P.state.stop_reason.detail}` : "PLC가 STOP이라 래더가 받지 않습니다 — 온라인 → PLC RUN", true, 5000);
   pollState(true);
 }
 

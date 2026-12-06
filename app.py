@@ -3095,6 +3095,14 @@ class Api:
         return {"ok": True, "dev": d, "name": b["name"], "stop_block": st.get("stop_block")}
 
     def qa_restart(self):
+        """처음부터 다시 — 하는 동안은 _resetting(감시가 PLC를 RUN으로 되돌리지 않게)"""
+        self._resetting = time.time()
+        try:
+            return self._qa_restart_impl()
+        finally:
+            self._resetting = 0.0
+
+    def _qa_restart_impl(self):
         """처음부터 다시: 줄마다 단계·복사를 0으로, Factory IO의 Run을 껐다 켠다(끄면 장면이 처음 상태로 돌아간다). Run 태그가 없으면 단계만 — reset False."""
         import flowgen
         if not self._loaded or not self._rt:
@@ -3249,8 +3257,11 @@ class Api:
         if not linked and self._rt.mapping.get("opc_tags") and self._opc:      # OPC로 붙는 프로젝트: Factory IO가 OPC 서버에 붙어 있으면 연결됨
             linked = bool((self._opc.status() or {}).get("clients"))
         self._ai_plc_restore()
+        self._plc_watchdog()
         out = {"ok": True, "run": bool(self._rt.running), "linked": linked, "design": False, "why": "", "lines": [], "emitters": [], "m0": False,
-               "ai_stop": bool(getattr(self, "_ai_plc_stop", 0.0)), "user_stop": bool(getattr(self, "_user_stop", False))}
+               "ai_stop": bool(getattr(self, "_ai_plc_stop", 0.0)), "user_stop": bool(getattr(self, "_user_stop", False)),
+               "stop_reason": self.stop_reason(),
+               "resetting": bool(getattr(self, "_resetting", 0.0)), "stop_who": (getattr(self._rt, "stop_info", None) or {}).get("who", "") if not self._rt.running else ""}
         # QA를 켤 때 Factory IO가 아직 안 떠 있어 ▶를 못 눌렀으면(그 순간의 결과) — 붙은 뒤 5초에 한 번 다시 해 보고, 되면 그 알림을 거둔다
         # (사용자: "연결된거 같은데 이러는데" — 앱을 다시 켠 직후 QA가 먼저 켜져 '제어 태그가 이어져 있지 않음'이 남아 있었다)
         if getattr(self, "_qa_run_bad", False) and out["linked"] and time.time() - getattr(self, "_qa_run_try", 0.0) >= 5:
@@ -7348,6 +7359,7 @@ class Api:
             self._stacker_save()
         st["opc"] = self._opc.status() if self._opc else None
         st["ai"] = self._mcp.level if self._mcp.httpd else None
+        st["stop_reason"] = self.stop_reason()
         return {"ok": True, "state": st, "rev": self._ui_rev, "tutor_rev": self._tutor_rev}
 
     # ---------- OPC UA 서버 ----------
@@ -7507,9 +7519,49 @@ class Api:
     # (사용자 2026-12-06: "자꾸 plc stop이 되는데") → AI 도구가 세웠으면 적어 두고, 도는 AI가 하나도 없어지면 앱이 다시 RUN에 둔다.
     AI_STOP_MAX = 90.0                                        # AI 도구가 세운 STOP을 AI가 일하는 동안에도 이만큼 넘게 두지 않는다(이어서 시험하면 그때마다 다시 셈)
 
-    def _ai_plc_mark(self):
+    def _ai_plc_mark(self, why: str = ""):
         self._ai_plc_stop = time.time()
+        self._ai_plc_why = why or "AI가 시험하느라 PLC를 세움"
         self._user_stop = False
+
+    def stop_reason(self) -> dict | None:
+        """PLC가 STOP이면 왜인가 → {kind need|fix|user|unknown, title, detail, eta} (RUN이면 None)
+        (사용자 2026-12-06: "꼭 필요해서 멈춘 거면 필요해서 멈춘 거다, 수정 중이라 멈춘 거다 라는 걸 좀 확실하게 보이게")"""
+        rt = self._rt
+        if not rt or rt.running:
+            return None
+        now = time.time()
+        info = getattr(rt, "stop_info", None) or {}
+        since = int(now - float(info.get("at") or now))
+        if getattr(self, "_manual", None):
+            return {"kind": "user", "title": "직접 위치 보정 중이라 멈춤", "detail": "Factory IO에서 설비를 옮기는 동안 세워 둡니다 — [보정 끝]을 누르면 다시 돕니다", "since": since, "eta": None}
+        if getattr(self, "_resetting", 0.0) and now - self._resetting < 300:
+            return {"kind": "fix", "title": "수정 중이라 멈춤 — 공장을 처음 상태로 되돌리는 중", "detail": "Factory IO 장면을 되돌리고 PLC를 비운 뒤 곧바로 다시 RUN에 둡니다", "since": since, "eta": None}
+        if getattr(self, "_ai_plc_stop", 0.0):
+            left = max(0, int(self.AI_STOP_MAX - (now - self._ai_plc_stop)))
+            return {"kind": "need", "title": "필요해서 멈춤 — " + str(getattr(self, "_ai_plc_why", "") or "AI의 시험 중"),
+                    "detail": f"고장이 아닙니다. 시험이 끝나면 RUN으로 돌아갑니다(늦어도 {left}초 안에 앱이 되돌림). 그동안 [다시 붙이기]는 누르지 마세요.", "since": since, "eta": left}
+        if getattr(self, "_user_stop", False):
+            return {"kind": "user", "title": "직접 세움", "detail": "F5 · RUN/STOP 단추로 세운 STOP입니다 — 앱은 건드리지 않습니다", "since": since, "eta": None}
+        left = max(0, int(self.PLC_STOP_MAX - since))
+        return {"kind": "unknown", "title": "까닭 없이 멈춤 — 곧 다시 RUN", "detail": f"앱이 {left}초 안에 다시 RUN에 둡니다" + (f" · 세운 곳: {info.get('who')}" if info.get("who") else ""), "since": since, "eta": left}
+
+    PLC_STOP_MAX = 20.0                                       # QA 중에 누가 세웠든(사람이 세운 것 · 리셋 중 빼고) STOP이 이만큼 넘으면 RUN으로 되돌린다
+
+    def _plc_watchdog(self):
+        """QA 상황판이 물을 때마다 — 사람이 세운 것도, 리셋 중도, AI 시험 중(_ai_plc_stop)도 아닌 STOP이 PLC_STOP_MAX 넘게 이어지면 RUN.
+        (사용자 2026-12-06: "아직도 앱이 자꾸 plc를 멈추는데" — 어디서 세우든 공장이 가만히 서 있지 않게, 누가 세웠는지는 stop_info로 보인다)"""
+        rt = self._rt
+        if not rt or rt.running or getattr(self, "_user_stop", False) or getattr(self, "_ai_plc_stop", 0.0) or getattr(self, "_manual", None):
+            return False
+        if getattr(self, "_resetting", 0.0) and time.time() - self._resetting < 300:
+            return False
+        info = getattr(rt, "stop_info", None) or {}
+        if time.time() - float(info.get("at") or 0) < self.PLC_STOP_MAX:
+            return False
+        rt.running = True
+        self._repair_note = f"PLC가 까닭 없이 STOP으로 {int(time.time() - float(info.get('at') or 0))}초 서 있어 다시 RUN에 두었습니다 (세운 곳: {info.get('who') or '모름'})"
+        return True
 
     def _ai_plc_restore(self):
         if not getattr(self, "_ai_plc_stop", 0.0) or not self._rt or self._rt.running:
