@@ -423,7 +423,7 @@
 <!-- 설정 -->
 <dialog id="settingsDlg">
   <div class="dlg-head"><h2>설정</h2><button class="btn ghost small" data-close aria-label="닫기">✕</button></div>
-  <div class="dlg-body set-cols">
+  <div class="dlg-body"><div class="set-cols"><!-- 칸 나눔은 안쪽 div — 높이가 정해진 dlg-body에 columns를 주면 넘친 단이 오른쪽 밖으로 밀려 안 보였다(업데이트·운전·프로젝트·화면 칸) -->
     <section class="set-sec">
     <h3>AI 조작 <small>이 PC의 AI 도구(Claude Code 등)가 앱을 직접 세팅</small></h3>
     <div class="form two">
@@ -564,7 +564,7 @@
       <label>첫 화면 <select data-set="start_view"><option value="home">홈</option><option value="last">마지막에 보던 화면</option></select></label>
     </div>
     </section>
-  </div>
+  </div></div>
   <div class="dlg-foot"><button class="btn primary" data-close>닫기</button></div>
 </dialog>
 
