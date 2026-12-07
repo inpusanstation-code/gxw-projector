@@ -8364,6 +8364,84 @@ class Api:
         out.write_text(lesson.to_html(doc), encoding="utf-8")
         return {"ok": True, "path": str(out)}
 
+    # ---------- 발표 브리핑 (briefing.py) ----------
+    def _briefing_file(self):
+        return DATA / "briefings" / (self._map_file(self._loaded).stem + ".json")
+
+    def briefing_info(self):
+        """저장해 둔 발표 브리핑(없으면 빈 틀)과 만드는 중인지"""
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        import briefing
+        job = getattr(self, "_briefing", None)
+        if job and job.state == "running" and job.doc.get("path") == self._loaded.path:
+            return {"ok": True, "job": job.view(), "ai_label": self._llm().label}
+        doc = None
+        try:
+            doc = json.loads(self._briefing_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        if not isinstance(doc, dict) or doc.get("path") != self._loaded.path:
+            doc = briefing.blank(self)
+        return {"ok": True, "doc": doc, "ai_label": self._llm().label}
+
+    def briefing_start(self, req=None):
+        """발표 브리핑 만들기(스레드). req {only(그 부분만), minutes(5·10·15), notes(실제로 겪은 어려움)}"""
+        import briefing
+        req = req if isinstance(req, dict) else {}
+        r = self.briefing_info()
+        if not r.get("ok"):
+            return r
+        if r.get("job"):
+            return {"ok": False, "error": "이미 만드는 중입니다"}
+        doc = r["doc"]
+        doc["minutes"] = req.get("minutes") if req.get("minutes") in briefing.MINUTES else 10
+        doc["notes"] = str(req.get("notes") or "")[:3000]
+        only = req.get("only") if req.get("only") in dict(briefing.PARTS) else None
+        self._briefing = briefing.Briefing(self, doc, only)
+        self._briefing.file = self._briefing_file()
+        self._briefing.start()
+        return {"ok": True, "job": self._briefing.view()}
+
+    def briefing_poll(self):
+        job = getattr(self, "_briefing", None)
+        if not job:
+            return {"ok": True, "job": None}
+        v = job.view()
+        if job.state in ("done", "stopped") and not getattr(job, "saved", False):
+            job.saved = True
+            try:
+                job.file.parent.mkdir(parents=True, exist_ok=True)
+                job.file.write_text(json.dumps(job.doc, ensure_ascii=False, indent=1), encoding="utf-8")
+            except OSError:
+                pass
+        return {"ok": True, "job": v}
+
+    def briefing_stop(self):
+        job = getattr(self, "_briefing", None)
+        if job:
+            job.stop.set()
+        return {"ok": True}
+
+    def briefing_export(self):
+        """발표 문서(슬라이드 + 대본)를 HTML 한 장으로 저장"""
+        r = self.briefing_info()
+        if not r.get("ok"):
+            return r
+        doc = r.get("doc") or (r.get("job") or {}).get("doc")
+        if not doc.get("parts"):
+            return {"ok": False, "error": "먼저 [브리핑 만들기]를 누르세요"}
+        import briefing
+        try:
+            f = self._window.create_file_dialog(SAVE_DLG, save_filename=f"{Path(self._loaded.path).stem}_briefing.html")
+        except Exception as e:
+            return {"ok": False, "error": f"저장 창을 열지 못했습니다: {e}"}
+        if not f:
+            return {"ok": True, "cancel": True}
+        out = Path(f[0] if isinstance(f, (list, tuple)) else f)
+        out.write_text(briefing.to_html(doc), encoding="utf-8")
+        return {"ok": True, "path": str(out)}
+
     # ---------- .gxw로 내보내기 (실험) ----------
     def gxw_plan(self):
         """쓰기 전 검사: 아는 코드만으로 쓸 수 있는지, 확인 안 된 점은 무엇인지"""

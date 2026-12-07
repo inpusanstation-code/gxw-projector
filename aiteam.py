@@ -673,6 +673,12 @@ class Team:
         if to != USER and not self.member(to):
             to = USER
         self.post(t["owner"] or APP, to, t["result"], "report", task=t["id"])
+        if t["kind"] == "user" and state == "done":                     # 발표 브리핑의 '실제로 겪은 어려움' — 시킨 일과 보고를 프로젝트마다 남긴다
+            try:
+                import briefing
+                briefing.worklog_add(self.api, t.get("shown") or t.get("text") or t.get("title") or "", text)
+            except Exception:  # noqa: BLE001 — 기록을 못 남겨도 일은 끝난다
+                pass
         par = self.task(t["parent"])
         if par is not None and par["state"] == "waiting" and not any(self.open_state(k) for k in self.children(par)):
             par.update(state="queued", to=par["owner"], resume=True)    # 모든 결과가 왔다 → 맡긴 팀원이 마무리
