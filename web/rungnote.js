@@ -26,10 +26,19 @@ function rnPaint() {
   box.innerHTML = L.doc.blocks.map((blk, b) => {
     const g = L.geo[b], n = !blk.dirty && blk.first != null && RN.notes[blk.first];
     if (!n || !blk.grid || !g || g.hidden || !g.rh) return "";
-    return `<div class="rn ${n.by}${blk.first === P.sel ? " sel" : ""}" data-rn="${b}" data-first="${blk.first}" style="left:${Math.round(x)}px;top:${Math.round(y + g.y0 * k + 2)}px;width:${w - 14}px;--h:${Math.round(g.rh * k - 4)}px"><b>${esc(n.unit)}</b><span>${esc(n.func)}</span>${rnDevs(n)}</div>`;
+    return `<div class="rn ${n.by}${blk.first === RN.open ? " open" : ""}${blk.first === P.sel ? " sel" : ""}" data-rn="${b}" data-first="${blk.first}" style="left:${Math.round(x)}px;top:${Math.round(y + g.y0 * k + 2)}px;width:${w - 14}px;--h:${Math.round(g.rh * k - 4)}px"><b>${esc(n.unit)}</b><span>${esc(n.func)}</span>${rnDevs(n)}</div>`;
   }).join("");
   rnLive();
+  const cut = $$(".rn", box).map((e) => [e, e.scrollHeight > e.clientHeight + 2]);      // 다 안 보이는 칸에는 "더 보기"
+  for (const [e, c] of cut) e.classList.toggle("more", c);
 }
+/* 설명을 누르면 펼쳐진 채로 있고, 설명 밖을 누르면 접힌다(사용자: "누르면 설명이 열린채로 있다가 설명 외부 부분을 누르면 collapse") — 다시 그려도 그대로 */
+function rnOpen(first) {
+  if (RN.open === first) return;
+  RN.open = first;
+  $$("#rungNotes .rn").forEach((x) => x.classList.toggle("open", +x.dataset.first === first));
+}
+document.addEventListener("pointerdown", (e) => { if (RN.open != null && !e.target.closest?.("#rungNotes .rn")) rnOpen(null); }, true);
 /* 그 회로에 나오는 M·D·T·C의 뜻(사용자: "d레지스터 같은 값에 대한 의미" · "M 릴레이에 대한 설명도") — 지금 켜져 있는지 · 지금 값의 뜻은 rnLive가 보이는 칸만 0.5초마다 */
 function rnDevs(n) {
   const rows = (n.devs || []).filter(([d]) => RN.devs[d]).map(([d, ks]) => {
@@ -91,4 +100,4 @@ $("#rnBar").addEventListener("click", (e) => {
   else if (e.target.closest("[data-rnoff]")) rnToggle(false);
   else if (e.target.closest("[data-rnstop]")) api("rung_notes_poll", true).then((r) => { if (r?.ok && RN.proj === P.proj) Object.assign(RN.notes, r.fresh); });
 });
-$("#rungNotes").addEventListener("click", (e) => { const n = e.target.closest("[data-rn]"); if (n) { setCur(+n.dataset.rn, 0, 0, false); $$("#rungNotes .rn").forEach((x) => x.classList.toggle("sel", x === n)); } });      // 설명을 누르면 그 회로를 고른다
+$("#rungNotes").addEventListener("click", (e) => { const n = e.target.closest("[data-rn]"); if (n) { rnOpen(+n.dataset.first); setCur(+n.dataset.rn, 0, 0, false); $$("#rungNotes .rn").forEach((x) => x.classList.toggle("sel", x === n)); } });      // 설명을 누르면 그 회로를 고른다
