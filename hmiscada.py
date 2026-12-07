@@ -74,7 +74,7 @@ def _num(dev: str) -> int | None:
 
 def is_cmd(dev: str) -> bool:
     n = _num(dev)
-    return n is not None and CMD_LO <= n <= CMD_HI
+    return n is not None and (CMD_LO <= n <= CMD_HI or 3000 <= n <= 3999)   # 새 번호 구역에서는 D3000번대가 HMI·SCADA(humanize.NEW_MAP_TEXT)
 
 
 # ---------------------------------------------------------------- 태그 표
@@ -139,7 +139,7 @@ def _ack_of(desc: str) -> str:
 def _short(desc: str, n: int = 26) -> str:
     s = re.split(r"\s+—\s+", re.sub(r"\s*\([^()]*\)", "", str(desc or "")))[0].strip()
     s = re.sub(r"\s*\([^)]*$", "", s)
-    s = re.sub(r"^(웹\s*SCADA\s*(가\s*)?|HMI\s*)", "", s)
+    s = re.sub(r"^(웹\s*SCADA\s*(가\s*)?|HMI\s*(에서\s*)?)(넣는\s+)?", "", s)
     s = re.sub(r"\s*(버튼|스위치)$", "", s) or s
     return s.strip()[:n]
 

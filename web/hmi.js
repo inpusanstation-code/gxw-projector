@@ -167,10 +167,12 @@ function hmiWidgetHTML(w) {
   else if (w.type === "button") body = `<button class="hw-btn" data-hpress${w.confirm ? ' data-hconfirm="1"' : ""}>${lab}</button>`;
   else if (w.type === "switch") body = `<button class="hw-btn hw-sw" data-hpress><span class="hl-dot"></span><span>${lab}</span><small data-hv></small></button>`;
   else if (w.type === "input") body = `<span class="hw-lab">${lab}</span><input type="number" step="any" data-hin title="넣고 Enter"><button class="btn small" data-hset>쓰기</button><small class="hw-now" data-hv></small>`;
-  else if (w.type === "rack") body = `<span class="hw-lab">${lab}${w.rack?.pick ? ` <small class="note">— 칸을 누르면 ${esc(w.rack.pick)}에 그 번호</small>` : ""}</span><div class="hr-grid" style="grid-template-columns:repeat(${w.rack?.cols || 9},1fr)">${hmiRackCells(w)}</div>`;
+  else if (w.type === "rack") body = `<span class="hw-lab">${lab}${w.rack?.pick ? ` <small class="note" title="${esc(w.rack.pick)}에 그 번호를 넣습니다">— 찬 칸을 누르면 출고할 칸으로 고릅니다<b data-hpicked></b></small>` : ""}<span class="hr-moves" data-hmoves></span></span><div class="hr-grid" style="grid-template-columns:repeat(${w.rack?.cols || 9},1fr)">${hmiRackCells(w)}</div>`;
   return `<div class="${cls}" data-wid="${esc(w.id)}" style="${pos}" title="${tip}">${body}${rz}</div>`;
 }
 
+/* 창고 칸의 값에 붙은 이름(위젯의 '값의 뜻')에 색 이름이 들어 있으면 그 색으로 */
+const HMI_COLOR = [[/파랑|파란|blue/i, "blue"], [/초록|green/i, "green"], [/금속|metal/i, "metal"], [/실패|모름/, "bad"]];
 function hmiRackCells(w) {
   const r = w.rack || {}, cols = r.cols || 9, rows = r.rows || 6, out = [];
   for (let row = rows; row >= 1; row--)                          // 맨 아래가 1단(팀 문서의 랙 그림과 같게)
@@ -179,6 +181,34 @@ function hmiRackCells(w) {
       out.push(`<button class="hr-cell" data-hcell="${n}" title="${n}번 칸"><small>${n}</small><b data-hc="${n}"></b></button>`);
     }
   return out.join("");
+}
+
+/* 지금 이 창고에서 나가는 · 들어오는 칸 — 화면 정의의 다른 위젯에서 찾는다: '이번에 출고하는 셀 번호' 같은 숫자 + 같은 구역의 단계.
+   (사용자: "출고 접수된 칸이 렉의 어디칸인지 알 수 있게") 반환 [{kind out|in, n, on, text}] — out은 끝난 뒤에도 마지막 칸(on = false)을 준다 */
+function hmiMoveDefs() {
+  if (HMI.moves?.of === HMI.def) return HMI.moves.list;
+  const all = [], walk = (x) => { if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === "object") { if (x.dev && x.type) all.push(x); Object.values(x).forEach(walk); } };
+  walk(HMI.def);
+  const num = (re) => all.find((w) => w.type === "number" && re.test(`${w.label} ${w.note}`));
+  const step = (z) => all.find((w) => w.type === "step" && w.zone === z && /^SC_STEP_Z|시퀀스|zone \d+ 스텝/i.test(`${w.tag} ${w.label}`));
+  const list = [];
+  const add = (sub, kind, cell, on) => { const st = cell && step(cell.zone); if (st) list.push({ sub, kind, cell: cell.dev, step: st, on }); };
+  add(false, "out", num(/출고하는 (셀|칸)/), (v) => v > 0 && v < 900);
+  add(false, "in", num(/입고에서 넣을 (셀|칸)/), (v) => v >= 20 && v < 30);
+  const both = num(/넣거나 꺼낼 (셀|칸)/);
+  add(true, "out", both, (v) => v >= 100 && v < 900);
+  add(true, "in", both, (v) => v >= 40 && v < 50);
+  HMI.moves = { of: HMI.def, list };
+  return list;
+}
+function hmiRackMoves(w) {
+  const r = w.rack || {}, cols = r.cols || 9;
+  return hmiMoveDefs().filter((m) => m.sub === !!r.mirror).map((m) => {
+    const n = hmiVal(m.cell), v = hmiVal(m.step.dev), on = m.on(v);
+    if (n < 1 || n > cols * (r.rows || 6) || (!on && (m.kind === "in" || m.sub))) return null;
+    const row = Math.ceil(n / cols), c = (n - 1) % cols + 1;
+    return { kind: m.kind, n, on, where: `아래에서 ${row}단 · 왼쪽에서 ${r.mirror ? cols + 1 - c : c}번째`, step: on ? m.step.values?.[String(v)] || "" : "" };
+  }).filter(Boolean);
 }
 
 /* 장치 값: P.state.bits / words (켜진 비트·0이 아닌 워드만 올 수 있다 — 없으면 0) */
@@ -204,7 +234,7 @@ function hmiPaint() {
     const w = byId[el.dataset.wid]; if (!w || w.type === "label") continue;
     const v = hmiVal(w.dev);
     if (w.type === "lamp") el.classList.toggle("on", !!v);
-    else if (w.type === "number") { const s = w.values?.[String(v)]; el.querySelector("[data-hv]").textContent = hmiFmt(w, v) + (s ? ` · ${s}` : ""); }
+    else if (w.type === "number") { const s = w.values?.[String(v)]; const b = el.querySelector("[data-hv]"); b.textContent = s || hmiFmt(w, v); b.title = s ? `${w.dev} = ${v}` : ""; b.classList.toggle("no", /^거절/.test(s || "")); }
     else if (w.type === "step") {
       el.querySelector("[data-hv]").textContent = String(v);
       el.querySelector("[data-hm]").textContent = w.values?.[String(v)] || (v ? "" : "대기");
@@ -214,8 +244,20 @@ function hmiPaint() {
     else if (w.type === "input") el.querySelector("[data-hv]").textContent = `지금 ${hmiFmt(w, v)}`;
     else if (w.type === "rack") for (const c of el.querySelectorAll("[data-hc]")) {
       const cv = hmiVal(hmiWordOf(w.dev, +c.dataset.hc - 1));
-      c.textContent = cv ? String(cv) : ""; c.parentElement.classList.toggle("full", !!cv);
+      const ct = cv ? w.values?.[String(cv)] || String(cv) : "", cc = HMI_COLOR.find(([re]) => re.test(ct))?.[1] || "";
+      c.textContent = ct; c.parentElement.classList.toggle("full", !!cv);
+      if (c.dataset.hcol !== cc) { c.dataset.hcol = cc; c.parentElement.dataset.col = cc; }
+      c.parentElement.title = `${c.dataset.hc}번 칸 — ${cv ? ct : "빈 칸"}`;
+      c.parentElement.classList.toggle("pick", !!w.rack?.pick && hmiVal(w.rack.pick) === +c.dataset.hc);
     }
+    if (w.type === "rack") {
+      const mv = hmiRackMoves(w), cell = {};
+      for (const m of mv) cell[m.n] = m.kind === "out" ? (m.on ? "out" : cell[m.n] || "last") : cell[m.n] === "out" ? "out" : "in";
+      for (const c of el.querySelectorAll("[data-hcell]")) { const k = cell[c.dataset.hcell] || ""; if ((c.dataset.mv || "") !== k) c.dataset.mv = k; }
+      const box = el.querySelector("[data-hmoves]"), html = mv.map((m) => `<span class="hr-mv ${m.kind}${m.on ? " on" : ""}">${m.kind === "out" ? (m.on ? "출고 중" : "마지막 출고") : "입고 중"} <b>${m.n}번 칸</b> (${m.where})${m.step ? ` — ${esc(m.step)}` : ""}</span>`).join("");
+      if (box && box._h !== html) { box._h = html; box.innerHTML = html; }
+    }
+    if (w.type === "rack" && w.rack?.pick) { const n = hmiVal(w.rack.pick), p = el.querySelector("[data-hpicked]"); if (p) p.textContent = n ? ` · 고른 칸 ${n}번` : ""; }
   }
 }
 
@@ -383,7 +425,7 @@ function hmiBindBox(sec) {
     else if (e.target.closest("[data-hcell]") && w.rack?.pick) {
       const n = +e.target.closest("[data-hcell]").dataset.hcell;
       const r = await api("hmi_press", { dev: w.rack.pick, action: { mode: "set" }, value: n });
-      if (r?.ok) toast(`${w.rack.pick}에 ${n}번 칸을 넣었습니다`);
+      if (r?.ok) { toast(`출고할 칸: ${n}번${hmiVal(hmiWordOf(w.dev, n - 1)) ? " — [출고]를 누르면 나갑니다" : " — 빈 칸입니다"}`); pollState(true); }
     }
   });
   sec.addEventListener("keydown", (e) => {

@@ -38,7 +38,7 @@
 .hmi-compact .hw-btn { flex: none; padding: 4px 10px; white-space: nowrap; font-size: 0.92em; }
 .hmi-compact .hw-lab { flex: none; max-width: 18em; }
 .hmi-compact .hw-val { font-size: 1em; }
-.hmi-compact .hw-rack { flex-basis: 100%; height: 160px; }
+.hmi-compact .hw-rack { flex-basis: 100%; }
 .hmi-compact .hw-input input { width: 5em; }
 .fv-hmislot .hmi-bar { padding: 3px 6px; gap: 4px; }
 .fv-hmislot .hmi-seg button, .fv-hmislot .hmi-pages button { padding: 2px 8px; }
@@ -67,12 +67,33 @@
 .hw-input input { width: 6em; }
 .hw-now { color: var(--muted); white-space: nowrap; }
 .hw-rack { flex-direction: column; align-items: stretch; padding: 6px; }
-.hw-rack .hw-lab { flex: none; }
-.hr-grid { flex: 1; display: grid; gap: 3px; min-height: 0; grid-auto-rows: 1fr; }
-.hr-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0; border: 1px solid var(--line); border-radius: 3px; background: var(--surface-2); color: var(--muted); cursor: pointer; min-height: 0; }
+.hw-rack .hw-lab, .hmi-compact .hw-rack .hw-lab { flex: none; max-width: none; }
+.hr-grid { flex: 1; display: grid; gap: 3px; min-height: 0; grid-auto-rows: minmax(26px, 1fr); }
+.hr-cell { display: flex; align-items: baseline; justify-content: center; align-content: center; gap: 0.5em; padding: 3px 4px; border: 1px solid var(--line); border-radius: 3px; background: var(--surface-2); color: var(--muted); cursor: pointer; min-height: 0; }
 .hr-cell small { font-size: 0.75em; line-height: 1; }
 .hr-cell b { font: 600 0.9em var(--mono); color: var(--ink); line-height: 1.1; }
 .hr-cell.full { background: var(--ok-soft); border-color: var(--ok); }
+.hr-cell.full[data-col="blue"] { background: rgba(47, 128, 237, 0.20); border-color: rgba(47, 128, 237, 0.85); }
+.hr-cell.full[data-col="green"] { background: rgba(39, 174, 96, 0.22); border-color: rgba(39, 174, 96, 0.85); }
+.hr-cell.full[data-col="metal"] { background: rgba(130, 135, 145, 0.30); border-color: rgba(130, 135, 145, 0.95); }
+.hr-cell.full[data-col="bad"] { background: var(--bad-soft); border-color: var(--bad); }
+.hr-cell[data-col] b { font-family: var(--sans); }
+.hw-val.no { color: var(--bad); }
+/* 지금 나가는 칸(주황 · 깜빡임) · 들어오는 칸(보라) · 마지막으로 나간 칸(주황 점선) */
+.hr-moves { float: right; display: inline-flex; gap: 6px; }
+.hr-mv { padding: 0 8px; border-radius: 9px; border: 1px solid var(--line); color: var(--muted); font-size: 0.92em; }
+.hr-mv.out.on { border-color: #E8830C; background: rgba(232, 131, 12, 0.18); color: var(--ink); }
+.hr-mv.in.on { border-color: #8B5CF6; background: rgba(139, 92, 246, 0.14); color: var(--ink); }
+.hr-cell { position: relative; }
+.hr-cell[data-mv="out"], .hr-cell.full[data-mv="out"] { background: rgba(232, 131, 12, 0.35); border-color: #E8830C; box-shadow: 0 0 0 2px #E8830C inset; animation: hr-blink 1s ease-in-out infinite alternate; }
+.hr-cell[data-mv="in"] { box-shadow: 0 0 0 2px #8B5CF6 inset; }
+.hr-cell[data-mv="last"] { border: 2px dashed #E8830C; }
+.hr-cell[data-mv="out"]::after { content: "출고 중"; } .hr-cell[data-mv="in"]::after { content: "입고 중"; } .hr-cell[data-mv="last"]::after { content: "마지막 출고"; }
+.hr-cell[data-mv="out"]::after, .hr-cell[data-mv="in"]::after, .hr-cell[data-mv="last"]::after { font-size: 0.75em; font-weight: 700; color: #C46A00; white-space: nowrap; }
+.hr-cell[data-mv="in"]::after { color: #7C3AED; }
+@keyframes hr-blink { to { background: rgba(232, 131, 12, 0.12); } }
+.hr-cell.pick { outline: 2px solid var(--accent); outline-offset: -1px; }
+.hr-cell.pick small { color: var(--accent); font-weight: 700; }
 
 .hmi-editing .hmi-canvas { user-select: none; }
 .hmi-editing .hw { cursor: move; outline: 1px dashed var(--faint); }
