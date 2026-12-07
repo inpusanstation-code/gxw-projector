@@ -4,7 +4,7 @@
 두 가지로 만든다:
   · rule — AI 없이 바로: 장치 이름(코멘트) · 그 장치가 달린 Factory IO 설비 · 명령에서 {unit 장비, func 하는 일}. 모든 회로에 늘 있다.
   · ai   — 사용자가 시켰을 때만(보이는 회로 / 전체): 회로 몇 개씩 묶어 AI에게 묻고 파일에 저장한다. 같은 회로(명령·장치 이름이 같음)면 다시 묻지 않는다.
-저장: data/rungnotes/<매핑 파일 이름>.json {열쇠: {unit, func}}. 열쇠 = 회로의 명령 + 장치 이름의 해시 — 회로를 고치면 그 회로만 rule로 돌아간다."""
+저장: data/rungnotes/<매핑 파일 이름>.json {열쇠: {unit, func}} + "_guide"(이 공장에서 부르는 말 — AI에게 준다) · "_lr"([L 이름, R 이름] — 예: 파랑·초록 라인 / 금속 라인). 열쇠 = 회로의 명령 + 장치 이름의 해시 — 회로를 고치면 그 회로만 rule로 돌아간다."""
 from __future__ import annotations
 
 import hashlib
@@ -90,7 +90,8 @@ STEP_LABEL = re.compile(r"STEP\s*(\d+)\s+(.+)", re.I)
 class Ctx:
     """프로그램 전체를 한 번 훑어 둔 것: 우리말 이름 · 내부 신호가 결국 움직이는 장비 · 단계마다의 뜻"""
 
-    def __init__(self, ins, names, parts):
+    def __init__(self, ins, names, parts, lr=None):
+        self.side = lr if isinstance(lr, list) and len(lr) == 2 else ["왼쪽", "오른쪽"]
         self.ins, self.names, self.parts = ins, names, parts
         vs = [str(v) for v in names.values()]
         self.lr = sum(v.startswith("L ") for v in vs) >= 5 and sum(v.startswith("R ") for v in vs) >= 5      # 이름이 L …/R …로 왼쪽·오른쪽을 나누는 프로젝트
@@ -127,7 +128,7 @@ class Ctx:
             return _num(d)
         if self.lr:
             t = re.sub(r"^L ", "왼쪽 ", re.sub(r"^R ", "오른쪽 ", t))
-        return self.word(t)
+        return self.word(t).replace("왼쪽", self.side[0]).replace("오른쪽", self.side[1])
 
     @staticmethod
     def word(t) -> str:
@@ -173,7 +174,7 @@ def motion(c: Ctx, moves) -> str:
     belts, rest = {}, []
     for d, t in dict.fromkeys(moves):
         n = c.machine(d)
-        m = re.match(r"^((?:왼쪽|오른쪽)?\s*컨베이어)", n)
+        m = re.match(rf"^((?:{re.escape(c.side[0])}|{re.escape(c.side[1])})?\s*컨베이어)", n)
         if m and not t and n.endswith("구동"):
             belts.setdefault(m.group(1).strip(), []).append(n)
         elif t:
@@ -285,10 +286,117 @@ def rule(c: Ctx, a, b, sec="", fb="") -> dict:
 
 def all_notes(ins, names, parts, saved) -> dict:
     """{회로의 첫 명령 번호: {unit, func, by}}"""
-    c, out = Ctx(ins, names, parts), {}
+    c, out = Ctx(ins, names, parts, saved.get("_lr")), {}
     for a, b, sec, fb in c.rungs:
         s = saved.get(key(ins, a, b, names))
         out[a] = {**s, "by": "ai"} if s else {**rule(c, a, b, sec, fb), "by": "rule"}
+        out[a]["devs"] = rung_devs(ins, a, b)
+    return out
+
+
+# ---------------------------------------------------------------- 회로에 나오는 장치(X·Y 입출력 · M 릴레이 · D 레지스터 · 타이머 · 카운터)의 뜻
+# 사용자: "청크내에 있는 d레지스터 같은 값에 대한 의미또한 직관적으로" · "M 릴레이에 대한 설명도 동일하게"
+MEAN = re.compile(r"^(?:(?:M|L|D|R|C|T|ST)\d+|[XYBW][0-9A-F]+)$")
+
+
+def rung_devs(ins, a, b) -> list:
+    """[[장치, [그 회로에서 견주거나 넣는 값]]] — 나오는 차례대로"""
+    out = {}
+    for i in ins[a:b]:
+        args = [o.text for o in i.operands]
+        ks = [x[1:] for x in args if re.fullmatch(r"K-?\d+", x)]
+        for d in args:
+            if MEAN.match(d):
+                out.setdefault(d, [])
+                if d[0] in "DWR" and len(args) == 2:
+                    out[d] += [k for k in ks if k not in out[d]]
+    return [[d, v] for d, v in out.items()]
+
+
+def dev_rule(c: Ctx, d) -> dict:
+    """AI 없이: {name, vals}"""
+    m = re.match(r"^(T|ST)\d", d)
+    if m:
+        for i in c.ins:
+            if i.op in ("OUT", "OUTH") and len(i.operands) > 1 and i.operands[0].text == d and re.fullmatch(r"K\d+", i.operands[1].text):
+                sec = int(i.operands[1].text[1:]) * (0.01 if i.op == "OUTH" else 0.1)
+                return {"name": c.ko(d) if c.names.get(d) else "시간 재기", "vals": {}, "sec": round(sec, 2), "tick": 0.01 if i.op == "OUTH" else 0.1}
+    name = c.machine(d) if d[0] in "XY" and (c.names.get(d) or d in c.parts) else c.ko(d) if c.names.get(d) else {"X": "이름 없는 입력", "Y": "이름 없는 출력", "M": "이름 없는 내부 신호", "C": "이름 없는 카운터"}.get(d[0], "이름 없는 값")
+    return {"name": name, "vals": {n: c.word(t) for (x, n), t in c.labels.items() if x == d}}
+
+
+def all_devs(ins, names, parts, saved) -> dict:
+    """{장치: {name 뜻, vals {값: 뜻}, by}} — AI가 쓴 것은 장치의 이름(코멘트)이 그때와 같을 때만"""
+    c, ai, out = Ctx(ins, names, parts, saved.get("_lr")), saved.get("_devs") or {}, {}
+    for i in ins:
+        for o in i.operands:
+            d = o.text
+            if d in out or not MEAN.match(d):
+                continue
+            s, r = ai.get(d), dev_rule(c, d)
+            ok = s and s.get("was", "") == str(names.get(d) or "")
+            out[d] = {**r, "name": s["name"], "vals": {**r["vals"], **(s.get("vals") or {})}, "by": "ai"} if ok else {**r, "by": "rule"}
+    return out
+
+
+def devs_todo(ins, names, saved, picks=None) -> list[str]:
+    """AI가 아직 안 쓴 장치 — picks = 회로들(없으면 전체)"""
+    ai, out = saved.get("_devs") or {}, []
+    for a, b, *_ in (picks if picks is not None else rungs(ins)):
+        for d, _k in rung_devs(ins, a, b):
+            if d not in out and (d not in ai or ai[d].get("was", "") != str(names.get(d) or "")):
+                out.append(d)
+    return out
+
+
+SYSTEM_D = """You explain PLC devices (X inputs, Y outputs, M relays, D registers, T timers, C counters) of one factory to a beginner who is looking at the ladder. Plain Korean.
+Reply with JSON only: {"devs": {"M400": {"name": "..."}, "D400": {"name": "...", "vals": {"0": "...", "10": "..."}}, ...}} - one entry for every device given.
+- X input: name = which sensor or button it is and what it tells while ON, at most 26 Korean characters, e.g. "푸셔 앞에 물건이 있음", "푸셔가 다 들어와 있음", "시작 버튼을 누름".
+- Y output: name = which machine does what while ON, at most 26 Korean characters, e.g. "불량 빼는 푸셔를 밀어냄", "저울 앞 컨베이어를 돌림", "작업 중 표시등을 켬". An output without a name: tell it from the rung that drives it.
+- M relay: name = what is true in the factory while it is ON, at most 26 Korean characters, e.g. "비전이 색을 읽기를 기다리는 중", "금속 라인 컨베이어 앞 구간을 돌려라", "푸셔가 고장 났다". Not "신호", not "플래그".
+- D register: name = what the number means, at most 20 Korean characters, e.g. "금속 라인이 지금 몇 번째 일을 하는지", "비전이 읽은 뚜껑 종류", "탱크 물 높이".
+  vals = for every constant listed for it, what that number means, at most 14 Korean characters each, e.g. {"0": "쉬는 중", "70": "양품 보내는 중"}. Omit vals when the numbers are only amounts.
+- T timer: name = what it waits for or watches, at most 24 Korean characters, e.g. "부품이 자리 잡기를 기다림", "푸셔가 너무 오래 걸리는지 감시", "컨베이어를 조금 더 돌림". The app shows the seconds itself - do not write them.
+- C counter: what it counts.
+- No device numbers, no English abbreviations, no 왼쪽/오른쪽 (use the line or place names given). Use only what is given; if unknown, say what it is used for."""
+
+
+def prompt_devs(ins, devs, names, parts, saved) -> str:
+    c, want, rows = Ctx(ins, names, parts, saved.get("_lr")), set(devs), {d: {"set": [], "use": [], "k": {}} for d in devs}
+    for a, b, sec, fb in c.rungs:
+        s = saved.get(key(ins, a, b, names)) or rule(c, a, b, sec, fb)
+        cap = f"{s['unit']} ({s['func']})".replace("\n", " ")[:90]
+        for i in ins[a:b]:
+            args = [o.text for o in i.operands]
+            for n, d in enumerate(args):
+                if d not in want:
+                    continue
+                w = i.op in OUT_OPS or (kind(i.op) == "out" and n == len(args) - 1) or (i.op.startswith(("MOV", "DMOV")) and n == 1)
+                q = rows[d]["set" if w else "use"]
+                if cap not in q and len(q) < 3:
+                    q.append(cap)
+                if d[0] in "DWR" and len(args) == 2:
+                    for x in args:
+                        if re.fullmatch(r"K-?\d+", x):
+                            rows[d]["k"].setdefault(x[1:], (c.labels.get((d, x[1:])) or cap)[:60])
+    g = saved.get("_guide")
+    out = [f"[이 공장에서 부르는 말 — 꼭 이대로]\n{g}"] if g else []
+    for d in devs:
+        r = rows[d]
+        mv = [c.machine(y) for y in c.drives(d)] if d[0] == "M" else []
+        sec = dev_rule(c, d).get("sec") if d[0] in "TS" else None
+        out.append(f"{d}: 이름 '{names.get(d) or '-'}'" + (f" · {sec:g}초 타이머" if sec else "") + (f" · 설비 {parts[d]}" if d in parts else "") + ("\n 바꾸는 회로: " + " / ".join(r["set"]) if r["set"] else "") + ("\n 쓰는 회로: " + " / ".join(r["use"]) if r["use"] else "")
+                   + (f"\n 켜지면 움직이는 장비: {_list(mv, 4)}" if mv else "") + ("\n 값: " + " · ".join(f"{k}={t}" for k, t in list(r["k"].items())[:16]) if r["k"] else ""))
+    return "\n".join(out)
+
+
+def clean_devs(reply, devs, names) -> dict:
+    got, out = (reply or {}).get("devs") if isinstance(reply, dict) else None, {}
+    for d in devs:
+        v = (got or {}).get(d)
+        if isinstance(v, dict) and str(v.get("name") or "").strip():
+            vals = v.get("vals") if isinstance(v.get("vals"), dict) else {}
+            out[d] = {"name": str(v["name"]).strip()[:60], "vals": {str(k): str(t).strip()[:30] for k, t in vals.items() if re.fullmatch(r"-?\d+", str(k))}, "was": str(names.get(d) or "")}
     return out
 
 
@@ -310,17 +418,19 @@ def save(path, data: dict) -> None:
 
 SYSTEM = """You write captions beside the rungs of a Mitsubishi PLC ladder, for a beginner who watches the real factory move. The reader must see at once WHICH MACHINE MAKES WHICH MOVEMENT.
 Reply with JSON only: {"notes": {"<rung number>": {"unit": "...", "func": "..."}, ...}} - one entry for every rung given. Korean, plain words.
-- unit (the headline, at most 24 Korean characters): "<기계> — <움직임>". Examples: "오른쪽 푸셔 — 불량품을 밀어냄", "왼쪽 조립기 — 베이스와 뚜껑을 붙잡음", "창고 크레인 — 포크를 랙 쪽으로 뻗음", "입구 컨베이어 — 원료를 실어 보냄".
-  An internal signal or step rung is also written as the movement it finally causes: use the "움직이는 장비" line given for that rung. "오른쪽 라인 — 센서에 부품이 오기를 기다림" for a waiting step, "왼쪽 라인 — 고장이면 멈춤" for a fault rung.
+- unit (the headline, at most 24 Korean characters): "<기계> — <움직임>". Examples: "불량 빼는 푸셔 — 불량품을 밀어냄", "조립 자리 — 베이스와 뚜껑을 붙잡음", "창고 크레인 — 포크를 랙 쪽으로 뻗음", "입구 컨베이어 — 원료를 실어 보냄".
+  An internal signal or step rung is also written as the movement it finally causes: use the "움직이는 장비" line given for that rung. "금속 라인 조립 자리 — 부품이 오기를 기다림" for a waiting step, "금속 라인 — 고장이면 멈춤" for a fault rung.
 - func (at most 40 Korean characters): when or why it happens, in everyday words. Examples: "비전이 색을 읽으면 다음으로 넘어간다", "2초 동안 보낸 뒤 클램프로 붙잡는다".
-- Never write device numbers (M400, D30), register names, "STEP = 10", "신호 ON", "켜서 유지", arrows or English abbreviations: turn them into what a person would see (L = 왼쪽, R = 오른쪽, CONV = 컨베이어, LID = 뚜껑, BASE = 베이스, STK = 창고 크레인).
+- Do not use 왼쪽/오른쪽: the reader cannot picture which side. Name the place by the material it handles (파랑·초록 라인, 금속 라인) or by its place in the process
+  (원료 입구, 가공기 앞, 조립 자리, 저울, 불량 빼는 곳, 팔레트 싣는 자리, 창고 앞, 출고 쪽). For a direction say toward what (선반 쪽, 물건 받는 쪽, 다음 컨베이어 쪽).
+- Never write device numbers (M400, D30), register names, "STEP = 10", "신호 ON", "켜서 유지", arrows or English abbreviations: turn them into what a person would see (CONV = 컨베이어, LID = 뚜껑, BASE = 베이스, STK = 창고 크레인).
 - Neighbouring rungs of the same machine must read like one story in order.
 - Use only what is given. If the purpose really cannot be told, say plainly what changes; never invent a machine."""
 
 
-def prompt(ins, picks, names, parts) -> str:
-    """picks = rungs()의 항목들"""
-    c, out = Ctx(ins, names, parts), []
+def prompt(ins, picks, names, parts, guide="", old=None) -> str:
+    """picks = rungs()의 항목들 · guide = 이 공장에서 부르는 말 · old = {첫 명령 번호: 예전 설명}(말만 고쳐 쓸 때)"""
+    c, out = Ctx(ins, names, parts), [f"[이 공장에서 부르는 말 — 꼭 이대로]\n{guide}"] if guide else []
     for a, b, sec, fb in picks:
         devs = devices(ins, a, b)
         known = [f"{d}={names.get(d) or ''}" + (f" [{parts[d]}]" if d in parts else "") for d in devs if names.get(d) or d in parts]
@@ -328,7 +438,8 @@ def prompt(ins, picks, names, parts) -> str:
         moves = [c.machine(y) for o in outs for y in ([o] if o.startswith("Y") else c.drives(o))]
         steps = [f"{d}={n} 은 '{t}' 단계" for (d, n), t in c.labels.items() if d in devs and f"K{n}" in {o.text for x in ins[a:b] for o in x.operands}]
         out.append(f"[{a}] 구역 {sec or '-'}" + (f" · FB {fb}" if fb else "") + "\n" + " / ".join(str(i) for i in ins[a:b])[:700]
-                   + ("\n이름: " + ", ".join(known)[:700] if known else "") + ("\n움직이는 장비: " + _list(moves, 6) if moves else "") + ("\n단계의 뜻: " + ", ".join(steps[:5]) if steps else ""))
+                   + ("\n이름: " + ", ".join(known)[:700] if known else "") + ("\n움직이는 장비: " + _list(moves, 6) if moves else "") + ("\n단계의 뜻: " + ", ".join(steps[:5]) if steps else "")
+                   + (f"\n예전 설명: {old[a]['unit']} | {old[a]['func']}" if old and a in old else ""))
     return "\n\n".join(out)
 
 

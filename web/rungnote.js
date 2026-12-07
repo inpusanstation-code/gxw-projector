@@ -2,7 +2,7 @@
    (사용자: "덩어리 회로가 어떤 장비의 어떤 기능을 하는 회로인지 … 레더 오른쪽에 추가적으로 보여주는 옵션")
    래더 도구 모음의 [회로 설명] #rnBtn으로 켜고 끈다(gx_rungnote, 기본 끔). 켜면 래더가 그 폭만큼 줄고(ladedit.js ldFit) 회로 옆마다 한 칸.
    처음엔 앱이 장치 이름·설비로 만든 설명(AI 없음), 위 줄의 단추를 눌렀을 때만 AI가 다듬는다(보이는 회로 / 전체 — 한 번 만든 것은 저장). */
-const RN = { on: lsGet("gx_rungnote") === "1", proj: null, notes: {}, batch: 15, job: null, busy: false };
+const RN = { on: lsGet("gx_rungnote") === "1", proj: null, notes: {}, devs: {}, batch: 15, job: null, busy: false };
 function rnWidth() { return RN.on && P.proj && L.mode === "read" ? Math.round(clamp((L.vw || 1000) * 0.3, 180, 380)) : 0; }      // 쓰기 모드에서는 칸을 놓을 자리가 필요해 쉰다
 function rnToggle(on) {
   RN.on = on ?? !RN.on; lsSet("gx_rungnote", RN.on ? "1" : "0");
@@ -13,7 +13,7 @@ async function rnLoad() {
   if (RN.busy) return;
   RN.busy = true; RN.proj = P.proj;
   const r = await api("rung_notes"); RN.busy = false;
-  if (r?.ok) { RN.notes = r.notes; RN.batch = r.batch; }
+  if (r?.ok) { RN.notes = r.notes; RN.devs = r.devs || {}; RN.batch = r.batch; }
   if (RN.proj === P.proj) rnPaint();
 }
 function rnPaint() {
@@ -26,9 +26,33 @@ function rnPaint() {
   box.innerHTML = L.doc.blocks.map((blk, b) => {
     const g = L.geo[b], n = !blk.dirty && blk.first != null && RN.notes[blk.first];
     if (!n || !blk.grid || !g || g.hidden || !g.rh) return "";
-    return `<div class="rn ${n.by}${blk.first === P.sel ? " sel" : ""}" data-rn="${b}" data-first="${blk.first}" style="left:${Math.round(x)}px;top:${Math.round(y + g.y0 * k + 2)}px;width:${w - 14}px;--h:${Math.round(g.rh * k - 4)}px"><b>${esc(n.unit)}</b><span>${esc(n.func)}</span></div>`;
+    return `<div class="rn ${n.by}${blk.first === P.sel ? " sel" : ""}" data-rn="${b}" data-first="${blk.first}" style="left:${Math.round(x)}px;top:${Math.round(y + g.y0 * k + 2)}px;width:${w - 14}px;--h:${Math.round(g.rh * k - 4)}px"><b>${esc(n.unit)}</b><span>${esc(n.func)}</span>${rnDevs(n)}</div>`;
   }).join("");
+  rnLive();
 }
+/* 그 회로에 나오는 M·D·T·C의 뜻(사용자: "d레지스터 같은 값에 대한 의미" · "M 릴레이에 대한 설명도") — 지금 켜져 있는지 · 지금 값의 뜻은 rnLive가 보이는 칸만 0.5초마다 */
+function rnDevs(n) {
+  const rows = (n.devs || []).filter(([d]) => RN.devs[d]).map(([d, ks]) => {
+    const v = RN.devs[d], vals = ks.filter((k) => v.vals[k]).map((k) => `${k} = ${v.vals[k]}`).join(" · ");
+    return `<div class="rn-d" data-rd="${esc(d)}"><i>${esc(d)}</i><p>${esc(v.name)}${v.sec ? ` (${v.sec}초)` : ""}<em></em>${vals ? `<small>${esc(vals)}</small>` : ""}</p></div>`;
+  });
+  return rows.length ? `<div class="rn-devs">${rows.join("")}</div>` : "";
+}
+function rnLive() {
+  const st = P.state, box = $("#rungNotes"); if (!st || box.hidden || document.hidden) return;
+  const r = $("#ladderWrap").getBoundingClientRect();
+  for (const n of $$(".rn", box)) {
+    const b = n.getBoundingClientRect(); if (b.bottom < r.top || b.top > r.bottom) continue;
+    for (const e of $$(".rn-d", n)) {
+      const d = e.dataset.rd, bit = /^[MLBXY][0-9A-F]/.test(d), t = /^(T|ST|C)(\d+)$/.exec(d), em = $("em", e);
+      if (bit) { const on = !!st.bits[d]; e.classList.toggle("on", on); if (em.textContent !== (on ? " ● 지금 켜짐" : "")) em.textContent = on ? " ● 지금 켜짐" : ""; continue; }
+      const v = st.words[t ? ({ T: "TN", ST: "SN", C: "CN" })[t[1]] + t[2] : d], mean = RN.devs[d]?.vals?.[v];
+      const tm = RN.devs[d]?.sec, s = v === undefined ? "" : tm ? (v > 0 ? (v * RN.devs[d].tick >= tm ? " ● 시간이 다 됨" : ` 지금 ${(v * RN.devs[d].tick).toFixed(1)}초째`) : "") : ` 지금 ${v}${mean ? ` — ${mean}` : ""}`;
+      if (em.textContent !== s) em.textContent = s;
+    }
+  }
+}
+setInterval(() => { if (RN.on && document.body.dataset.view === "ladder") rnLive(); }, 500);
 function rnVisible() {                                        // 지금 보이는 회로의 첫 명령 번호들
   const r = $("#ladderWrap").getBoundingClientRect();
   return $$("#rungNotes .rn").filter((e) => { const b = e.getBoundingClientRect(); return b.bottom > r.top && b.top < r.bottom; }).map((e) => +e.dataset.first);
@@ -55,7 +79,7 @@ async function rnPoll(proj) {
     else if (Object.keys(r.fresh).length || r.state !== "working") rnLoad();      // 쓰는 동안 화면이 프로젝트를 다시 읽었다 — 저장된 것을 다시 가져온다
     RN.job = r.state === "working" ? { done: r.done, total: r.total } : null;
     if (Object.keys(r.fresh).length || !RN.job) rnPaint(); else rnBar();
-    if (!RN.job) { if (r.state === "error") toast("회로 설명을 쓰다 멈췄습니다 — " + r.error, true, 8000); return; }
+    if (!RN.job) { rnLoad(); if (r.state === "error") toast("회로 설명을 쓰다 멈췄습니다 — " + r.error, true, 8000); return; }
   }
   setTimeout(() => rnPoll(proj), 1200);
 }

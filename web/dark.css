@@ -1580,6 +1580,11 @@
 :root[data-theme="dark"][data-dark="warm"] .rn.ai { border-left-color: var(--accent); }
 :root[data-theme="dark"][data-dark="warm"] .rn:hover { background: var(--surface-2); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); }
 :root[data-theme="dark"][data-dark="warm"] .rn.sel { background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="warm"] .rn-devs { border-top: 1px dashed var(--line); }
+:root[data-theme="dark"][data-dark="warm"] .rn-d > i { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .rn-d em { color: var(--accent); }
+:root[data-theme="dark"][data-dark="warm"] .rn-d small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .rn-d.on > i { color: var(--accent); }
 :root[data-theme="dark"][data-dark="warm"] .ld-tip { background: var(--surface); color: var(--ink); border: 1px solid var(--line); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18); }
 :root[data-theme="dark"][data-dark="warm"] .ld-tip b { color: var(--accent); }
 :root[data-theme="dark"][data-dark="warm"] .tutor-card.chat { border: 0; background: none; }
@@ -3169,6 +3174,11 @@
 :root[data-theme="dark"][data-dark="gray"] .rn.ai { border-left-color: var(--accent); }
 :root[data-theme="dark"][data-dark="gray"] .rn:hover { background: var(--surface-2); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); }
 :root[data-theme="dark"][data-dark="gray"] .rn.sel { background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="gray"] .rn-devs { border-top: 1px dashed var(--line); }
+:root[data-theme="dark"][data-dark="gray"] .rn-d > i { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .rn-d em { color: var(--accent); }
+:root[data-theme="dark"][data-dark="gray"] .rn-d small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .rn-d.on > i { color: var(--accent); }
 :root[data-theme="dark"][data-dark="gray"] .ld-tip { background: var(--surface); color: var(--ink); border: 1px solid var(--line); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18); }
 :root[data-theme="dark"][data-dark="gray"] .ld-tip b { color: var(--accent); }
 :root[data-theme="dark"][data-dark="gray"] .tutor-card.chat { border: 0; background: none; }
@@ -4758,6 +4768,11 @@
 :root[data-theme="dark"][data-dark="navy"] .rn.ai { border-left-color: var(--accent); }
 :root[data-theme="dark"][data-dark="navy"] .rn:hover { background: var(--surface-2); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); }
 :root[data-theme="dark"][data-dark="navy"] .rn.sel { background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="navy"] .rn-devs { border-top: 1px dashed var(--line); }
+:root[data-theme="dark"][data-dark="navy"] .rn-d > i { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .rn-d em { color: var(--accent); }
+:root[data-theme="dark"][data-dark="navy"] .rn-d small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .rn-d.on > i { color: var(--accent); }
 :root[data-theme="dark"][data-dark="navy"] .ld-tip { background: var(--surface); color: var(--ink); border: 1px solid var(--line); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18); }
 :root[data-theme="dark"][data-dark="navy"] .ld-tip b { color: var(--accent); }
 :root[data-theme="dark"][data-dark="navy"] .tutor-card.chat { border: 0; background: none; }
@@ -6347,6 +6362,11 @@
 :root[data-theme="dark"][data-dark="forest"] .rn.ai { border-left-color: var(--accent); }
 :root[data-theme="dark"][data-dark="forest"] .rn:hover { background: var(--surface-2); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); }
 :root[data-theme="dark"][data-dark="forest"] .rn.sel { background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="forest"] .rn-devs { border-top: 1px dashed var(--line); }
+:root[data-theme="dark"][data-dark="forest"] .rn-d > i { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .rn-d em { color: var(--accent); }
+:root[data-theme="dark"][data-dark="forest"] .rn-d small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .rn-d.on > i { color: var(--accent); }
 :root[data-theme="dark"][data-dark="forest"] .ld-tip { background: var(--surface); color: var(--ink); border: 1px solid var(--line); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18); }
 :root[data-theme="dark"][data-dark="forest"] .ld-tip b { color: var(--accent); }
 :root[data-theme="dark"][data-dark="forest"] .tutor-card.chat { border: 0; background: none; }
@@ -7936,6 +7956,11 @@
 :root[data-theme="dark"][data-dark="contrast"] .rn.ai { border-left-color: var(--accent); }
 :root[data-theme="dark"][data-dark="contrast"] .rn:hover { background: var(--surface-2); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); }
 :root[data-theme="dark"][data-dark="contrast"] .rn.sel { background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="contrast"] .rn-devs { border-top: 1px dashed var(--line); }
+:root[data-theme="dark"][data-dark="contrast"] .rn-d > i { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .rn-d em { color: var(--accent); }
+:root[data-theme="dark"][data-dark="contrast"] .rn-d small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .rn-d.on > i { color: var(--accent); }
 :root[data-theme="dark"][data-dark="contrast"] .ld-tip { background: var(--surface); color: var(--ink); border: 1px solid var(--line); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18); }
 :root[data-theme="dark"][data-dark="contrast"] .ld-tip b { color: var(--accent); }
 :root[data-theme="dark"][data-dark="contrast"] .tutor-card.chat { border: 0; background: none; }

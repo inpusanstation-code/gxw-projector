@@ -644,8 +644,9 @@ class Api:
         if not self._loaded or not self._rt:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
         ins, names, parts, f = self._rungnote_ctx()
-        notes = rungnote.all_notes(ins, names, parts, rungnote.load(f))
-        return {"ok": True, "notes": notes, "total": len(notes), "ai": sum(1 for v in notes.values() if v["by"] == "ai"), "batch": rungnote.BATCH}
+        saved = rungnote.load(f)
+        notes = rungnote.all_notes(ins, names, parts, saved)
+        return {"ok": True, "notes": notes, "devs": rungnote.all_devs(ins, names, parts, saved), "total": len(notes), "ai": sum(1 for v in notes.values() if v["by"] == "ai"), "batch": rungnote.BATCH}
 
     def rung_notes_ai(self, firsts=None):
         """AI로 다듬기(사용자가 시켰을 때만): firsts = 회로의 첫 명령 번호들(없으면 전체). 이미 AI가 쓴 것은 건너뛴다. 스레드에서 — rung_notes_poll로 본다."""
@@ -659,7 +660,8 @@ class Api:
         have = rungnote.load(f)
         want = None if firsts is None else {int(x) for x in firsts}
         todo = [r for r in rungnote.rungs(ins) if (want is None or r[0] in want) and rungnote.key(ins, r[0], r[1], names) not in have]
-        job = self._rn_job = {"state": "working", "done": 0, "total": len(todo), "error": "", "stop": False, "fresh": {}}
+        dtodo = rungnote.devs_todo(ins, names, have, None if want is None else [r for r in rungnote.rungs(ins) if r[0] in want])      # 그 회로들의 M·D·C 뜻도
+        job = self._rn_job = {"state": "working", "done": 0, "total": len(todo) + len(dtodo), "error": "", "stop": False, "fresh": {}}
 
         def run():
             try:
@@ -668,17 +670,25 @@ class Api:
                     if job["stop"]:
                         break
                     part = todo[k:k + rungnote.BATCH]
-                    got = rungnote.clean(ai.chat_json(rungnote.SYSTEM, rungnote.prompt(ins, part, names, parts), max_tokens=6000, temperature=0.2, timeout=300), {r[0] for r in part})
+                    got = rungnote.clean(ai.chat_json(rungnote.SYSTEM, rungnote.prompt(ins, part, names, parts, str(have.get("_guide") or "")), max_tokens=6000, temperature=0.2, timeout=300), {r[0] for r in part})
                     have.update({rungnote.key(ins, r[0], r[1], names): got[r[0]] for r in part if r[0] in got})
                     rungnote.save(f, have)
                     job["fresh"].update({a: {**v, "by": "ai"} for a, v in got.items()})
+                    job["done"] += len(part)
+                for k in range(0, len(dtodo), rungnote.BATCH):
+                    if job["stop"]:
+                        break
+                    part = dtodo[k:k + rungnote.BATCH]
+                    got = rungnote.clean_devs(ai.chat_json(rungnote.SYSTEM_D, rungnote.prompt_devs(ins, part, names, parts, have), max_tokens=6000, temperature=0.2, timeout=300), part, names)
+                    have.setdefault("_devs", {}).update(got)
+                    rungnote.save(f, have)
                     job["done"] += len(part)
                 job["state"] = "stopped" if job["stop"] else "done"
             except Exception as e:  # noqa: BLE001 — 화면이 기다리지 않게 까닭을 알린다(그때까지 만든 것은 저장돼 있다)
                 job.update(state="error", error=str(e) or type(e).__name__)
 
         threading.Thread(target=run, daemon=True).start()
-        return {"ok": True, "total": len(todo)}
+        return {"ok": True, "total": len(todo) + len(dtodo)}
 
     def rung_notes_poll(self, stop=False):
         job = getattr(self, "_rn_job", None)
