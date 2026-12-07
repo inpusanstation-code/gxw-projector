@@ -54,7 +54,7 @@ BROADCAST_WHAT = {"gxw_start": "공장을 처음부터 다시 돌립니다(리�
                   "gxw_transfer_test": "넘겨주기 시험으로 공장을 돌립니다", "gxw_failover": "고장 대체 공정을 바꿉니다",
                   "gxw_try": "PLC를 STOP에 두고 설비를 하나씩 켜 봅니다", "gxw_pick_probe": "PLC를 STOP에 두고 집게를 강제로 움직여 집는 자리를 찾습니다", "gxw_selfcheck": "PLC를 STOP에 두고 설비를 점검합니다",
                   "gxw_disconnect": "연결을 끊습니다", "gxw_open_project": "다른 프로젝트를 엽니다", "gxw_new_project": "새 프로젝트를 엽니다"}
-DESIGN_ALWAYS = {"gxw_design_apply", "gxw_apply_program", "gxw_ladder_edit", "gxw_ladder_tidy", "gxw_revert_program", "gxw_split_line", "gxw_flow_rebuild", "gxw_ladder_opt"}
+DESIGN_ALWAYS = {"gxw_design_apply", "gxw_apply_program", "gxw_ladder_edit", "gxw_ladder_tidy", "gxw_renumber", "gxw_revert_program", "gxw_split_line", "gxw_flow_rebuild", "gxw_ladder_opt"}
 DESIGN_IF = {"gxw_proven", "gxw_routine", "gxw_sort", "gxw_sort_rules", "gxw_triggers", "gxw_units", "gxw_unit_setup", "gxw_crane",
              "gxw_block_sensors", "gxw_shared", "gxw_route", "gxw_station", "gxw_continuity", "gxw_stacker", "gxw_template",
              "gxw_pace", "gxw_takt", "gxw_failover", "gxw_ladder_diff"}

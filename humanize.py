@@ -20,11 +20,14 @@ STYLE_EN = """LADDER STYLE - write it the way an experienced field engineer does
 - Sequence: one step register per zone (zone 1 = D100, zone 2 = D200 ...), steps in tens (K10, K20, K30) so a step can be inserted later. One rung = one transition: LD running / AND= step / condition / MOV next step. Rungs in the order the part travels, never in reverse.
 - Outputs: every Y is driven in ONE place, in the output section, from the steps in which it is on (LD= D100 K20 / OR= D100 K30 / AND interlock / OUT Y20). Do not scatter SET/RST of the same device over the program; use OUT or a self-hold unless the state must really be latched.
 - Device numbers: small and grouped by zone - zone 3 uses M300s, T300s, D300s, in order from a multiple of ten. Never D10000+, M8192+, T1500+ or other numbers at the end of the range, and never M999-style leftovers. Always-on is SM400, first scan is SM402.
+- NEW PROJECT register map (an existing program keeps its own map): D100-D1999 process steps and data by zone, D2000-D2999 warehouse/stock and anything kept through power-off, D3000-D3999 commands and data exchanged with HMI/SCADA/web (contiguous inside the block). Leave the gaps for later growth. Never D4000 and above: FX uses D8000s and the old A series D9000s as system registers. D registers given by the scene's I/O list are taken - skip them.
 - Every movement that can fail has a watchdog timer that sets an alarm bit; moves wait for the limit switch or sensor, not for a guessed time.
 - Interlocks (forward/reverse, up/down, two machines on one belt) are visible contacts in the output rung.
 - NOTE above each rung says what it does and why in plain Korean; every internal device gets a short Korean name (Z3 푸셔 전진 완료)."""
 STYLE_KO = """[래더는 사람이 짠 것처럼 — 보고 배워서 현장에서 쓸 수 있게] (사용자: "기계적인 느낌이 강하다 … 사람이 보고 배워서 실전에서 진짜 써먹을 수 있는 구조로")
 - 번호는 작게, 그 구역의 번호대로: 3구역이면 M300 · T300 · D300대의 빈 자리를 10의 배수부터 차례로. D10000 이상 · M8192 이상 · T1500 이상은 쓰지 않는다(앱이 거절하고 빈 번호를 알려 준다).
+- **새 프로젝트의 D 번호 구역**(사용자가 정함 2026-12-07): D100~D1999 = 구역별 공정 단계·데이터 / D2000번대 = 창고·재고처럼 정전 뒤에도 남길 값 / D3000번대 = HMI·SCADA·웹과 주고받는 명령·값(구역 안에서는 붙여 쓴다).
+  D4000 이상은 쓰지 않는다(FX의 D8000번대 · 옛 A 시리즈의 D9000번대는 시스템 전용이라 다른 PLC로 옮기면 부딪친다). 장면의 입출력에 이미 준 D 번호는 비켜 간다. **이미 있는 프로젝트는 그 프로젝트의 구역을 그대로** 따른다(예: SCADA가 D9000번대면 새 명령도 거기).
 - 회로의 차례 = 물건이 가는 차례: 공통(운전·정지·비상) → 구역마다 순서(단계는 10씩 K10 · K20 · K30, 한 회로 = 넘어가기 하나) → 이상 감지 → 출력. 새 회로는 그 구역의 같은 종류 회로 옆에 넣는다 — 프로그램 끝에 몰아 붙이지 않는다.
 - 출력(Y)은 한 곳에서만 OUT(켜지는 단계들을 OR로, 서로 부딪치는 동작은 그 회로에 인터록 접점으로). SET/RST를 여기저기 흩지 않는다. 꼭 기억해야 하는 상태만 SET/RST.
 - 움직임은 시간이 아니라 리밋·센서를 기다리고, 안 올 수 있는 것에는 감시 타이머 → 이상 비트. 늘 켜짐은 SM400.
@@ -39,6 +42,25 @@ def split(text: str):
 def odd(dev: str) -> bool:
     d = split(dev)
     return bool(d and d[1] >= LIMIT[d[0]])
+
+
+NEW_D_MAX = 4000                                             # 새 프로젝트에서 AI가 쓸 D는 이 밑으로(D100~ 공정 · D2000~ 재고 · D3000~ HMI·SCADA)
+
+
+def odd_new(ins, taken=()) -> list[str]:
+    """새 프로젝트의 래더에서 번호 구역을 벗어난 장치들 — taken = 장면의 입출력에 준 장치(그대로 둔다)"""
+    t, out = {str(x).upper() for x in taken}, set()
+    for i in ins:
+        if str(i).startswith("NOTE"):
+            continue
+        for o in i.operands:
+            d = split(o.text)
+            if d and f"{d[0]}{d[1]}" not in t and (d[1] >= LIMIT[d[0]] or (d[0] == "D" and d[1] >= NEW_D_MAX)):
+                out.add(f"{d[0]}{d[1]}")
+    return sorted(out)
+
+
+NEW_MAP_TEXT = "번호 구역에 맞게 쓸 것 — D100~D1999 공정 단계·데이터 · D2000번대 창고·재고 · D3000번대 HMI·SCADA, M·T는 구역마다 100 단위(M300 · T300대)"
 
 
 def _const(t: str):
@@ -178,6 +200,22 @@ def rename(text: str, ren: dict) -> str:
     return "\n".join(out)
 
 
+def shift(ranges) -> dict:
+    """[[처음, 끝, 더할 값]…] (D 레지스터) → {옛 장치: 새 장치}"""
+    return {f"D{n}": f"D{n + int(o)}" for lo, hi, o in ranges for n in range(int(lo), int(hi) + 1)}
+
+
+def rename_any(x, ren: dict):
+    """JSON 덩이(매핑 · HMI 화면)의 글 · 열쇠에 든 장치를 한꺼번에 — 낱말째로만"""
+    if isinstance(x, dict):
+        return {rename_any(k, ren): rename_any(v, ren) for k, v in x.items()}
+    if isinstance(x, list):
+        return [rename_any(v, ren) for v in x]
+    if isinstance(x, str):
+        return re.sub(r"(?<![A-Za-z0-9_])D\d+(?![0-9A-Za-z])", lambda m: ren.get(m.group(0), m.group(0)), x)
+    return x
+
+
 def resets(ins) -> dict:
     """큰 초기화(FMOV/BMOV로 1000개 넘게 지움) → {ranges[(D, 처음, 끝)], triggers{그것을 켜는 입력}} — 옮긴 장치가 그 범위에 들면 초기화할 때 같이 지워진다"""
     ranges, trig, cond = [], set(), []
@@ -200,12 +238,12 @@ def resets(ins) -> dict:
     return {"ranges": ranges, "triggers": trig}
 
 
-def same(ins, ren: dict, scans: int = 1500, seed: int = 7, hold=(), still=()) -> tuple[bool, str]:
+def same(ins, ren: dict, scans: int = 1500, seed: int = 7, hold=(), still=(), text: str | None = None, words=(0, 1, 2, 5, 60, 550, 1000)) -> tuple[bool, str]:
     """번호를 바꾼 래더가 같은 입력에서 같은 값을 내는가(바꾼 장치끼리 견줌). hold = 늘 켜 둘 비트(운전 유지 같은) · still = 흔들지 않을 입력(resets)"""
     from gxw_ladder.ilcsv import parse_il_text
     from gxw_ladder.plc import PLC
     a = "\n".join(str(i) for i in ins)
-    ia, ib = parse_il_text(a), parse_il_text(rename(a, ren))
+    ia, ib = parse_il_text(a), parse_il_text(rename(a, ren) if text is None else text)
     pa, pb = PLC(ia), PLC(ib)
     xs = sorted({o.text for i in ia for o in i.operands if re.match(r"^X[0-9A-F]+$", o.text)} - set(hold) - set(still))
     # 프로그램이 쓰지 않는 M·D(HMI·SCADA가 쓰는 명령) — 이것도 입력처럼 흔든다
@@ -235,7 +273,7 @@ def same(ins, ren: dict, scans: int = 1500, seed: int = 7, hold=(), still=()) ->
                 pa.bits[x] = pb.bits[x] = not pa.bits.get(x, False)
         for d in free_d:
             if rnd.random() < 0.02:
-                pa.words[d] = pb.words[d] = rnd.choice([0, 1, 2, 5, 60, 550, 1000])
+                pa.words[d] = pb.words[ren.get(d, d)] = rnd.choice(words)
         for h in hold:
             pa.bits[h] = pb.bits[h] = True
         if steps and rnd.random() < 0.3:
@@ -247,7 +285,7 @@ def same(ins, ren: dict, scans: int = 1500, seed: int = 7, hold=(), still=()) ->
         pb.scan(50.0)
         for da, db in ((pa.bits, pb.bits), (pa.words, pb.words)):
             for k in da:
-                if k.startswith(("SM", "SD")) or k in new:
+                if k.startswith(("SM", "SD")) or (k in new and k not in ren):
                     continue
                 va, vb = da.get(k) or 0, db.get(to(k)) or 0
                 if va and k in ren or va and to(k) != k:

@@ -251,6 +251,13 @@ class OpcUaBridge:
                         scale = float(t.get("scale") or 1) or 1.0
                     except (KeyError, TypeError, ValueError):
                         continue
+                    if name in alias and alias[name][3] != dev:          # 래더의 번호를 옮겼다(Api.ladder_renumber) — 저장소는 앱보다 오래 살아 옛 장치를 붙들고 있었다(2026-12-07)
+                        if t.get("dir") == "to_plc":                     # Factory IO가 준 값은 새 자리로 — 안 그러면 0이 노드에 덮인다
+                            try:
+                                plc.write(dev, alias[name][4])
+                            except ValueError:
+                                continue
+                        alias[name][3] = dev
                     if name in alias or name in nodes:
                         continue
                     try:

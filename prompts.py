@@ -5,7 +5,7 @@
 """
 import humanize
 
-VERSION = 34
+VERSION = 35
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {

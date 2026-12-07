@@ -7014,11 +7014,19 @@ class Api:
             "instructions": [{"op": i.op, "args": [o.text for o in i.operands], "kind": kind(i.op), "known": i.known}
                              for i in ins],
             "rungs": rungs, "grid_cols": cols,
-            "fbcalls": getattr(L, "fbcalls", None) or {},          # FB 인스턴스 → 입출력 핀 연결(래더의 FB 상자 — ladedit.js)
+            "fbcalls": self._fbcalls(L),          # FB 인스턴스 → 입출력 핀 연결(래더의 FB 상자 — ladedit.js)
             "blocks": blocks, "steps": steps, "step_total": steps[-1],
             "mapping": self._rt.mapping if self._rt else {},
             "auto_mapping": auto_mapping(ins),
         }
+
+    def _fbcalls(self, L):
+        """FB 상자의 핀 연결 — D 번호를 옮겼으면(dev_ren) 옮긴 번호로"""
+        fc = getattr(L, "fbcalls", None) or {}
+        for t in ((self._rt.mapping or {}).get("dev_ren") or []) if getattr(self, "_rt", None) else []:
+            import humanize
+            fc = humanize.rename_any(fc, humanize.shift([t])) if len(t) == 3 else fc
+        return fc
 
     @staticmethod
     def _block(ins, a, b, lay, cols):
@@ -7167,6 +7175,88 @@ class Api:
         self._fix_undo.append({"il": now, "edited": was, "values": values, "summary": f"장치 번호 정리 {len(ren)}개"})
         del self._fix_undo[:-10]
         return dict(out, applied=True, project=self._project_json())
+
+    def ladder_renumber(self, ranges, il_fix=None, apply=False):
+        """D 레지스터를 구역째 옮긴다 — ranges [[처음, 끝, 더할 값]…], il_fix [[옮긴 뒤의 줄, 바꿀 줄]…](FMOV 개수처럼 범위가 달라지는 명령).
+        래더 · I/O 매핑 · OPC 태그 · HMI 화면 · 시작 신호 · 지금 값(재고)을 한꺼번에. 시뮬레이터로 같은 동작일 때만. Factory IO는 잠깐 멈춘다."""
+        import shutil
+        import humanize
+        import hmiscada
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        ren = humanize.shift(ranges)
+        if len(set(ren.values())) != len(ren):
+            return {"ok": False, "error": "옮긴 자리가 서로 겹칩니다"}
+        ins = self._loaded.instructions
+        now = "\n".join(str(i) for i in ins)
+        hmi = self._hmi_def() or {}
+        m = self._rt.mapping or {}
+        busy = {f"{k}{n}" for k, n in humanize.used(ins)} | set(re.findall(r"\bD\d+\b", json.dumps([hmi, m], ensure_ascii=False)))
+        hit = sorted((set(ren.values()) & busy) - set(ren), key=lambda d: int(d[1:]))
+        if hit:
+            return {"ok": False, "error": "옮길 자리를 이미 쓰고 있습니다: " + ", ".join(hit[:12])}
+        text = humanize.rename(now, ren)
+        for a, b in il_fix or []:
+            if text.split("\n").count(a) != 1:
+                return {"ok": False, "error": f"바꿀 줄 '{a}'이(가) 한 곳이 아닙니다({text.split(chr(10)).count(a)}곳)"}
+            text = "\n".join(b if x == a else x for x in text.split("\n"))
+        for seed in (3, 4):
+            same, why = humanize.same(ins, ren, 400, seed, text=text, words=(0, 1, 2, 5, 20, 54))
+            if not same:
+                return {"ok": False, "error": f"옮긴 래더가 다르게 움직여 넣지 않았습니다 ({why})"}
+        moved = {a: b for a, b in ren.items() if a in busy}
+        out = {"ok": True, "n": len(moved), "checked": why, "applied": False}
+        if not apply:
+            return dict(out, moved=moved)
+        tag = time.strftime("%Y%m%d-%H%M%S")
+        mf, hf = self._map_file(self._loaded), DATA / "hmi" / (self._map_file(self._loaded).stem + ".json")
+        for f in (mf, hf, self._edit_file(self._loaded), DATA / "start_signals.json"):
+            if f.exists():
+                shutil.copyfile(f, f.with_name(f.name + f".bak-renumber-{tag}"))
+        paused = bool(m.get("opc_tags")) and self._fio_pause_screen(True).get("ok")      # 옮기는 동안 컨베이어가 센서를 지나가지 않게
+        opc = bool(self._opc and self._opc.status().get("running"))
+        run = self._rt.running
+        self._rt.running = False
+        try:
+            if opc:
+                self.opc_stop()                              # 옛 태그로 새 자리의 값을 주고받지 않게(저장소는 Factory IO를 계속 붙잡는다)
+            time.sleep(0.2)
+            r = self.apply_il(text)
+            if not r.get("ok"):
+                return r
+            plc = self._rt.plc
+            with plc.lock:
+                snap = {a: plc.words.get(a, 0) for a in ren}
+                for a in ren:
+                    plc.words[a] = 0
+                for a, b in ren.items():
+                    plc.words[b] = snap[a]
+                plc.forced = {ren.get(d, d) for d in plc.forced}
+            m2 = humanize.rename_any({k: v for k, v in m.items() if k != "dev_ren"}, ren)
+            m2["dev_ren"] = list(m.get("dev_ren") or []) + [[int(x) for x in t] for t in ranges]
+            self.save_mapping(m2)
+            if hf.exists():
+                t = hf.with_name(hf.name + ".tmp")                  # 쓰는 도중 앱이 꺼져도 빈 파일이 남지 않게(2026-12-07에 실제로 비었다)
+                t.write_text(json.dumps(humanize.rename_any(json.loads(hf.read_text(encoding="utf-8")), ren), ensure_ascii=False, indent=1), encoding="utf-8")
+                os.replace(t, hf)
+            sf = DATA / "start_signals.json"
+            if sf.exists():
+                al = json.loads(sf.read_text(encoding="utf-8"))
+                name = Path(self._loaded.path).name.lower()
+                sf.write_text(json.dumps({k: humanize.rename_any(v, ren) if k.replace("\\", "/").rsplit("/", 1)[-1] == name else v for k, v in al.items()}, ensure_ascii=False), encoding="utf-8")
+            self.__dict__.pop("_runsig_cache", None)
+        finally:
+            if opc:
+                self.opc_start()
+                time.sleep(1.5)                              # Factory IO의 값이 새 자리로 들어온 뒤에 래더를
+            self._rt.running = run
+            if paused:
+                self._fio_pause_screen(False, [-1, 0])
+        try:
+            self._work_auto()
+        except Exception:  # noqa: BLE001
+            pass
+        return dict(out, applied=True, backup=tag, moved=moved)
 
     def revert_il(self):
         """파일에서 읽은 원래 프로그램으로 (저장한 편집본도 지운다)"""
@@ -7485,6 +7575,9 @@ class Api:
         opc_tags = mapping.get("opc_tags", (self._rt.mapping.get("opc_tags") if self._rt else None) or None)   # 이름 붙은 OPC 태그(다른 브리지에 맞춘 장면용) — 화면이 안 보내도 지킨다
         if opc_tags:
             clean["opc_tags"] = [dict(t) for t in opc_tags if isinstance(t, dict) and t.get("name") and t.get("dev")]
+        dr = mapping.get("dev_ren", (self._rt.mapping.get("dev_ren") if self._rt else None))   # D 번호를 구역째 옮긴 것(FB 상자의 핀 번호를 맞춘다)
+        if dr:
+            clean["dev_ren"] = dr
         for k in ("scan_ms", "opc_delay_ms", "plc_time_scale"):     # 스캔 주기 · OPC 신호 지연 · PLC 시간 배율 — 화면이 안 보내도 지킨다
             v = mapping.get(k, (self._rt.mapping.get(k) if self._rt else None))
             if v is not None:

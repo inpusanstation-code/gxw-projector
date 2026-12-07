@@ -125,6 +125,11 @@ TOOLS = [
     ("gxw_ladder_tidy", "control", "래더의 장치 번호를 사람이 붙인 것처럼 정리한다 — GX Works2가 FB 안쪽 변수에 자동으로 매긴 큰 번호(D13305 · T2030)를 그 구역의 번호대(D300대 · T300대)로. "
      "apply 없이 부르면 무엇을 무엇으로 바꿀지만 보여 준다. 시뮬레이터로 같은 동작인 것을 확인한 뒤에만 넣고(지금 값도 옮김), 앱의 [되돌리기]로 되돌릴 수 있다. 사용자가 원할 때만.",
      _obj({"apply": {"type": "boolean", "default": False}})),
+    ("gxw_renumber", "control", "D 레지스터를 **구역째** 옮긴다(사용자가 번호대를 바꿔 달라고 했을 때만) — 래더 · I/O 매핑 · OPC 태그 · HMI 화면 · 지금 값(재고)을 한꺼번에. "
+     "ranges[[처음, 끝, 더할 값]] 예 [[9000, 9099, -6000]], il_fix[[옮긴 뒤의 줄, 바꿀 줄]] = FMOV 개수처럼 범위가 달라지는 명령. apply 없이 부르면 같은 동작인지와 옮길 목록만. "
+     "FMOV/BMOV로 넓게 지우는 명령이 있으면 지우는 범위·남기는 범위가 그대로인지 꼭 따질 것.",
+     _obj({"ranges": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}}, "il_fix": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
+           "apply": {"type": "boolean", "default": False}}, ["ranges"])),
     ("gxw_revert_program", "control", "파일에서 읽은 원래 프로그램으로 되돌린다(저장한 편집본도 지움).", _obj()),
     ("gxw_fio_refresh", "control", "Factory IO 새로 고침: Factory IO를 닫고(저장 안 함) 이 프로젝트의 장면을 다시 열어 Modbus 연결 → 실행까지(앱의 [Factory IO 새로 고침]과 같다). "
      "장면 파일을 고친 뒤에 쓴다. 끝날 때까지 기다려 차례마다 된 것·안 된 것을 돌려준다(1~3분).",
@@ -315,6 +320,10 @@ class Control(agenttools.AgentTools):
         return head + "\n(왼쪽 = 스텝 번호 · 빈 줄 = 회로 경계 · 고치기 = gxw_ladder_edit {edits: [{step, action, il}]})\n\n" + "\n\n".join(out) \
             + ("\n\n[장치 이름]\n" + "\n".join(legend) if legend else "")
 
+    def gxw_renumber(self, a):
+        self._need_project()
+        return self._ok(self.api.ladder_renumber(a["ranges"], a.get("il_fix"), bool(a.get("apply"))), "번호 옮기기")
+
     def gxw_ladder_tidy(self, a):
         self._need_project()
         r = self._ok(self.api.ladder_tidy(bool(a.get("apply"))), "장치 번호 정리")
@@ -478,6 +487,17 @@ class Control(agenttools.AgentTools):
 
     # ---- 세팅
     def gxw_new_project(self, a):
+        import humanize                                      # 새 프로젝트의 번호 구역(D100~ 공정 · D2000~ 재고 · D3000~ HMI·SCADA) — 장면의 입출력에 준 장치는 그대로
+        taken = []
+        if a.get("scene"):
+            try:
+                from gxw_ladder import factoryio
+                taken = [x.get("device") for t in factoryio.read_scene(a["scene"])["tags"].values() for x in t]
+            except Exception:  # noqa: BLE001 — 장면을 못 읽으면 new_project가 알린다
+                pass
+        bad = [] if "단계 복사" in a["il"] else humanize.odd_new(_il_text(a["il"]), taken)
+        if bad:
+            raise ToolError("만들지 않았다 — " + humanize.NEW_MAP_TEXT + ". 벗어난 것: " + ", ".join(bad[:12]))
         server = {"host": a["host"], "port": a["port"]} if a.get("host") and a.get("port") else None
         r = self._ok(self.api.new_project(a["name"], a["il"], a.get("scene"), a.get("names"), server), "새 프로젝트")
         m = r["project"]["mapping"]
@@ -634,7 +654,7 @@ class Control(agenttools.AgentTools):
 # 설계에서 만든 래더가 아닌 프로젝트(.gxw·CSV를 그대로 돌리는 것)에 설계 넣기를 하면 그 래더가 통째로 설계의 래더로 바뀐다 — 막는다
 FIX_TOOLS = {"gxw_ladder_edit", "gxw_design_apply", "gxw_apply_program", "gxw_align", "gxw_fit_part", "gxw_routine", "gxw_sort", "gxw_sort_rules", "gxw_split_line"}
 BLOCKED_TOOLS = {"gxw_watch", "gxw_takt", "gxw_transfer_test", "gxw_cycle_times"}   # 길이 막힌 뒤(gxw_watch의 missed · hopeless) gxw_start 전에는 거절
-LADDER_OK = {"gxw_ladder_tidy", "gxw_apply_program", "gxw_revert_program", "gxw_ladder_edit", "gxw_ladder_opt", "gxw_ladder_diff"}
+LADDER_OK = {"gxw_ladder_tidy", "gxw_renumber", "gxw_apply_program", "gxw_revert_program", "gxw_ladder_edit", "gxw_ladder_opt", "gxw_ladder_diff"}
 LADDER_ONLY = ("이 프로젝트의 래더는 **공정 설계에서 만든 것이 아니다**(사용자의 .gxw·CSV 래더를 그대로 돌린다). 설계를 고치는 도구(gxw_design_apply · gxw_units apply · "
                "gxw_unit_setup · gxw_routine · gxw_sort …)를 쓰면 그 래더가 통째로 설계의 래더로 바뀌므로 넣지 않는다. 래더를 직접 고칠 것: "
                "gxw_program {find: '장치·이름·설명문의 말'} 또는 {from, to}로 그 회로만 읽고 → gxw_ladder_edit {edits: [{step, action, il}]}로 회로 단위로 고친다. "

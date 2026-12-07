@@ -81,3 +81,22 @@ def test_wide_and_block_devices_stay():
 def test_wrong_rename_is_caught():
     ins = parse_il_text("LD X0\nMOV K1 D13000\nLD X1\nMOV K2 D5\nLD= D13000 K1\nOUT Y20\nEND")
     assert not humanize.same(ins, {"D13000": "D5"}, 200)[0]
+
+
+def test_new_project_register_map():
+    ins = parse_il_text("""LD X0
+MOV K1 D100
+MOV K1 D2000
+MOV K1 D3999
+MOV K1 D4000
+MOV K1 D9050
+OUT M300
+END""")
+    assert humanize.odd_new(ins) == ["D4000", "D9050"]
+    assert humanize.odd_new(ins, taken=["D9050"]) == ["D4000"]        # 장면이 준 입출력은 그대로
+    assert not humanize.check_new(parse_il_text("END"), ins)      # 이미 있는 프로젝트를 고칠 때는 그 프로젝트의 구역(D9000번대)도 된다
+    assert "D3000" in humanize.STYLE_EN and "D3000" in humanize.STYLE_KO
+
+
+def test_app_made_ladder_is_not_refused_by_the_map():
+    assert humanize.odd_new(parse_il_text(_il()["il"])) == []
