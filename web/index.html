@@ -163,6 +163,7 @@
       <button data-lk="shift+enter" title="커서의 비트 ON/OFF (장치 테스트)">ON/OFF<kbd>Shift+Enter</kbd></button>
       <span class="tsep"></span>
       <button class="keep" id="codeBtn" title="이 래더와 똑같이 동작하는 pymodbus 파이썬 코드를 옆에 (Ctrl+Shift+P)"><b>{ }</b><kbd>pymodbus</kbd></button>
+      <button class="keep" id="rnBtn" title="회로마다 어떤 장비의 어떤 기능인지 래더 오른쪽에 보여 준다(다시 누르면 끔)"><b>≡</b><kbd>회로 설명</kbd></button>
     </div>
     <div class="ld-split" id="ldSplit">
     <div class="find-area">
@@ -172,9 +173,11 @@
         <span class="fcount" id="ldFindCount" hidden></span>
         <button id="ldFindPrev" title="이전 (Shift+Enter)">↑</button><button id="ldFindNext" title="다음 (Enter)">↓</button><button id="ldFindClose" title="닫기 (Esc)">✕</button>
       </div>
+      <div class="rn-bar" id="rnBar" hidden></div>
       <div class="ladder-wrap view-scroll" id="ladderWrap">
         <div class="empty-big" id="ladderEmpty">프로젝트를 열면 여기에 래더가 나옵니다. <button class="btn" data-open="file">열기 (Ctrl+O)</button></div>
         <svg id="ladder" class="ladder" hidden></svg>
+        <div id="rungNotes" class="rung-notes" hidden aria-label="회로 설명"></div>
       </div>
     </div>
     <div class="split-v code-split" id="codeSplit" hidden title="끌어서 폭 조절"></div>
@@ -350,6 +353,7 @@
         <button class="btn small" id="qaAgent" title="공장 전체를 AI에게 맡긴다: 시작부터 끝까지 돌 때까지 스스로 실험하고 고친다(오래 걸리고 공장이 여러 번 다시 시작된다). 아래 칸에 적은 글도 같이 간다">공장 전체 맡기기</button>
       </div>
     </div>
+    <div class="tutor-nowq" id="tutorNowQ" hidden title="방금 한 질문 — 누르면 그 질문과 답으로"></div>
     <div class="tutor-foot"><div class="tutor-focus" id="tutorFocus" hidden></div><textarea id="tutorInput" class="clearable" rows="2" placeholder="궁금한 것 물어보기 (Enter) · 새로 묻기 Alt+Enter · 래더에서 우클릭하면 그 부분을 자세히 설명 — 공장을 고치는 일은 [QA 세션]에서"></textarea>
       <div class="tutor-btns"><button class="btn primary small" id="tutorSend" title="지금 카드에 이어서 묻기 (Enter) — 카드가 없으면 새 질문">보내기</button><button class="btn small" id="tutorNew" title="앞 대화와 상관없이 새로 묻기 (Alt+Enter)">새 질문</button><button class="btn small" id="tutorStop" hidden>멈춤</button><button class="btn small fix" id="fixSend" title="적은 문제를 AI가 기록과 래더에서 찾아 고칠 안을 낸다 (Ctrl+Enter)">문제 고치기</button><button class="btn small fix" id="assumeBtn" hidden title="래더를 만들 때 AI가 임의로 정한 분류 기준·방향·시간을 돌려 본 뒤 정한다 — 바꾼 값으로 설계와 래더를 고친다">분류·설정 정하기</button><button class="btn small fix" id="designSend" hidden title="돌려 본 뒤: 적은 문제를 AI가 기록에서 찾아 공정 설계를 고치고, 고친 설계로 래더를 다시 만든다 — 수정이 설계에 남는다 (Ctrl+Shift+Enter)">설계 고치기</button></div></div>
     <div class="tutor-opts"><label title="켜면 AI의 수정안을 확인 없이 바로 넣고, 몇 초 뒤 고쳐졌는지 보고 안 됐으면 다시 고친다(최대 3번)"><input type="checkbox" id="fixAuto"> 자동 적용</label><button class="pane-btn" id="fixUndo" disabled title="마지막으로 적용한 수정을 되돌린다">되돌리기</button><button class="pane-btn qa" id="qaBtn" title="래더를 Factory IO에 붙여 돌리면서(연결 · PLC RUN · ▶) Factory IO 화면과 배치도, 줄마다 지금 단계·기다리는 센서를 실시간으로 보고, 멈춘 곳을 그 자리에서 AI에게 고치게 한다">QA 세션</button><button class="pane-btn" id="trialBtn" title="래더를 Factory IO에 붙여 돌려 보고, 시작 지점에서 끝 지점까지 가는지 확인해서 안 되면 AI가 고치고 다시 돌린다">자동 시운전…</button><button class="pane-btn" id="fixRecord" title="AI가 보는 기록: 장치가 바뀐 순간">기록 보기</button></div>
@@ -814,6 +818,7 @@
 <script src="hmi.js"></script>
 <script src="sceneedit.js"></script>
 <script src="learn.js"></script>
+<script src="rungnote.js"></script>
 
 </body>
 </html>

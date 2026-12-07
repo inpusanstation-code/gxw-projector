@@ -628,6 +628,67 @@ class Api:
         threading.Thread(target=run, daemon=True).start()
         return {"ok": True, "id": qid, "first": user}          # first = 이어 물을 때 history의 첫 user 글
 
+    # ---------- 회로 설명 (rungnote.py) — 래더 오른쪽의 '어떤 장비의 어떤 기능' ----------
+    def _rungnote_ctx(self):
+        m = self._rt.mapping or {}
+        names = {t["dev"]: t["name"] for t in m.get("opc_tags") or [] if t.get("dev") and t.get("name")}
+        names.update({d: n for d, n in (m.get("names") or {}).items() if n})
+        lay = tutor.project_layout(self) if m.get("scene") else None
+        parts = {d: p["prefab"] for p in (lay or {}).get("parts", []) for d in p.get("devs") or []}
+        f = DATA / "rungnotes" / self._map_file(self._loaded).name
+        return list(self._loaded.instructions), names, parts, f
+
+    def rung_notes(self):
+        """회로마다 {unit 장비, func 하는 일, by rule|ai} — AI를 부르지 않는다. 열쇠는 회로의 첫 명령 번호."""
+        import rungnote
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        ins, names, parts, f = self._rungnote_ctx()
+        notes = rungnote.all_notes(ins, names, parts, rungnote.load(f))
+        return {"ok": True, "notes": notes, "total": len(notes), "ai": sum(1 for v in notes.values() if v["by"] == "ai"), "batch": rungnote.BATCH}
+
+    def rung_notes_ai(self, firsts=None):
+        """AI로 다듬기(사용자가 시켰을 때만): firsts = 회로의 첫 명령 번호들(없으면 전체). 이미 AI가 쓴 것은 건너뛴다. 스레드에서 — rung_notes_poll로 본다."""
+        import rungnote
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        job = getattr(self, "_rn_job", None)
+        if job and job["state"] == "working":
+            return {"ok": False, "error": "회로 설명을 만드는 중입니다"}
+        ins, names, parts, f = self._rungnote_ctx()
+        have = rungnote.load(f)
+        want = None if firsts is None else {int(x) for x in firsts}
+        todo = [r for r in rungnote.rungs(ins) if (want is None or r[0] in want) and rungnote.key(ins, r[0], r[1], names) not in have]
+        job = self._rn_job = {"state": "working", "done": 0, "total": len(todo), "error": "", "stop": False, "fresh": {}}
+
+        def run():
+            try:
+                ai = self._llm()
+                for k in range(0, len(todo), rungnote.BATCH):
+                    if job["stop"]:
+                        break
+                    part = todo[k:k + rungnote.BATCH]
+                    got = rungnote.clean(ai.chat_json(rungnote.SYSTEM, rungnote.prompt(ins, part, names, parts), max_tokens=6000, temperature=0.2, timeout=300), {r[0] for r in part})
+                    have.update({rungnote.key(ins, r[0], r[1], names): got[r[0]] for r in part if r[0] in got})
+                    rungnote.save(f, have)
+                    job["fresh"].update({a: {**v, "by": "ai"} for a, v in got.items()})
+                    job["done"] += len(part)
+                job["state"] = "stopped" if job["stop"] else "done"
+            except Exception as e:  # noqa: BLE001 — 화면이 기다리지 않게 까닭을 알린다(그때까지 만든 것은 저장돼 있다)
+                job.update(state="error", error=str(e) or type(e).__name__)
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "total": len(todo)}
+
+    def rung_notes_poll(self, stop=False):
+        job = getattr(self, "_rn_job", None)
+        if not job:
+            return {"ok": True, "state": "none", "fresh": {}}
+        if stop:
+            job["stop"] = True
+        fresh, job["fresh"] = job["fresh"], {}
+        return {"ok": True, "state": job["state"], "done": job["done"], "total": job["total"], "error": job["error"], "fresh": fresh}
+
     def tutor_note(self, title, text, who="AI"):
         """앱 밖의 AI(MCP)가 쓴 해설을 해설 패널에 띄운다 — 화면은 plc_state의 tutor_rev를 보고 가져간다"""
         self._tutor_notes.append({"title": str(title or "해설")[:120], "text": str(text or "")[:20000], "who": str(who)[:40],

@@ -204,12 +204,13 @@ function drawLadder() {
   paintLMode();
   if (P.state) paintState();
   refreshFind();
+  if (typeof rnPaint === "function") rnPaint();
 }
 /* 보이는 폭 → 오른쪽 모선의 자리(래더 좌표). 넓은 화면은 조금 키워 채우고(1.5배까지) 좁으면 조금 줄인다(L.fit — 확대 %와 곱함) */
 function ldFit() {
   const cw = $("#ladderWrap").clientWidth;
   if (cw) L.vw = cw;
-  const vw = L.vw || 1000;
+  const vw = (L.vw || 1000) - (typeof rnWidth === "function" ? rnWidth() : 0);      // 오른쪽에 회로 설명 칸(rungnote.js)을 켰으면 그만큼 비운다
   L.fit = vw >= 1000 ? Math.min(1.5, vw / 1000) : Math.max(0.65, Math.min(1, vw / 800));
   return clamp(Math.floor(vw / (L.fit * P.zoom)) - 26, LEFT + 9 * CW, 1250);
 }

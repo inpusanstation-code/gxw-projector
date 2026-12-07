@@ -91,6 +91,7 @@ const MENUS = () => [
     ["Factory IO 화면 (작은 창)", "", () => fvToggle(), false, !$("#fioView").hidden],
     ["다크 모드", "", () => saveSettings({ theme: document.documentElement.dataset.theme === "dark" ? "light" : "dark" }), false, document.documentElement.dataset.theme === "dark"],
     ["pymodbus 코드 (래더 옆)", "Ctrl+Shift+P", () => codeToggle(), !P.proj, !$("#codePane").hidden],
+    ["회로 설명 (래더 오른쪽)", "", () => rnToggle(), !P.proj, typeof RN !== "undefined" && RN.on],
     ["HMI · SCADA 화면 (조작 패널 · 감시)", "", () => show("hmi"), !P.proj, document.body.dataset.view === "hmi"],
     "-",
     ["내비게이션", "", () => togglePane("nav"), false, !$("#navPane").hidden],
@@ -2220,7 +2221,7 @@ function applyZoom(w, h) {
 function setZoom(z) { P.zoom = Math.min(2.5, Math.max(0.4, Math.round(z * 10) / 10)); if (typeof ldRelayout === "function" && P.proj) ldRelayout(); else applyZoom(); }
 
 function drawContact(ins, i, x, y, w, pw) {        // pw = 그릴 폭(px, 없으면 칸 수 × CW)
-  const g = svgEl("g", { class: "el contact" + (ins.known === false ? " unknown" : ""), "data-i": i ?? "" });
+  const g = svgEl("g", { class: "el contact" + (ins.known === false ? " unknown" : ""), "data-i": i ?? "", "data-args": ins.args.join(" ") });
   if (/^(LDI|ANI|ORI)$/.test(ins.op)) g.dataset.neg = "1";
   const W = pw || w * CW;
   g.append(cellHit(x, y, W));
@@ -2261,7 +2262,7 @@ function drawContact(ins, i, x, y, w, pw) {        // pw = 그릴 폭(px, 없으
   return g;
 }
 function drawOutput(ins, i, x, railR, y) {
-  const g = svgEl("g", { class: "el coil" + (ins.known === false ? " unknown" : ""), "data-i": i ?? "" });
+  const g = svgEl("g", { class: "el coil" + (ins.known === false ? " unknown" : ""), "data-i": i ?? "", "data-args": ins.args.join(" ") });
   g.append(cellHit(x, y, railR - x));
   if (ins.op === "OUT") {                                 // ( Y22 ) — 레일에 붙음, 설정값(K8)은 위 오른쪽
     const dev = ins.args[0] || "", lx = railR - CW * 1.05;
@@ -2321,6 +2322,7 @@ async function openTutor(topic) {
   if (topic) tutorAsk(topic);
 }
 function tutorButtons() {
+  $("#tutorNowQ").classList.toggle("busy", !!Tutor.busy);
   if ($("#tutorPane").hidden) return;
   const dev = tutorDevice();
   $$("#tutorTopics button").forEach((b) => {
@@ -2334,10 +2336,35 @@ function tutorCard(title, sub, who) {
   $(".tutor-empty", $("#tutorList"))?.remove();
   const el = document.createElement("article"); el.className = "tutor-card";
   el.innerHTML = `<h4>${esc(title)}<small>${esc(sub || "")}</small>${who ? `<span class="who">${esc(who)}</span>` : ""}</h4>`;
-  $("#tutorList").prepend(el);
+  $("#tutorList").append(el);                                // 시간 순서대로 — 새 것이 맨 아래, 입력칸 바로 위
   $$("#tutorList .tutor-card").forEach((c) => c.classList.toggle("latest", c === el));
-  $("#tutorList").scrollTop = 0;
+  $("#tutorList").scrollTop = $("#tutorList").scrollHeight;
   return el;
+}
+/* 질문 하나 = 상자 하나: 위 파란 줄이 질문(번호), 아래가 답(사용자: "중구난방이고 뭐가 질문이고 대답인지 직관적으로 알수가 없다").
+   새로 물으면 지난 답은 접혀 질문 줄만 남는다 — 질문 줄을 누르면 펴고 접는다. → 답이 들어갈 칸 */
+function tutorTurn(card, text, follow) {
+  $$("#tutorList .tq").forEach((x) => x.classList.add("shut"));
+  const sec = document.createElement("section"); sec.className = "tq";
+  sec.innerHTML = `<div class="tutor-q" title="누르면 답을 접거나 폅니다"><b>질문 ${Tutor.n = (Tutor.n || 0) + 1}</b><span>${follow ? `<small>이어서</small>` : ""}${esc(text)}</span><i class="tq-fold"></i></div><div class="tq-a"></div>`;
+  card.el.classList.add("chat"); card.el.append(sec);
+  card.box = $(".tq-a", sec);
+  tutorNowQ(text, sec);
+}
+$("#tutorList").addEventListener("click", (e) => { const q = e.target.closest(".tq > .tutor-q"); if (q && !String(getSelection())) q.parentElement.classList.toggle("shut"); });
+/* 답을 읽기 좋게: "…:"로 끝나는 줄 = 제목, "- " = 점, "해 보기:" = 상자(링크를 단 뒤의 노드를 줄마다 묶는다) */
+function tutorFormat(a) {
+  const lines = [[]];
+  for (const n of [...a.childNodes]) { if (n.nodeType === 3 && n.data === "\n") lines.push([]); else lines[lines.length - 1].push(n); }
+  a.textContent = "";
+  for (const ns of lines) {
+    const d = document.createElement("div"); d.append(...ns);
+    const t = d.textContent.trim();
+    d.className = !t ? "ta-gap" : /^해 보기\s*:/.test(t) ? "ta-try" : /^\s*[-·•]\s/.test(d.textContent) ? "ta-li" : /[:：]$/.test(t) && t.length <= 60 ? "ta-h" : "ta-p";
+    if (d.className === "ta-li") { const f = d.firstChild; if (f?.nodeType === 3) { if (/^\s{2,}/.test(f.data)) d.classList.add("in"); f.data = f.data.replace(/^\s*[-·•]\s+/, ""); } }
+    a.append(d);
+  }
+  a.classList.add("fmt");
 }
 /* 답이 끝나면 "스텝 12"를 누를 수 있게 */
 /* 해설 속 "스텝 N"과 장치 이름(X22·D125·M108·T41…)에 링크를 붙인다.
@@ -2421,20 +2448,33 @@ function tutorGoStep(step) {
   if (b < 0) return;
   show("ladder"); setCur(b, 0, 0);
 }
-async function tutorAsk(topic, question = "", to = null) {      // to = 고른 범위의 마지막 회로(래더에서 여러 회로를 골라 우클릭)
+async function tutorAsk(topic, question = "", to = null, shown = "") {      // to = 고른 범위의 마지막 회로(래더에서 여러 회로를 골라 우클릭) · shown = 화면에 보일 질문(없으면 question)
   if (Tutor.busy) return;
   const t = Tutor.topics?.find((x) => x.id === topic); if (!t) return;
   const dev = tutorDevice(), blk = L.doc ? curBlock() : null;
   const sub = t.needs === "rung" ? (blk?.step != null ? `스텝 ${blk.step}` : "") : t.needs === "device" ? dev : "";
   const card = { el: tutorCard(t.title, sub), topic, turns: [], first: null, ctxStep: t.needs === "rung" ? blk?.step ?? null : null };
   Tutor.cards.unshift(card);
-  if (question) { const qe = document.createElement("div"); qe.className = "tutor-q first"; qe.textContent = question; card.el.append(qe); }
+  tutorTurn(card, shown || question || t.title + (sub ? ` — ${sub}` : ""));
   const rec = { q: "", a: "" }; card.turns.push(rec);
   await tutorRunFirst(card, { topic, rung: P.sel, rung_to: to, device: dev, question: question + (typeof mentionDetail === "function" ? mentionDetail(question) : "") }, rec);   // 첫 user 글(상황 포함)은 파이썬이 돌려준다 → 이어 물을 때 history로
 }
+/* 방금 한 질문을 입력칸 바로 위에(사용자: "질문을 하면 질문한 내용이 바로 질문 박스 위에 보이도록") — 긴 답을 읽는 동안에도 남아 있고, 누르면 그 질문 자리로. 보내는 순간 목록도 그 질문으로 내려간다 */
+const NOWQ = { el: null };
+function tutorNowQ(text, el) {
+  const b = $("#tutorNowQ"); NOWQ.el = el;
+  b.hidden = false; b.innerHTML = `<b>내 질문</b><span>${esc(text)}</span><i class="spin"></i>`;
+  requestAnimationFrame(tutorGoQ);
+}
+function tutorGoQ() {                                         // 질문을 목록의 맨 위로(답이 그 아래에 보이게)
+  const list = $("#tutorList"), el = NOWQ.el; if (!el?.isConnected) return;
+  el.classList.remove("shut");
+  list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top - 8;
+}
+$("#tutorNowQ").addEventListener("click", tutorGoQ);
 async function tutorRunFirst(card, req, rec) {
   const a = document.createElement("div"); a.className = "tutor-a"; a.innerHTML = `<span class="spin"></span> 해설을 만드는 중…`;
-  card.el.append(a);
+  (card.box || card.el).append(a);
   let first = true;
   Tutor.busy = "pending"; tutorButtons();
   AI_PENDING++;
@@ -2450,13 +2490,14 @@ async function tutorRunFirst(card, req, rec) {
   if (r.first) rec.q = r.first;
   Tutor.busy = r.id; tutorButtons();
   STREAMS[r.id] = {
-    onText: (piece) => { if (first) { a.textContent = ""; first = false; } rec.a += piece; appendKeepingScroll($("#tutorList"), () => (a.textContent += piece)); },
+    onText: (piece) => { const was = first; if (first) { a.textContent = ""; first = false; } rec.a += piece; if (was) { a.textContent += piece; tutorGoQ(); } else appendKeepingScroll($("#tutorList"), () => (a.textContent += piece)); },
     onDone: (res) => {
       Tutor.busy = null; tutorButtons();
       if (!res.ok) { a.classList.add("err"); a.textContent = (res.error || "실패했습니다") + "\n→ 상태 막대의 AI 칩(또는 설정)에서 AI 연결을 확인하세요."; card.turns.pop(); }
       else if (first) a.textContent = "(빈 답변)";
-      else { a.textContent = a.textContent.replace(/\*\*/g, ""); card.ctxStep = tutorLinkify(a, card.ctxStep); }       // 이 답이 말한 스텝을 다음 답의 문맥으로
-      if (res.ok && res.vision?.sent) a.insertAdjacentHTML("afterend", visionNote(res.vision));
+      else { a.textContent = a.textContent.replace(/\*\*/g, ""); card.ctxStep = tutorLinkify(a, card.ctxStep); tutorFormat(a); }       // 이 답이 말한 스텝을 다음 답의 문맥으로
+      if (res.ok && res.vision?.sent && !(res.vision.error && NOWQ.vis)) a.insertAdjacentHTML("afterend", visionNote(res.vision));
+      if (res.vision?.error) NOWQ.vis = true;                 // 그림을 못 보낸다는 안내는 한 번만(답마다 붙으면 어지럽다)
     },
   };
 }
@@ -2473,7 +2514,7 @@ async function tutorFollow(fresh = false) {
     return;
   }
   const history = card.turns.flatMap((t) => [{ role: "user", content: t.q }, { role: "assistant", content: t.a }]);
-  const qe = document.createElement("div"); qe.className = "tutor-q"; qe.textContent = q; card.el.append(qe);
+  tutorTurn(card, q, true);
   input.value = ""; syncClear(input);
   const rec = { q, a: "" }; card.turns.push(rec);
   await tutorRunFirst(card, { topic: card.topic, question: q, history }, rec);
@@ -2481,7 +2522,7 @@ async function tutorFollow(fresh = false) {
 function tutorNotes(r) {
   (r.notes || []).slice(Tutor.shown || 0).forEach((n) => {
     const card = { el: tutorCard(n.title, n.at, n.who), topic: "process", turns: [{ q: `[${n.who}가 보낸 해설: ${n.title}]`, a: n.text }], first: null, note: true };
-    const a = document.createElement("div"); a.className = "tutor-a"; a.textContent = n.text; card.el.append(a); tutorLinkify(a);
+    const a = document.createElement("div"); a.className = "tutor-a"; a.textContent = n.text; card.el.append(a); tutorLinkify(a); tutorFormat(a);
     Tutor.cards.unshift(card);
   });
   Tutor.shown = (r.notes || []).length; Tutor.rev = r.rev ?? Tutor.rev;
@@ -2513,9 +2554,11 @@ async function fioStreamSrc(img, w) {
   return true;
 }
 function fioStreamStop(img) { if (img.dataset.sw) { delete img.dataset.sw; img.removeAttribute("src"); } }
+function fvSaved() { try { return JSON.parse(lsGet("gx_fio_view") || "{}"); } catch (e) { return {}; } }
 function fvSave() {
   const el = $("#fioView"), r = el.getBoundingClientRect();
   if (document.body.classList.contains("qa-dock")) return;   // QA 화면에 붙어 있는 동안의 자리는 기억하지 않는다
+  if (el.hidden || !r.width) { lsSet("gx_fio_view", JSON.stringify({ ...fvSaved(), open: false })); return; }      // 닫힌 창은 크기가 0으로 재진다 — 예전엔 이것이 사용자가 맞춘 크기를 지웠다
   lsSet("gx_fio_view", JSON.stringify({ open: !el.hidden, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), rate: $("#fvRate").value }));
 }
 async function fvTick() {
@@ -2698,7 +2741,7 @@ function fvMapToggle(on) {
   if (!show_ && el.classList.contains("novid")) { el.classList.remove("novid"); $("#fvVidBtn").classList.add("on"); lsSet("gx_fio_vid", "1"); }      // 배치도를 끄면 화면은 다시 보인다(둘 다 숨길 수는 없다)
   box.hidden = !show_; el.classList.toggle("withmap", show_); $("#fvMapBtn").classList.toggle("on", show_);
   lsSet("gx_fio_map", show_ ? "1" : "0");
-  if (show_) { if (el.getBoundingClientRect().height < 520) el.style.height = "620px"; fvMapLoad(); } else clearTimeout(FV.mapTimer);
+  if (show_) { if (el.getBoundingClientRect().height < 520 && !fvSaved().w) el.style.height = "620px"; fvMapLoad(); } else clearTimeout(FV.mapTimer);
 }
 /* 배치도만 보기 · 배치도 높이(사용자: "이것도 배치도만 보게 할 수 있도록 만들고, 크기 조절도 가능하게"): [화면] `#fvVidBtn`을 끄면 영상을 숨기고(찍지도 않는다) 배치도가 창을 채운다.
    둘 다 볼 때는 사이의 `#fvSplit`을 끌어 배치도 높이를 정한다(localStorage gx_fio_vid · gx_fio_maph). 창 자체는 머리를 끌어 옮기고 모서리로 크기를 바꾼다. */
@@ -2747,8 +2790,22 @@ function fvResizers(el) {
   }
 }
 function fvMouseOn() { return false; }                      // 마우스 조작(실험)은 뺐다 — 이 창은 보기·카메라·실행/일시정지·새로 고침만(사용자: "디테일한 설비 설정, 이동을 하지는 않을 거니까")
+/* 떠 있는 Factory IO 화면 창과 뒤의 칸(래더 등 화면 · 해설 패널 …)은 **마지막에 누른 쪽이 위로**(사용자: "뒤에 부분을 누르면 뒤 레이아웃으로 가게") —
+   칸을 누르면 그 칸이 창 위로(.over-fio), 창의 보이는 곳이나 도구 모음의 [Factory IO 화면]을 누르면 창이 다시 맨 위로. QA에 붙어 있을 때(qa-dock)는 하지 않는다. */
+const FV_PANES = "main > section, #tutorPane, #navPane, #devPanel";
+function fvHits(x) { const a = x.getBoundingClientRect(), b = $("#fioView").getBoundingClientRect(); return a.width > 0 && a.right > b.left + 1 && a.left < b.right - 1 && a.bottom > b.top + 1 && a.top < b.bottom - 1; }
+function fvCovered() { return !$("#fioView").hidden && $$(".over-fio").some(fvHits); }
+function fvFront() { $$(".over-fio").forEach((x) => x.classList.remove("over-fio")); }
+document.addEventListener("pointerdown", (e) => {
+  const el = $("#fioView");
+  if (!el || el.hidden || document.body.classList.contains("qa-dock")) return;
+  if (el.contains(e.target)) { fvFront(); return; }
+  const pane = e.target.closest?.(FV_PANES);
+  if (pane && fvHits(pane)) pane.classList.add("over-fio");
+}, true);
 function fvToggle(on) {
-  const el = $("#fioView"), show_ = on ?? el.hidden;
+  const el = $("#fioView"), show_ = on ?? (el.hidden || fvCovered());      // 단추: 창이 뒤에 가려 있으면 닫지 않고 앞으로
+  if (show_) fvFront();
   el.hidden = !show_; $("#fioBtn").classList.toggle("on", show_);
   if (show_ && !el.style.left) el.style.right = ($("#tutorPane").hidden ? 18 : $("#tutorPane").offsetWidth + 26) + "px";   // 옮긴 적이 없으면 해설 패널을 가리지 않는 자리에
   if (show_) { fvTick(); fvLoadCtl().then(fvCtlState); if (lsGet("gx_fio_map") === "1") fvMapToggle(true); } else { clearTimeout(FV.timer); clearTimeout(FV.stTimer); clearTimeout(FV.mapTimer); fioStreamStop($("#fvImg")); }
