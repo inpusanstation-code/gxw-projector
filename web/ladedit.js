@@ -125,24 +125,12 @@ function drawLadder() {
   if (!pr) { L.doc = null; L.of = null; paintLMode(); return; }
   if (L.of !== pr) buildDoc(pr);
   const doc = L.doc, cols = doc.cols;
-  const outX = LEFT + cols * CW, railR = outX + OUTC * CW;
-  let W = railR + 24;
-  /* 좁게 보기(사용자: "아무것도 안 쓰여있는 긴 가로줄의 길이는 좀 줄여서"): 모니터 모드에서는 회로마다 마지막 접점 뒤의 빈 가로선(가장 넓은 회로에 맞춰 늘어난 것)을
-     짧은 한 토막(TAIL)으로 줄이고 출력을 바로 뒤에 붙인다 — 오른쪽 모선도 회로마다 그 자리에. 쓰기 모드는 칸을 놓아야 하니 격자 그대로. 끄기: localStorage gx_ld_compact = "0". */
-  const compact = L.mode === "read" && lsGet("gx_ld_compact") !== "0", TAIL = Math.round(CW * 0.45);
-  const usedOf = (blk) => {
-    if (!compact || blk.dirty || !blk.grid) return cols;
-    let u = 1;
-    for (const row of blk.grid.rows) row.cells.forEach((c, x) => { if (c && c.t !== "h") u = Math.max(u, x + 1); });
-    for (const [x] of blk.grid.v) u = Math.max(u, x);
-    return Math.min(cols, u);
-  };
-  let used = cols, wide = 0;
-  const X = (x) => (x <= used ? LEFT + x * CW : LEFT + used * CW + Math.round(TAIL * (x - used) / Math.max(1, cols - used)));
+  /* 화면 폭에 맞춘 배치(사용자: "레더를 좀 화면에 상식적으로 맞게 배치", "화면을 줄이면 responsive하게"): 오른쪽 모선(railR)은 늘 보이는 폭 안에 하나,
+     한 줄에 안 들어가는 회로는 GX Works2처럼 다음 줄로 접는다(ldBands). 칸 폭은 회로마다 내용만큼(ldColW), 쓰기 모드는 칸을 놓아야 하니 화면에 드는 만큼 빈 칸을 남긴다. */
+  const railR = ldFit(), outX = railR - OUTC * CW, W = railR + 24;
   L.dim = { outX, railR, cols };
   L.geo = [];
-  if (compact) { for (const blk of doc.blocks) if (blk.grid) wide = Math.max(wide, usedOf(blk)); W = Math.min(W, LEFT + wide * CW + (wide < cols ? TAIL : 0) + OUTC * CW + 24); }
-  const fullR = W - 24;                                    // 설명문·포인터 줄의 폭(가장 넓은 회로까지)
+  const fullR = railR;                                     // 설명문·포인터 줄의 폭
   let y0 = TOPPAD;
   fbScan();
   doc.blocks.forEach((blk, b) => {
@@ -162,7 +150,6 @@ function drawLadder() {
     }
     if (fh && call) {                                      // GX Works2처럼 FB 상자: 입출력 연결점 + 누르면 본문 펼침/접힘
       const r = fbDrawBox(g, fh, call, y0, fullR);
-      W = Math.max(W, r.R + 24);
       L.geo.push({ y0, rh: r.h, rows: 1, used: cols, outX: fullR - OUTC * CW, railR: fullR }); svg.append(g); y0 += r.h; return;
     }
     if (fh) {                                              // FB 본문 머리: 누르면 펼침/접힘
@@ -180,35 +167,37 @@ function drawLadder() {
       else g.append(svgEl("text", { class: "label-txt", x: LEFT - 8, y: y0 + 16, "text-anchor": "end" }, blk.text.replace(/:$/, "")));
       L.geo.push({ y0, rh: h, rows: 1, used: cols, outX: fullR - OUTC * CW, railR: fullR }); svg.append(g); y0 += h; return;
     }
-    const rows = blk.grid.rows, h = rows.length * RH;
-    const midY = (y) => y0 + y * RH + RH * MID;
-    // 좁게 보기에서도 오른쪽 끝은 한 줄로 맞춘다(사용자: "가로줄 끝나는 부분이 길이가 들쭉날쭉한데 맞춰줄 수 없나") — 모든 회로가 가장 넓은 회로(wide)에 맞춰 출력을 같은 자리에
-    used = compact && !blk.dirty ? wide : usedOf(blk);
-    const bOut = used < cols ? LEFT + used * CW + TAIL : outX, bRail = bOut + OUTC * CW;      // 이 회로의 출력 칸·오른쪽 모선
-    g.append(svgEl("rect", { class: "rung-hit", x: LEFT, y: y0, width: bRail - LEFT, height: h }));
-    g.append(svgEl("text", { class: "step", x: LEFT - 8, y: midY(0) + 4, "text-anchor": "end" }, blk.dirty ? "*" : blk.step ?? blk.first));
-    rows.forEach((row, y) => {
-      const yy = midY(y);
-      let lastEl = 0;
-      row.cells.forEach((c, x) => { if (c && c.t !== "h") lastEl = x + 1; });
-      row.cells.forEach((c, x) => {
-        if (!c) return;
-        if (c.t === "h") {
-          const feed = row.out && x >= lastEl && !blk.dirty;
-          const ln = svgEl("line", { class: "wire" + (feed ? " feed" : ""), x1: X(x), y1: yy, x2: X(x + 1), y2: yy });
-          if (feed) ln.dataset.coil = row.out.i;
-          g.append(ln);
-        } else if (c.t === "c") g.append(drawContact({ op: c.op, args: c.args }, blk.dirty ? null : c.i, X(x), yy, c.w || 1));
-      });
-      if (row.out) g.append(drawOutput({ op: row.out.op, args: row.out.args, known: !row.out.op.startsWith("?") }, blk.dirty ? null : row.out.i, bOut, bRail, yy));
+    const rows = blk.grid.rows, { bands, h } = ldBands(blk, y0, railR);
+    g.append(svgEl("rect", { class: "rung-hit", x: LEFT, y: y0, width: railR - LEFT, height: h }));
+    g.append(svgEl("text", { class: "step", x: LEFT - 8, y: y0 + RH * MID + 4, "text-anchor": "end" }, blk.dirty ? "*" : blk.step ?? blk.first));
+    bands.forEach((bd, k) => {
+      const midY = (y) => bd.ys.get(y) + RH * MID, wire = (x1, y1, x2, y2) => svgEl("line", { class: "wire", x1, y1, x2, y2 });
+      const turn = (x, y, t) => g.append(svgEl("text", { class: "ld-turn", x, y: y + 4, "text-anchor": "middle" }, t));
+      for (const y of bd.ys.keys()) {
+        const row = rows[y], yy = midY(y);
+        let lastEl = 0;
+        row.cells.forEach((c, x) => { if (c && c.t !== "h") lastEl = x + 1; });
+        if (k && (bd.s >= cols ? row.out : row.cells[bd.s])) { g.append(wire(LEFT + 20, yy, bd.X(bd.s), yy)); turn(LEFT + 11, yy, "↳" + (y + 1)); }   // 위 줄에서 이어짐
+        for (let x = bd.s; x < bd.e; x++) {
+          const c = row.cells[x];
+          if (!c) continue;
+          if (c.t === "h") {
+            const feed = row.out && x >= lastEl && !blk.dirty;
+            const ln = svgEl("line", { class: "wire" + (feed ? " feed" : ""), x1: bd.X(x), y1: yy, x2: bd.X(x + 1), y2: yy });
+            if (feed) ln.dataset.coil = row.out.i;
+            g.append(ln);
+          } else if (c.t === "c") g.append(drawContact({ op: c.op, args: c.args }, blk.dirty ? null : c.i, bd.X(x), yy, c.w || 1, bd.X(x + (c.w || 1)) - bd.X(x)));
+        }
+        if (bd.last) { if (row.out) g.append(drawOutput({ op: row.out.op, args: row.out.args, known: !row.out.op.startsWith("?") }, blk.dirty ? null : row.out.i, outX, railR, yy)); }
+        else if (bd.e >= cols ? row.out : row.cells[bd.e]) { g.append(wire(bd.X(bd.e), yy, railR - 22, yy)); turn(railR - 11, yy, (y + 1) + "↵"); }      // 다음 줄로 이어짐
+      }
+      for (const [x, y] of blk.grid.v) if (x > bd.s && x <= bd.e) g.append(wire(bd.X(x), midY(y), bd.X(x), midY(y + 1)));
     });
-    for (const [x, y] of blk.grid.v) if (x > 0) g.append(svgEl("line", { class: "wire", x1: X(x), y1: midY(y), x2: X(x), y2: midY(y + 1) }));
     for (const e of blk.errors || []) g.append(svgEl("text", { class: "bad-txt", x: LEFT + 6, y: y0 + h - 4 }, "⚠ " + e));
-    L.geo.push({ y0, rh: RH, rows: rows.length, used, outX: bOut, railR: bRail, tail: TAIL }); svg.append(g); y0 += h;
+    L.geo.push({ y0, rh: h, rows: 1, bands, outX, railR }); svg.append(g); y0 += h;
   });
   svg.prepend(svgEl("line", { class: "rail", x1: LEFT, y1: 0, x2: LEFT, y2: y0 + TOPPAD }));
-  const rightRail = compact ? (wide < cols ? LEFT + wide * CW + TAIL : outX) + OUTC * CW : railR;
-  svg.append(svgEl("line", { class: "rail", x1: rightRail, y1: 0, x2: rightRail, y2: y0 + TOPPAD }));
+  svg.append(svgEl("line", { class: "rail", x1: railR, y1: 0, x2: railR, y2: y0 + TOPPAD }));
   svg.setAttribute("viewBox", `0 0 ${W} ${y0 + TOPPAD * 2}`);
   applyZoom(W, y0 + TOPPAD * 2);
   markSelected();
@@ -216,12 +205,81 @@ function drawLadder() {
   if (P.state) paintState();
   refreshFind();
 }
-/* 회로 b의 x칸 왼쪽 가장자리(좁게 보기에서는 마지막 접점 뒤의 칸들이 짧은 토막 안에 모여 있다) */
-function cellX(b, x) {
-  const g = L.geo[b], cols = L.dim.cols;
-  if (!g || g.used == null || g.used >= cols || x <= g.used) return LEFT + x * CW;
-  return LEFT + g.used * CW + Math.round((g.tail || 0) * (x - g.used) / Math.max(1, cols - g.used));
+/* 보이는 폭 → 오른쪽 모선의 자리(래더 좌표). 넓은 화면은 조금 키워 채우고(1.5배까지) 좁으면 조금 줄인다(L.fit — 확대 %와 곱함) */
+function ldFit() {
+  const cw = $("#ladderWrap").clientWidth;
+  if (cw) L.vw = cw;
+  const vw = L.vw || 1000;
+  L.fit = vw >= 1000 ? Math.min(1.5, vw / 1000) : Math.max(0.65, Math.min(1, vw / 800));
+  return clamp(Math.floor(vw / (L.fit * P.zoom)) - 26, LEFT + 9 * CW, 1250);
 }
+/* 칸마다의 폭: 접점 = CW, 비교 접점(3칸) = 칸마다 54, 선만 있는 칸 = 18 · 마지막 접점 뒤는 0(출력까지 늘어나는 선) */
+function ldColW(blk, railR) {
+  const cols = L.doc.cols, w = Array(cols).fill(0), write = L.mode !== "read" || blk.dirty;
+  let u = 1;
+  for (const row of blk.grid.rows) row.cells.forEach((c, x) => {
+    if (!c || c.t === "h") return;
+    u = Math.max(u, x + 1);
+    if (c.t === "c") for (let k = 0; k < (c.w || 1); k++) w[x + k] = Math.max(w[x + k] || 0, (c.w || 1) > 1 ? 54 : CW);
+  });
+  for (const [x] of blk.grid.v) u = Math.max(u, x);
+  if (write) u = Math.max(u + 1, Math.floor((railR - OUTC * CW - LEFT - 20) / CW));
+  u = Math.min(cols, u);
+  for (let x = 0; x < u; x++) w[x] = write ? CW : w[x] || 18;
+  return { w, u };
+}
+/* 회로를 화면 폭에 맞는 줄(band)들로: {s, e(칸 범위), X(칸 → x), ys(행 → 위쪽 y), last} */
+function ldBands(blk, y0, railR) {
+  const { w, u } = ldColW(blk, railR), cols = L.doc.cols, rows = blk.grid.rows, outX = railR - OUTC * CW;
+  const bands = [];
+  let s = 0, top = y0;
+  for (;;) {
+    const x0 = s ? LEFT + 30 : LEFT, sum = (e) => { let t = 0; for (let x = s; x < e; x++) t += w[x]; return t; };
+    let last = x0 + sum(u) + 16 <= outX, e = cols;
+    if (!last) {
+      const okCut = (c) => !rows.some((r) => r.cells[c]?.t === "x");
+      let c = Math.max(s + 1, u - 1);                      // 출력 앞에 접점 하나는 같이 내려간다
+      while (c > s + 1 && (x0 + sum(c) > railR - 34 || !okCut(c))) c--;
+      if (c <= s + 1) { c = s + 1; while (c < u && !okCut(c)) c++; }
+      e = Math.min(c, cols);
+    }
+    const xs = [x0];
+    for (let x = s; x < e; x++) xs.push(xs[xs.length - 1] + w[x]);
+    if (last) { const a = xs[u - s], n = cols - u; for (let x = u; x <= cols; x++) xs[x - s] = n ? a + (outX - a) * (x - u) / n : outX; }
+    const a = s, X = (x) => xs[clamp(x - a, 0, xs.length - 1)], need = new Set();
+    rows.forEach((r, y) => { if ((last && r.out) || r.cells.slice(s, e).some(Boolean)) need.add(y); });
+    for (const [x, y] of blk.grid.v) if (x > s && x <= e) { need.add(y); need.add(y + 1); }
+    if (!need.size || L.mode !== "read" || blk.dirty) rows.forEach((_, y) => need.add(y));
+    const ys = new Map();
+    for (const y of [...need].sort((a, b) => a - b)) { ys.set(y, top); top += RH; }
+    bands.push({ s, e, X, ys, last });
+    if (last) break;
+    s = e;
+  }
+  return { bands, h: top - y0 };
+}
+/* 칸 (b, y, x)의 네모 — x = cols면 출력 칸 */
+function cellRect(b, y, x, w = 1) {
+  const geo = L.geo[b], out = x >= L.dim.cols, bs = geo.bands;
+  const bd = out ? bs[bs.length - 1] : bs.find((k) => x >= k.s && x < k.e) || bs[bs.length - 1];
+  const x0 = out ? geo.outX : bd.X(x), x1 = out ? geo.railR : bd.X(Math.min(x + w, bd.e));
+  return { x: x0 + 1, y: (bd.ys.get(y) ?? [...bd.ys.values()][0]) + 1, width: Math.max(6, x1 - x0 - 2), height: CELL_UP + CELL_DN };
+}
+/* 폭이 바뀌면(창 크기 · 해설 칸 · 코드 창 · 확대) 다시 배치 — 보던 회로를 그 자리에 */
+function ldRelayout() {
+  if (!L.doc || !P.proj) return;
+  const wrap = $("#ladderWrap"), k = (+$("#ladder").getAttribute("width") || 1) / (+$("#ladder").dataset.w || 1), top = wrap.scrollTop / k;
+  const b = Math.max(0, L.geo.findIndex((g) => !g.hidden && g.y0 + g.rh > top));
+  const off = top - (L.geo[b]?.y0 || 0);
+  drawLadder();
+  if (L.geo[b]) wrap.scrollTop = (L.geo[b].y0 + Math.min(off, L.geo[b].rh)) * P.zoom * L.fit;
+}
+let ldTimer = 0;
+new ResizeObserver(() => {
+  const cw = $("#ladderWrap").clientWidth;
+  if (!cw || Math.abs(cw - (L.vw || 0)) < 2) return;
+  clearTimeout(ldTimer); ldTimer = setTimeout(ldRelayout, 80);
+}).observe($("#ladderWrap"));
 const noteText = (t) => t.replace(/^NOTE\s*/i, "").replace(/^"|"$/g, "");
 
 function markSelected(scroll = false) {
@@ -237,14 +295,17 @@ function markSelected(scroll = false) {
   if (s) {
     const box = (x, y, w, h) => $("#ladder").append(svgEl("rect", { class: "selbox", x, y, width: w, height: h }));
     if (s.blocks) for (let k = s.blocks[0]; k <= s.blocks[1]; k++) { const g = L.geo[k]; if (g) box(LEFT, g.y0, g.railR - LEFT, g.rh * g.rows); }
-    else { const g = L.geo[s.b], x0 = cellX(s.b, s.x1), x1 = s.x2 >= L.dim.cols ? g.railR : cellX(s.b, s.x2 + 1); box(x0, g.y0 + s.y1 * RH, x1 - x0, (s.y2 - s.y1 + 1) * RH); }
+    else for (let y = s.y1; y <= s.y2; y++) for (let x = s.x1; x <= Math.min(s.x2, L.dim.cols); x++) {
+      if (L.doc.blocks[s.b].grid?.rows[y]?.cells[x]?.t === "x") continue;
+      const c = cellRect(s.b, y, x, L.doc.blocks[s.b].grid?.rows[y]?.cells[x]?.w || 1); box(c.x - 1, c.y, c.width + 2, c.height);
+    }
   }
   const { b, y, x } = L.cur, geo = L.geo[b], blk = L.doc.blocks[b], d = L.dim;
   if (!geo) return;
   let r;
-  if (!blk.grid) r = { x: LEFT + 1, y: geo.y0 + 1, width: geo.railR - LEFT - 2, height: geo.rh - 2 };
-  else if (x >= d.cols) r = { x: geo.outX + 1, y: geo.y0 + y * RH + 1, width: OUTC * CW - 2, height: CELL_UP + CELL_DN };
-  else { const w = blk.grid.rows[y].cells[x]?.w || 1; r = { x: cellX(b, x) + 1, y: geo.y0 + y * RH + 1, width: Math.max(6, cellX(b, x + w) - cellX(b, x) - 2), height: CELL_UP + CELL_DN }; }
+  if (!blk.grid) r = { x: LEFT + 1, y: geo.y0 + 1, width: geo.railR - LEFT - 2, height: Math.max(0, geo.rh - 2) };
+  else if (!geo.bands) return;
+  else r = cellRect(b, y, x, x >= d.cols ? 1 : blk.grid.rows[y].cells[x]?.w || 1);
   const rect = svgEl("rect", { class: "cursor", ...r });
   $("#ladder").append(rect);
   if (scroll) rect.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -282,7 +343,13 @@ function cellFromEvent(e) {
   pt.x = e.clientX; pt.y = e.clientY;
   const p = pt.matrixTransform(svg.getScreenCTM().inverse());
   const b = +g.dataset.b, geo = L.geo[b];
-  return { b, y: clamp(Math.floor((p.y - geo.y0) / geo.rh), 0, geo.rows - 1), x: p.x >= geo.outX ? L.dim.cols : clamp(Math.floor((p.x - LEFT) / CW), 0, Math.min(L.dim.cols - 1, geo.used ?? L.dim.cols)) };
+  if (!geo.bands) return { b, y: 0, x: 0 };
+  let hit = null;
+  for (const bd of geo.bands) for (const [y, t] of bd.ys) { const d = p.y < t ? t - p.y : Math.max(0, p.y - t - RH); if (!hit || d < hit.d) hit = { bd, y, d }; }
+  const { bd, y } = hit;
+  let x = bd.s;
+  if (bd.last && p.x >= geo.outX) x = L.dim.cols; else while (x < bd.e - 1 && p.x >= bd.X(x + 1)) x++;
+  return { b, y, x };
 }
 $("#ladder").addEventListener("click", (e) => {
   const fh = e.target.closest(".fb-head");

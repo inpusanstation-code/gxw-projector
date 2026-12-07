@@ -2209,15 +2209,16 @@ function applyZoom(w, h) {
   w = w ?? +svg.dataset.w; h = h ?? +svg.dataset.h;
   if (!w) return;
   svg.dataset.w = w; svg.dataset.h = h;
-  svg.setAttribute("width", w * P.zoom); svg.setAttribute("height", h * P.zoom);
+  const k = P.zoom * (L.fit || 1);     // L.fit = 화면 폭에 맞춘 배율(ladedit.js ldFit)
+  svg.setAttribute("width", w * k); svg.setAttribute("height", h * k);
   $("#zoomPct").textContent = Math.round(P.zoom * 100) + "%";
 }
-function setZoom(z) { P.zoom = Math.min(2.5, Math.max(0.4, Math.round(z * 10) / 10)); applyZoom(); }
+function setZoom(z) { P.zoom = Math.min(2.5, Math.max(0.4, Math.round(z * 10) / 10)); if (typeof ldRelayout === "function" && P.proj) ldRelayout(); else applyZoom(); }
 
-function drawContact(ins, i, x, y, w) {
+function drawContact(ins, i, x, y, w, pw) {        // pw = 그릴 폭(px, 없으면 칸 수 × CW)
   const g = svgEl("g", { class: "el contact" + (ins.known === false ? " unknown" : ""), "data-i": i ?? "" });
   if (/^(LDI|ANI|ORI)$/.test(ins.op)) g.dataset.neg = "1";
-  const W = w * CW;
+  const W = pw || w * CW;
   g.append(cellHit(x, y, W));
   if (isCmp(ins.op)) {                                   // [= D4 K4]
     const [, , typ = "", c] = ins.op.match(CMP_RE);
@@ -2233,25 +2234,25 @@ function drawContact(ins, i, x, y, w) {
     });
     return g;
   }
-  const cx = x + CW / 2, op = ins.op;
+  const cx = x + W / 2, op = ins.op;
   if (["INV", "MEP", "MEF", "EGP", "EGF"].includes(op)) {
-    g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: x + CW, y2: y }));
+    g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: x + W, y2: y }));
     if (op === "INV") g.append(svgEl("line", { class: "pin", x1: cx - 6, y1: y + 7, x2: cx + 6, y2: y - 7 }));
     else g.append(svgEl("text", { class: "edge", x: cx, y: y - 4, "text-anchor": "middle" }, /P$/.test(op) ? "↑" : "↓"));
-    if (ins.args[0]) g.append(svgEl("text", { class: "dev", x: cx, y: y + DEV_DY, "text-anchor": "middle" }, fit(ins.args[0], CW - 6)));
+    if (ins.args[0]) g.append(svgEl("text", { class: "dev", x: cx, y: y + DEV_DY, "text-anchor": "middle" }, fit(ins.args[0], W - 6)));
     return g;
   }
   const dev = ins.args[0] || "";
   g.dataset.dev = dev;
-  g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: cx - 6, y2: y }), svgEl("line", { class: "wire", x1: cx + 6, y1: y, x2: x + CW, y2: y }));
+  g.append(svgEl("line", { class: "wire", x1: x, y1: y, x2: cx - 6, y2: y }), svgEl("line", { class: "wire", x1: cx + 6, y1: y, x2: x + W, y2: y }));
   g.append(svgEl("rect", { class: "mon", x: cx - 6, y: y - 8, width: 12, height: 16 }));
   g.append(svgEl("line", { class: "pin", x1: cx - 6, y1: y - 8, x2: cx - 6, y2: y + 8 }), svgEl("line", { class: "pin", x1: cx + 6, y1: y - 8, x2: cx + 6, y2: y + 8 }));
   if (/^(LDI|ANI|ORI)$|PI$|FI$/.test(op)) g.append(svgEl("line", { class: "pin", x1: cx - 6, y1: y + 8, x2: cx + 6, y2: y - 8 }));
   if (/^(LD|AND|OR)PI?$/.test(op)) g.append(svgEl("text", { class: "edge", x: cx, y: y + 4, "text-anchor": "middle" }, "↑"));
   if (/^(LD|AND|OR)FI?$/.test(op)) g.append(svgEl("text", { class: "edge", x: cx, y: y + 4, "text-anchor": "middle" }, "↓"));
-  g.append(svgEl("text", { class: "dev", x: cx, y: y + DEV_DY, "text-anchor": "middle" }, fit(dev, CW - 6)));
+  g.append(svgEl("text", { class: "dev", x: cx, y: y + DEV_DY, "text-anchor": "middle" }, fit(dev, W - 6)));
   const nm = devName(dev);
-  if (nm) g.append(svgEl("text", { class: "cmt", x: cx, y: y + CMT_DY, "text-anchor": "middle" }, fit(nm, CW - 6, 10)));
+  if (nm) g.append(svgEl("text", { class: "cmt", x: cx, y: y + CMT_DY, "text-anchor": "middle" }, fit(nm, W - 6, 10)));
   if (/^(T|ST|C)\d+$/i.test(dev)) { const m = mval(dev, cx, y + MVAL_DY); if (m) g.append(m); }
   return g;
 }

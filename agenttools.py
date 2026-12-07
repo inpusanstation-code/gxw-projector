@@ -900,7 +900,7 @@ class AgentTools:
               "hmi": "show('hmi'); 'ok'",              # HMI · SCADA 화면 탭
               "io": "show('io'); 'ok'",                # 연결 대상 · I/O 탭
               "ladder": "if (typeof qaEnd === 'function' && QA.on) qaEnd(false); show('ladder'); 'ok'",
-              "reload": "setTimeout(() => location.reload(), 50); 'ok'",
+              "reload": "Promise.all([...document.querySelectorAll('script[src],link[rel=stylesheet]')].map((x) => fetch(x.src || x.href, {cache: 'reload'}).catch(() => 0))).then(() => location.reload()); 'ok'",   # 고친 화면 파일을 캐시 말고 새로
               "fb_toggle": "(() => { const h = document.querySelector('#ladder .fb-head'); if (h) fbToggle(h.dataset.fb); setTimeout(() => document.querySelector('#ladder .fb-rect')?.scrollIntoView({block: 'start'}), 300); return 'ok'; })()",
               "ladder_fb":"if (typeof qaEnd === 'function' && QA.on) qaEnd(false); show('ladder'); setTimeout(() => document.querySelector('#ladder .fb-rect')?.scrollIntoView({block: 'center'}), 400); 'ok'",   # 래더의 첫 FB 상자로
               # 화면 안의 상태(진짜 화면 붙이기 · 지금 화면 · HMI 자리) — 답의 text에 붙는다

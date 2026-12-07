@@ -143,6 +143,7 @@
 :root[data-theme="dark"][data-dark="warm"] .ladder .wire { stroke: #D1C3B5; }
 :root[data-theme="dark"][data-dark="warm"] .ladder .wire.feed.on, :root[data-theme="dark"][data-dark="warm"] .ladder .el.on .wire { stroke: var(--mon); }
 :root[data-theme="dark"][data-dark="warm"] .ladder .step { fill: #D9CDC1; }
+:root[data-theme="dark"][data-dark="warm"] .ladder .ld-turn { fill: var(--accent); }
 :root[data-theme="dark"][data-dark="warm"] .ladder .rung-hit { fill: transparent; }
 :root[data-theme="dark"][data-dark="warm"] .ladder .rung.sel .rung-hit { fill: #352E27; }
 :root[data-theme="dark"][data-dark="warm"] .ladder .pin, :root[data-theme="dark"][data-dark="warm"] .ladder .cbar, :root[data-theme="dark"][data-dark="warm"] .ladder .brk { stroke: #E0D7CD; fill: none; }
@@ -1702,6 +1703,7 @@
 :root[data-theme="dark"][data-dark="gray"] .ladder .wire { stroke: #BCBCBC; }
 :root[data-theme="dark"][data-dark="gray"] .ladder .wire.feed.on, :root[data-theme="dark"][data-dark="gray"] .ladder .el.on .wire { stroke: var(--mon); }
 :root[data-theme="dark"][data-dark="gray"] .ladder .step { fill: #C5C5C5; }
+:root[data-theme="dark"][data-dark="gray"] .ladder .ld-turn { fill: var(--accent); }
 :root[data-theme="dark"][data-dark="gray"] .ladder .rung-hit { fill: transparent; }
 :root[data-theme="dark"][data-dark="gray"] .ladder .rung.sel .rung-hit { fill: #373737; }
 :root[data-theme="dark"][data-dark="gray"] .ladder .pin, :root[data-theme="dark"][data-dark="gray"] .ladder .cbar, :root[data-theme="dark"][data-dark="gray"] .ladder .brk { stroke: #CECECE; fill: none; }
@@ -3261,6 +3263,7 @@
 :root[data-theme="dark"][data-dark="navy"] .ladder .wire { stroke: #B0C1DE; }
 :root[data-theme="dark"][data-dark="navy"] .ladder .wire.feed.on, :root[data-theme="dark"][data-dark="navy"] .ladder .el.on .wire { stroke: var(--mon); }
 :root[data-theme="dark"][data-dark="navy"] .ladder .step { fill: #BECCE4; }
+:root[data-theme="dark"][data-dark="navy"] .ladder .ld-turn { fill: var(--accent); }
 :root[data-theme="dark"][data-dark="navy"] .ladder .rung-hit { fill: transparent; }
 :root[data-theme="dark"][data-dark="navy"] .ladder .rung.sel .rung-hit { fill: #1E283A; }
 :root[data-theme="dark"][data-dark="navy"] .ladder .pin, :root[data-theme="dark"][data-dark="navy"] .ladder .cbar, :root[data-theme="dark"][data-dark="navy"] .ladder .brk { stroke: #CDD8EA; fill: none; }
@@ -4820,6 +4823,7 @@
 :root[data-theme="dark"][data-dark="forest"] .ladder .wire { stroke: #B5CDBD; }
 :root[data-theme="dark"][data-dark="forest"] .ladder .wire.feed.on, :root[data-theme="dark"][data-dark="forest"] .ladder .el.on .wire { stroke: var(--mon); }
 :root[data-theme="dark"][data-dark="forest"] .ladder .step { fill: #C0D5C7; }
+:root[data-theme="dark"][data-dark="forest"] .ladder .ld-turn { fill: var(--accent); }
 :root[data-theme="dark"][data-dark="forest"] .ladder .rung-hit { fill: transparent; }
 :root[data-theme="dark"][data-dark="forest"] .ladder .rung.sel .rung-hit { fill: #28342C; }
 :root[data-theme="dark"][data-dark="forest"] .ladder .pin, :root[data-theme="dark"][data-dark="forest"] .ladder .cbar, :root[data-theme="dark"][data-dark="forest"] .ladder .brk { stroke: #CCDDD1; fill: none; }
@@ -6379,6 +6383,7 @@
 :root[data-theme="dark"][data-dark="contrast"] .ladder .wire { stroke: #D3D3D3; }
 :root[data-theme="dark"][data-dark="contrast"] .ladder .wire.feed.on, :root[data-theme="dark"][data-dark="contrast"] .ladder .el.on .wire { stroke: var(--mon); }
 :root[data-theme="dark"][data-dark="contrast"] .ladder .step { fill: #DFDFDF; }
+:root[data-theme="dark"][data-dark="contrast"] .ladder .ld-turn { fill: var(--accent); }
 :root[data-theme="dark"][data-dark="contrast"] .ladder .rung-hit { fill: transparent; }
 :root[data-theme="dark"][data-dark="contrast"] .ladder .rung.sel .rung-hit { fill: #1D1D1D; }
 :root[data-theme="dark"][data-dark="contrast"] .ladder .pin, :root[data-theme="dark"][data-dark="contrast"] .ladder .cbar, :root[data-theme="dark"][data-dark="contrast"] .ladder .brk { stroke: #ECECEC; fill: none; }
