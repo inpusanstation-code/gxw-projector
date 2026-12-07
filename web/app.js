@@ -3439,7 +3439,7 @@ camGestures($("#fvImg")); camGestures($("#scImg"));
 async function qaReset() {                                   // 줄마다 단계 0 + Factory IO 껐다 켜기 → 처음부터
   if (QA.busy) return false;
   QA.busy = "공장을 처음 상태로 돌려 다시 돌리는 중… (몇 초 걸립니다)"; qaPaint();
-  let r = null; try { r = await api("qa_restart"); } finally { QA.busy = ""; qaPaint(); }
+  let r = null; try { r = await api("qa_restart"); if (r?.ok && r.memory_cleared) await runStart(); } finally { QA.busy = ""; qaPaint(); }
   if (!r?.ok) return false;
   toast(r.reset ? "처음부터 다시 돌립니다 — Factory IO 장면을 처음 상태로 돌렸습니다" : "단계를 처음으로 돌렸습니다 — Factory IO는 리셋하지 못했습니다(Run 태그가 이어져 있지 않음). Factory IO에서 직접 ⟲ 하세요", !r.reset, 7000);
   return true;

@@ -393,6 +393,8 @@ class Embed:
         if self.placed != want:
             u.SetWindowPos(h, ctypes.c_void_p(0), want[0], want[1], want[2], want[3], SWP_NOACTIVATE | 0x0004 | SWP_ASYNC)     # 자리·크기만(위아래 차례는 아래에서)
             self.placed = want
+        if time.time() < getattr(fioview, "PIN_UNTIL", 0):   # 앱이 Factory IO 단추를 누르는 중(fioview.click이 잠깐 맨 위로 올림) — 위아래 차례를 건드리면 도로 가려져 다른 창을 누른다(2026-12-07)
+            return
         if fg == self.hwnd:                                  # Factory IO를 눌러 조작하는 중 — 앱을 그 바로 뒤에(다른 프로그램 뒤로 빠지지 않게)
             if u.GetWindow(h, 2) != self.app:                # GW_HWNDNEXT = 바로 아래
                 u.SetWindowPos(a, h, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)

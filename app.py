@@ -2446,7 +2446,9 @@ class Api:
         lr = getattr(self, "_last_scene_reset", None)
         if not force and lr and lr.get("ok") and time.time() - lr.get("at", 0) < 45:
             return {"ok": True, "by": lr.get("by"), "why": f"{int(time.time() - lr['at'])}초 전에 이미 처음으로 돌렸다 — 다시 누르지 않음", "tries": [], "skipped": True}
-        order = ["reset"] if button == "reset" else ["stop-run"]
+        # Reset(↺)은 눌렸는지를 화면 변화로만 어림할 수 있다 — 넓게 본 화면에서는 리셋돼도 변화 0.4(기준 5)라 "안 됐다"고 해 PLC를 안 비웠다(2026-12-07).
+        # ■ → ▶는 같은 일(장면 처음 상태)이고 단추 색으로 확실히 확인된다 → 늘 이것 한 번.
+        order = ["stop-run"]
         for kind in order:
             if kind == "reset":
                 f0 = self._fio_frame(pid)
@@ -2459,6 +2461,10 @@ class Api:
                     if r.get("stopped"):                      # 누르다 멈춰 버렸다 — 다음은 ■ → ▶가 아니라 ▶가 필요하다(stop-run이 못 하면 다시 열기)
                         continue
                     continue
+                if r.get("fresh"):                            # 멈춰 있던 장면(= 처음 상태)을 실행시켰다 — 화면 변화로 볼 것이 없다
+                    tries.append({"button": "run", "pressed": True, "verified": True, "why": "멈춰 있던 Factory IO를 실행(▶)했다 — 장면은 처음 상태"})
+                    self._last_scene_reset = {"ok": True, "by": "run", "at": time.time()}
+                    return {"ok": True, "by": "run", "why": tries[-1]["why"], "tries": tries}
                 time.sleep(0.6)
                 f2 = self._fio_frame(pid)
                 ok, why = self._reset_seen(f0, f1, f2, time.time() - t1)
@@ -6174,13 +6180,17 @@ class Api:
         elif s.get("open_autorun") or (resumed and resumed.get("running")):
             self._rt.running = True
             auto["run"] = True
-        if resumed and resumed.get("paused") and resumed.get("pause_by") == "screen":   # OPC 장면: 화면의 ‖로 멈춰 두었다 — 저장소에 다시 붙으면 같은 자리를 눌러 푼다
+        if resumed and resumed.get("running") and self._rt.mapping.get("opc_tags") and not resumed.get("reset"):
+            # OPC 장면: 앱이 꺼지며 화면의 ‖로 멈춰 두었다 — 실제로 일시정지인지 막대를 보고 푼다(안 풀리면 공장이 멈춘 채 남는다 — 2026-12-07).
+            # 켠 직후에는 창을 붙이느라 자리가 움직여 누르지 못할 수 있다 → 1분 동안 되풀이
             def unpause_screen():
-                for _ in range(40):
-                    time.sleep(0.5)
-                    if self._opc is not None and self._opc.status().get("running"):
-                        break
-                self._fio_pause_screen(False, resumed.get("pause_at"))
+                time.sleep(4)
+                for k in range(10):
+                    r = self._fio_pause_screen(False, [-1, 0])
+                    print(f"[일시정지 풀기] {time.strftime('%H:%M:%S')} {k + 1}번째: {r}", flush=True)
+                    if r.get("ok"):
+                        return
+                    time.sleep(4)
             threading.Thread(target=unpause_screen, daemon=True).start()
         elif resumed and resumed.get("paused"):              # 앱이 꺼지며 멈춰 둔 공장을 이어서 — 연결이 붙고 PLC가 돈 뒤 일시정지를 푼다
             def unpause():

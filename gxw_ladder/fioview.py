@@ -22,6 +22,9 @@ class ViewError(Exception):
     pass
 
 
+PIN_UNTIL = 0.0                                                                     # 이 때까지 Factory IO를 일부러 맨 위에 둔다(click · mouse_gesture)
+
+
 def fit(w: int, h: int, max_w: int) -> tuple[int, int]:
     """가로를 max_w까지 줄인 크기(비율 유지, 키우지는 않음)"""
     if w <= 0 or h <= 0:
@@ -419,6 +422,12 @@ def focus(hwnd) -> bool:
         return False
 
 
+def _bar_x0(w: int) -> int:
+    """도구 막대 단추를 찾기 시작할 x. 단추는 크기가 고정(50 px)이고 오른쪽에 붙어 있다(정지 ■ = 오른쪽 끝에서 602~552 px) —
+    앱의 화면 자리에 붙어 좁아진 창(폭 967)에서는 ■이 왼쪽 절반에 와서, 오른쪽 절반만 보면 못 찾았다(2026-12-07)."""
+    return max(0, min(w // 2, w - 700))
+
+
 def green_runs(im, min_w: int | None = None) -> int:
     """Factory IO 위쪽 도구 막대(오른쪽 절반)에서 초록으로 켜진 단추의 수 — 실행 중이면 정지(■) 단추가 초록, **배속이 적용돼 있으면 스톱워치 단추도 초록**.
     이 PC의 화면에서 잰 초록: (121~138, 190~196, 166~170). 단추 안의 흰 그림 때문에 줄 하나로는 끊겨 보일 수 있어 여러 줄에서 가장 많이 센 것을 쓴다."""
@@ -428,7 +437,7 @@ def green_runs(im, min_w: int | None = None) -> int:
     px = im.load()
     for y in (int(h * 0.011), int(h * 0.02), int(h * 0.037)):
         runs, start = 0, None
-        for x in range(w // 2, w):
+        for x in range(_bar_x0(w), w):
             r, g, b = px[x, y][:3]
             green = g > 140 and g - r > 40 and g - b > 15
             if green and start is None:
@@ -438,6 +447,242 @@ def green_runs(im, min_w: int | None = None) -> int:
                 start = None
         best = max(best, runs)
     return best
+
+
+def green_spans(im, min_w: int | None = None) -> list[tuple[float, float]]:
+    """도구 막대(오른쪽 절반)의 초록 단추들의 가운데 자리 [(x 비율, y 비율)] — 왼쪽부터. 실행 중이면 첫 번째가 정지(■) 단추다."""
+    w, h = im.size
+    min_w = min_w or max(12, w // 96)
+    px, best = im.load(), []
+    for y in (int(h * 0.011), int(h * 0.02), int(h * 0.037)):
+        spans, start = [], None
+        for x in range(_bar_x0(w), w):
+            r, g, b = px[x, y][:3]
+            green = g > 140 and g - r > 40 and g - b > 15
+            if green and start is None:
+                start = x
+            elif not green and start is not None:
+                if x - start >= min_w:
+                    spans.append(((start + x) / 2 / w, max(y, int(h * 0.02)) / h))
+                start = None
+        if len(spans) > len(best):
+            best = spans
+    return best
+
+
+def green_boxes(im, min_w: int | None = None) -> list[tuple[float, float, float]]:
+    """green_spans와 같되 단추의 폭도: [(가운데 x 비율, y 비율, 폭 비율)]. 이 PC의 화면(1822 px 폭 창): ■ 초록 단추 폭 50 px, 바로 오른쪽에 같은 폭으로 ‖(일시정지) · ↺(Reset) · ⏱(배속)."""
+    w, h = im.size
+    min_w = min_w or max(12, w // 96)
+    px, best = im.load(), []
+    for y in (int(h * 0.011), int(h * 0.02), int(h * 0.037)):
+        spans, start = [], None
+        for x in range(_bar_x0(w), w):
+            r, g, b = px[x, y][:3]
+            green = g > 140 and g - r > 40 and g - b > 15
+            if green and start is None:
+                start = x
+            elif not green and start is not None:
+                if x - start >= min_w:
+                    spans.append(((start + x) / 2 / w, max(y, int(h * 0.02)) / h, (x - start) / w))
+                start = None
+        if len(spans) > len(best):
+            best = spans
+    return best
+
+
+BAR_Y = 8                                                    # 도구 막대(높이 50 px) 안에서 누를 높이
+# 단추 가운데의 자리 — 오른쪽 끝에서 px. 단추는 50 px 고정이고 오른쪽에 붙어 있다(창 폭 967 · 1822 · 1971에서 같음)
+BAR_STOP, BAR_PAUSE, BAR_RESET = 577, 527, 477
+
+
+def _bar_image(pid):
+    import io as _io
+    from PIL import Image
+    return Image.open(_io.BytesIO(grab(4000, pid, quality=90)["data"])).convert("RGB")
+
+
+def bar_state(im) -> str:
+    """도구 막대 → "run"(■ 초록) · "pause"(■ · ‖ 둘 다 초록 — 일시정지 중) · "stop"(▶ — 멈춤·편집) · ""(막대가 안 보임)"""
+    w, h = im.size
+    if w < BAR_STOP + 40 or h < 60:
+        return ""
+    px = im.load()
+
+    def green(r):
+        n = 0
+        for dx in (-15, -8, 0, 8, 15):
+            for y in (5, 8, 44):
+                a, b, c = px[w - r + dx, y][:3]
+                n += b > 140 and b - a > 40 and b - c > 15
+        return n >= 11
+    if green(BAR_STOP):
+        return "pause" if green(BAR_PAUSE) else "run"
+    pts = [px[x, y][:3] for x in range(w - BAR_STOP - 22, w - BAR_STOP + 22) for y in range(5, 45)]
+    dark = sum(1 for p in pts if max(p) < 80) / len(pts)
+    white = sum(1 for p in pts if min(p) > 170)
+    return "stop" if dark > 0.75 and 25 <= white <= 350 else ""
+
+
+def _bar_to(want, button: int, pid, wait: float, tries: int = 4) -> str:
+    """막대 상태가 want(여럿) 가운데 하나가 될 때까지 button을 누른다(이미면 안 누름) → 마지막 상태"""
+    import time
+    st = ""
+    for k in range(tries):
+        st = bar_state(_bar_image(pid))
+        if st in want:
+            return st
+        if st:
+            try:
+                click(-button, BAR_Y, pid)
+            except ViewError as e:                           # 창이 움직이는 중 · 다른 창이 덮음 — 조금 뒤 다시
+                print(f"[fioview] 단추를 누르지 못함: {e}", flush=True)
+        time.sleep(max(0.8, wait))
+    return bar_state(_bar_image(pid))
+
+
+def sim_reset(pid: int | None = None, wait: float = 1.0, shot: str | None = None) -> dict:
+    """Factory IO의 **Reset(↺) 단추**를 진짜 마우스로 누른다 → {ok, fresh, why}. 일시정지 중이면 먼저 푼다.
+    멈춰 있으면(▶ — 장면은 이미 처음 상태) ▶를 누른다(fresh)."""
+    import os as _os
+    if _os.environ.get("PYTEST_CURRENT_TEST"):                     # 시험 중에는 진짜 Factory IO를 누르지 않는다(시험은 이 함수를 바꿔 끼운다)
+        return {"ok": False, "why": "시험 중"}
+    import time
+    try:
+        im = _bar_image(pid)
+        st = bar_state(im)
+        if shot:
+            try:
+                im.crop((_bar_x0(im.size[0]), 0, im.size[0], 50)).save(shot)
+            except Exception:  # noqa: BLE001
+                pass
+        if st == "stop":
+            return {"ok": True, "by": "run", "fresh": True} if _bar_to(("run",), BAR_STOP, pid, wait, 2) == "run" else {"ok": False, "why": "Factory IO가 멈춰 있어 실행(▶)을 눌렀지만 돌지 않는다"}
+        if st == "pause":
+            st = _bar_to(("run",), BAR_PAUSE, pid, wait)
+        if st != "run":
+            return {"ok": False, "why": "일시정지를 풀지 못했다" if st else "Factory IO의 도구 막대가 안 보인다"}
+        click(-BAR_RESET, BAR_Y, pid)
+        time.sleep(max(0.5, wait))
+        st = bar_state(_bar_image(pid))
+        if st == "stop":
+            if _bar_to(("run",), BAR_STOP, pid, wait, 2) == "run":
+                return {"ok": True, "by": "run", "fresh": True}
+            return {"ok": False, "stopped": True, "why": "Reset을 눌렀더니 Factory IO가 멈췄다"}
+        return {"ok": True, "by": "reset"} if st == "run" else {"ok": False, "why": "Reset을 눌렀더니 실행 상태가 달라졌다"}
+    except ViewError as e:
+        return {"ok": False, "why": str(e)}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "why": f"{type(e).__name__}: {e}"}
+
+
+def sim_pause(pid: int | None = None, at=None, wait: float = 0.8) -> dict:
+    """Factory IO의 **일시정지(‖)** — at이 없으면 멈추고, 있으면(앞서 멈춘 것) 푼다. 막대를 보고 이미 그 상태면 누르지 않는다 → {ok, at, why}"""
+    import os as _os
+    if _os.environ.get("PYTEST_CURRENT_TEST"):                     # 시험 중에는 진짜 Factory IO를 누르지 않는다(시험은 이 함수를 바꿔 끼운다)
+        return {"ok": False, "why": "시험 중"}
+    try:
+        if not at and bar_state(_bar_image(pid)) not in ("run", "pause"):
+            return {"ok": False, "why": "Factory IO가 실행 중이 아니거나 도구 막대가 안 보인다"}
+        st = _bar_to(("run", "stop") if at else ("pause",), BAR_PAUSE, pid, wait, 8 if at else 3)
+        ok = st in ("run", "stop") if at else st == "pause"
+        return {"ok": ok, "at": [-BAR_PAUSE, BAR_Y], **({} if ok else {"why": "일시정지 단추가 먹지 않았다"})}
+    except ViewError as e:
+        return {"ok": False, "why": str(e)}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "why": f"{type(e).__name__}: {e}"}
+
+
+def click(fx: float, fy: float, pid: int | None = None) -> None:
+    # fx < 0 이면 (오른쪽 끝에서 −fx px, 위에서 fy px) — 도구 막대 단추. 비율로 누르면 찍은 뒤 창 크기가 바뀌었을 때 옆 단추(■)를 누른다(2026-12-07: 리셋하려다 공장을 정지시킴)
+    """Factory IO 창 안의 자리(0~1)를 **진짜 마우스**로 한 번 누른다(SendInput — 창 메시지는 Factory IO가 받지 않는다). 커서는 제자리로 돌려놓는다."""
+    import time
+    if not WINDOWS:
+        raise ViewError("Factory IO 조작은 Windows에서만 됩니다")
+    win = find_window(pid) or (find_window(None) if pid else None)
+    if not win:
+        raise ViewError("Factory IO 창을 찾지 못했습니다 — Factory IO를 켜 두세요")
+    if win["min"]:
+        win = unminimize(win, pid)
+    ctypes, wt, u, _g = _api()
+    h = ctypes.c_void_p(win["hwnd"])
+
+    class MI(ctypes.Structure):
+        _fields_ = [("dx", wt.LONG), ("dy", wt.LONG), ("mouseData", wt.DWORD), ("dwFlags", wt.DWORD), ("time", wt.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+    class INPUT(ctypes.Structure):
+        _fields_ = [("type", wt.DWORD), ("mi", MI)]
+
+    def send(flags):
+        i = INPUT(0, MI(0, 0, 0, flags, 0, 0))
+        u.SendInput(1, ctypes.byref(i), ctypes.sizeof(INPUT))
+
+    u.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+    u.GetForegroundWindow.restype = ctypes.c_void_p
+    def target():
+        rc = wt.RECT()
+        if not u.GetClientRect(h, ctypes.byref(rc)) or rc.right <= 0:
+            rc.right, rc.bottom = win["w"], win["h"]
+        p = wt.POINT(int(rc.right + fx), int(fy)) if fx < 0 else wt.POINT(int(rc.right * min(1.0, fx)), int(rc.bottom * max(0.0, min(1.0, fy))))
+        u.ClientToScreen(h, ctypes.byref(p))
+        return p
+    old = wt.POINT()
+    u.GetCursorPos(ctypes.byref(old))
+    prev = u.GetForegroundWindow()
+    global PIN_UNTIL
+    PIN_UNTIL = time.time() + 5                                                         # 붙여 두기(fioembed)가 그동안 '항상 위'를 풀지 않게
+    u.SetWindowPos(h, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)        # 잠깐 맨 위 — 커서 아래에 Factory IO가 오게
+    try:
+        pt = target()                                                                   # 누르기 바로 앞에 다시 잰다
+        u.SetCursorPos(pt.x, pt.y)
+        time.sleep(0.12)
+        p2 = target()
+        if (p2.x, p2.y) != (pt.x, pt.y):
+            raise ViewError("Factory IO 창이 움직이는 중이라 누르지 않았습니다")
+        try:                                                                            # 그 자리가 정말 Factory IO인가 — 다른 프로그램을 누르지 않게
+            u.WindowFromPoint.argtypes, u.WindowFromPoint.restype = [wt.POINT], ctypes.c_void_p
+            u.GetAncestor.argtypes, u.GetAncestor.restype = [ctypes.c_void_p, ctypes.c_uint], ctypes.c_void_p
+            top = u.GetAncestor(u.WindowFromPoint(pt), 2)
+        except AttributeError:
+            top = None
+        if top and top != win["hwnd"]:
+            raise ViewError("누를 자리를 다른 창이 덮고 있어 누르지 않았습니다")
+        send(0x0002)                                                                    # 왼쪽 단추 누름
+        time.sleep(0.08)
+        send(0x0004)                                                                    # 뗌
+        time.sleep(0.12)
+    finally:
+        u.SetWindowPos(h, ctypes.c_void_p(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+        app = own_window()                                                              # 그사이 앱 창이 Factory IO 바로 뒤에 끼워져 같이 '항상 위'가 됐으면 푼다
+        if app and u.GetWindowLongW(ctypes.c_void_p(app), -20) & 0x8:
+            u.SetWindowPos(ctypes.c_void_p(app), ctypes.c_void_p(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+        PIN_UNTIL = 0
+        u.SetCursorPos(old.x, old.y)
+        if prev and prev != win["hwnd"] and u.GetForegroundWindow() != prev:
+            focus(prev)
+
+
+def run_toggle_reset(pid: int | None = None, wait: float = 1.2, shot: str | None = None) -> dict:
+    """제어 태그가 없는 장면(OPC로 붙는 장면 등)을 **화면의 실행 단추로** 처음 상태로 되돌린다: 정지(■)를 눌러 멈추고(장면이 처음 상태로) 같은 자리의 실행(▶)을 다시 누른다.
+    도구 막대의 초록 단추로 실행 중인지 보고, 누른 뒤 바뀌었는지 확인한다 → {ok, why}. 드라이버 연결은 실행·정지와 상관없이 그대로다."""
+    import os as _os
+    if _os.environ.get("PYTEST_CURRENT_TEST"):                     # 시험 중에는 진짜 Factory IO를 누르지 않는다(시험은 이 함수를 바꿔 끼운다)
+        return {"ok": False, "why": "시험 중"}
+    import time
+
+    try:
+        st = bar_state(_bar_image(pid))
+        if not st:
+            return {"ok": False, "why": "Factory IO의 도구 막대가 안 보인다"}
+        if st != "stop" and _bar_to(("stop",), BAR_STOP, pid, wait, 2) != "stop":
+            return {"ok": False, "why": "정지 단추를 눌렀지만 Factory IO가 멈추지 않았다"}
+        if _bar_to(("run",), BAR_STOP, pid, wait, 3) != "run":
+            return {"ok": False, "stopped": True, "why": "멈추기는 했는데 다시 실행(▶)이 안 됐다 — Factory IO에서 ▶를 눌러야 한다"}
+        return {"ok": True}
+    except ViewError as e:
+        return {"ok": False, "why": str(e)}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "why": f"{type(e).__name__}: {e}"}
 
 
 def speed_applied(pid: int | None = None):
@@ -559,6 +804,8 @@ def mouse_gesture(kind: str = "rotate", dx: int = 0, dy: int = 0, wheel: int = 0
     prev = u.GetForegroundWindow()
     down, up = {"rotate": (0x0008, 0x0010), "pan": (0x0020, 0x0040)}.get(kind, (0, 0))
     steps = max(1, min(60, int(steps)))
+    global PIN_UNTIL
+    PIN_UNTIL = time.time() + 5                                                         # 붙여 두기(fioembed)가 그동안 '항상 위'를 풀지 않게
     u.SetWindowPos(h, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)        # 잠깐 맨 위(HWND_TOPMOST) — 커서 아래에 Factory IO가 오게
     try:
         u.SetCursorPos(pt.x, pt.y)
@@ -576,7 +823,11 @@ def mouse_gesture(kind: str = "rotate", dx: int = 0, dy: int = 0, wheel: int = 0
             time.sleep(0.04)
         time.sleep(0.1)
     finally:
-        u.SetWindowPos(h, ctypes.c_void_p(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)    # HWND_NOTOPMOST
+        u.SetWindowPos(h, ctypes.c_void_p(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+        app = own_window()                                                              # 그사이 앱 창이 Factory IO 바로 뒤에 끼워져 같이 '항상 위'가 됐으면 푼다
+        if app and u.GetWindowLongW(ctypes.c_void_p(app), -20) & 0x8:
+            u.SetWindowPos(ctypes.c_void_p(app), ctypes.c_void_p(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+        PIN_UNTIL = 0    # HWND_NOTOPMOST
         u.SetCursorPos(old.x, old.y)
         if prev and prev != win["hwnd"] and u.GetForegroundWindow() != prev:
             focus(prev)
