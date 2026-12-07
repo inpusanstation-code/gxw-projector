@@ -2405,6 +2405,9 @@ class AgentTools:
                 f.write_text(_json.dumps(allsig, ensure_ascii=False), encoding="utf-8")
             except OSError:
                 pass
+        if key not in allsig:                                # 세이브를 불러오면 같은 래더가 다른 폴더(data/projects · 다른 PC)에서 열린다 → 파일 이름이 같은 것
+            name = key.replace("/", "\\").rsplit("\\", 1)[-1]
+            key = next((k for k in reversed(list(allsig)) if name and k.replace("/", "\\").rsplit("\\", 1)[-1] == name), key)
         return list(allsig.get(key) or [])
 
     def gxw_repeat(self, a):

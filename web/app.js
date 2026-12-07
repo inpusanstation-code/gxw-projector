@@ -3402,6 +3402,11 @@ function qaResume(why, tries = 4) {
   qaStart().then(() => { if (!QA.on && tries > 1) setTimeout(() => qaResume(why, tries - 1), 4000); });   // 켜자마자는 연결 전이라 실패할 수 있다 — 몇 번 더
   return true;
 }
+async function runStart() {                                  // 래더를 그대로 돌리는 프로젝트: 운전 신호를 줘 공장을 켠다(설계로 만든 래더면 아무것도 안 함)
+  const r = await api("run_start"); if (!r?.ok || r.skipped === true) return;
+  if (r.still_off?.length) toast("운전 신호가 켜지지 않았습니다 — " + r.still_off.map((s) => `${s.name || s.bit}: ${(s.why || []).join(", ")}`).join(" / "), true, 9000);
+  else if (r.pressed?.length || r.saved_signals?.length) toast("공장 가동 — " + [...(r.pressed || []).map((p) => p.button), ...(r.saved_signals || [])].join(" · "), false, 6000);
+}
 async function qaStart() {
   if (!P.proj) { toast("먼저 프로젝트를 여세요"); return; }
   qaOnMark(true);
@@ -3518,7 +3523,7 @@ function qaBoardAct(e) {
   if (e.target.closest("[data-qareset]")) qaReset();
   else if (e.target.closest("[data-qaend]")) qaEnd();
   else if (e.target.closest("[data-qapress]")) qaPressStart();
-  else if (e.target.closest("[data-qarestart]")) qaStart();
+  else if (e.target.closest("[data-qarestart]")) qaStart().then(runStart);
   else if (e.target.closest("[data-qafixone]")) {
     const x = qaTargetZone(QA.st); if (!x) return;
     const note = $("#tutorInput").value.trim(), inZone = x.l && x.z.from <= x.l.k && x.l.k <= x.z.to;

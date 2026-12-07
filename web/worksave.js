@@ -107,6 +107,7 @@ async function workAfterRefresh(v) {
   await api("plc_run", true);
   if (typeof pollState === "function") await pollState(true);
   if (v?.state === "done") {
+    await runStart();                                        // 불러오면 PLC 메모리가 비어 있다 → 래더의 운전 신호(가동 · 자동 생산)까지
     toast(`'${p.name}' — Factory IO 열기 · 연결 · PLC RUN · 실행(▶)까지 끝났습니다. 하던 곳에서 이어 가세요`, false, 7000);
     if (typeof qaResume === "function") qaResume(`'${p.name}' 세이브를 불러왔습니다`);   // QA 중이던 세이브면 곧바로 QA 세션
   } else toast(`'${p.name}' 작업은 불러왔지만 Factory IO 연결이 끝까지 가지 못했습니다 — 진행 카드의 안내를 보고 [처음부터 다시]를 누르세요`, true, 9000);

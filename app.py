@@ -7771,6 +7771,20 @@ class Api:
         except Exception:  # noqa: BLE001
             return 0
 
+    def run_start(self):
+        """세이브를 불러온 뒤 · [다시 붙이기] — 래더를 그대로 돌리는 프로젝트의 운전 신호(가동 · 자동 생산)를 준다. 이미 켜진 것 · 정지 조건이 걸린 것은 그대로.
+        (2026-12-07: 불러오면 PLC 메모리가 비어 M0이 꺼진 채인데 연결 · RUN만 하고 끝나 '운전 중이 아닙니다'에 머물렀고, [다시 붙이기]를 눌러도 그대로였다)"""
+        if not self._loaded or not self._rt or not self._ladder_only() or getattr(self, "_manual", None):
+            return {"ok": True, "skipped": True}
+        try:
+            saved = self._mcp.control._start_signals(None)
+        except Exception:  # noqa: BLE001
+            saved = None
+        self._rt.running = True
+        time.sleep(0.5)                                      # Factory IO의 센서 값이 먼저 들어오게
+        r = self.run_signals(auto=True, saved=saved)
+        return {k: r[k] for k in ("ok", "error", "pressed", "saved_signals", "still_off", "skipped", "note") if k in r}
+
     def run_signals(self, press=None, auto: bool = False, saved=None, wait: float = 2.5) -> dict:
         """운전 신호 표 + 지금 값. press = [비트 · 이름 · 입력 장치 · 단추 글자] 또는 auto(운전 유지·자동 생산 가운데 꺼진 것)면
         그 비트를 켜는 HMI/SCADA 단추를 눌러 켠다(hmiscada.press — 펄스·토글 규칙 그대로) → 켜졌는지 다시 읽어 표로.
