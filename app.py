@@ -6628,15 +6628,8 @@ class Api:
             return out / f"{astem}.gxw", f"본 파일 {Path(tpl).name}" + ("" if stem.isascii() else " · 한글 이름은 GX Works2가 못 열 수 있어 project.gxw로")
 
         def f_conn():
-            m = rt.mapping or {}
-            opc = self._opc.status() if self._opc else None
-            d = {"작업": stem, "장면": scene, "스캔_ms": int(s["scan_ms"]), "열 때 자동 연결": s.get("open_autoconnect"),
-                 "modbus": {"역할": s.get("mb_role"), "마스터": {"방식": s.get("mb_master"), "host": s.get("fio_host"), "port": int(s.get("fio_port") or 0), "unit": int(s.get("fio_unit") or 1),
-                                                          "직렬 포트": s.get("mb_serial"), "baud": s.get("mb_baud"), "parity": s.get("mb_parity"), "stopbits": s.get("mb_stopbits")},
-                            "슬레이브": {"방식": s.get("mb_slave"), "host": s.get("mb_srv_host"), "port": s.get("mb_srv_port"), "unit": s.get("mb_srv_unit"), "직렬 포트": s.get("mb_serial_slave")},
-                            "표": {"inputs": "Discrete Input → X", "outputs": "Coil ← Y/M", "input_registers": "Input Register → D", "holding_registers": "Holding Register ← D"}},
-                 "opc_ua": {"host": s.get("opc_host"), "port": s.get("opc_port"), "endpoint": (opc or {}).get("endpoint") or f"opc.tcp://{s.get('opc_host')}:{s.get('opc_port')}", "켜짐": bool(opc)},
-                 "mapping": {t: m.get(t) or {} for t in ("inputs", "outputs", "input_registers", "holding_registers")}, "names": m.get("names") or {}}
+            import connio
+            d = connio.dump(rt.mapping, s, stem)             # 연결 화면의 [설정 가져오기]로 그대로 되돌릴 수 있다
             return w(f"{stem}_연결설정.json", json.dumps(d, ensure_ascii=False, indent=2)), "Modbus 주소·역할 · OPC UA 끝점 · 장치 ↔ 주소 표"
 
         def f_io():
@@ -7590,6 +7583,95 @@ class Api:
         f.write_text(json.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
         self._apply_mapping(self._mapping_for(self._loaded))
         return {"ok": True, "mapping": self._rt.mapping}
+
+    # ----- Modbus · OPC UA 설정 내보내기 · 가져오기 (connio.py)
+    def conn_export(self, kind):
+        """kind json(전체) | io(Modbus 주소표 CSV) | opc(OPC UA 태그표 CSV) | mdb(MX OPC Server 설정)"""
+        import connio
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        stem, m = Path(self._loaded.path).stem, self._rt.mapping or {}
+        what = {"json": ("_connection.json", "연결 설정"), "io": ("_modbus.csv", "Modbus 주소표"), "opc": ("_opcua.csv", "OPC UA 태그표"), "mdb": ("_MXOPC.mdb", "MX OPC Server 설정")}.get(kind)
+        if not what:
+            return {"ok": False, "error": "모르는 형식입니다"}
+        ext = what[0].rsplit(".", 1)[-1]
+        try:
+            tpl = None
+            if kind == "mdb":
+                tpl = connio.find_mdb()
+                if not tpl:                                  # MX OPC Server가 없는 PC: 본으로 쓸 설정 파일을 고른다
+                    r = self._window.create_file_dialog(OPEN_DLG, file_types=("본으로 쓸 MX OPC 설정 (*.mdb)",))
+                    if not r:
+                        return {"ok": True, "cancel": True}
+                    tpl = Path(r[0] if isinstance(r, (list, tuple)) else r)
+            f = self._window.create_file_dialog(SAVE_DLG, save_filename=stem + what[0], file_types=(f"{what[1]} (*.{ext})",))
+            if not f:
+                return {"ok": True, "cancel": True}
+            out = Path(f[0] if isinstance(f, (list, tuple)) else f)
+            if out.suffix.lower() != f".{ext}":
+                out = out.with_name(f"{out.name}.{ext}")
+            note = ""
+            if kind == "mdb":
+                r = connio.write_mdb(tpl, out, m)
+                note = f"태그 {r['tags']}개 · 장치 {r['device']} (본: {tpl.name})" + (f" · 실수 태그 {r['scaled']}개는 정수 그대로(배율은 MX OPC에서)" if r["scaled"] else "") + (f" · 못 넣은 것 {len(r['skipped'])}개" if r["skipped"] else "")
+            else:
+                out.write_bytes({"json": lambda: json.dumps(connio.dump(m, self._settings.get(), stem), ensure_ascii=False, indent=2).encode("utf-8"), "io": lambda: connio.io_csv(m), "opc": lambda: connio.opc_csv(m)}[kind]())
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"내보내지 못했습니다: {e}"}
+        return {"ok": True, "path": str(out), "note": note}
+
+    def conn_import_pick(self):
+        """가져올 파일 고르기 → 바뀌는 것(diff)만 알려 준다(아직 안 바꿈)"""
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        try:
+            r = self._window.create_file_dialog(OPEN_DLG, file_types=("연결 설정 (*.json;*.csv;*.mdb)", "모든 파일 (*.*)"))
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"파일 창을 열지 못했습니다: {e}"}
+        if not r:
+            return {"ok": True, "cancel": True}
+        return self.conn_import_check(r[0] if isinstance(r, (list, tuple)) else r)
+
+    def conn_import_check(self, path):
+        import connio
+        try:
+            got = connio.load(path, DEFAULTS)
+            return {"ok": True, "path": str(path), "kind": got["kind"], "diff": connio.diff(self._rt.mapping or {}, self._settings.get(), got), "notes": got["notes"]}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"가져오지 못했습니다: {e}"}
+
+    def conn_import_apply(self, path):
+        """가져온 설정을 넣는다 — 예전 매핑은 .bak-conn-시각으로"""
+        import shutil
+        import connio
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        try:
+            got = connio.load(path, DEFAULTS)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"가져오지 못했습니다: {e}"}
+        cur = json.loads(json.dumps(self._rt.mapping or {}))
+        was_tags, was = cur.get("opc_tags") or [], self._settings.get()
+        f = self._map_file(self._loaded)
+        if f.exists():
+            shutil.copyfile(f, f.with_name(f"{f.name}.bak-conn-{time.strftime('%Y%m%d-%H%M%S')}"))
+        r = self.save_mapping(connio.merge(cur, got["mapping"]))
+        if not r.get("ok"):
+            return r
+        ch = {k: v for k, v in got["settings"].items() if was.get(k) != v}
+        if ch:
+            self._settings.update(**ch)
+        note = []
+        if self._opc and ((self._rt.mapping.get("opc_tags") or []) != was_tags or {"opc_host", "opc_port"} & set(ch)):
+            o = self.opc_start()                             # 켜져 있던 OPC UA 서버는 새 태그로 다시
+            note.append("OPC UA 서버를 새 설정으로 다시 켰습니다" if o.get("ok") else f"OPC UA 서버를 다시 켜지 못했습니다: {o.get('error')}")
+        if any(k.startswith(("fio_", "mb_")) and k != "fio_speed" for k in ch):
+            note.append("Modbus는 [연결]을 다시 눌러야 새 설정으로 붙습니다")
+        try:
+            self._work_auto()
+        except Exception:  # noqa: BLE001
+            pass
+        return {"ok": True, "project": self._project_json(), "settings": self._settings.get(), "note": " · ".join(note)}
 
     def reset_mapping(self):
         if not self._loaded:

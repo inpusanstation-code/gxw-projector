@@ -2661,3 +2661,14 @@ body:not(.qa-dock) #tutorPane.over-fio { z-index: 41; }
 .br-pside label { display: flex; flex-direction: column; gap: 3px; }
 .br-pside select, .br-pside textarea { width: 100%; box-sizing: border-box; font: inherit; }
 .br-pbtn { display: flex; gap: 8px; margin-top: 8px; }
+
+/* 연결 설정 내보내기 · 가져오기 (connio.js) */
+.cio-row { align-items: center; margin-bottom: 12px; }
+.cio-row .grow { flex: 1; }
+.cio-find { position: sticky; top: 0; height: 0; z-index: 6; }
+.cio-find .find-box { top: 8px; right: 14px; }
+#view-io tr.cio-hit td { background: #FFF4C2; }
+#view-io :not(tr).cio-hit { background: #FFF4C2; }
+#view-io tr.cio-cur td { background: #FFE27A; }
+#view-io tr.cio-cur td:first-child { box-shadow: inset 3px 0 0 #D4A600; }
+#view-io :not(tr).cio-cur { outline: 2px solid #D4A600; }

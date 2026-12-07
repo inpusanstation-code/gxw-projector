@@ -82,7 +82,7 @@ def test_export_writes_each_file_separately(api, tmp_path):
     names = {p.name for p in folder.iterdir()}
     assert {"S.factoryio", "Line.gxw", "Line.csv", "Line.txt", "Line_pymodbus.py", "Line_연결설정.json", "Line_IO.csv", "Line_공정설계.json", "Line_흐름도.json", "Line.gxwsave"} <= names
     conn = json.loads((folder / "Line_연결설정.json").read_text(encoding="utf-8"))
-    assert conn["modbus"]["마스터"]["port"] == api._settings.get()["fio_port"] and conn["names"]["Y20"] == "벨트" and "Y20" in conn["mapping"]["outputs"]
+    assert conn["settings"]["fio_port"] == api._settings.get()["fio_port"] and conn["mapping"]["names"]["Y20"] == "벨트" and "Y20" in conn["mapping"]["outputs"]
     assert "Y20" in (folder / "Line_IO.csv").read_text(encoding="utf-8-sig")
     import gxw_ladder
     assert [str(i) for i in gxw_ladder.load_any(folder / "Line.gxw").instructions if not str(i).startswith("NOTE")][:2] == ["LD X0", "OUT Y20"]
