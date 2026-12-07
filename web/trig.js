@@ -58,8 +58,9 @@ async function eqTrigRender(keep) {
   const st = $(".so-list", pane)?.scrollTop || 0;              // 다시 그려도 보던 자리 그대로
   if (!keep || !TRG.info) {
     if (!$(".tg-wrap", pane)) pane.innerHTML = `<p class="eq-sub">읽는 중…</p>`;
-    const [r, p, lay] = await Promise.all([api("trigger_info"), api("pace_info"), api("project_layout")]);
+    const [r, p, lay] = await Promise.all([api("trigger_info"), EQ.ladder ? null : api("pace_info"), api("project_layout")]);
     TRG.info = r; TRG.pace = p; TRG.layout = lay?.ok ? lay.layout : null; TRG.stamp = lay?.stamp || 0;
+    if (r?.ladder && TRG.layout) lqPrepare(r, TRG.layout);       // ladequip.js — OPC 장면은 배치도에 태그가 없어 설비의 장치를 채운다
   }
   const r = TRG.info;
   if (!r?.ok) { pane.innerHTML = `<p class="eq-sub">${esc(r?.error || "읽지 못했습니다")}</p>`; return; }
@@ -69,7 +70,7 @@ async function eqTrigRender(keep) {
   const kinds = {}; r.rows.forEach((x) => { if (x.kind) kinds[x.kind] = (kinds[x.kind] || 0) + 1; });
   const chip = (v, t, n, bad) => `<button class="tg-f${f === v ? " on" : ""}${bad ? " bad" : ""}" data-trgf="${esc(v)}">${esc(t)} <small>${n}</small></button>`;
   const p = TRG.pace;
-  if (TRG.layout?.parts?.length && lsGet("gx_trig_view") !== "list") { trgMapView(pane, r, rows, f, chip, kinds); return; }
+  if (TRG.layout?.parts?.length && (r.ladder || lsGet("gx_trig_view") !== "list")) { trgMapView(pane, r, rows, f, chip, kinds); return; }
   pane.classList.remove("tg-mapmode");
   pane.innerHTML = (TRG.layout?.parts?.length ? `<div class="tg-bar"><span class="grow"></span><button class="pane-btn" data-trgview="map">배치도로 보기</button></div>` : "") + (r.has_design ? "" : `<p class="eq-warn">이 프로젝트에는 공정 설계가 없어 조건을 보여 줄 수 없습니다.</p>`)
     + (p?.ok && p.need ? `<div class="tg-note"><span>⚠ 원료가 공정보다 빨리 나와 아이템이 뭉칠 수 있습니다</span><button class="btn small" data-eqtab="pace">투입 속도 맞추기</button></div>` : "")
@@ -109,8 +110,9 @@ function trgMapView(pane, r, rows, f, chip, kinds) {
   $(".tg-top", pane).innerHTML = (r.has_design ? "" : `<p class="eq-warn">이 프로젝트에는 공정 설계가 없어 조건을 보여 줄 수 없습니다.</p>`)
     + `<div class="tg-bar"><input type="search" class="tg-q" data-trgq placeholder="설비 · 장치 찾기" value="${esc(TRG.q)}">`
     + `<div class="tg-fs">${chip("", "전체", r.rows.length)}${r.unused ? chip("unused", "움직이지 않음", r.unused, true) : ""}${Object.entries(kinds).sort((a, b) => b[1] - a[1]).map(([k, n]) => chip(k, k, n)).join("")}</div>`
-    + `<span class="grow"></span>${p?.ok && p.need ? `<button class="btn small" data-eqtab="pace" title="원료가 공정보다 빨리 나와 아이템이 뭉칠 수 있습니다">⚠ 투입 속도 맞추기</button>` : ""}<button class="pane-btn" data-trgview="list">목록으로 보기</button></div>`;
+    + `<span class="grow"></span>${p?.ok && p.need ? `<button class="btn small" data-eqtab="pace" title="원료가 공정보다 빨리 나와 아이템이 뭉칠 수 있습니다">⚠ 투입 속도 맞추기</button>` : ""}${r.ladder ? "" : `<button class="pane-btn" data-trgview="list">목록으로 보기</button>`}</div>`;
   trgMapPaint(); trgSidePaint();
+  if (r.ladder) { const bad = $(".tg-legend .lg.bad", pane), eq = $(".tg-legend .lg.eq", pane); bad.hidden = !r.unused; bad.textContent = "래더가 안 씀"; eq.textContent = "설비"; }
 }
 function trgMapPaint() {
   const r = TRG.info, map = TRG.map; if (!r?.ok || !map?.L) return;
@@ -124,6 +126,7 @@ function trgMapPaint() {
   });
 }
 function trgPick(i, center) {
+  if (TRG.info?.ladder) { lqPick(i, center); return; }
   TRG.sel = i == null ? null : +i;
   const map = TRG.map; if (!map?.L) return;
   if (TRG.sel == null) { map.clear(); map.setFocus([]); trgSidePaint(); return; }
@@ -139,7 +142,8 @@ function trgUsers(i) {                                        // 그 센서(설�
   return out;
 }
 function trgSidePaint() {
-  const side = $("#sortDlg .tg-side"), r = TRG.info; if (!side || !r?.ok) return;
+  const side = $('#sortDlg [data-eqpane="trig"] .tg-side'), r = TRG.info; if (!side || !r?.ok) return;
+  if (r.ladder) { lqSide(true); return; }
   const line = (x, extra = "") => `<button class="tg-li${x.unused ? " bad" : ""}" data-trgpick="${x.part}"><b>${esc(x.name)}</b>${x.kind ? `<em>${esc(x.kind)}</em>` : ""}${extra ? `<i>${esc(extra)}</i>` : ""}<span>${esc(trgSumText(x))}</span></button>`;
   const row = TRG.sel == null ? null : r.rows.find((x) => x.part === TRG.sel), p = TRG.sel == null ? null : TRG.map?.L?.parts[TRG.sel];
   let html;

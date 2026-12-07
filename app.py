@@ -184,6 +184,9 @@ def _il_text(ins) -> str:
     return "\n".join(str(i) for i in ins)
 
 
+LADDER_KEEP = "이 프로젝트는 열어 둔 래더를 그대로 돌립니다 — 공정 설계로 다시 만들면 래더가 통째로 바뀌어 막아 두었습니다"
+
+
 _BRIEF_LOCK = threading.RLock()                              # 발표 브리핑의 파일·그림을 고치는 동안
 
 
@@ -225,6 +228,7 @@ class Api:
         except (OSError, ValueError):
             pass
         self._proven_start()                         # 끝까지 돈 줄의 모양을 적어 두는 스레드(proven.py)
+        self._ship_start()                           # 자동 출고(shiprule.py) — 설정이 있을 때만 일한다
 
     # ---------- 화면 호출 ----------
     def _js(self, fn, *args):
@@ -1613,6 +1617,8 @@ class Api:
     def part_design_apply(self, i, edits):
         """설비 창에서 고친 설계(늘 켜 두기 · 단계의 넘어가는 때 · 분류 조건)를 설계에 입히고 래더를 다시 만들어 넣는다(되돌리기에 쌓는다) — AI 없이."""
         import partinfo
+        if self._ladder_only():
+            return {"ok": False, "error": LADDER_KEEP}      # 설계에서 래더를 다시 만들면 사용자의 래더가 통째로 바뀐다
         ctx = self._part_ctx() if self._rt else None
         if not ctx or not ctx["norm"]:
             return {"ok": False, "error": (ctx or {}).get("why") or "이 프로젝트에 이어진 공정 설계가 없습니다"}
@@ -3574,6 +3580,8 @@ class Api:
         """설계 ops를 입혀 래더를 다시 만들어 넣고 설계를 저장한다(되돌리기에 쌓음) — AI 없이. → {ok} | {ok False, error}"""
         import flowauto
         import scenegen
+        if self._ladder_only():
+            return {"ok": False, "error": LADDER_KEEP}      # 설계에서 래더를 다시 만들면 사용자의 래더가 통째로 바뀐다
         try:
             new = flowauto.apply_ops(spec, ops)
             built = scenegen.from_spec(self, scene, new)
@@ -4720,6 +4728,207 @@ class Api:
         m = getattr(self, "_manual", None)
         return {"ok": True, "on": bool(m), "secs": round(time.time() - m["at"]) if m else 0}
 
+    # ---------- 래더로 본 설비 (ladequip.py) — 설계 없이 래더를 그대로 돌리는 프로젝트의 설비 설정 창 ----------
+    def _ladequip(self):
+        """ladequip.Book — 래더·장면·매핑이 그대로면 기억한 것. 장면이 없으면 None"""
+        import ladequip
+        import rungnote
+        ctx = self._part_ctx()
+        if not ctx:
+            return None
+        ins = self._loaded.instructions
+        m = self._rt.mapping or {}
+        _i, names, _p, f = self._rungnote_ctx()
+        key = (id(ins), len(ins), id(ctx["layout"]), f.stat().st_mtime if f.exists() else 0, hash(json.dumps([names, m.get("opc_tags")], ensure_ascii=False, sort_keys=True)))
+        c = self.__dict__.get("_le_cache")
+        if c and c[0] == key:
+            return c[1]
+        tags = list(m.get("opc_tags") or []) + [{"dev": d, "dir": w} for t, w in (("outputs", "from_plc"), ("holding_registers", "from_plc"), ("inputs", "to_plc"), ("input_registers", "to_plc"))
+                                                for d in (m.get(t) or {}) if d not in {x.get("dev") for x in m.get("opc_tags") or []}]
+        b = ladequip.Book(ins, names, ctx["layout"], rungnote.load(f), tags, self._loaded.cpu, [d for d, _n in self._ladder_steps()])
+        self.__dict__["_le_cache"] = (key, b)
+        return b
+
+    def equip_ladder(self, part=None):
+        """설비 하나가 래더에서 어떻게 움직이는지(지금 값까지) + 모든 설비 장치의 지금 값 — 창이 열려 있는 동안 화면이 1초마다 묻는다"""
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        b = self._ladequip()
+        if not b:
+            return {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다"}
+        vals = {}
+        for d in b.parts:
+            try:
+                vals[d] = self._rt.plc.read(d)
+            except Exception:  # noqa: BLE001
+                pass
+        return {"ok": True, "values": vals, "running": bool(self._rt.running), "detail": b.detail(int(part), self._rt.plc) if part is not None else None}
+
+    def equip_warehouse(self):
+        """창고마다: 재고표(HMI의 창고 칸) · 지금 하는 일(단계와 다음으로 넘어가는 조건) · 알람 · 수량 — 칸의 값은 화면이 장치에서 읽는다"""
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        b = self._ladequip()
+        if not b:
+            return {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다"}
+        d = self._hmi_def() or {}
+        pages = sorted(d.get("pages") or [], key=lambda p: p.get("kind") != "hmi")      # 단추는 HMI 것을 먼저
+        return {"ok": True, "list": b.warehouses(pages, self._rt.plc)}
+
+    # ---------- 자동 출고 (shiprule.py) — 품목이 정한 개수 이상이면: 래더에 넣기 | 앱이 단추를 대신 누르기 ----------
+    def _ship_file(self):
+        return DATA / "autoship" / self._map_file(self._loaded).name
+
+    def _ship_targets(self):
+        import shiprule
+        b = self._ladequip() if self._ladder_only() else None
+        if not b:
+            return []
+        ins = self._loaded.instructions
+        key = (id(b), id(ins))
+        c = self.__dict__.get("_ship_cache")
+        if not c or c[0] != key:
+            c = self._ship_cache = (key, shiprule.targets(b.warehouses((self._hmi_def() or {}).get("pages") or [], self._rt.plc), b.names))
+        return c[1]
+
+    def _ship_cfg(self, tgts):
+        import shiprule
+        try:
+            d = json.loads(self._ship_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            d = {}
+        return shiprule.clean(d, tgts)
+
+    def ship_get(self):
+        """자동 출고 설정 + 걸 수 있는 창고 + 래더에 들어 있는가 + 앱이 요청한 기록"""
+        import shiprule
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        t = self._ship_targets()
+        app = self.__dict__.get("_ship_app")
+        return {"ok": True, "targets": t, "cfg": self._ship_cfg(t), "in_ladder": bool(shiprule.blocks(self._loaded.instructions)), "log": list(app.log) if app else []}
+
+    def ship_set(self, cfg):
+        """자동 출고 설정 저장. ladder면 회로를 (아직 없을 때만) 덧붙이고, app이면 넣어 둔 회로를 뺀다 — 개수만 바꾸면 래더는 그대로"""
+        import shiprule
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        t = self._ship_targets()
+        if not t:
+            return {"ok": False, "error": "자동 출고를 걸 수 있는 창고가 없습니다"}
+        c, ins, changed = shiprule.clean(cfg, t), self._loaded.instructions, ""
+        have = shiprule.regs(ins)
+        lines = None
+        if c["mode"] == "app" and shiprule.blocks(ins):
+            lines, changed = shiprule.strip(ins), "removed"
+        elif c["mode"] == "ladder" and any(n for r in c["rules"].values() for n in r.values()) and any(set(x["items"]) - set(have.get(x["rack"]) or {}) for x in t):
+            m = self._rt.mapping or {}
+            taken = [*(m.get("names") or {}), *(x.get("dev") or "" for x in m.get("opc_tags") or []), *re.findall(r'"([DMTCW][0-9A-F]+)"', json.dumps(self._hmi_def() or {}))]
+            lines, names = shiprule.insert(ins, t, taken)
+            changed = "added"
+        if lines is not None:
+            off = [d for d in shiprule.flags(ins)]
+            now, was_edited = "\n".join(str(i) for i in ins), self._edited
+            r = self.apply_il("\n".join(lines))
+            if not r.get("ok"):
+                return r
+            self._fix_undo.append({"il": now, "edited": was_edited, "values": {}, "summary": "자동 출고 회로를 " + ("넣음" if changed == "added" else "뺌")})
+            del self._fix_undo[:-10]
+            if changed == "added":
+                mm = json.loads(json.dumps(self._rt.mapping))
+                mm["names"] = {**names, **(mm.get("names") or {})}
+                self.save_mapping(mm)
+            for d in off:                                    # 켜 둔 채 회로만 빠지지 않게
+                self._rt.plc.write(d, False)
+        f = self._ship_file()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(c, ensure_ascii=False, indent=1), encoding="utf-8")
+        self._ship_once(time.time())
+        return {"ok": True, "changed": changed, **{k: v for k, v in self.ship_get().items() if k != "ok"}}
+
+    def _ship_once(self, now):
+        import hmiscada
+        import shiprule
+        rt = self._rt
+        if not rt or not self._loaded or not self._ship_file().exists():
+            return
+        t = self._ship_targets()
+        c = self._ship_cfg(t)
+        have = shiprule.regs(self._loaded.instructions)
+        if have:                                             # 래더에 들어 있으면 기준 개수만 지켜 준다(되돌리기로 방식과 어긋나도 둘이 같이 요청하지 않게 래더가 먼저)
+            for rack, ws in have.items():
+                for k, w in ws.items():
+                    n = c["rules"].get(rack, {}).get(k, 0) if c["mode"] == "ladder" else 0
+                    if rt.plc.rw(w) != n:
+                        rt.plc.write(w, n)
+        elif c["mode"] == "app" and rt.running:
+            a = self.__dict__.get("_ship_app")
+            if not a:
+                a = self._ship_app = shiprule.App(lambda d: hmiscada.press(self._rt.plc, {"mode": "pulse", "ms": 500}, d))
+            a.tick(rt.plc, t, c["rules"], now)
+
+    def _ship_start(self):
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+
+        def loop():
+            while True:
+                time.sleep(1)
+                try:
+                    self._ship_once(time.time())
+                except Exception as e:  # noqa: BLE001
+                    if str(e) != self.__dict__.get("_ship_err"):
+                        self._ship_err = str(e)
+                        print("자동 출고:", type(e).__name__, e, flush=True)
+        threading.Thread(target=loop, daemon=True).start()
+
+    def equip_values(self):
+        """래더에서 고칠 수 있는 시간·값 모두"""
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        b = self._ladequip()
+        return {"ok": True, "values": b.values()} if b else {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다"}
+
+    def equip_values_set(self, edits):
+        """시간·값 바꾸기 — edits[{i, was, raw}]. 그 숫자만 바꿔 바로 PLC에(장치 값·RUN 그대로, [되돌리기] 가능)"""
+        import ladequip
+        b = self._ladequip() if self._loaded and self._rt else None
+        if not b:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        try:
+            lines = ladequip.set_values(b.ins, edits or [], b.values())
+        except (ValueError, KeyError, TypeError) as e:
+            return {"ok": False, "error": str(e)}
+        now, was_edited = "\n".join(str(i) for i in b.ins), self._edited
+        r = self.apply_il("\n".join(lines))
+        if not r.get("ok"):
+            return r
+        self._fix_undo.append({"il": now, "edited": was_edited, "values": {}, "summary": f"설비 설정: 시간·값 {len(edits)}개 바꿈"})
+        del self._fix_undo[:-10]
+        return {"ok": True, "n": len(edits), "project": r["project"]}
+
+    def equip_pulse(self, dev, sec=2):
+        """출력 하나를 잠깐 켜 보기 — 파이썬이 시간을 재어 반드시 푼다(창을 닫아도)"""
+        b = self._ladequip() if self._loaded and self._rt else None
+        if not b or not re.match(r"^Y[0-9A-F]+$", str(dev)) or dev not in b.parts:
+            return {"ok": False, "error": "설비에 이어진 출력이 아닙니다"}
+        plc = self._rt.plc
+        if dev in plc.forced:
+            return {"ok": False, "error": "이미 켜 두거나 꺼 둔 출력입니다 — 먼저 풀어 주세요"}
+        was = plc.read(dev)
+        plc.force(dev, True)
+
+        def off():
+            p = self._rt.plc if self._rt else plc             # 그사이 래더를 고쳐 PLC가 새로 만들어졌으면 강제도 넘어가 있다
+            for q in {id(plc): plc, id(p): p}.values():
+                q.unforce(dev)
+            if self._rt and not self._rt.running:             # 멈춰 있으면 래더가 다시 쓰지 않는다 — 켜기 전 값으로
+                p.write(dev, was)
+        t = threading.Timer(min(5.0, max(0.3, float(sec or 2))), off)
+        t.daemon = True
+        t.start()
+        return {"ok": True}
+
     # ---------- 움직이는 조건(triggers.py) · 투입 속도 맞추기(pace.py) ----------
     def trigger_info(self):
         """설비마다 무엇이 켜고 무엇이 끄는가(설계에서) + 고를 수 있는 센서 + 지금 값"""
@@ -4730,6 +4939,11 @@ class Api:
         ctx = self._part_ctx()
         if not ctx:
             return {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다 — Factory IO 화면 창의 [장면 파일 잇기]로 이어 주세요"}
+        if self._ladder_only():                               # 래더를 그대로 돌린다 — 저장돼 있는 설계는 이 래더와 상관없다
+            rows = self._ladequip().rows()
+            r = self.equip_ladder()
+            return {"ok": True, "ladder": True, "rows": [x for x in rows if not x["sensor"]], "sensors": [x for x in rows if x["sensor"]], "values": r["values"], "has_design": True, "why": "",
+                    "unused": sum(1 for x in rows if x["unused"])}
         lay = ctx["layout"]
         rows = triggers.table(ctx.get("norm"), lay)
         for r in rows:
@@ -4974,7 +5188,7 @@ class Api:
                     s["now"] = int(plc.rw(s["dev"])) if s["word"] else int(bool(plc.rbit(s["dev"])))
                 except Exception:  # noqa: BLE001
                     s["now"] = None
-        return {"ok": True, "points": pts, "design": bool(ctx["spec"]), "wh": bool(((ctx["spec"] or {}).get("ui") or {}).get("wh_sort"))}
+        return {"ok": True, "points": pts, "design": bool(ctx["spec"]), "ladder": self._ladder_only(), "wh": bool(((ctx["spec"] or {}).get("ui") or {}).get("wh_sort"))}
 
     def sort_set(self, part, simple):
         """분류 설비 하나의 기준 바꾸기: simple = {dev(센서), op(on|off|=|<>|>|>=|<|<=), values[]}.
@@ -5001,7 +5215,7 @@ class Api:
             cond = {"type": "all", "conds": [cond] + extras}
         text = "움직이지 않음(고른 값 없음)" if cond == routines.NEVER else flowgen._cond_text(cond, names)
         scene, spec = self._design()
-        fix = sortcfg.ops(pt, cond) if scene else None
+        fix = sortcfg.ops(pt, cond) if scene and not self._ladder_only() else None
         if not fix:
             return {"ok": False, "ask": sortcfg.ask_text(pt, text), "text": text}
         try:

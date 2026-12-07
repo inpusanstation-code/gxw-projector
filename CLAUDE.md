@@ -2221,3 +2221,11 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
 - AI(단추를 눌렀을 때만 — 보이는 회로 / 전체, `BATCH` 30개씩): "<기계> — <움직임>". `data/rungnotes/<매핑 이름>.json`에 저장, 회로(명령·이름)가 같으면 다시 안 묻는다. 설명 쓰는 법을 바꾸면 `VERSION`을 올린다. intel_twin 32개로 확인(15개에 약 15초).
 - **회로에 나오는 X·Y·M·D·C·T의 뜻**(사용자: "d레지스터 같은 값에 대한 의미" · "M 릴레이 · T 타이머 · X Y 입출력도 동일하게"): 설명 칸 아래 목록 `.rn-d` — 뜻 + 지금 켜짐 / 지금 값의 뜻 / 타이머 지난 시간(`rnLive`, 보이는 칸만 0.5초마다). 파이썬 `rung_devs`·`all_devs`, AI는 `SYSTEM_D`·`prompt_devs` → 저장 파일의 `_devs`(그 장치의 이름이 그때와 같을 때만 씀).
 - **왼쪽·오른쪽이라 쓰지 않는다**(사용자: "원료 종류나 … 위치를 그려볼수 있는 표현으로"): 저장 파일의 `_guide`(이 공장에서 부르는 말 — AI에게) · `_lr`. intel_twin: L = 파랑·초록 라인 · R = 금속 라인.
+
+## 설비 설정 창 = 래더로 본 설비 (2026-12-07) — `ladequip.py` + `web/ladequip.js`
+사용자: "설비 설정 탭은 기능을 하지 않는것 같다 … 현재 앱에서 적절한 역할을 할수 있도록". 원인 = 창이 Modbus 태그와 공정 설계만 읽어 OPC 장면 + 래더 그대로(`_ladder_only`)인 intel_twin에서는 설비 0대, 설계로 적용하면 사용자 래더를 덮을 수 있었다.
+- `_ladder_only`면(`EQ.ladder`) 탭 셋: **설비**(배치도 → 누르면 출력마다 켜지는 조건 ✓/✕와 지금 안 맞는 것 · 2초 켜 보기/켜 두기/꺼 두기 · 관련 시간·값 · 래더/Factory IO로 · AI에게) · **시간 · 값**(타이머·기준값을 고쳐 바로 적용, 되돌리기) · **Factory IO**(원료 공급기·센서). 설계가 있는 프로젝트는 예전 그대로.
+- 말은 회로 설명(rungnote)의 장치 뜻. API equip_ladder · equip_values · equip_values_set · equip_pulse. `_design_commit`·`part_design_apply`·`sort_set`은 래더 그대로 프로젝트에서 거절(LADDER_KEEP). tests/test_ladequip.py.
+- 사본 미리보기(실제 데이터, 공장에 안 붙음)에서 확인. 실제 앱에서 설비 탭·창고 탭이 뜨는 것까지 확인(출력 켜 보기 · 값 바꾸기 · 출고 단추는 실제 공장에서 안 눌러 봄).
+- **창고 탭**(`Book.warehouses`·`next_steps`, API equip_warehouse, ladequip.js `wh*`): HMI 정의의 창고 칸(rack) 하나 = 창고 하나. 그 재고표를 만지는 프로그램(zone7·8 …)의 단계·알람·수량·단추를 모으고, 단계마다 '다음으로 넘어가려면'을 래더 조건으로. 칸을 누르면 출고 · 재고표만 고치기(장치 쓰기). 설계의 창고 칸(stacker.py, D1000번대)은 이런 프로젝트에 쓰지 말 것 — 그 번지를 다른 설비가 쓴다.
+- **자동 출고**(`shiprule.py`, API ship_get·ship_set, `data/autoship/`, ladequip.js `shp*`): 창고 탭에서 품목마다 'N개 이상이면 출고' + 실행 방법을 사용자가 고른다 — 래더에 넣기(설명문 '자동 출고 시작 …'~'자동 출고 끝' 덩이만 덧붙임, 기존 회로 그대로, 기준 개수는 W100~ — 리셋이 D를 통째로 지워서; 앱이 1초마다 지켜 줌) | 앱이 출고 단추를 대신 누르기. 처음엔 모두 꺼짐. tests/test_shiprule.py. **실제 공장에서 켜 본 것은 아직.**

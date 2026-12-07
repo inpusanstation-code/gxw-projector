@@ -1051,6 +1051,40 @@
 :root[data-theme="dark"][data-dark="warm"] .tg-ed:hover { color: var(--accent); background: var(--accent-soft); }
 :root[data-theme="dark"][data-dark="warm"] .tg-edit { border: 1px solid var(--accent); background: var(--accent-soft); }
 :root[data-theme="dark"][data-dark="warm"] .tg-edit select, :root[data-theme="dark"][data-dark="warm"] .tg-edit input, :root[data-theme="dark"][data-dark="warm"] .tg-num { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="warm"] .lq-out { border-top: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="warm"] .lq-oh small, :root[data-theme="dark"][data-dark="warm"] .lq-in small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .lq-st { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .lq-st.on { color: var(--ok); }
+:root[data-theme="dark"][data-dark="warm"] .lq-w > summary::before { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .lq-w.ok > summary em { color: var(--ok); }
+:root[data-theme="dark"][data-dark="warm"] .lq-w > summary span { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .lq-go { border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .lq-go:hover { color: var(--accent); border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="warm"] .lq-c { border-left: 2px solid var(--line); }
+:root[data-theme="dark"][data-dark="warm"] .lq-c li::before { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .lq-c li.ok::before { color: var(--ok); }
+:root[data-theme="dark"][data-dark="warm"] .lq-c li.no::before { color: var(--bad); }
+:root[data-theme="dark"][data-dark="warm"] .lq-c li.ok > span { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .lq-c li.grp > span { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .lq-c small { color: var(--bad); }
+:root[data-theme="dark"][data-dark="warm"] .lq-forced { color: var(--bad); }
+:root[data-theme="dark"][data-dark="warm"] .lq-v small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .lq-v input { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="warm"] .lq-v.dirty input { border-color: var(--accent); background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="warm"] .lq-v > em { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .shp { border: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="warm"] .shp-r input[type="number"] { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="warm"] .shp-r:not(.on) b, :root[data-theme="dark"][data-dark="warm"] .shp-r:not(.on) span, :root[data-theme="dark"][data-dark="warm"] .shp-r small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .shp-h { border-top: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="warm"] .shp-h small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .shp-m { border: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="warm"] .shp-m.on { border-color: var(--accent); background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="warm"] .shp-m small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .wh-rack .hr-cell.wh-sel { outline: 3px solid var(--accent); }
+:root[data-theme="dark"][data-dark="warm"] .wh-cell { border: 1px solid var(--accent); }
+:root[data-theme="dark"][data-dark="warm"] .lq-st.bad { color: var(--bad); }
+:root[data-theme="dark"][data-dark="warm"] .lq-ask input { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="warm"] .lq-foot { background: var(--surface); border-top: 1px solid var(--accent); }
 :root[data-theme="dark"][data-dark="warm"] .tg-pace { border: 1px solid var(--line); }
 :root[data-theme="dark"][data-dark="warm"] .tg-pace.need { border-color: var(--warn, var(--accent)); }
 :root[data-theme="dark"][data-dark="warm"] .tg-pace-h small { color: var(--muted); }
@@ -2669,6 +2703,40 @@
 :root[data-theme="dark"][data-dark="gray"] .tg-ed:hover { color: var(--accent); background: var(--accent-soft); }
 :root[data-theme="dark"][data-dark="gray"] .tg-edit { border: 1px solid var(--accent); background: var(--accent-soft); }
 :root[data-theme="dark"][data-dark="gray"] .tg-edit select, :root[data-theme="dark"][data-dark="gray"] .tg-edit input, :root[data-theme="dark"][data-dark="gray"] .tg-num { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="gray"] .lq-out { border-top: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="gray"] .lq-oh small, :root[data-theme="dark"][data-dark="gray"] .lq-in small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .lq-st { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .lq-st.on { color: var(--ok); }
+:root[data-theme="dark"][data-dark="gray"] .lq-w > summary::before { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .lq-w.ok > summary em { color: var(--ok); }
+:root[data-theme="dark"][data-dark="gray"] .lq-w > summary span { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .lq-go { border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .lq-go:hover { color: var(--accent); border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="gray"] .lq-c { border-left: 2px solid var(--line); }
+:root[data-theme="dark"][data-dark="gray"] .lq-c li::before { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .lq-c li.ok::before { color: var(--ok); }
+:root[data-theme="dark"][data-dark="gray"] .lq-c li.no::before { color: var(--bad); }
+:root[data-theme="dark"][data-dark="gray"] .lq-c li.ok > span { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .lq-c li.grp > span { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .lq-c small { color: var(--bad); }
+:root[data-theme="dark"][data-dark="gray"] .lq-forced { color: var(--bad); }
+:root[data-theme="dark"][data-dark="gray"] .lq-v small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .lq-v input { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="gray"] .lq-v.dirty input { border-color: var(--accent); background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="gray"] .lq-v > em { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .shp { border: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="gray"] .shp-r input[type="number"] { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="gray"] .shp-r:not(.on) b, :root[data-theme="dark"][data-dark="gray"] .shp-r:not(.on) span, :root[data-theme="dark"][data-dark="gray"] .shp-r small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .shp-h { border-top: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="gray"] .shp-h small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .shp-m { border: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="gray"] .shp-m.on { border-color: var(--accent); background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="gray"] .shp-m small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .wh-rack .hr-cell.wh-sel { outline: 3px solid var(--accent); }
+:root[data-theme="dark"][data-dark="gray"] .wh-cell { border: 1px solid var(--accent); }
+:root[data-theme="dark"][data-dark="gray"] .lq-st.bad { color: var(--bad); }
+:root[data-theme="dark"][data-dark="gray"] .lq-ask input { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="gray"] .lq-foot { background: var(--surface); border-top: 1px solid var(--accent); }
 :root[data-theme="dark"][data-dark="gray"] .tg-pace { border: 1px solid var(--line); }
 :root[data-theme="dark"][data-dark="gray"] .tg-pace.need { border-color: var(--warn, var(--accent)); }
 :root[data-theme="dark"][data-dark="gray"] .tg-pace-h small { color: var(--muted); }
@@ -4287,6 +4355,40 @@
 :root[data-theme="dark"][data-dark="navy"] .tg-ed:hover { color: var(--accent); background: var(--accent-soft); }
 :root[data-theme="dark"][data-dark="navy"] .tg-edit { border: 1px solid var(--accent); background: var(--accent-soft); }
 :root[data-theme="dark"][data-dark="navy"] .tg-edit select, :root[data-theme="dark"][data-dark="navy"] .tg-edit input, :root[data-theme="dark"][data-dark="navy"] .tg-num { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="navy"] .lq-out { border-top: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="navy"] .lq-oh small, :root[data-theme="dark"][data-dark="navy"] .lq-in small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .lq-st { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .lq-st.on { color: var(--ok); }
+:root[data-theme="dark"][data-dark="navy"] .lq-w > summary::before { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .lq-w.ok > summary em { color: var(--ok); }
+:root[data-theme="dark"][data-dark="navy"] .lq-w > summary span { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .lq-go { border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .lq-go:hover { color: var(--accent); border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="navy"] .lq-c { border-left: 2px solid var(--line); }
+:root[data-theme="dark"][data-dark="navy"] .lq-c li::before { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .lq-c li.ok::before { color: var(--ok); }
+:root[data-theme="dark"][data-dark="navy"] .lq-c li.no::before { color: var(--bad); }
+:root[data-theme="dark"][data-dark="navy"] .lq-c li.ok > span { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .lq-c li.grp > span { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .lq-c small { color: var(--bad); }
+:root[data-theme="dark"][data-dark="navy"] .lq-forced { color: var(--bad); }
+:root[data-theme="dark"][data-dark="navy"] .lq-v small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .lq-v input { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="navy"] .lq-v.dirty input { border-color: var(--accent); background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="navy"] .lq-v > em { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .shp { border: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="navy"] .shp-r input[type="number"] { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="navy"] .shp-r:not(.on) b, :root[data-theme="dark"][data-dark="navy"] .shp-r:not(.on) span, :root[data-theme="dark"][data-dark="navy"] .shp-r small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .shp-h { border-top: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="navy"] .shp-h small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .shp-m { border: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="navy"] .shp-m.on { border-color: var(--accent); background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="navy"] .shp-m small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .wh-rack .hr-cell.wh-sel { outline: 3px solid var(--accent); }
+:root[data-theme="dark"][data-dark="navy"] .wh-cell { border: 1px solid var(--accent); }
+:root[data-theme="dark"][data-dark="navy"] .lq-st.bad { color: var(--bad); }
+:root[data-theme="dark"][data-dark="navy"] .lq-ask input { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="navy"] .lq-foot { background: var(--surface); border-top: 1px solid var(--accent); }
 :root[data-theme="dark"][data-dark="navy"] .tg-pace { border: 1px solid var(--line); }
 :root[data-theme="dark"][data-dark="navy"] .tg-pace.need { border-color: var(--warn, var(--accent)); }
 :root[data-theme="dark"][data-dark="navy"] .tg-pace-h small { color: var(--muted); }
@@ -5905,6 +6007,40 @@
 :root[data-theme="dark"][data-dark="forest"] .tg-ed:hover { color: var(--accent); background: var(--accent-soft); }
 :root[data-theme="dark"][data-dark="forest"] .tg-edit { border: 1px solid var(--accent); background: var(--accent-soft); }
 :root[data-theme="dark"][data-dark="forest"] .tg-edit select, :root[data-theme="dark"][data-dark="forest"] .tg-edit input, :root[data-theme="dark"][data-dark="forest"] .tg-num { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="forest"] .lq-out { border-top: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="forest"] .lq-oh small, :root[data-theme="dark"][data-dark="forest"] .lq-in small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .lq-st { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .lq-st.on { color: var(--ok); }
+:root[data-theme="dark"][data-dark="forest"] .lq-w > summary::before { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .lq-w.ok > summary em { color: var(--ok); }
+:root[data-theme="dark"][data-dark="forest"] .lq-w > summary span { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .lq-go { border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .lq-go:hover { color: var(--accent); border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="forest"] .lq-c { border-left: 2px solid var(--line); }
+:root[data-theme="dark"][data-dark="forest"] .lq-c li::before { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .lq-c li.ok::before { color: var(--ok); }
+:root[data-theme="dark"][data-dark="forest"] .lq-c li.no::before { color: var(--bad); }
+:root[data-theme="dark"][data-dark="forest"] .lq-c li.ok > span { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .lq-c li.grp > span { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .lq-c small { color: var(--bad); }
+:root[data-theme="dark"][data-dark="forest"] .lq-forced { color: var(--bad); }
+:root[data-theme="dark"][data-dark="forest"] .lq-v small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .lq-v input { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="forest"] .lq-v.dirty input { border-color: var(--accent); background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="forest"] .lq-v > em { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .shp { border: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="forest"] .shp-r input[type="number"] { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="forest"] .shp-r:not(.on) b, :root[data-theme="dark"][data-dark="forest"] .shp-r:not(.on) span, :root[data-theme="dark"][data-dark="forest"] .shp-r small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .shp-h { border-top: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="forest"] .shp-h small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .shp-m { border: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="forest"] .shp-m.on { border-color: var(--accent); background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="forest"] .shp-m small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .wh-rack .hr-cell.wh-sel { outline: 3px solid var(--accent); }
+:root[data-theme="dark"][data-dark="forest"] .wh-cell { border: 1px solid var(--accent); }
+:root[data-theme="dark"][data-dark="forest"] .lq-st.bad { color: var(--bad); }
+:root[data-theme="dark"][data-dark="forest"] .lq-ask input { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="forest"] .lq-foot { background: var(--surface); border-top: 1px solid var(--accent); }
 :root[data-theme="dark"][data-dark="forest"] .tg-pace { border: 1px solid var(--line); }
 :root[data-theme="dark"][data-dark="forest"] .tg-pace.need { border-color: var(--warn, var(--accent)); }
 :root[data-theme="dark"][data-dark="forest"] .tg-pace-h small { color: var(--muted); }
@@ -7523,6 +7659,40 @@
 :root[data-theme="dark"][data-dark="contrast"] .tg-ed:hover { color: var(--accent); background: var(--accent-soft); }
 :root[data-theme="dark"][data-dark="contrast"] .tg-edit { border: 1px solid var(--accent); background: var(--accent-soft); }
 :root[data-theme="dark"][data-dark="contrast"] .tg-edit select, :root[data-theme="dark"][data-dark="contrast"] .tg-edit input, :root[data-theme="dark"][data-dark="contrast"] .tg-num { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-out { border-top: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-oh small, :root[data-theme="dark"][data-dark="contrast"] .lq-in small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-st { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-st.on { color: var(--ok); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-w > summary::before { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-w.ok > summary em { color: var(--ok); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-w > summary span { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-go { border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-go:hover { color: var(--accent); border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-c { border-left: 2px solid var(--line); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-c li::before { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-c li.ok::before { color: var(--ok); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-c li.no::before { color: var(--bad); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-c li.ok > span { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-c li.grp > span { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-c small { color: var(--bad); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-forced { color: var(--bad); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-v small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-v input { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-v.dirty input { border-color: var(--accent); background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-v > em { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .shp { border: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="contrast"] .shp-r input[type="number"] { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="contrast"] .shp-r:not(.on) b, :root[data-theme="dark"][data-dark="contrast"] .shp-r:not(.on) span, :root[data-theme="dark"][data-dark="contrast"] .shp-r small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .shp-h { border-top: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="contrast"] .shp-h small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .shp-m { border: 1px solid var(--line); }
+:root[data-theme="dark"][data-dark="contrast"] .shp-m.on { border-color: var(--accent); background: var(--accent-soft); }
+:root[data-theme="dark"][data-dark="contrast"] .shp-m small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .wh-rack .hr-cell.wh-sel { outline: 3px solid var(--accent); }
+:root[data-theme="dark"][data-dark="contrast"] .wh-cell { border: 1px solid var(--accent); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-st.bad { color: var(--bad); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-ask input { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+:root[data-theme="dark"][data-dark="contrast"] .lq-foot { background: var(--surface); border-top: 1px solid var(--accent); }
 :root[data-theme="dark"][data-dark="contrast"] .tg-pace { border: 1px solid var(--line); }
 :root[data-theme="dark"][data-dark="contrast"] .tg-pace.need { border-color: var(--warn, var(--accent)); }
 :root[data-theme="dark"][data-dark="contrast"] .tg-pace-h small { color: var(--muted); }

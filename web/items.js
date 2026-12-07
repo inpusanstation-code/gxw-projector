@@ -794,7 +794,7 @@ function sortCardHTML(pt) {
 }
 async function sortOpen() {
   const r = await api("sort_info"); if (!r?.ok) return;
-  SORT.pts = r.points;
+  SORT.pts = r.points; EQ.ladder = !!r.ladder;                  // 래더를 그대로 돌리는 프로젝트 — 설비 설정은 래더로(web/ladequip.js)
   let d = $("#sortDlg");
   /* 적용한 뒤 다시 그려도 보던 자리 그대로(사용자: "적용하면 포커스가 저 자리에 계속 있어야지 왜 자꾸 창 맨 위로"): 스크롤 · 펼쳐 둔 [자세히 설정] · 방금 적용한 것 표시(SORT.applied) */
   const was = d?.open ? { top: $('[data-eqpane="sort"]', d)?.scrollTop || 0, rt: $$(".so-list .eq-rt", d).filter((x) => !x.hidden).map((x) => +x.closest("[data-sopart]").dataset.sopart) } : null;

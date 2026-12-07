@@ -915,10 +915,10 @@ class AgentTools:
                        " dialogs: [...document.querySelectorAll('dialog[open]')].map((d) => d.id || d.className), target: (typeof embTarget === 'function') ? JSON.stringify(embTarget() && embTarget().where) : null,"
                        " hmiMap: (typeof HMIMAP !== 'undefined') ? HMIMAP.on : null, info: (document.querySelector('#fvInfo') || {}).textContent || ''})"}.get(a.get("open") or "")
         if a.get("open") == "equip":                             # 설비 설정 창의 탭(sort·multi·scene·align) — part를 주면 그 설비의 [자세히 설정]도 편다
-            tab = a.get("tab") if a.get("tab") in ("sort", "multi", "scene", "align") else "sort"
+            tab = a.get("tab") if a.get("tab") in ("trig", "vals", "wh", "sort", "multi", "scene", "align") else "sort"
             js = f"eqOpen('{tab}')"
             if a.get("part") is not None:
-                js += f".then(() => {{ const c = document.querySelector('#sortDlg [data-sopart=\"{int(a['part'])}\"]'); if (c) eqRtToggle(c).then(() => c.scrollIntoView()); }})"
+                js += f".then(() => {{ const c = document.querySelector('#sortDlg [data-sopart=\"{int(a['part'])}\"]'); if (EQ.ladder) trgPick({int(a['part'])}, true); else if (c) eqRtToggle(c).then(() => c.scrollIntoView()); }})"
             js += "; 'ok'"
         if a.get("open") == "learn":                             # 래더 우클릭 메뉴(web/learn.js)를 실제 창에서 확인할 때
             js = ("(() => { if (QA.on) qaEnd(false); show('ladder'); const i = tutorIndex().byDev.get(devKey(" + json.dumps(str(a.get("tab") or "X0")[:12]) + "))?.[0]; if (i == null) return 'none';"

@@ -8,7 +8,7 @@
         align = 자리 맞추기(틈 · 중심 줄 어긋남 · 푸셔 같은 설비의 자리 — Api.align_plan / align_apply → Factory IO 다시 열기)
    색은 CSS 토큰만(app.css .eq-*). */
 const EQ = { tab: "trig", info: null, sets: {}, plan: null, multi: null };
-const EQ_TABS = [["trig", "설비마다"], ["sort", "설비마다"], ["multi", "여러 곳으로 나누기"], ["stk", "창고 칸"], ["pace", "투입 속도"], ["scene", "부품 · 센서"], ["align", "자리 맞추기"], ["tpl", "공정 복사"]];
+const EQ_TABS = [["trig", "설비마다"], ["vals", "시간 · 값"], ["wh", "창고"], ["sort", "설비마다"], ["multi", "여러 곳으로 나누기"], ["stk", "창고 칸"], ["pace", "투입 속도"], ["scene", "부품 · 센서"], ["align", "자리 맞추기"], ["tpl", "공정 복사"]];
 /* 위 탭은 하는 일 넷 + 가끔 쓰는 것 하나(사용자: "너무 난잡하고 가독성도 떨어지고 … 기능 카테고리 통합해서 필요한 주요 기능 위주로 정리") — 예전의 탭 일곱은 묶음 안의 작은 탭으로.
    [묶음 이름, 한 줄 설명, 그 안의 탭들] — 탭 열쇠(EQ.tab · data-eqtab · data-eqpane)는 예전 그대로라 다른 파일·AI 도구(gxw_app_view open: equip)는 그대로 먹는다. */
 const EQ_GROUPS = [
@@ -18,10 +18,13 @@ const EQ_GROUPS = [
   ["Factory IO", "투입 속도 · 부품 · 설비 자리", ["pace", "scene", "align"]],
   ["공정 복사", "잘 도는 공정을 다른 곳에", ["tpl"]],
 ];
-const eqGroupOf = (tab) => EQ_GROUPS.find((g) => g[2].includes(tab)) || EQ_GROUPS[0];
+/* 래더를 그대로 돌리는 프로젝트(EQ.ladder): 설계가 있어야 되는 분류 · 설계의 창고 칸 · 투입 속도 · 공정 복사와, 기본 장면과 견주기만 하는 자리 맞추기(잘 도는 설비도 어긋났다고 한다)는 보이지 않는다 — 설비는 래더에서 읽는다(ladequip.py) */
+const EQ_GROUPS_L = [["설비", "무엇이 켜고 끄는지 · 지금 왜 멈춰 있는지 · 켜 보기", ["trig"]], ["창고", "칸 재고 · 크레인이 하는 일", ["wh"]], ["시간 · 값", "기다리는 시간과 기준값", ["vals"]], ["Factory IO", "원료 공급기 · 센서", ["scene"]]];
+const eqGroups = () => (EQ.ladder ? EQ_GROUPS_L : EQ_GROUPS);
+const eqGroupOf = (tab) => eqGroups().find((g) => g[2].includes(tab)) || eqGroups()[0];
 function eqNavHTML(tab) {
   const cur = eqGroupOf(tab), name = Object.fromEntries(EQ_TABS);
-  return EQ_GROUPS.map((g) => `<button data-eqtab="${g === cur ? tab : (EQ.last?.[g[0]] || g[2][0])}" class="${g === cur ? "on" : ""}${g[0] === "공정 복사" ? " eq-minor" : ""}" title="${g[1]}">${g[0]}</button>`).join("")
+  return eqGroups().map((g) => `<button data-eqtab="${g === cur ? tab : (EQ.last?.[g[0]] || g[2][0])}" class="${g === cur ? "on" : ""}${g[0] === "공정 복사" ? " eq-minor" : ""}" title="${g[1]}">${g[0]}</button>`).join("")
     + (cur[2].length > 1 ? `<div class="eq-seg">${cur[2].map((k) => `<button data-eqtab="${k}" class="${k === tab ? "on" : ""}">${name[k]}</button>`).join("")}<span>${cur[1]}</span></div>` : "");
 }
 const PART_KO = { BoxS: "상자 소", BoxM: "상자 중", BoxL: "상자 대", PalletizingBox: "적재 상자", RawMaterialBlue: "원료 파랑", RawMaterialGreen: "원료 초록", RawMaterialMetal: "원료 금속",
@@ -41,14 +44,16 @@ async function eqInfo(force) {
 function eqAfter() { EQ.info = null; eqShow(EQ.tab); }            // sortOpen이 창을 다시 그린 뒤
 async function eqShow(tab) {
   const d = $("#sortDlg"); if (!d) return;
-  if (!EQ_TABS.some(([k]) => k === tab)) tab = "trig";
+  if (!eqGroups().some((g) => g[2].includes(tab))) tab = "trig";
   EQ.tab = tab; (EQ.last ||= {})[eqGroupOf(tab)[0]] = tab;      // 묶음마다 마지막에 보던 작은 탭을 기억
   const nav = $(".eq-tabs", d); if (nav) nav.innerHTML = eqNavHTML(tab);
-  d.classList.toggle("eq-wide", tab === "trig" || tab === "sort");      // 동작 조건 · 분류 = 배치도 — 창을 넓고 높게
+  d.classList.toggle("eq-wide", ["trig", "sort", "wh"].includes(tab));      // 동작 조건 · 분류 = 배치도 — 창을 넓고 높게
   if (tab === "sort") await eqSortMap();
   $$("[data-eqpane]", d).forEach((p) => { p.hidden = p.dataset.eqpane !== tab; });
   if (tab === "pace" && typeof eqPaceRender === "function") await eqPaceRender();      // trig.js — 투입 속도(원료 Emitter 간격)
   if (tab === "trig") await eqTrigRender();                    // trig.js — 설비마다 무엇이 켜고 끄는가 · 투입 속도
+  if (tab === "wh") await whRender();                          // ladequip.js — 래더가 관리하는 창고
+  if (tab === "vals") await lqValsRender();                    // ladequip.js — 래더의 시간 · 값
   if (tab === "multi") await eqMultiRender();
   if (tab === "stk" && typeof stkRender === "function") await stkRender();       // stackerui.js — 창고 칸 번호 · 칸 표 · 구역 · 넣기/꺼내기
   if (tab === "tpl" && typeof tplRender === "function") await tplRender();       // tplui.js — 공정 템플릿: 배우기 · 입히기 · 키우기
