@@ -17,7 +17,7 @@ import prompts
 import tutor
 
 PARTS = [("overview", "1. 프로젝트 소개"), ("equipment", "2. 사용한 설비"), ("tech", "3. 사용한 기술"),
-         ("problems", "4. 어려웠던 점과 해결"), ("closing", "5. 결과와 예상 질문")]
+         ("problems", "4. 어려웠던 점과 해결"), ("closing", "5. 결과와 예상 질문"), ("report", "6. 보고서 글")]
 MAX_IL = 46000
 MINUTES = (5, 10, 15)
 
@@ -106,12 +106,20 @@ SHAPES = {
                 "결과와 마무리. results는 래더로 확인되는 기능만(측정값을 지어내지 않는다). qa는 선생님·심사위원이 물을 만한 것 6~8개(왜 이렇게 했나, 이 신호가 없으면, 고장 나면, 실제 현장과 다른 점 등)."),
 }
 
+REPORT_FIELDS = ("abstract", "purpose", "system", "process", "equipment", "tech", "problems", "conclusion")
+SHAPES["report"] = ('{' + ", ".join(f'"{k}": "..."' for k in REPORT_FIELDS) + '}',
+                    "프로젝트 결과 보고서에 들어갈 글. 표와 목록은 앱이 앞 부분의 내용으로 따로 넣으니 그것을 되풀이하지 말고, 표 앞뒤를 잇는 설명을 보고서 문체('~하였다', '~한다')의 완전한 문장으로 쓴다. say는 쓰지 않는다. "
+                    "abstract = 요약(무엇을 왜 만들었고 어떻게 구현했고 무엇을 확인했는지 5~7문장), purpose = 목적과 배경 4~5문장, system = 시스템 구성(PLC·Factory IO·통신·HMI가 어떻게 이어지는지) 4~6문장, "
+                    "process = 물건이 들어와 나갈 때까지의 흐름 6~9문장, equipment = 설비를 고른 기준 3~4문장, tech = 제어 구조를 어떻게 짰는지 5~7문장, problems = 문제 해결의 접근 방법 3~5문장(expected인 문제를 겪은 것처럼 쓰지 않는다), "
+                    "conclusion = 결론과 배운 점 5~6문장. 라인을 왼쪽·오른쪽이라 부르지 말고 다루는 제품 이름으로 부른다(예: 파랑·초록 라인, 금속 라인). 문단을 나눌 때는 줄바꿈.")
+
 
 def ask(part: str, mat: str, minutes: int, done: dict) -> str:
     shape, task = SHAPES[part]
     chars = {5: 350, 10: 700, 15: 1100}.get(minutes, 700)    # 부분마다 말할 글자 수(한국어는 1분에 300자쯤)
     prev = {k: v for k, v in done.items() if k != part and v}
-    head = f"\n\n[앞에서 이미 쓴 부분 — 겹치지 않게]\n{json.dumps(prev, ensure_ascii=False)[:5000]}" if prev else ""
+    cut = 14000 if part == "report" else 5000
+    head = f"\n\n[앞에서 이미 쓴 부분 — 내용이 어긋나지 않게]\n{json.dumps(prev, ensure_ascii=False)[:cut]}" if prev else ""
     return f"[할 일]\n{task}\n발표 시간은 모두 {minutes}분이다. 이 부분의 say는 {chars}자 안팎.\n\n[JSON 모양]\n{shape}{head}\n\n{mat}"
 
 
@@ -130,6 +138,9 @@ def clean(part: str, d: dict) -> dict:
     if part == "overview":
         out.update(title=_s(d.get("title"), 80), subtitle=_s(d.get("subtitle"), 120), summary=lines("summary", 6), flow=rows("flow", ("step", "what"), 9))
         ok = out["title"] and out["flow"]
+    elif part == "report":
+        out = {k: _s(d.get(k), 2500) for k in REPORT_FIELDS}
+        ok = out["abstract"] or out["process"]
     elif part in ("equipment", "tech"):
         out["items"] = rows("items", ("name", "use", "why"), 12)
         ok = out["items"]
@@ -265,12 +276,15 @@ def slides(doc: dict) -> list[dict]:
     return out
 
 
-def to_html(doc: dict) -> str:
+PDF_CSS = "@media print{@page{size:1120px 630px;margin:0}.say,.doc,.bar{display:none!important}.s,.s:first-of-type{width:1120px;height:630px;min-height:630px;padding:46px 60px 40px;overflow:hidden}}"
+
+
+def to_html(doc: dict, pdf: bool = False) -> str:
     """혼자 열리는 HTML 한 장 — [발표 시작]은 전체 화면 슬라이드, 인쇄하면 한 장에 하나씩. 예상 질문은 화면 발표에는 안 나온다."""
     e = html.escape
     sl = slides(doc)
     o = (doc.get("parts") or {}).get("overview") or {}
-    out = ["<!doctype html><html lang='ko'><head><meta charset='utf-8'>", f"<title>{e(o.get('title') or doc['title'])} — 발표</title><style>{CSS}</style></head><body>",
+    out = ["<!doctype html><html lang='ko'><head><meta charset='utf-8'>", f"<title>{e(o.get('title') or doc['title'])} — 발표</title><style>{CSS}{PDF_CSS if pdf else ""}</style></head><body>",
            "<div class='bar'><b>발표 브리핑</b><button onclick='event.stopPropagation();show(true)'>▶ 발표 시작 (← → 로 넘김)</button>"
            "<button onclick=\"document.body.classList.toggle('nosay')\">대본 보이기/숨기기</button><button onclick='print()'>인쇄 · PDF</button></div>"]
     for k, s in enumerate(sl, 1):

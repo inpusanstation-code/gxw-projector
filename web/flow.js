@@ -244,7 +244,6 @@ $("#lsMake").addEventListener("click", () => {
 });
 $("#lsStop").addEventListener("click", () => api("lesson_stop"));
 $("#lsDoc").addEventListener("click", (e) => { const b = e.target.closest("[data-lsredo]"); if (b) lessonMake(b.dataset.lsredo); });
-$("#lsExport").addEventListener("click", async () => { const r = await api("lesson_export"); if (r?.ok && r.path) toast(`저장했습니다: ${r.path}`, false, 5000); });
 $("#lsAsk").addEventListener("click", async () => { await openTutor(); $("#tutorInput").focus(); });
 $(".dn-save").addEventListener("click", (e) => {
   const b = e.target.closest("[data-dnsave]"); if (!b) return;

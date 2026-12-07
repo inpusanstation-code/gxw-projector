@@ -2644,3 +2644,6 @@ body:not(.qa-dock) #tutorPane.over-fio { z-index: 41; }
 .br-say { margin-top: 8px; }
 .br-say summary { color: var(--accent); cursor: pointer; }
 .br-say div { white-space: pre-wrap; padding: 6px 10px; border-left: 3px solid var(--line); }
+
+/* 위쪽 칸(최적화 계산)이 줄었다 늘어날 때 브라우저가 스크롤을 밀지 않게 */
+#view-done, #view-done * { overflow-anchor: none; }

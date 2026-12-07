@@ -8347,23 +8347,6 @@ class Api:
             job.stop.set()
         return {"ok": True}
 
-    def lesson_export(self):
-        """설명서를 HTML 한 장으로 저장(브라우저에서 열어 인쇄)"""
-        r = self.lesson_info()
-        if not r.get("ok"):
-            return r
-        doc = r.get("doc") or (r.get("job") or {}).get("doc")
-        import lesson
-        try:
-            f = self._window.create_file_dialog(SAVE_DLG, save_filename=f"{Path(self._loaded.path).stem}_explain.html")
-        except Exception as e:
-            return {"ok": False, "error": f"저장 창을 열지 못했습니다: {e}"}
-        if not f:
-            return {"ok": True, "cancel": True}
-        out = Path(f[0] if isinstance(f, (list, tuple)) else f)
-        out.write_text(lesson.to_html(doc), encoding="utf-8")
-        return {"ok": True, "path": str(out)}
-
     # ---------- 발표 브리핑 (briefing.py) ----------
     def _briefing_file(self):
         return DATA / "briefings" / (self._map_file(self._loaded).stem + ".json")
@@ -8423,24 +8406,48 @@ class Api:
             job.stop.set()
         return {"ok": True}
 
-    def briefing_export(self):
-        """발표 문서(슬라이드 + 대본)를 HTML 한 장으로 저장"""
-        r = self.briefing_info()
+    def doc_export(self, kind, fmt):
+        """보고서 · 발표 자료 · 구현 방법 설명을 고른 형식(Word · PDF · HTML · PowerPoint)으로 — docexport.py"""
+        import docexport
+        if kind not in docexport.KINDS:
+            return {"ok": False, "error": "모르는 문서입니다"}
+        r = self.lesson_info() if kind == "lesson" else self.briefing_info()
         if not r.get("ok"):
             return r
         doc = r.get("doc") or (r.get("job") or {}).get("doc")
-        if not doc.get("parts"):
+        if kind != "lesson" and not doc.get("parts"):
             return {"ok": False, "error": "먼저 [브리핑 만들기]를 누르세요"}
-        import briefing
+        name, tail, _ = docexport.KINDS[kind]
         try:
-            f = self._window.create_file_dialog(SAVE_DLG, save_filename=f"{Path(self._loaded.path).stem}_briefing.html")
+            f = self._window.create_file_dialog(SAVE_DLG, save_filename=f"{Path(self._loaded.path).stem}_{tail}.{fmt}", file_types=(f"{docexport.FMT.get(fmt, fmt)} (*.{fmt})",))
         except Exception as e:
             return {"ok": False, "error": f"저장 창을 열지 못했습니다: {e}"}
         if not f:
             return {"ok": True, "cancel": True}
         out = Path(f[0] if isinstance(f, (list, tuple)) else f)
-        out.write_text(briefing.to_html(doc), encoding="utf-8")
-        return {"ok": True, "path": str(out)}
+        if out.suffix.lower() != f".{fmt}":
+            out = out.with_name(f"{out.name}.{fmt}")
+        try:
+            data = self._doc_bytes(kind, fmt, doc)
+        except Exception as e:
+            return {"ok": False, "error": f"문서를 만들지 못했습니다: {e}"}
+        try:
+            out.write_bytes(data)
+        except OSError as e:
+            return {"ok": False, "error": f"저장하지 못했습니다 — 같은 이름의 문서가 열려 있으면 닫으세요 ({e})"}
+        return {"ok": True, "path": str(out), "name": name}
+
+    def _doc_bytes(self, kind, fmt, doc):
+        import docexport
+        import lesson
+        if kind != "report":
+            return docexport.make(kind, fmt, doc)
+        m = self._rt.mapping or {}
+        n = {k: len(m.get(k) or {}) for k in ("inputs", "outputs", "input_registers", "holding_registers")}
+        facts = [("PLC", f"미쓰비시 MELSEC {self._loaded.cpu or ''} (소프트 PLC로 실행)".replace("  ", " ")), ("가상 공장", "Factory IO"),
+                 ("통신", "OPC UA" if m.get("opc_tags") else "Modbus TCP"), ("프로그램 크기", f"{self._project_json()['step_total']:,}스텝"),
+                 ("입출력", f"센서 입력 {n['inputs']}점 · 출력 {n['outputs']}점 · 아날로그 입력 {n['input_registers']}점 · 아날로그 출력 {n['holding_registers']}점")]
+        return docexport.make(kind, fmt, doc, lesson.io_rows(self), facts)
 
     # ---------- .gxw로 내보내기 (실험) ----------
     def gxw_plan(self):
