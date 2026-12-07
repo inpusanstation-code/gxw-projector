@@ -930,3 +930,19 @@ for (const [k, fn] of Object.entries(LK)) Keys.on("ladder", k, () => { if (P.pro
 Keys.on("*", "ctrl+f5", () => P.proj && setRun(!P.state?.running));
 $("#ldTools").addEventListener("mousedown", (e) => { if (e.target.closest("[data-lk]")) e.preventDefault(); });   // 커서·입력 상자의 초점을 빼앗지 않게
 $("#ldTools").addEventListener("click", (e) => { const b = e.target.closest("[data-lk]"); if (b && P.proj) LK[b.dataset.lk]?.(); });
+
+/* 장치 번호 정리 — GX Works2가 FB 안쪽 변수에 자동으로 매긴 큰 번호를 구역의 번호대로(파이썬 humanize.py — 같은 동작일 때만 넣는다) */
+async function ladderTidy() {
+  if (L.changed && !(await convertLadder())) return;
+  toast("장치 번호를 살펴보고 같은 동작인지 시험하는 중…", false, 8000);
+  const r = await api("ladder_tidy", false);
+  if (!r?.ok) { toast(r?.error || "정리하지 못했습니다", true, 8000); return; }
+  if (!r.n) { toast("정리할 큰 번호가 없습니다"); return; }
+  const ex = r.groups.flatMap((g) => Object.entries(g.devices)).slice(0, 6).map(([a, b]) => `${a} → ${b}`).join("\n");
+  const note = r.cleared?.length ? `\n\n이 가운데 ${r.cleared.length}개는 [공장 리셋]을 누를 때 함께 0으로 지워지게 됩니다.` : "";
+  if (!confirm(`장치 ${r.n}개의 번호를 바꿉니다.\n\n${ex}\n…${note}\n\n시험한 결과 동작은 같습니다. 넣을까요? (편집 되돌리기로 되돌릴 수 있습니다)`)) return;
+  const a = await api("ladder_tidy", true);
+  if (!a?.ok) { toast(a?.error || "넣지 못했습니다", true, 8000); return; }
+  loadedProject(a);
+  toast(`장치 번호 ${a.n}개를 정리했습니다`, false, 6000);
+}

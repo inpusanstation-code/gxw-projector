@@ -32,6 +32,10 @@ LINE_OLD, D_SEQ2 = 24, 1800       # 25번 줄부터의 레지스터 자리(사�
 SORT_MAX, D_SORT = 16, 700        # 분류 결과 레지스터 D700~D715 (sorts — 아래 sort_reg)
 
 
+STALL_SEC = 60                                               # 한 단계에 이만큼(초) 머물면 이상
+M_STALL, M_ALARM, T_STALL = 930, "M929", 95                  # 줄마다 이상 비트 M930+줄 · 모음 M929 · 감시 타이머 = 그 줄의 타이머 바닥 + 95(단계는 90까지)
+
+
 def sort_reg(s: int) -> str:
     """s번(0부터) 분류 지점의 결과 레지스터 — 값 = 보낼 곳 번호(0, 1, 2 …). 줄의 시작 조건·늘 보는 분류가 `cmp D700 = 1`처럼 본다."""
     return f"D{D_SORT + s}"
@@ -452,6 +456,10 @@ def build_il(spec: dict, scene: dict) -> dict:
     L, names = [], {M_RUN: "운전 중", D_STEP: "지금 단계 (0 = 시작 지점 대기)", D_COPY: "단계 복사 (스캔 처음 값)", D_DONE: "완료 횟수", M_OFF: "늘 꺼짐 (쓰지 않는 비트)"}
     add = L.append
 
+    # 현장에서 짜는 차례(사용자 2026-12-07: "사람이 … 보고 배워서 실전에서 진짜 써먹을 수 있는 구조"): 공통 → 자동 순서 → 이상 감지 → 출력. 큰 제목을 설명문으로
+    def head(t):
+        add('NOTE "===== ' + t.replace('"', "'") + ' ====="')
+    head("1. 공통 - 운전·정지·모드")
     add('NOTE "운전 시작·정지"')
     if spec["auto_start"]:
         L += [f"LD {M_OFF}", f"ORI {M_OFF}"]
@@ -490,6 +498,7 @@ def build_il(spec: dict, scene: dict) -> dict:
         n = len(sq["steps"])
         if q:
             names.update({st_d: f"병렬 줄 {q} 지금 단계" + (f" ({sq['name']})" if sq.get("name") else ""), cp_d: f"병렬 줄 {q} 단계 복사", dvs["done"]: f"병렬 줄 {q} 완료 횟수"})
+        head(f"2. 자동 순서 - {sq.get('name') or f'병렬 줄 {q}'} (단계 {st_d})" if q else f"2. 자동 순서 - 본 흐름 (단계 {st_d})")
         add(f'NOTE "{tag}정지하면 처음 단계로"')
         L += [f"LDI {M_RUN}", f"MOV K0 {st_d}"]
         add(f'NOTE "{tag}단계 복사 - 한 스캔에 한 단계만 넘어가게"')
@@ -526,6 +535,20 @@ def build_il(spec: dict, scene: dict) -> dict:
             add(f'NOTE "{tag}끝 지점: 완료 횟수"')
             L += [f"LDP {sq['end']}", f"AND {M_RUN}", f"INC {dvs['done']}"]
 
+    # 이상 감지: 한 단계에 STALL_SEC 넘게 머물면 그 줄의 이상 비트 → 모아서 M_ALARM. 설비를 세우지는 않는다(경고등·HMI에 쓴다).
+    # 단계가 바뀐 스캔에는 단계 ≠ 단계 복사라 타이머가 풀린다 — 넘어가기 회로들보다 뒤에 있어야 한다.
+    head("3. 이상 감지 - 한 단계에 너무 오래 머무름")
+    for q, (tag, sq) in enumerate(seqs):
+        dvs = seq_devs(q)
+        al, t = f"M{M_STALL + q}", f"T{dvs['t'] + T_STALL}"
+        who = (sq.get("name") or f"병렬 줄 {q}") if q else "본 흐름"
+        names[al], names[t] = f"이상: {who} 멈춤", f"{tag}단계 감시 {STALL_SEC}초"
+        add('NOTE "' + f"이상 감지: {who}".replace('"', "'") + '"')
+        L += [f"LD {M_RUN}", f"AND<> {dvs['step']} K0", f"AND= {dvs['step']} {dvs['copy']}", f"OUT {t} K{STALL_SEC * 10}", f"LD {t}", f"OUT {al}"]
+    names[M_ALARM] = "이상 있음 (어느 줄이든)"
+    add('NOTE "이상 모음 - 경고등·HMI용"')
+    L += [f"LD M{M_STALL}"] + [f"OR M{M_STALL + q}" for q in range(1, len(seqs))] + [f"OUT {M_ALARM}"]
+
     # 창고 칸 표(stacker.py): 넣을 칸·꺼낼 칸 고르기 · 잠그기 · 칸에 적기/비우기 — 아날로그 출력(크레인 Target = 잠근 칸)보다 앞에
     if spec.get("stackers"):
         import stacker
@@ -533,6 +556,7 @@ def build_il(spec: dict, scene: dict) -> dict:
         L += sl
         names.update(sn)
 
+    head("4. 출력 - 장치마다 한 곳")
     # 아날로그 출력: 먼저 0, 그 단계에서 값 (같은 스캔에서는 뒤의 MOV가 이긴다)
     set_devs = sorted({x["dev"] for _t, _d, _k, x in sets_all})
     if set_devs:
@@ -591,6 +615,9 @@ def build_il(spec: dict, scene: dict) -> dict:
     add("END")
     used = set(spec["always_on"]) | set(plain) | set(sorted_terms) | set(rule_terms) | set(run_tags)
     idle = [f"{d}({dv['outputs'][d]})" for d in dv["outputs"] if d not in used]
+    # 늘 켜짐은 특수 릴레이 SM400(현장에서 쓰는 방식) — 안쪽에서는 `LD M999 / ORI M999`로 만들고 여기서 바꾼다
+    L = "\n".join(L).replace(f"LD {M_OFF}\nORI {M_OFF}", "LD SM400").split("\n")
+    names.pop(M_OFF, None)
     return {"il": "\n".join(L), "names": names, "idle": idle,
             "summary": "공정 설계대로 규칙으로 만든 순서 회로입니다 (AI를 쓰지 않음).\n" + spec_text(spec, scene)
                        + f"\n\n안쪽 장치: {M_RUN} 운전 중 · {D_STEP} 지금 단계 · {D_DONE} 완료 횟수 · T{T_BASE + 1}~ 단계 시간"

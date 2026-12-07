@@ -318,6 +318,8 @@ gxw_design_get {roles: true}의 unit_roles(설비마다 목적·순서·곁의 �
 - 설계 도구(gxw_design_apply · gxw_units apply · gxw_unit_setup · gxw_routine · gxw_sort …)는 이 래더를 통째로 바꾸므로 앱이 막는다. gxw_flow_state의 줄·단계도 이 래더의 것이 아니다 — 래더의 단계 레지스터를 gxw_read_devices·gxw_watch(장치)로 본다.
 - **사용자에게 "CSV로 내보내 달라 · 파일을 열어 달라"고 하지 않는다**(사용자: "레더 고치는데 왜 굳이 csv를 찾는거임?"). 래더는 이미 앱에 있고 위 두 도구로 어느 구간이든 읽고 고친다. "프로그램이 커서 못 고쳤다"는 보고는 실패다.
 
+@@STYLE@@
+
 [지킬 것]
 - 한 번에 한 가지 원인만 고치고 돌려서 확인한다. 같은 것을 두 번 고쳐도 안 풀리면 원인이 다른 것이다 — 실험을 다시 한다.
 - 태그·장치 이름을 지어내지 않는다(gxw_layout · gxw_design_get에 있는 것만).
@@ -325,6 +327,9 @@ gxw_design_get {roles: true}의 unit_roles(설비마다 목적·순서·곁의 �
 - 도구가 거절되거나 막히면 같은 것을 되풀이하지 말고, 무엇이 안 됐는지 보고에 적는다.
 """
 
+
+import humanize as _hz      # noqa: E402
+PLAYBOOK = PLAYBOOK.replace("@@STYLE@@", _hz.STYLE_KO)
 
 # ---- 지침 줄이기(설정 agent_lean, 기본 켬) ------------------------------------------------------
 # PLAYBOOK이 3만 8천 자(≈ 토큰 수와 비슷)라 요청 하나마다 통째로 들어갔다. 특수 상황의 절(고장 대체 공정 · 검증된 판을 고칠지)은

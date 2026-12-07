@@ -1544,11 +1544,11 @@ def _isqrt(p, o, i):
 
 
 @reg("RND")
-def _rnd(p, o, i): p.ww(o[0], random.randint(0, 32767))
+def _rnd(p, o, i): p.ww(o[0], getattr(p, 'rng', random).randint(0, 32767))
 
 
 @reg("SRND")
-def _srnd(p, o, i): random.seed(p.rw(o[0]))
+def _srnd(p, o, i): getattr(p, 'rng', random).seed(p.rw(o[0]))
 
 
 def _limit(rd, wr):

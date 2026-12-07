@@ -7040,6 +7040,63 @@ class Api:
             self._apply_mapping(self._mapping_for(self._loaded))
         return {"ok": True, "project": self._project_json(), "check": self.check_il(text)}
 
+    def _tidy_plan(self):
+        import humanize
+        import hmiscada  # noqa: F401 — HMI 정의를 읽는 길
+        m = self._rt.mapping or {}
+        names = dict(getattr(self._loaded, "names", None) or {})
+        names.update(m.get("names") or {})
+        out = [d for t in ("inputs", "outputs", "input_registers", "holding_registers") for d in (m.get(t) or {})]
+        out += [str(t.get("dev") or "") for t in m.get("opc_tags") or []]
+        out += re.findall(r'"([DMTC]\d+)"', json.dumps(self._hmi_def() or {}))
+        out += [d for d in names if not humanize.odd(d)]                  # 이름(GX 코멘트)이 붙은 번호는 임자가 있다
+        ins = self._loaded.instructions
+        return ins, humanize.plan(ins, names, out)
+
+    def ladder_tidy(self, apply=False):
+        """장치 번호 정리 — GX Works2가 자동으로 매긴 큰 번호(D13305 …)를 구역의 번호대로(humanize.py). 시뮬레이터로 같은 동작일 때만 넣는다."""
+        import humanize
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        ins, p = self._tidy_plan()
+        ren = p["ren"]
+        out = {"ok": True, "n": len(ren), "groups": p["groups"], "skipped": p["skipped"], "cleared": p["cleared"], "resets": p["resets"], "applied": False}
+        if not ren:
+            return out
+        same, why = humanize.same(ins, ren, 400, still=p["resets"])
+        out.update(same=same, checked=why)
+        if not same:
+            return dict(out, ok=False, error=f"번호를 바꾼 래더가 다르게 움직여 넣지 않았습니다 ({why})")
+        if not apply:
+            return out
+        now, was, values = "\n".join(str(i) for i in ins), self._edited, {}
+        rt = self._rt
+        run = rt.running
+        rt.running = False                                   # 옮기는 동안 잠깐 세운다 — 단계 값이 그사이 바뀌지 않게
+        try:
+            time.sleep(0.1)
+            plc = rt.plc
+            with plc.lock:
+                for a, b in ren.items():
+                    for x, y in [(a, b)] + ([(a[0] + c + a[1:], b[0] + c + b[1:]) for c in "NS"] if a[0] in "TC" else []):
+                        for box in (plc.bits, plc.words):
+                            if x in box:
+                                box[y] = box[x]
+                    if a in plc.forced:
+                        plc.forced.discard(a)
+                        plc.forced.add(b)
+            r = self.apply_il(humanize.rename(now, ren))
+            if not r.get("ok"):
+                return r
+            m = dict(self._rt.mapping)
+            m["names"] = {**(m.get("names") or {}), **p["names"]}
+            self.save_mapping(m)
+        finally:
+            self._rt.running = run
+        self._fix_undo.append({"il": now, "edited": was, "values": values, "summary": f"장치 번호 정리 {len(ren)}개"})
+        del self._fix_undo[:-10]
+        return dict(out, applied=True, project=self._project_json())
+
     def revert_il(self):
         """파일에서 읽은 원래 프로그램으로 (저장한 편집본도 지운다)"""
         if not self._loaded:

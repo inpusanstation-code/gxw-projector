@@ -79,6 +79,7 @@ const MENUS = () => [
     ["칸 삭제", "Ctrl+Del", () => LK["ctrl+delete"](), L.mode !== "write"],
     "-",
     ["변환 — 고친 래더를 바로 적용", "F4", () => convertLadder(), !P.proj || !L.changed],
+    ["장치 번호 정리… (D13305 → D330처럼 사람이 쓰는 번호로)", "", () => ladderTidy(), !P.proj],
     ["명령어 편집 (글자)", "Ctrl+E", () => { show("il"); openEditor(); }, !P.proj],
     ["찾기", "Ctrl+F", () => findFocus(), !P.proj],
   ]],

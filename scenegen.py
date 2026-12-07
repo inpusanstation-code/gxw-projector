@@ -85,6 +85,11 @@ def check(api, il: str, scene: dict, template: Path | None = None, unused: dict 
     if dup:
         errors.append(f"같은 출력에 OUT을 여러 번 썼습니다 — 스캔마다 마지막 OUT만 남아 앞에서 켠 것이 꺼집니다. 장치마다 OUT은 하나로 하고 조건을 OR로 묶을 것: "
                       + ", ".join(f"{d}({seen_out[d]}번)" for d in dup[:14]) + (f" 외 {len(dup) - 14}개" if len(dup) > 14 else ""))
+    import humanize                                          # 사람이 안 쓸 큰 번호(D13305 …) — AI에게 되물어 구역의 번호대로
+    tags = {x.get("device") for t in scene["tags"].values() for x in t}
+    odd = sorted({t for i in ins for o in i.operands if humanize.odd(t := o.text.upper()) and t not in tags})
+    if odd and not any("단계 복사" in str(i) for i in ins):   # 규칙으로 만든 래더(flowgen)는 줄마다 정해진 자리를 쓴다 — AI가 쓴 것만
+        errors.append("사람이 쓰지 않는 큰 번호를 썼습니다 — 구역마다 100 단위의 작은 번호(M300 · T300 · D300대)로: " + ", ".join(odd[:10]))
     outs = [x["device"] for x in scene["tags"].get("outputs") or [] if x["name"] not in OPTIONAL]
     idle = [d for d in outs if d not in used_io]             # 래더가 한 번도 안 쓰는 액추에이터 (주소 순)
     reasons = {d: r for d, r in (unused or {}).items() if d in idle and str(r).strip()}

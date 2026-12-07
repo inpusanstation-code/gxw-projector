@@ -425,7 +425,7 @@ def focus(hwnd) -> bool:
 def _bar_x0(w: int) -> int:
     """도구 막대 단추를 찾기 시작할 x. 단추는 크기가 고정(50 px)이고 오른쪽에 붙어 있다(정지 ■ = 오른쪽 끝에서 602~552 px) —
     앱의 화면 자리에 붙어 좁아진 창(폭 967)에서는 ■이 왼쪽 절반에 와서, 오른쪽 절반만 보면 못 찾았다(2026-12-07)."""
-    return max(0, min(w // 2, w - 700))
+    return max(0, min(w // 2, w - 1000))
 
 
 def green_runs(im, min_w: int | None = None) -> int:
@@ -492,7 +492,7 @@ def green_boxes(im, min_w: int | None = None) -> list[tuple[float, float, float]
 
 
 BAR_Y = 8                                                    # 도구 막대(높이 50 px) 안에서 누를 높이
-# 단추 가운데의 자리 — 오른쪽 끝에서 px. 단추는 50 px 고정이고 오른쪽에 붙어 있다(창 폭 967 · 1822 · 1971에서 같음)
+# 단추 가운데의 자리 — 오른쪽 끝에서 px(배율 1일 때: 창 폭 967 · 1822 · 1971). 큰 창에서는 bar_scale배
 BAR_STOP, BAR_PAUSE, BAR_RESET = 577, 527, 477
 
 
@@ -502,43 +502,77 @@ def _bar_image(pid):
     return Image.open(_io.BytesIO(grab(4000, pid, quality=90)["data"])).convert("RGB")
 
 
-def bar_state(im) -> str:
+def bar_scale(im) -> float:
+    """도구 막대의 배율 — 단추 하나가 보통 50 px, 큰 창(3815×2041)에서는 66 px(1.33배)였다. 색 단추(빨강·초록)의 세로 길이로 잰다. 못 재면 1."""
+    w, h = im.size
+    px, best = im.load(), 0
+    for x in range(w - 2, max(0, w - 1600), -2):
+        r, g, b = px[x, 3][:3]
+        red, green = r > 150 and r - g > 70 and r - b > 70, g > 140 and g - r > 40 and g - b > 15
+        if not (red or green):
+            continue
+        y = 3
+        while y < min(h, 160):
+            r, g, b = px[x, y][:3]
+            if not ((red and r > 150 and r - g > 70 and r - b > 70) or (green and g > 140 and g - r > 40 and g - b > 15)):
+                break
+            y += 1
+        if y < 130:
+            best = max(best, y)
+    return best / 50 if 25 <= best <= 125 else 1.0
+
+
+def bar_state(im, k: float | None = None) -> str:
     """도구 막대 → "run"(■ 초록) · "pause"(■ · ‖ 둘 다 초록 — 일시정지 중) · "stop"(▶ — 멈춤·편집) · ""(막대가 안 보임)"""
     w, h = im.size
-    if w < BAR_STOP + 40 or h < 60:
+    k = bar_scale(im) if k is None else k
+    if w < (BAR_STOP + 40) * k or h < 60 * k:
         return ""
     px = im.load()
 
     def green(r):
         n = 0
-        for dx in (-15, -8, 0, 8, 15):
+        for dx in (-18, -9, 0, 9, 18):
             for y in (5, 8, 44):
-                a, b, c = px[w - r + dx, y][:3]
-                n += b > 140 and b - a > 40 and b - c > 15
+                a, b, c = px[int(w - (r - dx) * k), int(y * k)][:3]
+                n += b > 130 and b - a > 25 and b - c > 10          # 마우스가 올라가 어두워진 단추도
         return n >= 11
     if green(BAR_STOP):
         return "pause" if green(BAR_PAUSE) else "run"
-    pts = [px[x, y][:3] for x in range(w - BAR_STOP - 22, w - BAR_STOP + 22) for y in range(5, 45)]
+    pts = [px[int(w - (BAR_STOP - dx) * k), int(y * k)][:3] for dx in range(-22, 22) for y in range(5, 45)]
     dark = sum(1 for p in pts if max(p) < 80) / len(pts)
     white = sum(1 for p in pts if min(p) > 170)
     return "stop" if dark > 0.75 and 25 <= white <= 350 else ""
+
+
+def _bar_press(button: int, im, pid) -> None:
+    k = bar_scale(im)
+    click(-button * k, BAR_Y * k, pid)
 
 
 def _bar_to(want, button: int, pid, wait: float, tries: int = 4) -> str:
     """막대 상태가 want(여럿) 가운데 하나가 될 때까지 button을 누른다(이미면 안 누름) → 마지막 상태"""
     import time
     st = ""
-    for k in range(tries):
-        st = bar_state(_bar_image(pid))
+    for _ in range(tries):
+        im = _bar_image(pid)
+        st = bar_state(im)
         if st in want:
             return st
         if st:
             try:
-                click(-button, BAR_Y, pid)
+                _bar_press(button, im, pid)
             except ViewError as e:                           # 창이 움직이는 중 · 다른 창이 덮음 — 조금 뒤 다시
                 print(f"[fioview] 단추를 누르지 못함: {e}", flush=True)
         time.sleep(max(0.8, wait))
     return bar_state(_bar_image(pid))
+
+
+def _bar_run(pid, wait: float) -> bool:
+    """실행 중으로 만든다 — 멈춰 있으면 ▶, 그 뒤에도 일시정지면(Factory IO는 정지했다 켜도 일시정지를 기억한다) ‖로 푼다"""
+    if _bar_to(("run", "pause"), BAR_STOP, pid, wait, 3) == "run":
+        return True
+    return _bar_to(("run",), BAR_PAUSE, pid, wait) == "run"
 
 
 def sim_reset(pid: int | None = None, wait: float = 1.0, shot: str | None = None) -> dict:
@@ -557,16 +591,16 @@ def sim_reset(pid: int | None = None, wait: float = 1.0, shot: str | None = None
             except Exception:  # noqa: BLE001
                 pass
         if st == "stop":
-            return {"ok": True, "by": "run", "fresh": True} if _bar_to(("run",), BAR_STOP, pid, wait, 2) == "run" else {"ok": False, "why": "Factory IO가 멈춰 있어 실행(▶)을 눌렀지만 돌지 않는다"}
+            return {"ok": True, "by": "run", "fresh": True} if _bar_run(pid, wait) else {"ok": False, "why": "Factory IO가 멈춰 있어 실행(▶)을 눌렀지만 돌지 않는다"}
         if st == "pause":
             st = _bar_to(("run",), BAR_PAUSE, pid, wait)
         if st != "run":
             return {"ok": False, "why": "일시정지를 풀지 못했다" if st else "Factory IO의 도구 막대가 안 보인다"}
-        click(-BAR_RESET, BAR_Y, pid)
+        _bar_press(BAR_RESET, _bar_image(pid), pid)
         time.sleep(max(0.5, wait))
         st = bar_state(_bar_image(pid))
         if st == "stop":
-            if _bar_to(("run",), BAR_STOP, pid, wait, 2) == "run":
+            if _bar_run(pid, wait):
                 return {"ok": True, "by": "run", "fresh": True}
             return {"ok": False, "stopped": True, "why": "Reset을 눌렀더니 Factory IO가 멈췄다"}
         return {"ok": True, "by": "reset"} if st == "run" else {"ok": False, "why": "Reset을 눌렀더니 실행 상태가 달라졌다"}
@@ -676,7 +710,7 @@ def run_toggle_reset(pid: int | None = None, wait: float = 1.2, shot: str | None
             return {"ok": False, "why": "Factory IO의 도구 막대가 안 보인다"}
         if st != "stop" and _bar_to(("stop",), BAR_STOP, pid, wait, 2) != "stop":
             return {"ok": False, "why": "정지 단추를 눌렀지만 Factory IO가 멈추지 않았다"}
-        if _bar_to(("run",), BAR_STOP, pid, wait, 3) != "run":
+        if not _bar_run(pid, wait):
             return {"ok": False, "stopped": True, "why": "멈추기는 했는데 다시 실행(▶)이 안 됐다 — Factory IO에서 ▶를 눌러야 한다"}
         return {"ok": True}
     except ViewError as e:

@@ -24,7 +24,7 @@ def test_feed_cont_sets_m998_every_scan():
             "steps": [{"name": "a", "outs": ["Y21"], "until": {"type": "on", "dev": "X2"}}]}
     il = flowgen.build_il(flowgen.normalize(spec, SCENE), SCENE)["il"].splitlines()
     i = il.index("SET M998")
-    assert il[i - 2:i] == ["LD M999", "ORI M999"]
+    assert il[i - 1] == "LD SM400"
 
 
 def test_line_start_when_condition():
