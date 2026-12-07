@@ -2198,3 +2198,12 @@ GX Works2 .gxw → 래더 → 소프트 PLC → Factory IO(Modbus TCP 클라이�
   원인 = `teamStallWatch`가 5초마다 보는데 시킨 일이 한도로 곧바로 실패해 또 시켰고, 선 장치들의 **묶음**을 열쇠로 세어 장치가 하나 더 서면 새 막힘으로 보고 3번 한도가 처음부터였다.
   고침: aiteam.js `teamLimitCheck`(보고 글의 hit your … limit · usage limit · rate limit · not logged in … → `TEAM.limitUntil` = 'resets 12:40pm'의 시각 또는 30분, 알림·기록 한 줄) · `teamLimited()`면 공정이 섰음 · 아직 안 됨 · 진단만 잇기를 모두 쉼 ·
   공정이 섰음은 **장치마다** 3번 · 한 번 시킨 뒤 90초는 안 시킴. aiteam.py `Team.LIMIT_RE` → `limit_until` 20분 동안 새 팀원을 안 띄우고 큐의 일은 실패로(사용자가 직접 말하면 한 번은 해 봄). tests/test_aiteam.py.
+
+## AI 해설(학습)과 QA 세션(공장)의 역할 나누기 · 래더 우클릭 학습 (2026-12-07)
+사용자: "ai해설의 ai는 학습을 위한거고 qa세션의 ai는 공장 qa를 위한거니까 역할을 겹치게 하지 마" · "ladder에서 우클릭해서 해당 부분에 대한 설명을 자세하게" · "우클릭으로 해당하는 설비의 factoryio로 이동시켜 보면서 학습".
+- 예전의 `#tutorPane.agent-ok`(설계가 있는 프로젝트면 QA 밖의 입력칸도 공장 AI에게)를 **없앴다**. QA 밖 = 늘 해설 AI(`tutorFollow`, 도구 없음), 고치기 단추(문제 고치기·설계 고치기·자동 시운전 …)와 QA 기록은 안 보인다. QA 중 = 공장 AI만.
+  공장을 고치는 일(`qaAgentAsk`)을 QA 밖에서 부르면(설비 설정·흐름도 등) QA 세션을 켜고 거기서 한다. 지침도 나눔: `prompts.tutor_system`(teaching only) · qaagent.PLAYBOOK '[너의 역할 — 공장 QA]'. **해설 패널에 고치는 기능을 다시 넣지 말 것.**
+- `web/learn.js` — 래더 우클릭: 이 접점·명령 / 이 회로 / 고른 회로 여러 개 **자세히 설명**(tutor 주제 `detail`, `rung_to` = 범위의 끝 — 앞뒤 회로·그 장치를 바꾸고 쓰는 다른 곳까지) · 왜 켜졌나 · **Factory IO에서 보기**(그 회로의 장치마다 → 화면 창 + 배치도 + 카메라 `learnGo`).
+  장치 → 설비는 `project_layout`의 `devs`(OPC 장면은 장면 파일 `<OPCClientDA>`의 항목 열쇠로). OPC 장면은 카메라를 앱이 못 바꿔 배치도 표시만. tests/test_learn.py.
+  사본 미리보기(가짜 Api)에서 진짜 우클릭으로 확인. **확인 전**: 실제 AI의 설명 · 실제 Factory IO 카메라 이동.
+- **OPC 장면의 카메라**: Factory IO 웹 기능(app.web_server)은 이 PC의 라이선스(Modbus and OPC — Player.log)에서 안 열린다(2026-12-07 시험, auto.cfg 되돌림). intel_twin의 OPC 칸 256개는 꽉 찼고, 래더에 안 나오는 장치가 이어진 칸은 Z13_USED_CNT(D1413, 숫자 표시기 'store num') 하나 → 사용자 허락으로 그 칸(Item255)을 Camera Position에 이었다: `factoryio.opc_camera` · 항목 GXW_CAMERA = 매핑 opc_tags의 D9990 · `Api._opc_camera`·`scene_camera`가 그 장치에 카메라 번호를 쓴다. 실제 앱에서 우클릭 X47·Y61·X103 → 카메라 47·95·37로 맞게 감. 되돌리기 = 장면·매핑의 `.bak-before-camera`(store num 표시기는 PLC와 끊김). 래더 우클릭을 밖에서 확인 = gxw_app_view open learn·learn_pick.

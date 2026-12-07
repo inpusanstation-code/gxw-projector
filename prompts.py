@@ -3,7 +3,7 @@
 프롬프트를 고치면 VERSION을 올린다. AI 결과를 캐시할 때는 캐시 키에 VERSION을 넣어
 옛 프롬프트로 만든 결과가 섞이지 않게 한다.
 """
-VERSION = 32
+VERSION = 33
 
 # 설명 깊이 — 모든 설명·힌트 프롬프트에 붙인다
 LEVELS = {
@@ -60,6 +60,13 @@ TUTOR_TASKS = {
                "Refer to rungs by step number so the student can find them on screen.",
     "rung": "Explain the selected rung: (1) one sentence on its purpose, (2) the condition as a plain-language logic sentence (AND = series, OR = parallel, "
             "self-holding if present), (3) what each output/instruction does when the condition is true, (4) using CURRENT VALUES say whether it is on right now and why.",
+    "detail": "Explain the selected rung IN DETAIL, as a lesson on this one spot of the ladder: (1) its purpose in the whole process in 1-2 sentences, using the rungs just before "
+              "and after it to say where it sits in the sequence; (2) go through it instruction by instruction in order — for each one say the instruction's meaning in general "
+              "(what LD/AND/OR/ANB/ORB/MPS, a comparison contact, OUT/SET/RST, a timer or counter with its setting, MOV ... does), the device with its name and the real part it is, "
+              "and what it contributes here; (3) the combined condition as one plain-language sentence, pointing out patterns (self-holding, interlock, edge/pulse, step register compare); "
+              "(4) for every device in it, where else it is written and read (by step number) and what that means for this rung; "
+              "(5) with CURRENT VALUES, what is conducting and what the outputs are right now; (6) one common mistake or thing to watch for with this kind of circuit. "
+              "Be thorough here even at beginner level — this was asked for explicitly.",
     "why": "Using the CURRENT VALUES, trace the selected rung contact by contact: which contacts are conducting, which one blocks the power flow, and therefore "
            "whether each output is ON or OFF right now. Then tell the student exactly what must change (which sensor/bit, set where in the program) to flip it, "
            "and how to try it in this app (double-click a bit to toggle it, or force it from the watch panel).",
@@ -102,6 +109,9 @@ def tutor_system(level):
             "- When a recent record is given and not empty, use it as evidence of what actually happened (cite the devices and seconds).\n"
             "- Use short paragraphs and '-' lists, plain text, no HTML, no markdown tables. Headings as a line ending with ':' are fine.\n"
             "- End with one line starting with '해 보기:' that suggests one thing to try in the app (toggle a bit, watch a device, RUN/STOP), unless it is a quiz.\n"
+            "- Your role is teaching only. You cannot and do not change the ladder, the design, the scene or the running factory, and you do not write a repair plan. "
+            "If the student asks you to fix, change or run something, explain what is happening and why (so they learn), then say in one line that fixing is done in the app's "
+            "[QA 세션] (toolbar), whose AI works on the factory.\n"
             "If the student asks a follow-up, answer it in the context of the same sections.")
 
 

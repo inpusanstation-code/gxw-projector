@@ -17,6 +17,7 @@ from gxw_ladder.ladder import build_ladder, step_numbers
 TOPICS = [
     ("process", "이 래더의 공정 전체", ""),
     ("rung", "고른 회로 설명", "rung"),
+    ("detail", "고른 회로 자세히 설명", "rung"),      # 래더 우클릭 → [이 부분 자세히 설명] — 명령 하나하나 · 앞뒤 회로 · 이 장치를 쓰는 다른 곳까지
     ("why", "지금 왜 켜졌나 / 안 켜지나", "rung"),
     ("device", "이 장치는 어디에 쓰이나", "device"),
     ("modbus", "Modbus 연결 원리", ""),
@@ -197,9 +198,12 @@ def project_layout(api, path: str | None = None):
     except Exception:  # noqa: BLE001
         return None
     back = {t: {a: d for d, a in (api._rt.mapping.get(t) or {}).items()} for t in ("inputs", "outputs", "input_registers", "holding_registers")} if api._rt else {}
+    opc = {t["name"]: t["dev"] for t in (api._rt.mapping.get("opc_tags") or [])} if api._rt else {}
     for part in lay["parts"]:
         for t in part["tags"]:
             t["device"] = back.get(t["table"], {}).get(t["addr"], "")
+        # 이 설비에 달린 PLC 장치 — OPC로 붙는 장면은 Modbus 칸이 없어 태그 이름(opc_tags)으로 찾는다(래더 우클릭 → Factory IO에서 보기)
+        part["devs"] = sorted({t["device"] for t in part["tags"] if t["device"]} | {opc[n] for n in part.get("opc") or [] if n in opc})
     lay["path"] = str(path)
     return lay
 
@@ -209,13 +213,16 @@ def layout_text(api, path: str | None = None, limit: int = 170) -> str:
     lay = project_layout(api, path)
     if not lay:
         return ""
-    rows = [q for q in lay["parts"] if q["tags"]]
+    rows = [q for q in lay["parts"] if q["tags"] or q.get("devs")]
     if not rows:
         return ""
+    nm = _names(api)
     rows.sort(key=lambda q: (round(q["x"]), q["z"]))
     out = [f"[설비 배치 — 위에서 본 좌표(m): x 오른쪽, z 위쪽. 컨베이어는 '길이·방향'. 가까운 좌표끼리 이웃한 설비다] {len(rows)}개"]
     for q in rows[:limit]:
         tags = ", ".join((t["device"] or f"주소{t['addr']}") + "=" + t["name"].split("|")[-1].strip() for t in q["tags"][:6])
+        if not q["tags"]:                                    # OPC로 붙는 장면 — 태그 칸 대신 OPC 항목으로 찾은 장치
+            tags = ", ".join(f"{d}={nm.get(d) or '-'}" for d in q["devs"][:8])
         conv = f" 길이 {q['len']:g}m 방향({q['fx']:g},{q['fz']:g})" if q["kind"] == "conveyor" and q["len"] else ""
         out.append(f"  ({q['x']:.1f}, {q['z']:.1f}) {q['group'] or '-'} · {q['prefab']}{conv}: {tags}")
     if len(rows) > limit:
@@ -223,7 +230,7 @@ def layout_text(api, path: str | None = None, limit: int = 170) -> str:
     return "\n".join(out)
 
 
-def context(api, topic: str, rung=None, device: str = "") -> str:
+def context(api, topic: str, rung=None, device: str = "", rung_to=None) -> str:
     """주제에 맞는 상황 글. 프로젝트가 없으면 ValueError."""
     if topic not in TOPIC_IDS:
         raise ValueError(f"모르는 주제: {topic} (가능: {', '.join(TOPIC_IDS)})")
@@ -234,20 +241,34 @@ def context(api, topic: str, rung=None, device: str = "") -> str:
     steps = step_numbers(ins, L.cpu)
     parts = [("프로젝트", f"{getattr(L, 'path', '') or ''} · CPU {L.cpu or '모름'} · {steps[-1]}스텝 · {_plc_state(api)}")]
     fio = topic not in ("modbus", "opc")                     # 이 파일과 이어진 Factory IO 장면을 바탕으로 답하게 — 원리 주제 말고는 다 붙인다
-    if topic in ("rung", "why"):
+    if topic in ("rung", "why", "detail"):
         span = _span_of(ins, rung) if rung is not None else None
         if not span:
             raise ValueError("회로를 먼저 눌러 고르세요")
         a, b = span
+        last = _span_of(ins, rung_to) if rung_to is not None else None      # 래더에서 여러 회로를 골랐다
+        if last:
+            a, b = min(a, last[0]), max(b, last[1])
         devs = _devices(ins, a, b)
         parts.append(("고른 회로 (스텝 번호 · 명령)", _listing(ins, steps, a, b)))
         parts.append(("이 회로의 장치 이름", _name_table(api, set(devs))))
         parts.append(("지금 값 (시뮬레이터)", _values(api, devs)))
-        if topic == "why":                                   # 조건을 만드는 다른 회로도 봐야 한다
+        wr = ("OUT", "SET", "RST", "PLS", "PLF", "MOV", "INC", "DEC", "INCP", "DECP", "MOVP")
+        if topic in ("why", "detail"):                       # 조건을 만드는 다른 회로도 봐야 한다
             writers = [f"{steps[n]:5d}  {ins[n]}" for n in range(len(ins)) if not a <= n < b and ins[n].operands
-                       and ins[n].op in ("OUT", "SET", "RST", "PLS", "PLF", "MOV", "INC", "DEC", "INCP", "DECP", "MOVP")
-                       and ins[n].operands[-1].text in devs][:40]
+                       and ins[n].op in wr and ins[n].operands[-1].text in devs][:40]
             parts.append(("이 회로의 장치를 바꾸는 다른 곳", "\n".join(writers) or "(없음 — 입력이거나 이 회로에서만 쓴다)"))
+        if topic == "detail":                                # 자세히: 이 회로의 결과를 쓰는 곳 · 앞뒤 회로(흐름 속의 자리)
+            rows = []                                        # 장치마다 12곳까지 — 흔한 장치(운전 비트)가 목록을 다 차지하지 않게
+            for d in devs:
+                uses = [f"{steps[n]} {ins[n]}" for n in range(len(ins)) if not a <= n < b and any(o.text == d for o in ins[n].operands)]
+                rows.append(f"{d}: " + ((" / ".join(uses[:12]) + (f" … 외 {len(uses) - 12}곳" if len(uses) > 12 else "")) or "(다른 곳에 없음)"))
+            parts.append(("이 회로의 장치가 나오는 다른 곳 (스텝 명령)", "\n".join(rows)))
+            pa, nb = _span_of(ins, a - 1) if a > 0 else None, _span_of(ins, b) if b < len(ins) else None
+            if pa:
+                parts.append(("바로 앞 회로", _listing(ins, steps, *pa)))
+            if nb:
+                parts.append(("바로 뒤 회로", _listing(ins, steps, *nb)))
     elif topic == "device":
         d = str(device or "").strip().upper()
         if not d:
@@ -275,6 +296,6 @@ def context(api, topic: str, rung=None, device: str = "") -> str:
     if fio:
         parts.append(("Factory IO — 이 파일과 이어진 장면 (태그 · PLC 장치 · 지금 값)", _factoryio(api)))
     rec = getattr(api, "_rec", None)
-    if rec is not None and topic in ("why", "ask", "process", "rung"):    # 실제로 일어난 일 — 공장이 돌고 있으면 그 흐름을 짚어 설명할 수 있다
+    if rec is not None and topic in ("why", "ask", "process", "rung", "detail"):    # 실제로 일어난 일 — 공장이 돌고 있으면 그 흐름을 짚어 설명할 수 있다
         parts.append(("최근 기록 — 장치가 바뀐 순간 (40초)", rec.text(seconds=40, limit=120)))
     return "\n\n".join(f"[{k}]\n{v}" for k, v in parts)

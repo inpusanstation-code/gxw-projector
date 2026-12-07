@@ -327,6 +327,11 @@ def read_layout(path: str | Path, scene: dict | None = None) -> dict:
         raise ValueError("Factory IO 장면 파일이 아닙니다")
     sc = scene or read_scene(p)
     by_key = {x["key"]: {"name": x["name"], "table": t, "addr": x["addr"], "device": x["device"]} for t in TABLES for x in sc["tags"][t] if x.get("key")}
+    opc = {}                                                  # OPC로 붙는 장면: 태그 열쇠 → OPC 항목 이름(ns=2;s=Z1_CONV0)
+    for el in root.iterfind(".//OPCClientDA/*"):
+        for k in ("InputPointIOKey", "OutputPointIOKey"):
+            if (el.get(k) or "").strip("0-"):
+                opc.setdefault(el.get(k), []).append((el.get("ItemName") or "").split(";s=")[-1])
     parts = []
     for obj in root.iter("Object"):
         proxy = obj.find("Proxy")
@@ -340,7 +345,7 @@ def read_layout(path: str | Path, scene: dict | None = None) -> dict:
         except ValueError:
             continue
         prefab = proxy.get("PrefabName", "")
-        tags, named = [], []
+        tags, named, opc_names = [], [], []
         role_of = {id(c): g.get("Description") or "" for g in obj.iter("GroupIO") for c in g}      # 태그가 든 묶음의 이름 = 그 태그의 원래 뜻(사용자가 태그 이름을 바꿔도 남는다: Left·start·targetPosition)
         om = obj.find(".//OperatingMode")
         mode = re.sub(r"^\$C_|_NAME$", "", (om.get("Description") or "") if om is not None else "")
@@ -349,6 +354,7 @@ def read_layout(path: str | Path, scene: dict | None = None) -> dict:
                 if el.get("Key") in by_key:
                     role = role_of.get(id(el), "")
                     tags.append({**by_key[el.get("Key")], "role": "" if role in ("Default", "") or re.fullmatch(r"GroupIO\d*", role) else role})
+                opc_names += opc.get(el.get("Key"), [])
                 if el.get("Name") and el.get("Name") != "-":
                     named.append(el.get("Name"))
         m = re.search(r"Conveyor(\d+)M$", prefab)
@@ -356,7 +362,7 @@ def read_layout(path: str | Path, scene: dict | None = None) -> dict:
         kind = "conveyor" if length or "Conveyor" in prefab else "io" if tags or named else "scenery"
         groups = {n.split("|")[0].strip() for n in named if "|" in n}
         parts.append({"i": len(parts), "prefab": prefab, "kind": kind, "x": round(x, 3), "z": round(z, 3), "y": round(y, 3), "fx": fx, "fz": fz, "len": length,
-                      "key": proxy.get("Key", ""), "mode": mode, "tags": tags, "names": named[:6], "group": sorted(groups)[0] if groups else ""})
+                      "key": proxy.get("Key", ""), "mode": mode, "tags": tags, "names": named[:6], "opc": opc_names, "group": sorted(groups)[0] if groups else ""})
     cams = []
     cam_root = root.find("Camera")
     for c in (cam_root if cam_root is not None else []):
@@ -389,6 +395,25 @@ WIRE = {"run": ("RunOutputKey", "BitOutput", "BitOutputCount"), "pause": ("Pause
         "time_scale": ("TimeScaleInputKey", "NumericInput", "NumericInputCount")}   # 지금 배속을 읽는다(앱의 배속 조절이 확인에 쓴다)
 WIRE_KO = {"run": "FACTORY I/O (Run)", "pause": "FACTORY I/O (Pause)", "reset": "FACTORY I/O (Reset)", "camera": "FACTORY I/O (Camera Position)",
            "running": "FACTORY I/O (Running)", "paused": "FACTORY I/O (Paused)", "time_scale": "FACTORY I/O (Time Scale)"}
+
+
+def opc_camera(path, item: str, name: str = "GXW_CAMERA") -> str:
+    """OPC로 붙는 장면: OPC 항목 item의 칸을 FACTORY I/O (Camera Position)에 이어 준다(항목 이름도 name으로 — 앱의 서버가 그 이름의 태그를 낸다).
+    그 칸에 이어져 있던 설비는 끊긴다 — **사용자가 허락한 칸에만** 쓸 것. 그 한 줄만 고치고 백업·기록은 _swap(sceneguard)이. → 예전 줄."""
+    import re
+    p = Path(path)
+    raw = p.read_bytes()
+    text = raw.decode("utf-8")
+    key = re.search(r'CameraIndexOutputKey="([^"]+)"', text)
+    rows = re.findall(r'<Item\d+ [^>]*ItemName="ns=2;s=' + re.escape(item) + r'"[^>]*/>', text)
+    if not key or len(rows) != 1:
+        raise ValueError(f"장면에서 카메라 태그나 OPC 항목 {item}을 찾지 못했습니다")
+    new = re.sub(r'OutputPointIOKey="[^"]+"', f'OutputPointIOKey="{key.group(1)}"', rows[0]).replace(item, name)
+    tmp = p.with_name(p.name + ".tmp-cam")
+    tmp.write_bytes(text.replace(rows[0], new).encode("utf-8"))
+    ET.parse(tmp)
+    _swap(tmp, p)
+    return rows[0]
 
 
 def wire_plan(text: str) -> tuple[str, list[dict]]:

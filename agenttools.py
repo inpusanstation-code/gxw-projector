@@ -84,7 +84,7 @@ AGENT_TOOLS = [
     ("gxw_app_view", "control", "이 앱(GXW Projector) 창을 찍어 그림으로 돌려준다 — 새로 만든 화면이 실제로 어떻게 보이는지 확인할 때. "
      "open = 먼저 열 화면: qa(QA 세션 켜기) · wh_sort(설비 설정 창 열기) · equip(설비 설정 창의 tab: sort|multi|scene|align, part를 주면 그 설비의 [자세히 설정]도 편다) · close(열린 창 닫기) · reload(화면 파일을 고친 뒤 다시 읽기) · 없으면 지금 화면 그대로. "
      "QA를 켜도 밖의 AI가 조작 중인 것으로 표시해(10분) 앱의 자동 고치기·투입 방식 바꾸기는 쉰다.",
-     {"open": {"type": "string", "enum": ["qa", "wh_sort", "equip", "fio", "flow", "flow_sel", "flow_edit", "move", "dock", "embed_on", "embed_off", "shot", "close", "reload", "hmi", "io", "ladder"]},
+     {"open": {"type": "string", "enum": ["qa", "wh_sort", "equip", "fio", "flow", "flow_sel", "flow_edit", "move", "dock", "embed_on", "embed_off", "shot", "close", "reload", "hmi", "io", "ladder", "learn", "learn_pick"], "description": "learn = 래더에서 그 장치(tab: X0)를 우클릭한 메뉴 · learn_pick = 열린 우클릭 메뉴에서 글자(tab)가 든 줄 누르기"},
       "click": {"type": "string", "description": "보이는 단추 가운데 이 글자가 든 첫 단추를 누른다(예: '공장 가동') — HMI·화면 흐름 확인용"},"tab": {"type": "string"}, "part": {"type": "integer"}, "line": {"type": "integer"}, "say": {"type": "string", "description": "앱 밖에서 화면을 시험할 때만: QA 칸에 이 글을 넣고 [AI에게 시키기]를 누른다(앱 안의 AI는 쓰지 말 것)"}, "wait": {"type": "number", "default": 3}, "width": {"type": "integer", "default": 1400}}, ()),
     ("gxw_scene_add", "setup", "장면 파일에 설비를 하나 넣는다 — 장면에 이미 있는 설비(like = gxw_layout의 번호)를 **방향·높이까지 그대로 복제**해 x·z(미터, 1/8 m 칸)에 놓는다(백업). "
      "부품이 비뚤어지거나 바닥에 떨어지는 곳에 가이드(Aligner)·틀을 더할 때 — 같은 일을 잘 하고 있는 곳의 가이드를 본뜨고, 그 가이드가 제 컨베이어에서 놓인 자리만큼 옮겨 놓을 것. "
@@ -915,6 +915,12 @@ class AgentTools:
             if a.get("part") is not None:
                 js += f".then(() => {{ const c = document.querySelector('#sortDlg [data-sopart=\"{int(a['part'])}\"]'); if (c) eqRtToggle(c).then(() => c.scrollIntoView()); }})"
             js += "; 'ok'"
+        if a.get("open") == "learn":                             # 래더 우클릭 메뉴(web/learn.js)를 실제 창에서 확인할 때
+            js = ("(() => { if (QA.on) qaEnd(false); show('ladder'); const i = tutorIndex().byDev.get(devKey(" + json.dumps(str(a.get("tab") or "X0")[:12]) + "))?.[0]; if (i == null) return 'none';"
+                  " tutorGoInstr(i); setTimeout(() => { const r = document.querySelector('#ladder .cursor').getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;"
+                  " (document.querySelector(`#ladder .el[data-i=\"${i}\"]`) || document.querySelector('#ladder .cursor')).dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, button: 2, clientX: x, clientY: y})); }, 700); return 'ok'; })()")
+        if a.get("open") == "learn_pick":
+            js = "(() => { const b = [...document.querySelectorAll('.ctx-menu button')].find((x) => x.textContent.includes(" + json.dumps(str(a.get("tab") or "")[:60]) + ")); if (b) b.click(); return b ? 'ok' : 'none'; })()"
         if a.get("open") in ("flow_sel", "flow_edit"):           # 배치도의 흐름 띠: 한 줄 고르기(line) · 그 줄 고치기
             n = int(a.get("line") or 0)
             js = (f"fvToggle(true); fvMapToggle(true); if (!MV.flow) document.querySelector('[data-mapflow]').click(); "

@@ -1,6 +1,6 @@
 /* QA·요청 입력칸 정리(사용자: "qa 입력부분이 너무 작고 정리되어 있지 않으니 uiux를 보기좋고 직관적이게").
    예전: 입력칸 위에 [AI에게 시키기]·[멈추기]·상태 글·[자세히]·[직접 위치 보정]·[되돌리기]·[처음부터 다시]·[공장 전체 맡기기]가 한 줄에 뒤섞여 줄바꿈되고, 입력칸은 두 줄.
-   지금(도구를 쥔 AI 모드 — QA 중이거나 설계가 있는 프로젝트, `#tutorPane.qa-on` / `.agent-ok`):
+   지금(QA 세션 중 — `#tutorPane.qa-on`):
      ① 상태 줄 .qc-status — AI가 하는 일·시간·모델 · [자세히]
      ② 입력 카드 .qc-card — 큰 입력칸(글이 길면 늘어남) + 그 안 아래 줄: 도움말(Enter 보내기 · Shift+Enter 줄바꿈 · Ctrl+V 그림 · 배치도 우클릭 = 설비 언급) · [멈추기] [AI에게 시키기]
      ③ 공장 도구 줄 .qc-tools — 직접 위치 보정 · 되돌리기 · 처음부터 다시 | 공장 전체 맡기기
@@ -26,7 +26,7 @@
   // 입력칸은 글 길이만큼 늘어난다(도구 AI 모드에서만 — 예전 해설은 그대로)
   const grow = () => {
     const pane = $("#tutorPane");
-    if (!(pane.classList.contains("qa-on") || pane.classList.contains("agent-ok"))) { input.style.height = ""; return; }
+    if (!pane.classList.contains("qa-on")) { input.style.height = ""; return; }
     input.style.height = "auto";
     input.style.height = Math.min(input.scrollHeight + 2, Math.round(innerHeight * 0.3)) + "px";
   };

@@ -114,12 +114,13 @@ const MENUS = () => [
     ["AI 연결…", "", () => openSettings("aiConnHead")],
   ]],
   ["AI(L)", [
-    ["AI 패널 (해설 · 요청)", "Shift+F1", () => ($("#tutorPane").hidden ? openTutor() : closeTutor()), false, !$("#tutorPane").hidden],
-    ["QA 세션 — 공장을 돌리면서 AI와 고치기", "", () => (QA.on ? qaEnd() : qaStart()), !P.proj, QA.on],
+    ["AI 해설 (학습)", "Shift+F1", () => ($("#tutorPane").hidden ? openTutor() : closeTutor()), false, !$("#tutorPane").hidden],
+    ["QA 세션 (공장) — 돌리면서 AI와 고치기", "", () => (QA.on ? qaEnd() : qaStart()), !P.proj, QA.on],
     ...(S.settings.ai_enabled ? [["고른 회로 AI 질문", "Alt+Q", () => askRung(), P.sel == null], ["질문 창", "`", () => AskBox.open()]] : []),
     "-",
     ["이 래더의 공정 전체", "", () => openTutor("process"), !P.proj],
     ["고른 회로 설명", "Alt+E", () => openTutor("rung"), P.sel == null],
+    ["고른 회로 자세히 설명", "래더 우클릭", () => openTutor("detail"), P.sel == null],
     ["지금 왜 켜졌나 / 안 켜지나", "Alt+W", () => openTutor("why"), P.sel == null],
     ["커서의 장치는 어디에 쓰이나", "", () => openTutor("device"), !P.proj],
     "-",
@@ -1214,9 +1215,10 @@ document.addEventListener("click", async (e) => {            // [카메라 촘�
 function camGoPart(map, p) {                                 // 설비 → 위 카메라가 있으면 그것으로, 없으면 가장 가까운 저장 카메라 + (처음 한 번) 만들지 묻기
   const L = map.L, top = camTopOf(L, p);
   if (top >= 0 && camTopOld(L) && !TOPCAM.askedOld) { TOPCAM.askedOld = true; setTimeout(() => camTopMake(L?.path, true), 50); }
-  if (top >= 0) { fioCamera(top, true); return; }
-  fioCamera(map.nearestCam(p), true);
+  if (top >= 0) return fioCamera(top, true);
+  const went = fioCamera(map.nearestCam(p), true);
   if (!TOPCAM.asked && !(L?.cameras || []).some(camIsTop)) { TOPCAM.asked = true; setTimeout(() => camTopMake(L?.path), 50); }
+  return went;
 }
 /* 카메라를 사람이 읽는 이름으로: 'GXW 25 - WH Inbound curve' → 구역 25 · WH Inbound curve, 'MY 01 - 입구' → 내 카메라 1 · 입구. 종류 = orig(장면에 있던 것)·area(구역)·mine(우클릭으로 넣은 것).
    배치도의 짧은 표시(camTag): 구역은 번호만, 내 것은 M1, 원래 것은 C1 … */
@@ -1412,6 +1414,7 @@ async function fioCamera(i, quiet) {                        // Factory IO를 저
     else if (!quiet) toast(r?.error || "카메라를 바꾸지 못했습니다", true, 7000);
   }
   $$(".sc-camstat").forEach((el) => { el.innerHTML = msg; el.classList.toggle("bad", bad); el.hidden = false; });
+  return r;
 }
 /* 카메라 태그가 안 이어져 있다 → 앱이 장면 파일에 이어 주고 Factory IO를 다시 연다(사용자: "앱에서 화면 이동하려면 아직도 이런다"). 물어보는 것은 한 번만 */
 const CAMWIRE = { asked: false, busy: false };
@@ -2302,6 +2305,7 @@ const Tutor = { topics: null, cards: [], busy: null, rev: 0, shown: 0 };
 function tutorDevice() { const el = typeof elemAtCursor === "function" && L.doc ? elemAtCursor() : null; return el?.args?.find((a) => /^[A-Z]+[0-9A-F]+$/.test(a) && !/^[KHE]/.test(a)) || ""; }
 function closeTutor() { $("#tutorPane").hidden = true; $("#tutorBtn").classList.remove("on"); }
 async function openTutor(topic) {
+  if (topic && QA.on) { toast("지금은 QA 세션(공장 고치기)입니다 — 해설은 QA를 끝낸 뒤, 또는 래더에서 우클릭해 여세요", true, 5000); return; }
   $("#tutorPane").hidden = false; $("#tutorBtn").classList.add("on");
   if (!Tutor.topics) {
     const r = await api("tutor_topics");
@@ -2416,7 +2420,7 @@ function tutorGoStep(step) {
   if (b < 0) return;
   show("ladder"); setCur(b, 0, 0);
 }
-async function tutorAsk(topic, question = "") {
+async function tutorAsk(topic, question = "", to = null) {      // to = 고른 범위의 마지막 회로(래더에서 여러 회로를 골라 우클릭)
   if (Tutor.busy) return;
   const t = Tutor.topics?.find((x) => x.id === topic); if (!t) return;
   const dev = tutorDevice(), blk = L.doc ? curBlock() : null;
@@ -2425,7 +2429,7 @@ async function tutorAsk(topic, question = "") {
   Tutor.cards.unshift(card);
   if (question) { const qe = document.createElement("div"); qe.className = "tutor-q first"; qe.textContent = question; card.el.append(qe); }
   const rec = { q: "", a: "" }; card.turns.push(rec);
-  await tutorRunFirst(card, { topic, rung: P.sel, device: dev, question }, rec);   // 첫 user 글(상황 포함)은 파이썬이 돌려준다 → 이어 물을 때 history로
+  await tutorRunFirst(card, { topic, rung: P.sel, rung_to: to, device: dev, question: question + (typeof mentionDetail === "function" ? mentionDetail(question) : "") }, rec);   // 첫 user 글(상황 포함)은 파이썬이 돌려준다 → 이어 물을 때 history로
 }
 async function tutorRunFirst(card, req, rec) {
   const a = document.createElement("div"); a.className = "tutor-a"; a.innerHTML = `<span class="spin"></span> 해설을 만드는 중…`;
@@ -2450,7 +2454,7 @@ async function tutorRunFirst(card, req, rec) {
       Tutor.busy = null; tutorButtons();
       if (!res.ok) { a.classList.add("err"); a.textContent = (res.error || "실패했습니다") + "\n→ 상태 막대의 AI 칩(또는 설정)에서 AI 연결을 확인하세요."; card.turns.pop(); }
       else if (first) a.textContent = "(빈 답변)";
-      else card.ctxStep = tutorLinkify(a, card.ctxStep);       // 이 답이 말한 스텝을 다음 답의 문맥으로
+      else { a.textContent = a.textContent.replace(/\*\*/g, ""); card.ctxStep = tutorLinkify(a, card.ctxStep); }       // 이 답이 말한 스텝을 다음 답의 문맥으로
       if (res.ok && res.vision?.sent) a.insertAdjacentHTML("afterend", visionNote(res.vision));
     },
   };
@@ -2649,7 +2653,7 @@ function fvPart(i) {
   box.innerHTML = `<b>${esc(p.group || p.prefab)}</b><small>${esc(p.prefab)}</small>`
     + (p.tags.length ? p.tags.map((t) => `<button class="tg ${used(t.device) ? "" : "no"}" data-dev="${esc(t.device)}" data-t="${t.table}" data-addr="${t.addr}" title="${t.device ? (used(t.device) ? "래더에서 이 장치를 쓰는 자리로" : "래더가 이 장치를 쓰지 않습니다") : "이 프로젝트의 I/O 매핑에 없는 주소"}">${esc(t.device || "주소 " + t.addr)} ${esc(t.name.split("|").pop().trim())}</button>`).join("") : `<span class="sp-hint">이어진 입출력 없음</span>`)
     + `<button class="ask" data-fvopts title="이 설비의 입출력 조작 · Factory IO 장면 설정 · 설계에서 하는 일 · 이어진 센서·설비를 한 창에서 본다">⚙ 옵션·연결 보기</button>`
-    + `<button class="ask" data-fvask title="AI 해설 패널에서 이 설비에 대해 묻거나 문제를 적어 고친다">이 설비로 묻기·고치기</button>`;
+    + `<button class="ask" data-fvask title="AI 해설(학습)에서 이 설비에 대해 묻는다">이 설비로 묻기</button>`;
   if (camAuto()) camGoPart(FVMAP, p);
   if (typeof partOpen === "function") partOpen(i);              // 설비 창(partwin.js): 그 설비의 옵션 전부 + 이어진 센서·설비
 }
@@ -2864,10 +2868,8 @@ async function designCheck() {
   let r = null; try { r = P.proj ? await window.pywebview.api.design_info() : null; } catch (e) { /* 예전 판의 파이썬 */ }
   const b = $("#designSend");
   b.hidden = !r?.has;
-  /* 설계가 있는 프로젝트 = 도구를 쥔 AI가 일할 수 있다 → 해설 패널도 입력칸 하나로(사용자: "AI와 대화를 통해서 수정, 개선 여부를 판단하도록") — 단추 묶음은 숨긴다(app.css .agent-ok) */
-  $("#tutorPane").classList.toggle("agent-ok", !!r?.has);
-  if (!QA.on) { Tutor.placeholder ??= $("#tutorInput").placeholder; $("#tutorInput").placeholder = r?.has ? "AI에게 말하기 (Enter) — 물어보거나, 본 문제를 말하거나, 바꿀 것을 시키면 AI가 설명할지 고칠지 판단해 직접 합니다" : Tutor.placeholder; }
-  if (r?.has && typeof qaAgentSync === "function") qaAgentSync();
+  /* AI 해설 = 학습용(설명만), QA 세션 = 공장용(도구를 쥔 AI) — 역할을 겹치지 않는다(사용자 2026-12-07). QA 밖의 입력칸은 늘 해설 AI에게 간다 */
+  if (QA.on && r?.has && typeof qaAgentSync === "function") qaAgentSync();
   const ab = $("#assumeBtn"); Tutor.assumed = r?.has ? (r.assumed || []) : [];
   ab.hidden = !Tutor.assumed.length; ab.textContent = `분류·설정 정하기 (${Tutor.assumed.filter((a) => !a.answered).length || "✓"})`;
   if (r?.has) b.title = `돌려 본 뒤: 적은 문제를 AI가 기록에서 찾아 공정 설계(${r.scene} — 단계 ${r.steps}개${r.lines ? `, 병렬 줄 ${r.lines}개` : ""})를 고치고, 고친 설계로 래더를 다시 만든다 — 수정이 설계에 남는다 (Ctrl+Shift+Enter)`;
@@ -3613,9 +3615,8 @@ $("#tutorWide").addEventListener("click", () => tutorSize($("#tutorPane").offset
 $("#tutorStop").addEventListener("click", () => { if (Tutor.busy && Tutor.busy !== "pending") api("ask_stop", Tutor.busy); });
 $("#tutorInput").addEventListener("keydown", (e) => {
   if (e.key !== "Enter" || e.isComposing) return;
-  if (QA.on || $("#tutorPane").classList.contains("agent-ok")) { if (!e.shiftKey) { e.preventDefault(); qaSend(); } return; }   // 적은 것은 도구를 쥔 AI에게 — 설명할지 고칠지는 AI가 판단
-  if (e.ctrlKey && e.shiftKey) { e.preventDefault(); if (!$("#designSend").hidden) $("#designSend").click(); return; }      // Ctrl+Shift+Enter = 설계 고치기
-  if (!e.shiftKey) { e.preventDefault(); if (e.ctrlKey) $("#fixSend").click(); else tutorFollow(e.altKey); }
+  if (QA.on) { if (!e.shiftKey) { e.preventDefault(); qaSend(); } return; }   // QA 세션 = 공장을 고치는 AI에게
+  if (!e.shiftKey) { e.preventDefault(); tutorFollow(e.altKey); }   // 해설 = 학습용 — 고치는 일은 QA 세션에서
 });
 $("#tutorList").addEventListener("click", (e) => {
   const s = e.target.closest(".steplink"), d = e.target.closest(".devlink");

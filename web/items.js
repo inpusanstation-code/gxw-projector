@@ -486,7 +486,7 @@ async function qaAgentTick() {
     toast(r.agent.state === "done" ? "AI가 끝냈습니다 — 보고를 보세요" : r.agent.error || "AI가 멈췄습니다", r.agent.state !== "done", 6000);
     if (typeof fixRefresh === "function") { try { await fixRefresh(); } catch (e) { /* 다음에 */ } }
     if (QA.notes.length && r.agent.state !== "stopped") { QA.typed = true; const n = QA.notes.splice(0); QA.pendingImgs = [...(QA.pendingImgs || []), ...qaNotesTakeImgs()]; qaNotesPaint(); qaAgentAsk(n.join("\n"), n.join(" / ")); }
-    else if (!MANUAL.on && qaAgentDiagOnly(r.agent) && qaAutoBudget()) {
+    else if (QA.on && !MANUAL.on && qaAgentDiagOnly(r.agent) && qaAutoBudget()) {
       qaAutoSpend();                     // 진단만 하고 끝냄("○○ 단계가 없습니다")·고친 것 없음 → 앱이 한 번 이어서 시킨다
       AGENT.pushedFor = AGENT.goal;
       const found = AGENT.lastText.replace(/\s+/g, " ").slice(0, 600);
@@ -506,6 +506,7 @@ async function qaAgentSync() {                               // 화면을 다시
 }
 async function qaAgentAsk(goal, shown, full) {
   goal = (goal || "").trim();
+  if (!QA.on) { await qaStart(); if (!QA.on) return; }           // 공장을 고치는 일은 QA 세션에서만(해설 패널은 학습용 — 역할을 겹치지 않는다)
   if ($("#tutorPane").hidden && typeof openTutor === "function") await openTutor();      // 기록·보고가 보이게
   await qaAgentSync();
   if (AGENT.on) { if (goal) qaNoteAdd(shown || goal); return; }

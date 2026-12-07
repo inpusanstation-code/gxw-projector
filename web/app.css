@@ -1356,12 +1356,8 @@ body.qa-run #navPane, body.qa-run #navSplit, body.qa-run #devPanel, body.qa-run 
 #tutorPane.qa-on .qa-board { flex: 0 1 auto; max-height: 38vh; }
 #tutorPane.qa-on .qa-agent { flex: 1; }
 #tutorPane.qa-on .qa-agent-log { flex: 1; max-height: none; min-height: 60px; }
-#tutorPane:not(.qa-on):not(.agent-ok) .qa-agent:not(.live) { display: none; }
-/* 해설 패널(QA 밖)도 같은 모양: 설계가 있는 프로젝트면 단추 묶음 대신 입력칸 하나 + [AI에게 시키기] — 설명할지 고칠지는 AI가 대화로 판단한다 */
-#tutorPane.agent-ok .tutor-btns, #tutorPane.agent-ok .tutor-opts { display: none !important; }
-#tutorPane.agent-ok:not(.qa-on) .qa-agent { display: flex; border-top: 2px solid var(--accent); max-height: 55vh; }
-#tutorPane.agent-ok:not(.qa-on) .qa-agent-log { max-height: 42vh; }
-#tutorPane.agent-ok .tutor-foot textarea { width: 100%; }
+/* AI 해설(학습)과 QA 세션(공장)은 따로 — QA 밖에서는 QA 기록·도구를, 해설에서는 고치기 단추를 보이지 않는다 */
+#tutorPane:not(.qa-on) .qa-agent, #tutorPane .qa-phase, #tutorPane .tutor-btns .fix, #tutorPane .tutor-opts { display: none !important; }
 #tutorPane.qa-on .qa-agent { display: flex; border-top: 2px solid var(--accent); }
 .qa-agent-log .al-me { background: var(--accent-soft); font-weight: 600; }
 .qa-agent-log .al-me .al-k { color: var(--accent); }
@@ -1542,7 +1538,7 @@ dialog.wh-sort::backdrop { background: rgba(10, 14, 22, .35); }
 #tutorPane .pane-title button, #tutorPane.qa-on .pane-title .qa2-head > * { white-space: nowrap; flex: none; }
 #tutorPane.qa-on .pane-title .qa2-head .qa2-health { flex: 0 1 auto; }
 #tutorPane.qa-on .pane-title .qa2-head .grow { flex: 1 1 0; min-width: 0; }
-#tutorPane.qa-on #tutorLevel, #tutorPane.qa-on .pane-title .qa2-name { display: none; }
+#tutorPane.qa-on #tutorLevel { display: none; }
 /* QA 중에는 제목 줄 = QA 상태 줄 하나(사용자: "AI 해설 부분 위로 올리고 대화창 더 넓게") — 'AI 해설' 글·가−·가+·넓게는 빼고 상태·단추·×만 */
 #tutorPane.qa-on .pane-title { flex-wrap: nowrap; }
 #tutorPane.qa-on .pane-title > span:first-child, #tutorPane.qa-on .pane-title > .pane-btn { display: none; }   /* 좁을 때 줄 넘침 막기 — 'QA 세션' 글은 제목 줄 'AI 해설'이 대신 */
@@ -1600,14 +1596,14 @@ body.fv-embed-on .fv-hint { justify-content: flex-end; }
 /* QA·요청 입력(qacompose.js) — 상태 줄 · 입력 카드(큰 입력칸 + 보내기) · 공장 도구 줄. 도구 AI 모드에서만 이 모양 */
 .qc-card { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .qc-only { display: none !important; }
-#tutorPane.qa-on .qc-only, #tutorPane.agent-ok .qc-only, #tutorPane:has(.qa-agent.live) .qc-status { display: flex !important; }
-#tutorPane.qa-on .tutor-foot, #tutorPane.agent-ok .tutor-foot { flex-direction: column; flex-wrap: nowrap; align-items: stretch; min-width: 0; gap: 6px; padding: 8px 10px 10px; background: var(--surface-2); border-top: 1px solid var(--line); }
+#tutorPane.qa-on .qc-only { display: flex !important; }
+#tutorPane.qa-on .tutor-foot { flex-direction: column; flex-wrap: nowrap; align-items: stretch; min-width: 0; gap: 6px; padding: 8px 10px 10px; background: var(--surface-2); border-top: 1px solid var(--line); }
 .qc-status { align-items: center; gap: 8px; min-height: 22px; font-size: 12px; color: var(--muted); }
 .qc-status .grow { flex: 1; }
 .qc-status .qa-agent-state { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
-#tutorPane.qa-on .qc-card, #tutorPane.agent-ok .qc-card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.08); overflow: hidden; }
-#tutorPane.qa-on .qc-card:focus-within, #tutorPane.agent-ok .qc-card:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-#tutorPane.qa-on .qc-card textarea, #tutorPane.agent-ok .qc-card textarea { border: 0; outline: none; background: transparent; box-shadow: none; min-height: 4.8rem; max-height: 30vh; padding: 10px 12px 4px; line-height: 1.55; font-size: calc(0.98rem * var(--tutor-fs)); overflow-y: auto; }
+#tutorPane.qa-on .qc-card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.08); overflow: hidden; }
+#tutorPane.qa-on .qc-card:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+#tutorPane.qa-on .qc-card textarea { border: 0; outline: none; background: transparent; box-shadow: none; min-height: 4.8rem; max-height: 30vh; padding: 10px 12px 4px; line-height: 1.55; font-size: calc(0.98rem * var(--tutor-fs)); overflow-y: auto; }
 .qc-card .tutor-mentions, .qc-card .tutor-shots { margin: 8px 10px 0; }
 .qc-send { align-items: center; gap: 6px; padding: 4px 8px 8px 12px; }
 .qc-hint { flex: 1; min-width: 0; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -592,7 +592,7 @@ class Api:
             if history:
                 user = str(req.get("question") or "")
             else:
-                ctx = tutor.context(self, str(req.get("topic") or "process"), req.get("rung"), str(req.get("device") or ""))
+                ctx = tutor.context(self, str(req.get("topic") or "process"), req.get("rung"), str(req.get("device") or ""), req.get("rung_to"))
                 user = prompts.tutor_user(req.get("topic"), ctx, str(req.get("question") or "")[:2000])
             if req.get("focus"):                             # 배치도에서 가리킨 설비
                 user += prompts.focus_note(str(req["focus"])[:600])
@@ -5886,6 +5886,7 @@ class Api:
             cam_tag = "camera" in factoryio.controls(factoryio.read_scene(lay["path"]))
         except Exception:  # noqa: BLE001
             cam_tag = False
+        cam_tag = cam_tag or bool(self._opc_camera())
         lay["top_h"] = factoryio.TOP_VIEW[1]                 # 위 카메라의 지금 기준 높이 — 장면에 든 것이 예전 높이면 화면이 다시 만들지 묻는다
         return {"ok": True, "layout": lay, "name": Path(lay["path"]).stem, "cam_base": int(self._settings.get().get("fio_cam_first", 0)), "cam_tag": cam_tag,
                 "stamp": self.scene_stamp().get("stamp", 0)}
@@ -6028,9 +6029,30 @@ class Api:
         self._ctl_scene = path
         self._fio_ctl = {"server": self._fio_server(), "ctl": factoryio.controls(factoryio.read_scene(path)), "scene": path}
 
+    OPC_CAM = "GXW_CAMERA"                                   # OPC 장면에서 FACTORY I/O (Camera Position)에 이은 항목의 이름
+
+    def _opc_camera(self, path=None):
+        """지금 프로젝트가 OPC로 붙고 카메라 항목이 매핑에 있으면 그 PLC 장치, 아니면 None. path가 다른 장면이면 None."""
+        m = self._rt.mapping if self._rt else {}
+        if path and m.get("scene") and not fiorefresh.same_file(m["scene"], path):
+            return None
+        return next((t["dev"] for t in m.get("opc_tags") or [] if t.get("name") == self.OPC_CAM), None)
+
     def scene_camera(self, index, path=None):
         """Factory IO를 저장된 카메라로 전환(FACTORY I/O (Camera Position) 태그) — index = 장면 파일의 카메라 순서(0부터) + 설정 fio_cam_first.
         path = 지금 보고 있는 장면 파일(공정 설계 창·배치도) — 주면 그 파일의 태그 주소를 쓴다. 안 주면 fio_controls가 정한 장면."""
+        cam = self._opc_camera(path)
+        if cam:                                              # OPC로 붙는 장면: 카메라에 이은 OPC 항목(이름 OPC_CAM)의 장치에 번호를 쓴다
+            try:
+                n = int(index) + int(self._settings.get().get("fio_cam_first", 0))
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "카메라 번호가 잘못됐습니다"}
+            plc = self._rt.plc
+            if plc.read(cam) == n:                           # 같은 번호를 다시 쓰면 Factory IO는 가만히 있다(사용자가 마우스로 돌려 놓았을 때) — 옆 번호를 거쳐 다시
+                plc.write(cam, n - 1 if n else n + 1)
+                time.sleep(0.35)
+            plc.write(cam, n)
+            return {"ok": True, "wrote": n, "addr": cam, "running": True, "can_run": False}
         if path:
             try:
                 self._ctl_use(path)
