@@ -129,7 +129,7 @@ def resources(name: str, args: dict | None) -> list[str]:
     if name in FACTORY_TOOLS or (name == "gxw_failover" and is_design_write(name, a)) \
             or (name == "gxw_watch" and a.get("stop_plc")) or (name == "gxw_app_view" and str(a.get("open") or "") == "reload"):
         out.append("factory")
-    if name == "gxw_camera_mouse":
+    if name in ("gxw_camera_mouse", "gxw_photo"):
         out.append("camera")
     return sorted(set(out))
 

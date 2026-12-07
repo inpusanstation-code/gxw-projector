@@ -17,7 +17,7 @@ import prompts
 import tutor
 
 PARTS = [("overview", "1. 프로젝트 소개"), ("equipment", "2. 사용한 설비"), ("tech", "3. 사용한 기술"),
-         ("problems", "4. 어려웠던 점과 해결"), ("closing", "5. 결과와 예상 질문"), ("report", "6. 보고서 글")]
+         ("problems", "4. 어려웠던 점과 해결"), ("closing", "5. 결과와 예상 질문"), ("report", "6. 보고서 글"), ("shots", "7. 그림")]
 MAX_IL = 46000
 MINUTES = (5, 10, 15)
 
@@ -117,7 +117,7 @@ SHAPES["report"] = ('{' + ", ".join(f'"{k}": "..."' for k in REPORT_FIELDS) + '}
 def ask(part: str, mat: str, minutes: int, done: dict) -> str:
     shape, task = SHAPES[part]
     chars = {5: 350, 10: 700, 15: 1100}.get(minutes, 700)    # 부분마다 말할 글자 수(한국어는 1분에 300자쯤)
-    prev = {k: v for k, v in done.items() if k != part and v}
+    prev = {k: v for k, v in done.items() if k not in (part, "shots") and v}
     cut = 14000 if part == "report" else 5000
     head = f"\n\n[앞에서 이미 쓴 부분 — 내용이 어긋나지 않게]\n{json.dumps(prev, ensure_ascii=False)[:cut]}" if prev else ""
     return f"[할 일]\n{task}\n발표 시간은 모두 {minutes}분이다. 이 부분의 say는 {chars}자 안팎.\n\n[JSON 모양]\n{shape}{head}\n\n{mat}"
@@ -168,7 +168,7 @@ class Briefing:
         self.api, self.only, self.doc = api, only, base
         if not only:
             base["parts"], base["errors"] = {}, {}
-        self.state, self.now, self.stop = "running", "", threading.Event()
+        self.state, self.now, self.note, self.stop = "running", "", "", threading.Event()
 
     def start(self):
         threading.Thread(target=self._run, daemon=True).start()
@@ -187,6 +187,10 @@ class Briefing:
                 self.now = title
                 self.doc["errors"].pop(pid, None)
                 try:
+                    if pid == "shots":                       # 문서에 넣을 래더 회로 · Factory IO 사진(docshots.py)
+                        import docshots
+                        self.doc["parts"][pid] = docshots.build(self.api, self.doc, self.api._pics_dir(), lambda t: setattr(self, "note", t), self.stop.is_set)
+                        continue
                     d = self.api._llm().chat_json(SYSTEM, ask(pid, mat, int(self.doc.get("minutes") or 10), self.doc["parts"]), max_tokens=8000, timeout=420)
                     d = clean(pid, d)
                     if pid == "problems" and not real:       # 기록이 하나도 없으면 '실제'일 수 없다
@@ -204,7 +208,7 @@ class Briefing:
     def view(self) -> dict:
         want = [p for p, _ in PARTS if not self.only or p == self.only]
         n = sum(1 for p in want if p in self.doc["errors"] or (p in self.doc["parts"] and (not self.only or self.state != "running")))
-        return {"state": self.state, "now": self.now, "done": n, "total": len(want), "doc": self.doc}
+        return {"state": self.state, "now": self.now, "note": self.note, "done": n, "total": len(want), "doc": self.doc}
 
 
 # ---------------------------------------------------------------- 발표 문서(HTML)
@@ -221,6 +225,7 @@ table{border-collapse:collapse;width:100%;font-size:20px}th{background:#1F3B66;c
 .pb .q{background:#C0392B}.pb .c{background:#B9770E}.pb .a{background:#1E8449}.pb .l{background:#1F3B66}
 .tag{display:inline-block;font-size:16px;font-weight:700;border-radius:12px;padding:2px 12px;margin-left:12px;vertical-align:middle;background:#eef1f5;color:#566}.tag.actual{background:#fde8e4;color:#a5281b}.sub{color:#667;font-size:19px;margin:-10px 0 26px}
 .say{width:1120px;margin:0 auto;padding:12px 60px 16px;background:#fffbe8;border-top:2px dashed #e0c65a;font-size:16px;white-space:pre-wrap;color:#4a4323}.say:before{content:'🎤 발표 대본';display:block;font-weight:700;margin-bottom:4px}
+figure{margin:0;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:0}figure img{max-width:100%;max-height:400px;border:1px solid #d5dbe5}figcaption{margin-top:12px;font-size:20px;color:#445}
 .nosay .say{display:none}.qa dt{font-weight:700;color:#1F3B66;margin-top:.6em}.qa dd{margin:0 0 .2em 1.2em;font-size:18px}
 body.show{background:#000;overflow:hidden}body.show .bar,body.show .say,body.show .doc{display:none}body.show .s{display:none;margin:0;position:fixed;left:50%;top:50%;box-shadow:none;height:630px;overflow:hidden}body.show .s.on{display:flex}body.show .s li{break-inside:avoid}
 @media print{@page{size:A4 landscape;margin:8mm}body{background:#fff}.bar{display:none}.s,.say{width:100%;margin:0;box-shadow:none}.s{min-height:0;page-break-before:always;padding:20px 30px}.s:first-of-type{page-break-before:auto}.s,.s h2,th,.pb b,.flow div,.tag{-webkit-print-color-adjust:exact;print-color-adjust:exact}tr,.flow div{break-inside:avoid}}"""
@@ -234,12 +239,19 @@ document.addEventListener('click',e=>{if(document.body.classList.contains('show'
 KIND = {"actual": "실제 겪은 문제", "expected": "예상 문제 — 미리 대비"}
 
 
-def slides(doc: dict) -> list[dict]:
+def slides(doc: dict, figs: dict | None = None) -> list[dict]:
     """문서 → [{cls, title, html, say}]"""
     e, P, out = html.escape, doc.get("parts") or {}, []
 
     def add(title, body, say="", cls=""):
         out.append({"title": title, "html": body, "say": say, "cls": cls})
+
+    def fig(slot, title):                                    # 그림은 그 이야기 바로 다음 장에 크게
+        import base64
+        import docshots
+        for p in (figs or {}).get(slot) or []:
+            mime = "png" if p["ext"] == "png" else "jpeg"
+            add(title, f"<figure><img style='width:{docshots.fit(p, 1000, 400, 1.7 if p['ext'] == 'png' else 1.1)[0]:.0f}px' src='data:image/{mime};base64,{base64.b64encode(p['data']).decode()}' alt=''><figcaption>{e(p['caption'])}</figcaption></figure>")
 
     def ul(x):
         return "<ul>" + "".join(f"<li>{e(t)}</li>" for t in x) + "</ul>"
@@ -254,11 +266,13 @@ def slides(doc: dict) -> list[dict]:
         if o["summary"]:
             add("프로젝트 소개", ul(o["summary"]))
         add("전체 공정 흐름", "<div class='flow'>" + "".join(f"<div><b><i>{k}</i>{e(f['step'])}</b>{e(f['what'])}</div>" for k, f in enumerate(o["flow"], 1)) + "</div>")
+        fig("flow", "공정의 모습")
     for pid, title, head in (("equipment", "사용한 설비", ("설비", "어디에 썼나", "왜 · 어떻게")), ("tech", "사용한 기술", ("기술", "어디에 썼나", "없다면 생기는 문제"))):
         if P.get(pid):
             pages = list(table(head, P[pid]["items"]))
             for k, t in enumerate(pages):
                 add(title + (f" ({k + 1}/{len(pages)})" if len(pages) > 1 else ""), t, P[pid]["say"] if k == 0 else "")
+            fig(pid, title)
     pr = P.get("problems")
     if pr:
         add("어려웠던 점과 해결", "<ul>" + "".join(f"<li>{e(x['title'])}<span class='tag {x['kind']}'>{KIND[x['kind']]}</span></li>" for x in pr["items"]) + "</ul>", pr["say"])
@@ -266,6 +280,7 @@ def slides(doc: dict) -> list[dict]:
             rows = [("q", "문제", x["situation"]), ("c", "원인", x["cause"]), ("a", "해결", x["solution"]), ("l", "배운 점", x["lesson"])]
             add(f"{k}. {x['title']}", f"<p class='sub'>{e(x['where'])}<span class='tag {x['kind']}'>{KIND[x['kind']]}</span></p><div class='pb'>"
                 + "".join(f"<b class='{c}'>{n}</b><span>{e(t)}</span>" for c, n, t in rows if t) + "</div>", x["level"] and "참고 — " + x["level"])
+            fig(f"problem:{k - 1}", f"{k}. {x['title']}")
     c = P.get("closing")
     if c:
         if c["results"]:
@@ -279,10 +294,10 @@ def slides(doc: dict) -> list[dict]:
 PDF_CSS = "@media print{@page{size:1120px 630px;margin:0}.say,.doc,.bar{display:none!important}.s,.s:first-of-type{width:1120px;height:630px;min-height:630px;padding:46px 60px 40px;overflow:hidden}}"
 
 
-def to_html(doc: dict, pdf: bool = False) -> str:
+def to_html(doc: dict, pdf: bool = False, figs: dict | None = None) -> str:
     """혼자 열리는 HTML 한 장 — [발표 시작]은 전체 화면 슬라이드, 인쇄하면 한 장에 하나씩. 예상 질문은 화면 발표에는 안 나온다."""
     e = html.escape
-    sl = slides(doc)
+    sl = slides(doc, figs)
     o = (doc.get("parts") or {}).get("overview") or {}
     out = ["<!doctype html><html lang='ko'><head><meta charset='utf-8'>", f"<title>{e(o.get('title') or doc['title'])} — 발표</title><style>{CSS}{PDF_CSS if pdf else ""}</style></head><body>",
            "<div class='bar'><b>발표 브리핑</b><button onclick='event.stopPropagation();show(true)'>▶ 발표 시작 (← → 로 넘김)</button>"

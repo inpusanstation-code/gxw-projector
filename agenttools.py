@@ -149,6 +149,11 @@ AGENT_TOOLS = [
      "길이: 벨트·롤러는 이름의 NM, ConveyorScale은 뒤 0.625·앞 0.5, PopUpWheelSorter 0.5·0.5(기본 장면 Sorting by Weight에서 잰 값). 그 틈 안에 놓인 FreeRoller·가이드도 같이 적는다. "
      "사진에서 부품이 걸린 것인지 떨어진 것인지 헷갈리면 이것과 gxw_views(비스듬히)로 본다.",
      {"min": {"type": "number", "default": 0.1}, "max": {"type": "number", "default": 1.0}}, ()),
+    ("gxw_photo", "control", "설비를 **보기 좋은 구도**로 찍는다 — device(그 장치가 달린 설비) 또는 at[x, z]를 비스듬히 네 방향에서 찍어 번호 붙은 한 장으로. 문서·보고용 사진, 설비의 생김새를 볼 때(위에서 본 사진은 알아보기 어렵다). "
+     "pitch = 내려다보는 각도(기본 42 — 가리면 60), zoom = 휠 칸(+ 다가감). **문서에 넣기**: 찍은 뒤 use(번호) · slot(flow | equipment | tech | problem:번호) · caption을 주면 그 사진을 완성·설명의 문서 그림으로 — 글과 맞고 잘 보이는 것만, 남발하지 말 것. box[왼, 위, 오, 아래](0~1)로 자른다. "
+     "찍는 동안 사용자의 마우스 커서가 잠깐씩 움직인다.",
+     {"device": {"type": "string"}, "at": {"type": "array", "items": {"type": "number"}}, "pitch": {"type": "number", "default": 42}, "zoom": {"type": "integer", "default": 0}, "use": {"type": "integer"},
+           "slot": {"type": "string"}, "caption": {"type": "string"}, "box": {"type": "array", "items": {"type": "number"}}}, ()),
     ("gxw_camera_mouse", "control", "Factory IO의 카메라를 진짜 마우스 입력으로 움직인 뒤 화면을 찍어 돌려준다 — 저장된 카메라(gxw_cameras)로 안 보이는 각도·거리에서 볼 때. "
      "kind: rotate(오른쪽 단추 끌기 = 돌려 보기) · pan(가운데 단추 끌기 = 옆으로 옮기기) · zoom(휠). dx·dy = 끄는 양(픽셀 — **민감하다: 20~60부터**), wheel = 휠 칸 수(+ 다가감, 1~3). "
      "at = 창 안의 자리 [0~1, 0~1](기본 가운데). 하는 동안(0.5초쯤) 사용자의 마우스 커서가 Factory IO 창으로 갔다 돌아온다 — 꼭 필요할 때만, 한 번에 조금씩. "
@@ -910,10 +915,10 @@ class AgentTools:
                        " dialogs: [...document.querySelectorAll('dialog[open]')].map((d) => d.id || d.className), target: (typeof embTarget === 'function') ? JSON.stringify(embTarget() && embTarget().where) : null,"
                        " hmiMap: (typeof HMIMAP !== 'undefined') ? HMIMAP.on : null, info: (document.querySelector('#fvInfo') || {}).textContent || ''})"}.get(a.get("open") or "")
         if a.get("open") == "equip":                             # 설비 설정 창의 탭(sort·multi·scene·align) — part를 주면 그 설비의 [자세히 설정]도 편다
-            tab = a.get("tab") if a.get("tab") in ("sort", "multi", "scene", "align") else "sort"
+            tab = a.get("tab") if a.get("tab") in ("trig", "vals", "sort", "multi", "scene", "align") else "sort"
             js = f"eqOpen('{tab}')"
             if a.get("part") is not None:
-                js += f".then(() => {{ const c = document.querySelector('#sortDlg [data-sopart=\"{int(a['part'])}\"]'); if (c) eqRtToggle(c).then(() => c.scrollIntoView()); }})"
+                js += f".then(() => {{ const c = document.querySelector('#sortDlg [data-sopart=\"{int(a['part'])}\"]'); if (EQ.ladder) trgPick({int(a['part'])}, true); else if (c) eqRtToggle(c).then(() => c.scrollIntoView()); }})"
             js += "; 'ok'"
         if a.get("open") == "learn":                             # 래더 우클릭 메뉴(web/learn.js)를 실제 창에서 확인할 때
             js = ("(() => { if (QA.on) qaEnd(false); show('ladder'); const i = tutorIndex().byDev.get(devKey(" + json.dumps(str(a.get("tab") or "X0")[:12]) + "))?.[0]; if (i == null) return 'none';"
@@ -931,7 +936,7 @@ class AgentTools:
             js = ("(() => { const want = " + json.dumps(str(a["click"])[:80]) + "; const txt = (x) => (x.textContent || '').replace(/\\s+/g, ' ').trim();"
                   " const view = document.querySelector('#view-' + (document.body.dataset.view || '')); const vis = (x) => x.offsetParent;"
                   " const pools = [view ? [...view.querySelectorAll('button')] : [], [...document.querySelectorAll('button')]];"
-                  " for (const pool of pools) { const p = pool.filter(vis); const b = p.find((x) => txt(x) === want) || p.find((x) => txt(x).includes(want)); if (b) { b.click(); return 'clicked'; } }"
+                  " for (const pool of pools) { const p = pool.filter(vis); const b = p.find((x) => txt(x) === want) || p.find((x) => txt(x).includes(want)); if (b) { b.scrollIntoView({block: 'center'}); b.click(); return 'clicked'; } }"
                   " return 'none'; })()")
         if a.get("say"):                                         # QA 칸에 글을 넣고 [AI에게 시키기]를 누른 것처럼(화면의 요청 흐름을 밖에서 확인할 때)
             js = "document.querySelector('#tutorInput').value = " + json.dumps(str(a["say"])[:2000]) + "; qaSend(); 'ok'"
@@ -1820,6 +1825,46 @@ class AgentTools:
         if not isinstance(r, dict) or not r.get("ok"):
             raise ToolError((r or {}).get("error") or "실패")
         return {k: v for k, v in r.items() if k != "ok"}
+
+    def gxw_photo(self, a):
+        import docshots
+        import tutor
+        from mcp_server import ToolError
+        self._need_project()
+        api = self.api
+        if a.get("use"):
+            ims = getattr(api, "_photo", None)
+            if not ims or not 1 <= int(a["use"]) <= len(ims):
+                raise ToolError("먼저 use 없이 불러 사진을 찍으세요")
+            r = api.briefing_info()
+            if r.get("job"):
+                raise ToolError("브리핑을 만드는 중입니다")
+            if str(a.get("slot")) not in docshots.slots(r["doc"]):
+                raise ToolError("slot은 이 가운데 하나: " + json.dumps(docshots.slots(r["doc"]), ensure_ascii=False))
+            r = self._ok2(api.briefing_pic({"op": "add_now", "slot": a["slot"], "caption": a.get("caption")}))
+            it = next(x for x in r["doc"]["parts"]["shots"]["items"] if x["id"] == r["id"])
+            folder = api._pics_dir()
+            docshots.save_photo(folder, it, ims, 0)
+            docshots.use_view(folder, it, int(a["use"]), a["box"] if isinstance(a.get("box"), list) and len(a["box"]) == 4 else (0, 0, 1, 1))
+            api._briefing_save(r["doc"])
+            return {"added": it["id"], "slot": it["slot"], "caption": it["caption"]}
+        lay = tutor.project_layout(api)
+        why = docshots.can_shoot(api, lay)
+        if why:
+            raise ToolError(why)
+        if isinstance(a.get("at"), list) and len(a["at"]) == 2:
+            x, z = a["at"]
+        else:
+            d = str(a.get("device") or "").upper()
+            p = next((p for p in lay["parts"] if d and d in (p.get("devs") or [])), None)
+            if not p:
+                raise ToolError(f"장치 {d or '(없음)'}가 달린 설비를 찾지 못했습니다 — at[x, z]로 자리를 주세요")
+            x, z = p["x"], p["z"]
+        try:
+            api._photo = docshots.angles(api, lay, float(x), float(z), max(15, min(80, float(a.get("pitch") or 42))), max(-12, min(8, int(a.get("zoom") or 0))))
+        except Exception as e:  # noqa: BLE001
+            raise ToolError(str(e)) from None
+        return {"_image": (docshots.sheet(api._photo), "image/jpeg"), "text": "네 방향에서 찍은 사진(1~4번). 문서에 넣으려면 gxw_photo {use: 번호, slot, caption} — 가리거나 작게 나온 것뿐이면 pitch·zoom을 바꿔 다시."}
 
     def gxw_camera_mouse(self, a):
         from gxw_ladder import fioview

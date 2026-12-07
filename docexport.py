@@ -23,7 +23,7 @@ body{font:15px/1.75 'Malgun Gothic',sans-serif;color:#222;max-width:820px;margin
 .Title{font-size:34px;line-height:1.35;font-weight:700;color:#1F3B66;text-align:center;padding-top:180px;margin:0 0 14px}.Subtitle{font-size:19px;color:#555;text-align:center}.c{text-align:center}
 h1{font-size:22px;color:#1F3B66;border-bottom:2px solid #1F3B66;padding-bottom:5px;margin:34px 0 14px}h2{font-size:17px;color:#1F3B66;margin:22px 0 8px}h1,h2{break-after:avoid}
 table{border-collapse:collapse;width:100%;margin:10px 0 18px;font-size:13.5px;line-height:1.55;table-layout:fixed}th,td{border:1px solid #B8C2D0;padding:5px 9px;text-align:left;vertical-align:top}th{background:#1F3B66;color:#fff}
-td:first-child{font-weight:700}.pr td:first-child{background:#EEF2F8;color:#1F3B66;width:15%}tr,.pr{break-inside:avoid}.page{height:60px}li{margin:.25em 0}
+td:first-child{font-weight:700}.pr td:first-child{background:#EEF2F8;color:#1F3B66;width:15%}tr,.pr{break-inside:avoid}.page{height:60px}li{margin:.25em 0}figure{margin:16px 0 20px;text-align:center;break-inside:avoid}figure img{max-width:100%;border:1px solid #B8C2D0}figcaption{font-size:13px;color:#555;margin-top:4px}
 @media print{body{max-width:none;margin:0;padding:0;font-size:10.5pt;line-height:1.65}p{orphans:3;widows:3}.page{break-before:page;height:0}}"""
 
 
@@ -41,6 +41,14 @@ class HtmlDoc(report.Doc):
         else:
             m = f" style='margin-top:{kw['before'] // 15}px'" if kw.get("before") else ""
             self.x.append(f"<p class='{style}{' c' if kw.get('align') == 'center' else ''}'{m}>{s}</p>")
+
+    def image(self, p):
+        import base64
+        import docshots
+        self.fign += 1
+        w, _ = docshots.fit(p, 640, 380, 0.95)
+        mime = "png" if p["ext"] == "png" else "jpeg"
+        self.x.append(f"<figure><img style='width:{w:.0f}px' src='data:image/{mime};base64,{base64.b64encode(p['data']).decode()}' alt=''><figcaption>그림 {self.fign}. {html.escape(p['caption'])}</figcaption></figure>")
 
     def page(self):
         self.x.append("<div class='page'></div>")
@@ -60,7 +68,10 @@ class HtmlDoc(report.Doc):
         return f"<!doctype html><html lang='ko'><head><meta charset='utf-8'><title>{html.escape(title)}</title><style>{CSS}</style></head><body>{body}</body></html>".encode("utf-8")
 
 
-def lesson_doc(doc, D):
+LESSON_FIG = {"goal": ("flow",), "build": ("tech", "problem"), "factory": ("equipment",)}     # 구현 방법 설명의 절 ← 그림의 자리
+
+
+def lesson_doc(doc, D, figs=None):
     d = D()
     d.p(f"{doc['title'].split('/')[0].strip()} — 구현 방법 설명", "Heading1")
     for s in doc["sections"]:
@@ -69,6 +80,10 @@ def lesson_doc(doc, D):
             d.table(("종류", "PLC 장치", "주소", "이름"), [(r["kind"], str(r["dev"]), str(r["addr"]), r["name"]) for r in s.get("rows") or []], (2900, 1500, 1200, 3750))
         else:
             d.paras(s["text"] or s["error"] or "아직 만들지 않았습니다.")
+            for slot, ps in (figs or {}).items():
+                if slot.split(":")[0] in LESSON_FIG.get(s.get("id"), ()):
+                    for p in ps:
+                        d.image(p)
     return d.save("구현 방법 설명")
 
 
@@ -119,20 +134,20 @@ def to_pdf(page: bytes) -> bytes:
         shutil.rmtree(d, ignore_errors=True)
 
 
-def make(kind: str, fmt: str, doc: dict, io_rows=None, facts=None) -> bytes:
+def make(kind: str, fmt: str, doc: dict, io_rows=None, facts=None, figs=None) -> bytes:
     if fmt not in KINDS[kind][2]:
         raise ValueError(f"{fmt} 형식은 없습니다")
     if fmt == "pptx":
         import pptxout
-        return pptxout.build(doc)
+        return pptxout.build(doc, figs)
     D = report.Doc if fmt == "docx" else HtmlDoc
     if kind == "report":
-        data = report.build(doc, io_rows, facts, D)
+        data = report.build(doc, io_rows, facts, D, figs)
     elif kind == "lesson":
-        data = lesson_doc(doc, D)
+        data = lesson_doc(doc, D, figs)
     elif fmt == "docx":
         data = script_doc(doc, D)
     else:
         import briefing
-        data = briefing.to_html(doc, fmt == "pdf").encode("utf-8")
+        data = briefing.to_html(doc, fmt == "pdf", figs).encode("utf-8")
     return to_pdf(data) if fmt == "pdf" else data

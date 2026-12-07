@@ -22,6 +22,8 @@ def _clean(t) -> str:
 class Doc:
     def __init__(self):
         self.x: list[str] = []
+        self.media: list[tuple[bytes, str]] = []
+        self.fign = 0
 
     def run(self, t, bold=False, color="", size=0) -> str:
         pr = ("<w:b/>" if bold else "") + (f'<w:color w:val="{color}"/>' if color else "") + (f'<w:sz w:val="{size}"/><w:szCs w:val="{size}"/>' if size else "")
@@ -46,6 +48,22 @@ class Doc:
         for t in items or []:
             self.p(t, "ListBullet")
 
+    def image(self, p: dict):
+        """p = {data, ext, w, h, caption} — 가운데에, 아래에 '그림 n. 설명'"""
+        import docshots
+        self.fign += 1
+        w, h = docshots.fit(p, 560, 330, 0.95)
+        cx, cy = int(w * 9525), int(h * 9525)
+        self.media.append((p["data"], p["ext"]))
+        n = len(self.media)
+        A = "http://schemas.openxmlformats.org/drawingml/2006"
+        self.x.append('<w:p><w:pPr><w:keepNext/><w:spacing w:before="160" w:after="60"/><w:jc w:val="center"/></w:pPr><w:r><w:drawing>'
+                      f'<wp:inline xmlns:wp="{A}/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{cx}" cy="{cy}"/><wp:docPr id="{n}" name="그림 {n}" descr="{_clean(p["caption"]).replace(chr(34), "")}"/>'
+                      f'<a:graphic xmlns:a="{A}/main"><a:graphicData uri="{A}/picture"><pic:pic xmlns:pic="{A}/picture"><pic:nvPicPr><pic:cNvPr id="{n}" name="그림 {n}"/><pic:cNvPicPr/></pic:nvPicPr>'
+                      f'<pic:blipFill><a:blip r:embed="rIdP{n}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>'
+                      '<a:ln w="6350"><a:solidFill><a:srgbClr val="B8C2D0"/></a:solidFill></a:ln></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>')
+        self.p(f"그림 {self.fign}. {p['caption']}", align="center", size=19, color="555555")
+
     def page(self):
         self.x.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
 
@@ -67,12 +85,14 @@ class Doc:
     def pairs(self, rows):
         """왼쪽 이름 · 오른쪽 글(문제·원인·해결 표)"""
         b = "".join(f'<w:{s} w:val="single" w:sz="4" w:space="0" w:color="B8C2D0"/>' for s in ("top", "left", "bottom", "right", "insideH", "insideV"))
+        rows = [(k, v) for k, v in rows if v]
         out = [f'<w:tbl><w:tblPr><w:tblW w:w="9350" w:type="dxa"/><w:tblBorders>{b}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="110" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="1350"/><w:gridCol w:w="8000"/></w:tblGrid>']
-        for k, v in rows:
+        for n, (k, v) in enumerate(rows):
+            kn = "<w:keepNext/>" if n < len(rows) - 1 else ""        # 한 문제의 표가 쪽 사이에서 잘리지 않게
             if v:
                 out.append('<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w="1350" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="EEF2F8"/></w:tcPr>'
-                           f'<w:p><w:pPr><w:pStyle w:val="Cell"/></w:pPr>{self.run(k, bold=True, color=NAVY)}</w:p></w:tc>'
-                           f'<w:tc><w:tcPr><w:tcW w:w="8000" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pStyle w:val="Cell"/></w:pPr>{self.run(v)}</w:p></w:tc></w:tr>')
+                           f'<w:p><w:pPr><w:pStyle w:val="Cell"/>{kn}</w:pPr>{self.run(k, bold=True, color=NAVY)}</w:p></w:tc>'
+                           f'<w:tc><w:tcPr><w:tcW w:w="8000" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pStyle w:val="Cell"/>{kn}</w:pPr>{self.run(v)}</w:p></w:tc></w:tr>')
         self.x.append("".join(out) + "</w:tbl>")
         self.p()
 
@@ -102,7 +122,7 @@ class Doc:
         foot = (f'{head}<w:ftr {W}><w:p><w:pPr><w:pStyle w:val="Cell"/><w:jc w:val="center"/></w:pPr><w:r><w:t xml:space="preserve">- </w:t></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple>'
                 '<w:r><w:t xml:space="preserve"> -</w:t></w:r></w:p></w:ftr>')
         ct = (f'{head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-              '<Default Extension="xml" ContentType="application/xml"/>' + "".join(f'<Override PartName="/word/{n}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.{t}+xml"/>'
+              '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/>' + "".join(f'<Override PartName="/word/{n}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.{t}+xml"/>'
               for n, t in (("document", "document.main"), ("styles", "styles"), ("footer1", "footer"), ("numbering", "numbering")))
               + '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>')
         R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -119,11 +139,14 @@ class Doc:
             z.writestr("word/styles.xml", styles)
             z.writestr("word/numbering.xml", num)
             z.writestr("word/footer1.xml", foot)
-            z.writestr("word/_rels/document.xml.rels", rels([("rId1", R + "/styles", "styles.xml"), ("rId2", R + "/footer", "footer1.xml"), ("rId3", R + "/numbering", "numbering.xml")]))
+            z.writestr("word/_rels/document.xml.rels", rels([("rId1", R + "/styles", "styles.xml"), ("rId2", R + "/footer", "footer1.xml"), ("rId3", R + "/numbering", "numbering.xml")]
+                                                                 + [(f"rIdP{k}", R + "/image", f"media/p{k}.{e}") for k, (_, e) in enumerate(self.media, 1)]))
+            for k, (data, e) in enumerate(self.media, 1):
+                z.writestr(f"word/media/p{k}.{e}", data)
         return buf.getvalue()
 
 
-def build(doc: dict, io_rows: list[dict] | None = None, facts: list[tuple] | None = None, D=Doc) -> bytes:
+def build(doc: dict, io_rows: list[dict] | None = None, facts: list[tuple] | None = None, D=Doc, figs: dict | None = None) -> bytes:
     """브리핑 문서 → .docx 바이트. io_rows = lesson.io_rows(부록) · facts = [(이름, 값)] (CPU · 연결 …)"""
     P, d = doc.get("parts") or {}, D()
     o, eq, te, pr, cl, rp = (P.get(k) or {} for k in ("overview", "equipment", "tech", "problems", "closing", "report"))
@@ -138,6 +161,10 @@ def build(doc: dict, io_rows: list[dict] | None = None, facts: list[tuple] | Non
         d.h("요약")
         d.paras(rp["abstract"])
     n = 0
+
+    def fig(slot):
+        for x in (figs or {}).get(slot) or []:
+            d.image(x)
 
     def sec(t):
         nonlocal n
@@ -159,20 +186,24 @@ def build(doc: dict, io_rows: list[dict] | None = None, facts: list[tuple] | Non
         sec("공정 흐름")
         d.paras(rp.get("process"))
         d.table(("순서", "공정", "하는 일"), [(str(i), f["step"], f["what"]) for i, f in enumerate(o["flow"], 1)], (900, 2850, 5600))
+        fig("flow")
     if eq.get("items"):
         sec("사용한 설비")
         d.paras(rp.get("equipment"))
         d.table(("설비", "사용한 곳", "이유와 방법"), [(x["name"], x["use"], x["why"]) for x in eq["items"]], (2250, 3400, 3700))
+        fig("equipment")
     if te.get("items"):
         sec("적용한 제어 기술")
         d.paras(rp.get("tech"))
         d.table(("기술", "사용한 곳", "적용하지 않으면"), [(x["name"], x["use"], x["why"]) for x in te["items"]], (2250, 3400, 3700))
+        fig("tech")
     if pr.get("items"):
         k = sec("문제점과 해결 방법")
         d.paras(rp.get("problems"))
         for i, x in enumerate(pr["items"], 1):
             d.h(f"{k}.{i} {x['title']}", 2)
             d.pairs([("구분", KIND.get(x["kind"], "")), ("위치", x["where"]), ("문제", x["situation"]), ("원인", x["cause"]), ("해결", x["solution"]), ("배운 점", x["lesson"])])
+            fig(f"problem:{i - 1}")
     if cl:
         k = sec("결과 및 고찰")
         if cl.get("results"):

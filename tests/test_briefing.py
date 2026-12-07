@@ -44,10 +44,12 @@ def test_briefing_parts_and_redo(api, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(app, "DATA", tmp_path)
     f = Fake(fail="사용한 제어 기술")
     monkeypatch.setattr(api, "_llm", lambda: f)
+    import docshots
+    monkeypatch.setattr(docshots, "build", lambda *a: {"items": [], "dropped": []})
     assert not api.doc_export("slides", "html")["ok"]
     assert api.briefing_start({"minutes": 5})["ok"]
     d = _wait(api)["doc"]
-    assert set(d["parts"]) == {"overview", "equipment", "problems", "closing", "report"} and "tech" in d["errors"]
+    assert set(d["parts"]) == {"overview", "equipment", "problems", "closing", "report", "shots"} and "tech" in d["errors"]
     assert "5분" in f.calls[0] and "LD" in f.calls[0]                                # 실제 래더가 들어간다
     assert [x["kind"] for x in d["parts"]["problems"]["items"]] == ["expected"] * 2     # 기록이 없으면 '실제 겪음'이 될 수 없다
     f.fail = ""
@@ -116,3 +118,71 @@ def test_every_format(monkeypatch):
             else:
                 assert data.startswith(b"%PDF" if f == "pdf" else b"<!doctype html>")
     assert "글 &lt;&amp;&gt;" in docexport.make("lesson", "html", les).decode()
+
+
+def test_pictures_only_where_they_belong_and_in_every_format(tmp_path, monkeypatch):
+    """문서 그림: 아는 자리에 하나씩만 · 한도를 넘지 않게 · 모든 형식에 들어간다"""
+    import io
+    import zipfile
+
+    import briefing
+    import docexport
+    import docshots
+    import ladimg
+    parts = {p: briefing.clean(p, REPLY[k]) for p, k in (("overview", "프로젝트 소개."), ("equipment", "사용한 설비"), ("problems", "어려웠던 점"), ("closing", "결과와 마무리"))}
+    doc = {"title": "t", "parts": parts}
+    grid = {"cols": 2, "rows": [{"cells": [{"t": "c", "op": "LDI", "args": ["X0"], "w": 1, "i": 0}, {"t": "h"}], "out": {"op": "OUT", "args": ["Y0"], "i": 1}}], "v": []}
+    rungs = [{"b": {"step": 10, "first": 0, "grid": grid}, "t": "일"}]
+    got = docshots.clean({"items": [{"slot": "problem:0", "kind": "ladder", "step": 10, "caption": "회로"}, {"slot": "problem:0", "kind": "fio", "machine": 3},      # 같은 자리 → 하나만
+                                    {"slot": "flow", "kind": "ladder", "step": 999}, {"slot": "없는 자리", "kind": "fio", "machine": 3},
+                                    {"slot": "equipment", "kind": "fio", "machine": 3, "caption": "설비"}, {"slot": "tech", "kind": "fio", "machine": 99}, "x"]}, doc, rungs, [{"i": 3}])
+    assert [(x["slot"], x["kind"]) for x in got] == [("problem:0", "ladder"), ("equipment", "fio")]
+    data, w, h = ladimg.png([rungs[0]["b"]], {"X0": "센서"})
+    for x in got:
+        (tmp_path / f"{x['id']}.png").write_bytes(data)
+        x.update(file=f"{x['id']}.png", w=w, h=h)
+    got.append({"id": "q", "slot": "flow", "kind": "fio", "choose": True, "caption": "아직"})                         # 안 고른 사진은 안 들어간다
+    parts["shots"] = {"items": got, "dropped": []}
+    figs = docshots.load(doc, tmp_path)
+    assert set(figs) == {"problem:0", "equipment"}
+    monkeypatch.setattr(docexport, "to_pdf", lambda page: page)
+    for kind, f, part in (("report", "docx", "word/media/"), ("slides", "pptx", "ppt/media/")):
+        z = zipfile.ZipFile(io.BytesIO(docexport.make(kind, f, doc, figs=figs)))
+        assert sum(n.startswith(part) for n in z.namelist()) == 2
+    assert docexport.make("report", "pdf", doc, figs=figs).count(b"<figure>") == 2
+    assert docexport.make("slides", "html", doc, figs=figs).count(b"<figure>") == 2
+    les = {"title": "t", "sections": [{"id": "factory", "title": "설비", "kind": "ai", "text": "글", "error": ""}]}
+    assert docexport.make("lesson", "html", les, figs=figs).count(b"<figure>") == 1
+
+
+def test_photo_is_dropped_when_nothing_looks_good(tmp_path, monkeypatch):
+    import types
+
+    import docshots
+    from PIL import Image
+    replies = []
+    api = types.SimpleNamespace(_llm=lambda: types.SimpleNamespace(chat_json=lambda *a, **k: replies.pop(0)))
+    tried = []
+    monkeypatch.setattr(docshots, "angles", lambda api, lay, x, z, pitch, zoom, v=None: tried.append(pitch) or [Image.new("RGB", (300, 200))] * 4)
+    lay = {"parts": [{"prefab": "StackerCrane", "x": 1, "z": 2, "names": ["c"], "kind": "io"}]}
+    it = {"id": "a", "machine": 0, "caption": "크레인", "look": ""}
+    replies[:] = [{"best": 0, "next": "higher", "seen": "벽"}, {"best": 0, "seen": "바닥"}]
+    assert docshots.make_photo(api, tmp_path, it, lay, "설비") is False and "file" not in it and tried[1] > tried[0]      # 더 위에서 한 번 더 → 그래도 없으면 안 넣음
+    replies[:] = [{"best": 3, "box": [0.1, 0.1, 0.9, 0.9], "seen": "크레인"}]
+    assert docshots.make_photo(api, tmp_path, it, lay, "설비") and it["view"] == 3 and it["w"] == 240
+    it2 = {"id": "b", "machine": 0, "caption": "크레인", "look": ""}
+    replies[:] = [{"best": 1, "seen": "못 봄"}]
+    assert docshots.make_photo(api, tmp_path, it2, lay, "설비") and it2["choose"] and "file" not in it2                   # 그림을 못 보는 AI가 찍어서 고르지 않게
+
+
+def test_save_waits_while_someone_reads_the_file(api, monkeypatch, tmp_path):  # noqa: F811
+    """읽는 쪽이 파일을 쥐고 있어도(Windows) 조금 기다려 저장한다 — 사용자 화면: [WinError 5] 액세스가 거부되었습니다"""
+    import json
+    import threading
+    import time
+    f = tmp_path / "한글.json"
+    f.write_text("{}", encoding="utf-8")
+    h = open(f, encoding="utf-8")
+    threading.Thread(target=lambda: (time.sleep(0.5), h.close())).start()
+    api._briefing_save({"a": 1}, f)
+    assert json.loads(f.read_text(encoding="utf-8")) == {"a": 1} and [p.name for p in tmp_path.iterdir() if p.suffix == ".tmp"] == []

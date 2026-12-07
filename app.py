@@ -184,6 +184,12 @@ def _il_text(ins) -> str:
     return "\n".join(str(i) for i in ins)
 
 
+LADDER_KEEP = "이 프로젝트는 열어 둔 래더를 그대로 돌립니다 — 공정 설계로 다시 만들면 래더가 통째로 바뀌어 막아 두었습니다"
+
+
+_BRIEF_LOCK = threading.RLock()                              # 발표 브리핑의 파일·그림을 고치는 동안
+
+
 class Api:
     def __init__(self):
         self._window = None
@@ -1610,6 +1616,8 @@ class Api:
     def part_design_apply(self, i, edits):
         """설비 창에서 고친 설계(늘 켜 두기 · 단계의 넘어가는 때 · 분류 조건)를 설계에 입히고 래더를 다시 만들어 넣는다(되돌리기에 쌓는다) — AI 없이."""
         import partinfo
+        if self._ladder_only():
+            return {"ok": False, "error": LADDER_KEEP}      # 설계에서 래더를 다시 만들면 사용자의 래더가 통째로 바뀐다
         ctx = self._part_ctx() if self._rt else None
         if not ctx or not ctx["norm"]:
             return {"ok": False, "error": (ctx or {}).get("why") or "이 프로젝트에 이어진 공정 설계가 없습니다"}
@@ -3571,6 +3579,8 @@ class Api:
         """설계 ops를 입혀 래더를 다시 만들어 넣고 설계를 저장한다(되돌리기에 쌓음) — AI 없이. → {ok} | {ok False, error}"""
         import flowauto
         import scenegen
+        if self._ladder_only():
+            return {"ok": False, "error": LADDER_KEEP}      # 설계에서 래더를 다시 만들면 사용자의 래더가 통째로 바뀐다
         try:
             new = flowauto.apply_ops(spec, ops)
             built = scenegen.from_spec(self, scene, new)
@@ -4717,6 +4727,89 @@ class Api:
         m = getattr(self, "_manual", None)
         return {"ok": True, "on": bool(m), "secs": round(time.time() - m["at"]) if m else 0}
 
+    # ---------- 래더로 본 설비 (ladequip.py) — 설계 없이 래더를 그대로 돌리는 프로젝트의 설비 설정 창 ----------
+    def _ladequip(self):
+        """ladequip.Book — 래더·장면·매핑이 그대로면 기억한 것. 장면이 없으면 None"""
+        import ladequip
+        import rungnote
+        ctx = self._part_ctx()
+        if not ctx:
+            return None
+        ins = self._loaded.instructions
+        m = self._rt.mapping or {}
+        _i, names, _p, f = self._rungnote_ctx()
+        key = (id(ins), len(ins), id(ctx["layout"]), f.stat().st_mtime if f.exists() else 0, hash(json.dumps([names, m.get("opc_tags")], ensure_ascii=False, sort_keys=True)))
+        c = self.__dict__.get("_le_cache")
+        if c and c[0] == key:
+            return c[1]
+        tags = list(m.get("opc_tags") or []) + [{"dev": d, "dir": w} for t, w in (("outputs", "from_plc"), ("holding_registers", "from_plc"), ("inputs", "to_plc"), ("input_registers", "to_plc"))
+                                                for d in (m.get(t) or {}) if d not in {x.get("dev") for x in m.get("opc_tags") or []}]
+        b = ladequip.Book(ins, names, ctx["layout"], rungnote.load(f), tags, self._loaded.cpu, [d for d, _n in self._ladder_steps()])
+        self.__dict__["_le_cache"] = (key, b)
+        return b
+
+    def equip_ladder(self, part=None):
+        """설비 하나가 래더에서 어떻게 움직이는지(지금 값까지) + 모든 설비 장치의 지금 값 — 창이 열려 있는 동안 화면이 1초마다 묻는다"""
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        b = self._ladequip()
+        if not b:
+            return {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다"}
+        vals = {}
+        for d in b.parts:
+            try:
+                vals[d] = self._rt.plc.read(d)
+            except Exception:  # noqa: BLE001
+                pass
+        return {"ok": True, "values": vals, "running": bool(self._rt.running), "detail": b.detail(int(part), self._rt.plc) if part is not None else None}
+
+    def equip_values(self):
+        """래더에서 고칠 수 있는 시간·값 모두"""
+        if not self._loaded or not self._rt:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        b = self._ladequip()
+        return {"ok": True, "values": b.values()} if b else {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다"}
+
+    def equip_values_set(self, edits):
+        """시간·값 바꾸기 — edits[{i, was, raw}]. 그 숫자만 바꿔 바로 PLC에(장치 값·RUN 그대로, [되돌리기] 가능)"""
+        import ladequip
+        b = self._ladequip() if self._loaded and self._rt else None
+        if not b:
+            return {"ok": False, "error": "먼저 프로젝트를 여세요"}
+        try:
+            lines = ladequip.set_values(b.ins, edits or [], b.values())
+        except (ValueError, KeyError, TypeError) as e:
+            return {"ok": False, "error": str(e)}
+        now, was_edited = "\n".join(str(i) for i in b.ins), self._edited
+        r = self.apply_il("\n".join(lines))
+        if not r.get("ok"):
+            return r
+        self._fix_undo.append({"il": now, "edited": was_edited, "values": {}, "summary": f"설비 설정: 시간·값 {len(edits)}개 바꿈"})
+        del self._fix_undo[:-10]
+        return {"ok": True, "n": len(edits), "project": r["project"]}
+
+    def equip_pulse(self, dev, sec=2):
+        """출력 하나를 잠깐 켜 보기 — 파이썬이 시간을 재어 반드시 푼다(창을 닫아도)"""
+        b = self._ladequip() if self._loaded and self._rt else None
+        if not b or not re.match(r"^Y[0-9A-F]+$", str(dev)) or dev not in b.parts:
+            return {"ok": False, "error": "설비에 이어진 출력이 아닙니다"}
+        plc = self._rt.plc
+        if dev in plc.forced:
+            return {"ok": False, "error": "이미 켜 두거나 꺼 둔 출력입니다 — 먼저 풀어 주세요"}
+        was = plc.read(dev)
+        plc.force(dev, True)
+
+        def off():
+            p = self._rt.plc if self._rt else plc             # 그사이 래더를 고쳐 PLC가 새로 만들어졌으면 강제도 넘어가 있다
+            for q in {id(plc): plc, id(p): p}.values():
+                q.unforce(dev)
+            if self._rt and not self._rt.running:             # 멈춰 있으면 래더가 다시 쓰지 않는다 — 켜기 전 값으로
+                p.write(dev, was)
+        t = threading.Timer(min(5.0, max(0.3, float(sec or 2))), off)
+        t.daemon = True
+        t.start()
+        return {"ok": True}
+
     # ---------- 움직이는 조건(triggers.py) · 투입 속도 맞추기(pace.py) ----------
     def trigger_info(self):
         """설비마다 무엇이 켜고 무엇이 끄는가(설계에서) + 고를 수 있는 센서 + 지금 값"""
@@ -4727,6 +4820,11 @@ class Api:
         ctx = self._part_ctx()
         if not ctx:
             return {"ok": False, "error": "이 프로젝트에 이어진 Factory IO 장면이 없습니다 — Factory IO 화면 창의 [장면 파일 잇기]로 이어 주세요"}
+        if self._ladder_only():                               # 래더를 그대로 돌린다 — 저장돼 있는 설계는 이 래더와 상관없다
+            rows = self._ladequip().rows()
+            r = self.equip_ladder()
+            return {"ok": True, "ladder": True, "rows": [x for x in rows if not x["sensor"]], "sensors": [x for x in rows if x["sensor"]], "values": r["values"], "has_design": True, "why": "",
+                    "unused": sum(1 for x in rows if x["unused"])}
         lay = ctx["layout"]
         rows = triggers.table(ctx.get("norm"), lay)
         for r in rows:
@@ -4971,7 +5069,7 @@ class Api:
                     s["now"] = int(plc.rw(s["dev"])) if s["word"] else int(bool(plc.rbit(s["dev"])))
                 except Exception:  # noqa: BLE001
                     s["now"] = None
-        return {"ok": True, "points": pts, "design": bool(ctx["spec"]), "wh": bool(((ctx["spec"] or {}).get("ui") or {}).get("wh_sort"))}
+        return {"ok": True, "points": pts, "design": bool(ctx["spec"]), "ladder": self._ladder_only(), "wh": bool(((ctx["spec"] or {}).get("ui") or {}).get("wh_sort"))}
 
     def sort_set(self, part, simple):
         """분류 설비 하나의 기준 바꾸기: simple = {dev(센서), op(on|off|=|<>|>|>=|<|<=), values[]}.
@@ -4998,7 +5096,7 @@ class Api:
             cond = {"type": "all", "conds": [cond] + extras}
         text = "움직이지 않음(고른 값 없음)" if cond == routines.NEVER else flowgen._cond_text(cond, names)
         scene, spec = self._design()
-        fix = sortcfg.ops(pt, cond) if scene else None
+        fix = sortcfg.ops(pt, cond) if scene and not self._ladder_only() else None
         if not fix:
             return {"ok": False, "ask": sortcfg.ask_text(pt, text), "text": text}
         try:
@@ -8359,11 +8457,19 @@ class Api:
         job = getattr(self, "_briefing", None)
         if job and job.state == "running" and job.doc.get("path") == self._loaded.path:
             return {"ok": True, "job": job.view(), "ai_label": self._llm().label}
-        doc = None
-        try:
-            doc = json.loads(self._briefing_file().read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            pass
+        doc, f = None, self._briefing_file()
+        for _ in range(10):                                  # 저장하는 순간과 겹치면 잠깐 뒤 다시 — 못 읽었다고 빈 문서로 덮어쓰지 않게
+            try:
+                with _BRIEF_LOCK:
+                    raw = f.read_text(encoding="utf-8")
+                doc = json.loads(raw)
+                break
+            except FileNotFoundError:
+                break
+            except (OSError, ValueError):
+                time.sleep(0.1)
+        else:
+            return {"ok": False, "error": "브리핑 파일을 읽지 못했습니다 — 잠시 뒤 다시 하세요"}
         if not isinstance(doc, dict) or doc.get("path") != self._loaded.path:
             doc = briefing.blank(self)
         return {"ok": True, "doc": doc, "ai_label": self._llm().label}
@@ -8394,8 +8500,7 @@ class Api:
         if job.state in ("done", "stopped") and not getattr(job, "saved", False):
             job.saved = True
             try:
-                job.file.parent.mkdir(parents=True, exist_ok=True)
-                job.file.write_text(json.dumps(job.doc, ensure_ascii=False, indent=1), encoding="utf-8")
+                self._briefing_save(job.doc, job.file)
             except OSError:
                 pass
         return {"ok": True, "job": v}
@@ -8405,6 +8510,114 @@ class Api:
         if job:
             job.stop.set()
         return {"ok": True}
+
+    # ----- 문서에 넣는 그림 (docshots.py)
+    def _pics_dir(self):
+        return DATA / "briefings" / (self._map_file(self._loaded).stem + "_pics")
+
+    def _doc_figs(self):
+        import docshots
+        return docshots.load(self.briefing_info().get("doc") or {}, self._pics_dir())
+
+    def briefing_pics(self):
+        """문서 그림의 미리보기 {그림 id: data URL} + 자리 이름. 아직 못 고른 사진은 네 방향 모두."""
+        import base64
+        import io as _io
+        import docshots
+        from PIL import Image
+        r = self.briefing_info()
+        doc = r.get("doc") or (r.get("job") or {}).get("doc")
+        if not r.get("ok"):
+            return r
+        out, folder = {}, self._pics_dir()
+
+        def thumb(f, w):
+            with _BRIEF_LOCK:
+                im = Image.open(_io.BytesIO(f.read_bytes())).convert("RGB")
+            im.thumbnail((w, w))
+            b = _io.BytesIO()
+            im.save(b, "JPEG", quality=82)
+            return "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()
+        for it in ((doc.get("parts") or {}).get("shots") or {}).get("items") or []:
+            try:
+                out[it["id"]] = {"src": thumb(folder / it["file"], 720) if it.get("file") else "", "views": [thumb(folder / f"{it['id']}_{k}.jpg", 260) for k in range(1, int(it.get("views") or 0) + 1)]}
+            except OSError:
+                out[it["id"]] = {"src": "", "views": []}
+        return {"ok": True, "pics": out, "slots": docshots.slots(doc)}
+
+    def _briefing_save(self, doc, f=None):
+        """브리핑 파일 저장 — 읽는 쪽(화면 · 백신)이 파일을 쥔 순간에는 Windows가 바꿔치기를 거절한다(WinError 5) → 조금 기다려 다시"""
+        f = f or self._briefing_file()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        t = f.with_name(f"{f.name}.{os.urandom(3).hex()}.tmp")
+        t.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+        try:
+            for k in range(30):
+                try:
+                    with _BRIEF_LOCK:
+                        t.replace(f)
+                    return
+                except PermissionError:
+                    if k == 29:
+                        raise
+                    time.sleep(0.1)
+        finally:
+            t.unlink(missing_ok=True)
+
+    def briefing_pic(self, req):
+        """그림 고치기 — 빨리 여러 번 눌러도 차례로 하나씩"""
+        with _BRIEF_LOCK:
+            return self._briefing_pic(req)
+
+    def _briefing_pic(self, req):
+        """그림 고치기 — op: remove | edit(caption·slot) | view(n = 다른 방향) | now(지금 Factory IO 화면으로 바꾸기) | add_now(지금 화면 넣기) | add_ladder(step 회로 넣기)"""
+        import docshots
+        req = req if isinstance(req, dict) else {}
+        r = self.briefing_info()
+        if not r.get("ok"):
+            return r
+        if r.get("job"):
+            return {"ok": False, "error": "만드는 중입니다 — 끝난 뒤에 고치세요"}
+        doc, folder, op = r["doc"], self._pics_dir(), req.get("op")
+        sh = doc.setdefault("parts", {}).setdefault("shots", {"items": [], "dropped": []})
+        it = next((x for x in sh["items"] if x["id"] == req.get("id")), None)
+        slots = docshots.slots(doc)
+        try:
+            if op in ("add_now", "add_ladder"):
+                it = {"id": os.urandom(4).hex(), "slot": req.get("slot") if req.get("slot") in slots else "equipment", "kind": "fio" if op == "add_now" else "ladder", "caption": str(req.get("caption") or "")[:120]}
+                if op == "add_ladder":
+                    it["step"] = int(req["step"])
+                    docshots.make_ladder(self, folder, it)
+                    it["slot"] = req.get("slot") if req.get("slot") in slots else "tech"
+                    n = (self.rung_notes().get("notes") or {})
+                    b = next((b for b in self._project_json()["blocks"] if b.get("grid") and b.get("step") == it["step"]), {})
+                    n = n.get(b.get("first")) or {}
+                    it["caption"] = it["caption"] or " — ".join(x for x in (n.get("unit"), n.get("func")) if x)[:120]
+                else:
+                    docshots.save_photo(folder, it, [docshots._shot(self)], 1)
+                sh["items"].append(it)
+            elif not it:
+                return {"ok": False, "error": "그 그림이 없습니다"}
+            elif op == "remove":
+                sh["items"].remove(it)
+            elif op == "edit":
+                if req.get("slot") in slots:
+                    it["slot"] = req["slot"]
+                if "caption" in req:
+                    it["caption"] = str(req["caption"] or "").strip()[:120]
+            elif op == "view":
+                n = max(1, min(int(it.get("views") or 1), int(req.get("n") or 1)))
+                docshots.use_view(folder, it, n, it.get("box") or (0, 0, 1, 1)) if n == it.get("best") else docshots.use_view(folder, it, n)
+                it.pop("choose", None)
+            elif op == "now":
+                docshots.save_photo(folder, it, [docshots._shot(self)], 1)
+                it.pop("choose", None)
+            else:
+                return {"ok": False, "error": "모르는 일입니다"}
+            self._briefing_save(doc)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"그림을 고치지 못했습니다: {e}"}
+        return {"ok": True, "doc": doc, "id": it["id"]}
 
     def doc_export(self, kind, fmt):
         """보고서 · 발표 자료 · 구현 방법 설명을 고른 형식(Word · PDF · HTML · PowerPoint)으로 — docexport.py"""
@@ -8441,13 +8654,13 @@ class Api:
         import docexport
         import lesson
         if kind != "report":
-            return docexport.make(kind, fmt, doc)
+            return docexport.make(kind, fmt, doc, figs=self._doc_figs())
         m = self._rt.mapping or {}
         n = {k: len(m.get(k) or {}) for k in ("inputs", "outputs", "input_registers", "holding_registers")}
         facts = [("PLC", f"미쓰비시 MELSEC {self._loaded.cpu or ''} (소프트 PLC로 실행)".replace("  ", " ")), ("가상 공장", "Factory IO"),
                  ("통신", "OPC UA" if m.get("opc_tags") else "Modbus TCP"), ("프로그램 크기", f"{self._project_json()['step_total']:,}스텝"),
                  ("입출력", f"센서 입력 {n['inputs']}점 · 출력 {n['outputs']}점 · 아날로그 입력 {n['input_registers']}점 · 아날로그 출력 {n['holding_registers']}점")]
-        return docexport.make(kind, fmt, doc, lesson.io_rows(self), facts)
+        return docexport.make(kind, fmt, doc, lesson.io_rows(self), facts, self._doc_figs())
 
     # ---------- .gxw로 내보내기 (실험) ----------
     def gxw_plan(self):

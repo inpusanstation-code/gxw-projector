@@ -324,7 +324,7 @@ const AGENT_DOING = {
   gxw_watch: (a) => `공장을 지켜보는 중${a.until?.device ? ` — ${a.until.device}가 바뀔 때까지` : ""}${a.seconds ? ` (길어야 ${a.seconds}초)` : ""}`,
   gxw_takt: (a) => `구간마다 걸리는 시간을 재는 중 (${a.seconds || 180}초)`, gxw_pace: (a) => (a.apply ? "원료 투입 간격을 맞추는 중" : "아이템이 뭉치는지 보는 중"),
   gxw_repeat: () => "같은 동작을 여러 번 되풀이해 보는 중", gxw_lost: () => "넘어지거나 떨어진 아이템을 찾는 중",
-  gxw_screenshot: () => "Factory IO 화면을 찍어 보는 중", gxw_burst: () => "움직이는 순간을 연속으로 찍어 보는 중", gxw_views: () => "설비를 여러 각도에서 보는 중", gxw_camera_mouse: () => "카메라를 돌려 다른 각도에서 보는 중", gxw_user_images: () => "붙여 주신 그림을 보는 중",
+  gxw_screenshot: () => "Factory IO 화면을 찍어 보는 중", gxw_burst: () => "움직이는 순간을 연속으로 찍어 보는 중", gxw_views: () => "설비를 여러 각도에서 보는 중", gxw_camera_mouse: () => "카메라를 돌려 다른 각도에서 보는 중", gxw_photo: () => "설비를 보기 좋은 구도로 찍는 중", gxw_user_images: () => "붙여 주신 그림을 보는 중",
   gxw_try: () => "PLC를 세우고 설비를 하나씩 켜 보는 중", gxw_pulse: (a) => `설비를 잠깐 켜 보는 중${a.device ? ` — ${a.device}` : ""}`, gxw_selfcheck: () => "설비가 신호를 따르는지 하나씩 점검하는 중",
   gxw_flow_state: () => "어느 줄이 어디서 서 있는지 읽는 중", gxw_design_get: () => "지금 설계를 읽는 중", gxw_layout: () => "설비 배치를 읽는 중", gxw_recent_events: () => "최근 센서 기록을 읽는 중",
 };
@@ -349,6 +349,7 @@ const AGENT_TEST = {
   gxw_burst: (a) => ({ what: "움직이는 순간을 연속으로 찍어 보는 중", why: "한 장으로는 안 보이는 움직임(끼임 · 떨어짐 · 엇갈림) 보기", eta: Math.max(6, Math.round((+a.frames || +a.n || 8) * (+a.every || +a.interval || 0.6)) + 4), effect: "사진만 찍습니다 — 공장은 그대로 돕니다(카메라 구도가 잠깐 바뀔 수 있음)." }),
   gxw_screenshot: () => ({ what: "Factory IO 화면을 찍어 보는 중", why: "설비·물건의 실제 모습 확인", eta: 4, effect: "사진만 찍습니다(카메라 구도가 잠깐 바뀔 수 있음)." }),
   gxw_views: () => ({ what: "설비를 여러 각도에서 찍어 보는 중", why: "가려진 곳 · 높이 · 방향 확인", eta: 10, effect: "사진만 찍습니다 — 화면이 여러 구도로 잠깐씩 넘어갑니다." }),
+  gxw_photo: () => ({ what: "설비를 여러 구도로 찍는 중", why: "문서에 넣을 사진", eta: 12, effect: "화면 구도만 바뀝니다." }),
   gxw_camera_mouse: () => ({ what: "카메라를 돌려 다른 각도에서 보는 중", why: "가려진 곳 보기", eta: 5, effect: "화면 구도만 바뀝니다." }),
   gxw_start: () => ({ what: "공장을 처음부터 다시 돌리는 중", why: "고친 것을 깨끗한 상태에서 확인", eta: 12, stops: true, effect: "모든 설비가 잠깐 멈추고 물건이 치워진 뒤 다시 시작합니다." }),
   gxw_fio_refresh: () => ({ what: "Factory IO를 닫았다 다시 여는 중", why: "장면 파일에 넣은 변경(설비 자리 · 새 설비 · 설정)을 적용", eta: 120, stops: true, effect: "Factory IO 화면이 사라졌다 다시 뜨고, 그동안 공장은 멈춥니다." }),
@@ -793,7 +794,7 @@ function sortCardHTML(pt) {
 }
 async function sortOpen() {
   const r = await api("sort_info"); if (!r?.ok) return;
-  SORT.pts = r.points;
+  SORT.pts = r.points; EQ.ladder = !!r.ladder;                  // 래더를 그대로 돌리는 프로젝트 — 설비 설정은 래더로(web/ladequip.js)
   let d = $("#sortDlg");
   /* 적용한 뒤 다시 그려도 보던 자리 그대로(사용자: "적용하면 포커스가 저 자리에 계속 있어야지 왜 자꾸 창 맨 위로"): 스크롤 · 펼쳐 둔 [자세히 설정] · 방금 적용한 것 표시(SORT.applied) */
   const was = d?.open ? { top: $('[data-eqpane="sort"]', d)?.scrollTop || 0, rt: $$(".so-list .eq-rt", d).filter((x) => !x.hidden).map((x) => +x.closest("[data-sopart]").dataset.sopart) } : null;

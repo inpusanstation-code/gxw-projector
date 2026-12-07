@@ -30,7 +30,7 @@ def _run(s, size, color="1C2430", bold=False) -> str:
 
 class Slide:
     def __init__(self, say=""):
-        self.x, self.n, self.say, self.bg = [], 1, say, ""
+        self.x, self.n, self.say, self.bg, self.pics = [], 1, say, "", []
 
     def box(self, x, y, w, h, paras, fill="", line="", anchor="t", name="글"):
         """paras = [문단 XML]"""
@@ -62,6 +62,17 @@ class Slide:
                       '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/><a:tblGrid>'
                       + "".join(f'<a:gridCol w="{w * E}"/>' for w in widths) + f'</a:tblGrid>{"".join(rs)}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>')
 
+    def picture(self, p):
+        """제목 아래 가운데에 그림 + 설명"""
+        import docshots
+        w, h = docshots.fit(p, 1120, 470, 1.9 if p["ext"] == "png" else 1.2)      # 래더는 2배로 그려 두어 키워도 또렷하다
+        x, y = int(640 - w / 2), int(130 + (470 - h) / 2)
+        self.pics.append(p)
+        self.n += 1
+        self.x.append(f'<p:pic><p:nvPicPr><p:cNvPr id="{self.n}" name="그림 {self.n}" descr="{_t(p["caption"]).replace(chr(34), "")}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId{len(self.pics) + 1}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>'
+                      f'<p:spPr><a:xfrm><a:off x="{x * E}" y="{y * E}"/><a:ext cx="{int(w * E)}" cy="{int(h * E)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:ln w="9525">{_fill("D5DBE5")}</a:ln></p:spPr></p:pic>')
+        self.box(60, 615, 1160, 44, [f'<a:p><a:pPr algn="ctr"/>{_run(p["caption"], 18, "445066")}</a:p>'])
+
     def xml(self, no) -> str:
         bg = f"<p:bg><p:bgPr>{_fill(self.bg)}<a:effectLst/></p:bgPr></p:bg>" if self.bg else ""
         if not self.bg:
@@ -77,7 +88,7 @@ def _cover(big, small, say=""):
     return s
 
 
-def slides(doc: dict) -> list[Slide]:
+def slides(doc: dict, figs: dict | None = None) -> list[Slide]:
     P, out = doc.get("parts") or {}, []
 
     def add(title, say=""):
@@ -85,6 +96,10 @@ def slides(doc: dict) -> list[Slide]:
         s.title(title)
         out.append(s)
         return s
+
+    def fig(slot, title):
+        for p in (figs or {}).get(slot) or []:
+            add(title).picture(p)
     o = P.get("overview")
     if o:
         out.append(_cover(o["title"], o["subtitle"], o["say"]))
@@ -94,12 +109,15 @@ def slides(doc: dict) -> list[Slide]:
         for k, f in enumerate(o["flow"][:8]):
             head = f'<a:p><a:pPr><a:spcAft><a:spcPts val="800"/></a:spcAft></a:pPr>{_run(f"{k + 1}  ", 20, BLUE, True)}{_run(f["step"], 20, NAVY, True)}</a:p>'
             s.box(70 + k % 4 * 290, 150 + k // 4 * 250, 270, 220, [head, f'<a:p>{_run(f["what"], 16)}</a:p>'], fill="F3F8FF", line=BLUE)
+        fig("flow", "공정의 모습")
     for pid, title, head in (("equipment", "사용한 설비", ("설비", "어디에 썼나", "왜 · 어떻게")), ("tech", "사용한 기술", ("기술", "어디에 썼나", "없다면 생기는 문제"))):
         it = (P.get(pid) or {}).get("items") or []
         n = -(-len(it) // 5)
         for k in range(n):
             s = add(title + (f" ({k + 1}/{n})" if n > 1 else ""), P[pid]["say"] if k == 0 else "")
             s.table(head, [(x["name"], x["use"], x["why"]) for x in it[k * 5:k * 5 + 5]], (260, 420, 460), size=18, heights=88)
+        if n:
+            fig(pid, title)
     pr = P.get("problems")
     if pr:
         add("어려웠던 점과 해결", pr["say"]).bullets([f"{x['title']}  ({KIND[x['kind']]})" for x in pr["items"]], size=22)
@@ -108,6 +126,7 @@ def slides(doc: dict) -> list[Slide]:
             s.box(60, 118, 1160, 40, [f"<a:p>{_run(x['where'] + '  ·  ' + KIND[x['kind']], 16, '667085')}</a:p>"])
             rows = [(n, x[f]) for n, f in (("문제", "situation"), ("원인", "cause"), ("해결", "solution"), ("배운 점", "lesson")) if x[f]]
             s.table((), rows, (150, 990), size=20, y=180, heights=100)
+            fig(f"problem:{k - 1}", f"{k}. {x['title']}")
     c = P.get("closing")
     if c:
         if c["results"]:
@@ -133,8 +152,9 @@ def _theme() -> str:
             f'<a:bgFillStyleLst>{sf * 3}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>')
 
 
-def build(doc: dict) -> bytes:
-    sl = slides(doc)
+def build(doc: dict, figs: dict | None = None) -> bytes:
+    sl = slides(doc, figs)
+    media: dict[str, bytes] = {}
     CM = '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" ' + " ".join(f'accent{i}="accent{i}"' for i in range(1, 7)) + ' hlink="hlink" folHlink="folHlink"/>'
     CMO = "<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>"
     f: dict[str, str] = {}
@@ -169,6 +189,9 @@ def build(doc: dict) -> bytes:
         f[f"ppt/slides/slide{k}.xml"] = s.xml(f"{k} / {len(sl)}")
         types.append((f"/ppt/slides/slide{k}.xml", "presentationml.slide"))
         it = [("slideLayout", "../slideLayouts/slideLayout1.xml")]
+        for j, p in enumerate(s.pics):
+            media[f"ppt/media/p{k}_{j}.{p['ext']}"] = p["data"]
+            it.append(("image", f"../media/p{k}_{j}.{p['ext']}"))
         if s.say:
             it.append(("notesSlide", f"../notesSlides/notesSlide{k}.xml"))
             types.append((f"/ppt/notesSlides/notesSlide{k}.xml", "presentationml.notesSlide"))
@@ -183,11 +206,11 @@ def build(doc: dict) -> bytes:
     rels("ppt/_rels/presentation.xml.rels", [("slideMaster", "slideMasters/slideMaster1.xml"), ("notesMaster", "notesMasters/notesMaster1.xml")]
          + [("slide", f"slides/slide{k}.xml") for k in N] + [("theme", "theme/theme1.xml")])
     ct = (f'{HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-          '<Default Extension="xml" ContentType="application/xml"/>'
+          '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/>'
           + "".join(f'<Override PartName="{p}" ContentType="application/vnd.openxmlformats-officedocument.{t}+xml"/>' for p, t in types) + "</Types>")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", ct)
-        for p, x in f.items():
+        for p, x in [*f.items(), *media.items()]:
             z.writestr(p, x)
     return buf.getvalue()
