@@ -7612,8 +7612,8 @@ class Api:
                 out = out.with_name(f"{out.name}.{ext}")
             note = ""
             if kind == "mdb":
-                r = connio.write_mdb(tpl, out, m)
-                note = f"태그 {r['tags']}개 · 장치 {r['device']} (본: {tpl.name})" + (f" · 실수 태그 {r['scaled']}개는 정수 그대로(배율은 MX OPC에서)" if r["scaled"] else "") + (f" · 못 넣은 것 {len(r['skipped'])}개" if r["skipped"] else "")
+                r = connio.write_mdb(tpl, out, m, self._settings.get())
+                note = f"태그 {r['tags']}개 · 장치 {r['device']} (본: {tpl.name})" + (f" · Modbus 장치 {connio.MB_NAME} 태그 {r['modbus']}개" + ("" if r["modbus_on"] else "(OPC로 붙는 프로젝트라 꺼 둠)") if r["modbus"] else "") + (f" · 실수 태그 {r['scaled']}개는 정수 그대로(배율은 MX OPC에서)" if r["scaled"] else "") + (f" · 못 넣은 것 {len(r['skipped'])}개" if r["skipped"] else "")
             else:
                 out.write_bytes({"json": lambda: json.dumps(connio.dump(m, self._settings.get(), stem), ensure_ascii=False, indent=2).encode("utf-8"), "io": lambda: connio.io_csv(m), "opc": lambda: connio.opc_csv(m)}[kind]())
         except Exception as e:  # noqa: BLE001
@@ -7635,7 +7635,7 @@ class Api:
     def conn_import_check(self, path):
         import connio
         try:
-            got = connio.load(path, DEFAULTS)
+            got = connio.load(path, DEFAULTS, self._rt.mapping)
             return {"ok": True, "path": str(path), "kind": got["kind"], "diff": connio.diff(self._rt.mapping or {}, self._settings.get(), got), "notes": got["notes"]}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"가져오지 못했습니다: {e}"}
@@ -7647,7 +7647,7 @@ class Api:
         if not self._loaded or not self._rt:
             return {"ok": False, "error": "먼저 프로젝트를 여세요"}
         try:
-            got = connio.load(path, DEFAULTS)
+            got = connio.load(path, DEFAULTS, self._rt.mapping)
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"가져오지 못했습니다: {e}"}
         cur = json.loads(json.dumps(self._rt.mapping or {}))

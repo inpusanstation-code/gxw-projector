@@ -71,6 +71,20 @@ def test_mx_opc_mdb_round_trip(tmp_path):
     assert [(t["name"], t["dev"], t["type"]) for t in got["mapping"]["opc_tags"]] == [("Z1_START", "X0", "bit"), ("Z1_LEVEL", "D10", "word"), ("Z1_CMD", "D20", "word")]
     assert got["mapping"]["names"]["X0"] == MAP["names"]["X0"]
     assert connio.diff(MAP, DEF, got) == []                                    # 배율·방향은 이 프로젝트가 알던 것을 지킨다
+    r = connio.write_mdb(MDB, out, MAP, {"fio_host": "10.0.0.5", "fio_port": 504})          # Modbus 장치도 같이
+    assert r["tags"] == 3 and r["modbus"] == 4 and not r["modbus_on"]                     # OPC로 붙는 프로젝트라 꺼 둔 채로
+    d = connio.read_mdb(out)
+    mb = next(v for v in d["devices"] if v["Name"] == connio.MB_NAME)
+    assert mb["DeviceType"] == 1 and (mb["PRM_HostAddress"], mb["PRM_DestinationPortNumber"]) == ("10.0.0.5", 504)
+    assert sorted((t["LocationType"], t["StartingAddress"], t["AccessRights"], t["BasicDataType"]) for t in d["tags"] if t["ParentID"] == mb["ID"]) == [(0, 3, 3, 1), (1, 0, 1, 1), (1, 10, 1, 1), (3, 1, 1, 2)]
+    got = connio.load(out, DEF, MAP)
+    assert got["settings"] == {"fio_host": "10.0.0.5", "fio_port": 504} and {s: got["mapping"][s] for s in connio.SECTS} == {s: MAP[s] for s in connio.SECTS}
+    again = tmp_path / "again.mdb"
+    only = {**MAP, "opc_tags": []}                                                        # Modbus로만 붙는 프로젝트: 켠 채로, 있던 장치는 다시 쓴다
+    r = connio.write_mdb(out, again, only, {"fio_host": "127.0.0.1", "fio_port": 502})
+    d = connio.read_mdb(again)
+    assert r["modbus_on"] and sum(v["Name"] == connio.MB_NAME for v in d["devices"]) == 1
+    assert {s: connio.load(again, DEF, only)["mapping"][s] for s in connio.SECTS} == {s: MAP[s] for s in connio.SECTS}
     with pytest.raises(ValueError, match="다른 이름"):
         connio.write_mdb(out, out, MAP)
 

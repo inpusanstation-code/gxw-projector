@@ -5,6 +5,8 @@
   io    Modbus 주소표 CSV · opc   OPC UA 태그표 CSV — 엑셀에서 고쳐 다시 가져오기
   mdb   미쓰비시 MX OPC Server의 설정(MX OPC Configurator) — 태그를 주고받는다
 .mdb의 모양은 이 PC의 MX OPC Server 6.10이 만든 파일 둘에서 확인했다(MX_DataTagsRoot: RegisterName + StartingAddress, X·Y는 AddressBase 1 = 16진, BasicDataType 1 = 비트 · 2 = 워드).
+Modbus 장치(DeviceType 1)의 모양은 사용자가 MX OPC Configurator에서 만들어 준 파일에서 — 장치 한 줄은 mx_modbus_device.json, 태그의 LocationType 0 Coil · 1 Input · 3 Input Register · 4 Holding Register.
+StartingAddress는 0부터(MXRuntime.dll이 태그의 주소를 빼거나 더하지 않고 그대로 보낸다 — 실제 통신으로는 확인 전).
 32비트 PowerShell + Jet 4.0(Windows에 들어 있다)으로 읽고 쓴다 — 새 의존성 없음. 원래 설정 파일은 건드리지 않고 늘 사본에 쓴다.
 """
 from __future__ import annotations
@@ -31,6 +33,8 @@ IO_HEAD = ["장치", "종류", "Modbus 표", "주소", "이름"]
 OPC_HEAD = ["OPC 태그", "장치", "형식", "방향", "배율", "이름"]
 HEX = ("X", "Y", "B", "W")
 MX_REG = ("X", "Y", "M", "L", "B", "D", "W", "R", "ZR")
+MB_NAME = "GXW_Modbus"                                       # 앱이 .mdb에 넣는 Modbus 장치의 이름
+MB_LOC = {"outputs": 0, "inputs": 1, "input_registers": 3, "holding_registers": 4}
 BIT_REG = ("X", "Y", "M", "L", "B", "F", "S", "SM")
 
 
@@ -135,11 +139,11 @@ def _clean_map(m: dict) -> dict:
     return out
 
 
-def load(path, defaults: dict | None = None) -> dict:
+def load(path, defaults: dict | None = None, cur: dict | None = None) -> dict:
     """파일 → {kind, settings, mapping(바꿀 것만), notes}. 못 읽으면 ValueError(사람이 읽을 글)"""
     p = Path(path)
     if p.suffix.lower() == ".mdb":
-        return _from_mdb(p)
+        return _from_mdb(p, cur or {})
     text = _text(p.read_bytes())
     if text.lstrip().startswith("{"):
         return _from_json(text, defaults or {})
@@ -259,16 +263,26 @@ function Query($q) { $m = $c.CreateCommand(); $m.CommandText = $q; $r = $m.Execu
 function Exec($q, $ps) { $m = $c.CreateCommand(); $m.CommandText = $q; $m.Transaction = $tx; foreach ($p in $ps) { [void]$m.Parameters.AddWithValue('?', $(if ($null -eq $p) { [DBNull]::Value } else { $p })) }; [void]$m.ExecuteNonQuery() }
 try {
   if ($j.op -eq 'read') {
-    @{ devices = (Query 'SELECT ID, Name, PRM_UnitType FROM MX_Channel_Devices ORDER BY ID')
-       tags = (Query 'SELECT ID, ParentID, Name, Description, RegisterName, StartingAddress, BasicDataType, AccessRights FROM MX_DataTagsRoot ORDER BY [Sequence]')
+    @{ devices = (Query 'SELECT ID, Name, PRM_UnitType, DeviceType, PRM_HostAddress, PRM_DestinationPortNumber, [Sequence] FROM MX_Channel_Devices ORDER BY ID')
+       tags = (Query 'SELECT ID, ParentID, Name, Description, RegisterName, StartingAddress, BasicDataType, AccessRights, LocationType FROM MX_DataTagsRoot ORDER BY [Sequence]')
        polls = (Query 'SELECT ID, PrimaryRate FROM MX_PollRateDefinitions ORDER BY PrimaryRate, ID')
        max = (Query 'SELECT MAX(ID) AS id, MAX([Sequence]) AS seq FROM MX_DataTagsRoot') } | ConvertTo-Json -Depth 5 -Compress
   } else {
     $tx = $c.BeginTransaction()
     Exec 'DELETE FROM MX_DataTagsRoot WHERE ParentID = ?' @([int]$j.device)
+    if ($j.mb) {
+      Exec 'DELETE FROM MX_DataTagsRoot WHERE ParentID = ?' @([int]$j.mb.id)
+      if ($j.mb.new) {
+        $cols = @(); $vals = @()
+        foreach ($p in $j.mb.row.PSObject.Properties) { $cols += $p.Name; $v = $p.Value[1]; $vals += ,$(if ($null -eq $v) { $null } else { [Convert]::ChangeType($v, [Type]("System." + $p.Value[0])) }) }
+        Exec ('INSERT INTO MX_Channel_Devices ([' + ($cols -join '],[') + ']) VALUES (' + ((@('?') * $cols.Count) -join ',') + ')') $vals
+        Exec "UPDATE IDSequences SET ID = ? WHERE SeqName = 'MX_Channel_Devices'" @([int]$j.mb.id + 1)
+        Exec "UPDATE IDSequences SET ID = ? WHERE SeqName = '`$MX_Channel_Devices'" @([int]$j.mb.seq + 1)
+      } else { Exec 'UPDATE MX_Channel_Devices SET PRM_HostAddress = ?, PRM_DestinationPortNumber = ?, Enable = ? WHERE ID = ?' @([string]$j.mb.host, [int]$j.mb.port, [bool]$j.mb.on, [int]$j.mb.id) }
+    }
     foreach ($t in $j.tags) {
       $cols = 'ID','ParentID','Name','Sequence','Description','Enable','StartingAddress','BasicDataType','AdvancedDataType','UseAdvancedDataType','DataLength','VectorNumElements','AccessRights','SwapWBOrder','ConvertToWord','GenerateAlarms','Simulate','Status','Monitor','PollRateDefinition','UseConversion','RegisterName','AddressDatatype','AddressBase','VectorLowerBound','ManualValue','ManualValueLong','ManualValueDouble','ManualValueBool','BitOffset','Deadband','LocationType','BitField','BitNumber','BitCount','BitAccess','PXTagNo','PXOffset'
-      $vals = @([int]$t.id, [int]$j.device, [string]$t.name, [int]$t.seq, $(if ($t.desc) { [string]$t.desc } else { $null }), $true, [int]$t.addr, [int]$t.type, 65537, $false, 10, 20, [int16]3, $false, $false, $false, $false, 0, $true, [int]$j.poll, $false, [string]$t.reg, [int]$t.adt, [int]$t.base, 0, $false, 0, [double]0, $false, 0, [single]0, 4, $false, 0, 1, $false, 0, 0)
+      $vals = @([int]$t.id, [int]$t.dev, [string]$t.name, [int]$t.seq, $(if ($t.desc) { [string]$t.desc } else { $null }), $true, [int]$t.addr, [int]$t.type, [int]$t.adv, $false, 10, 20, [int16]$t.rw, $false, $false, $false, $false, 0, $true, $(if ($t.poll) { [int]$t.poll } else { $null }), $false, [string]$t.reg, [int]$t.adt, [int]$t.base, 0, $false, 0, [double]0, $false, 0, [single]0, [int]$t.loc, $false, 0, 1, $false, 0, 0)
       Exec ('INSERT INTO MX_DataTagsRoot ([' + ($cols -join '],[') + ']) VALUES (' + ((@('?') * $cols.Count) -join ',') + ')') $vals
     }
     Exec "UPDATE IDSequences SET ID = ? WHERE SeqName = 'MX_DataTagsRoot'" @([int]$j.nextid)
@@ -319,16 +333,17 @@ def mx_dev(reg, addr) -> str:
 
 def _device(d) -> dict:
     """쓸 장치: GX Simulator2(UnitType 48) → 태그가 있는 것 → 첫째"""
-    devs = d["devices"]
+    devs = [v for v in d["devices"] if not v.get("DeviceType")]      # 0 = 미쓰비시 PLC · 1 = Modbus
     if not devs:
         raise ValueError("MX OPC 설정에 장치(Device)가 없습니다 — MX OPC Configurator에서 장치를 하나 만든 뒤 다시 하세요")
     has = {t["ParentID"] for t in d["tags"]}
     return min(devs, key=lambda v: (v.get("PRM_UnitType") != 48, v["ID"] not in has, v["ID"]))
 
 
-def _from_mdb(p) -> dict:
+def _from_mdb(p, cur) -> dict:
     d = read_mdb(p)
-    dv = _device({**d, "devices": [v for v in d["devices"] if any(t["ParentID"] == v["ID"] for t in d["tags"])] or d["devices"]})
+    plc = [v for v in d["devices"] if not v.get("DeviceType")]
+    dv = _device({**d, "devices": [v for v in plc if any(t["ParentID"] == v["ID"] for t in d["tags"])] or plc}) if plc else {"ID": -1, "Name": ""}
     rows, skip, names = [], [], {}
     for t in d["tags"]:
         reg = str(t["RegisterName"] or "").strip().upper()
@@ -341,9 +356,38 @@ def _from_mdb(p) -> dict:
         rows.append({"name": t["Name"], "dev": dev, "type": "bit" if reg in BIT_REG else "word"})
         if t.get("Description"):
             names[dev] = t["Description"]
-    if not rows:
-        raise ValueError("이 MX OPC 설정에는 가져올 태그가 없습니다")
-    return {"kind": f"MX OPC Server 설정 ({dv['Name']})", "settings": {}, "mapping": {"opc_tags": clean_tags(rows), "names": names, "_mx": True}, "notes": [f"읽지 못해 뺀 태그 {len(skip)}개: {', '.join(skip[:5])}"] if skip else []}
+    mb, mset, mnote = _modbus_of(d, {**{t["name"]: t["dev"] for t in cur.get("opc_tags") or []}, **{r["name"]: r["dev"] for r in rows}})
+    if not rows and not mb:
+        raise ValueError("이 MX OPC 설정에는 가져올 태그가 없습니다" + (f" — {mnote[0]}" if mnote else ""))
+    m = {**mb, "names": names, "_mx": True, **({"opc_tags": clean_tags(rows)} if rows else {})}
+    return {"kind": "MX OPC Server 설정 (" + " + ".join(x for x in (dv["Name"] if rows else "", "Modbus" if mb else "") if x) + ")", "settings": mset, "mapping": m, "notes": mnote + ([f"읽지 못해 뺀 태그 {len(skip)}개: {', '.join(skip[:5])}"] if skip else [])}
+
+
+def _modbus_of(d, known: dict) -> tuple[dict, dict, list]:
+    """Modbus 장치의 태그 → (I/O 표 넷, 주소·포트 설정, 알릴 것). 태그 이름이 PLC 장치(X0)이거나 아는 OPC 태그 이름일 때만 이을 수 있다"""
+    devs = sorted((v for v in d["devices"] if v.get("DeviceType") == 1), key=lambda v: (v["Name"] != MB_NAME, v["ID"]))
+    sect = {v: k for k, v in MB_LOC.items()}
+    for v in devs:
+        tags = [t for t in d["tags"] if t["ParentID"] == v["ID"]]
+        out: dict = {s: {} for s in SECTS}
+        lost = []
+        for t in tags:
+            dev = known.get(t["Name"])
+            if not dev and re.fullmatch(rf"({'|'.join(MX_REG)})[0-9A-F]+", str(t["Name"]).upper()):
+                try:
+                    dev = _dev(t["Name"])
+                except ValueError:
+                    dev = None
+            s = sect.get(t.get("LocationType"))
+            if dev and s:
+                out[s][dev] = int(t["StartingAddress"])
+            else:
+                lost.append(t["Name"])
+        if any(out.values()):
+            return out, {"fio_host": v["PRM_HostAddress"], "fio_port": int(v["PRM_DestinationPortNumber"])}, [f"Modbus 태그 {len(lost)}개는 어느 PLC 장치인지 몰라 뺐습니다: {', '.join(lost[:5])}"] if lost else []
+        if tags:
+            return {}, {}, [f"Modbus 장치 {v['Name']}의 태그는 이름이 PLC 장치(X0 …)가 아니어서 잇지 못했습니다: {', '.join(lost[:5])}"]
+    return {}, {}, []
 
 
 def find_mdb() -> Path | None:
@@ -352,7 +396,7 @@ def find_mdb() -> Path | None:
     return max(best, key=lambda f: f.stat().st_mtime, default=None)
 
 
-def write_mdb(template, out, mapping) -> dict:
+def write_mdb(template, out, mapping, settings: dict | None = None) -> dict:
     """본(template)의 사본에 이 프로젝트의 태그를 넣어 out에 저장 → {tags, skipped, device, scaled}"""
     template, out = Path(template), Path(out)
     if out.exists() and out.resolve() == template.resolve():
@@ -380,15 +424,38 @@ def write_mdb(template, out, mapping) -> dict:
         scaled += t.get("type") == "float"
         rows.append({"id": i, "seq": q, "name": name, "desc": str(names.get(t["dev"], ""))[:120], "reg": reg, "addr": int(m.group(2), 16 if reg in HEX else 10),
                      "type": 1 if bit else 2, "adt": 0 if bit else 1, "base": 1 if reg in HEX else 0})
+    poll = d["polls"][0]["ID"] if d["polls"] else 1
+    rows = [{**r, "dev": dv["ID"], "adv": 65537, "rw": 3, "loc": 4, "poll": poll} for r in rows]
+    # Modbus 장치: 앱의 Modbus 주소표 그대로(Factory IO의 Modbus 서버에 붙는다) — OPC로 붙는 프로젝트면 꺼 둔 채로 넣는다(없는 서버에 계속 붙으려 하지 않게)
+    st, mb, mbn = settings or {}, None, 0
+    table = [(s, dd, a) for s in SECTS for dd, a in sorted((mapping.get(s) or {}).items(), key=lambda x: x[1])]
+    if table and settings is not None:
+        host, port, on = str(st.get("fio_host") or "127.0.0.1"), int(st.get("fio_port") or 502), not mapping.get("opc_tags")
+        old = next((v for v in d["devices"] if v["Name"] == MB_NAME and v.get("DeviceType") == 1), None)
+        mid, mseq = (old["ID"], old["Sequence"]) if old else (max(v["ID"] for v in d["devices"]) + 1, max(v["Sequence"] for v in d["devices"]) + 1)
+        row = json.loads((Path(__file__).parent / "mx_modbus_device.json").read_text(encoding="utf-8"))
+        for k, v in (("ID", mid), ("Name", MB_NAME), ("Sequence", mseq), ("Enable", on), ("PRM_HostAddress", host), ("PRM_DestinationPortNumber", port)):
+            row[k][1] = v
+        mb = {"id": mid, "seq": mseq, "new": old is None, "row": row, "host": host, "port": port, "on": on}
+        by, used = {t["dev"]: re.sub(r"[^\w]+", "_", t["name"]) for t in mapping.get("opc_tags") or []}, set()
+        for s, dd, a in table:
+            nm = by.get(dd, dd)
+            if nm.lower() in used:
+                nm = f"{nm}_{s}"
+            used.add(nm.lower())
+            i, q = i + 1, q + 1
+            bit = MB_LOC[s] < 2
+            rows.append({"id": i, "seq": q, "dev": mid, "name": nm, "desc": f"{dd} {names.get(dd, '')}".strip()[:120], "reg": " ", "addr": int(a), "type": 1 if bit else 2, "adv": 65537 if bit else 65538, "adt": 0, "base": 0,
+                         "rw": 3 if s in ("outputs", "holding_registers") else 1, "loc": MB_LOC[s], "poll": None})
+            mbn += 1
     if not rows:
         raise ValueError("내보낼 태그가 없습니다 — I/O 매핑이나 OPC 태그를 먼저 채우세요")
-    poll = d["polls"][0]["ID"] if d["polls"] else 1
     with tempfile.TemporaryDirectory(prefix="gxw-mdb-") as td:
         f = Path(td) / "a.mdb"
         shutil.copyfile(template, f)
-        _mdb(f, {"op": "write", "device": dv["ID"], "tags": rows, "poll": poll, "nextid": i + 1, "nextseq": q + 1})
-        got = [t for t in read_mdb(f)["tags"] if t["ParentID"] == dv["ID"]]
+        _mdb(f, {"op": "write", "device": dv["ID"], "mb": mb, "tags": rows, "nextid": i + 1, "nextseq": q + 1})
+        got = [t for t in read_mdb(f)["tags"] if t["ParentID"] in (dv["ID"], (mb or {}).get("id"))]
         if len(got) != len(rows):
             raise ValueError(f"쓴 뒤 다시 읽으니 태그 수가 다릅니다 ({len(rows)} ≠ {len(got)})")
         shutil.copyfile(f, out)
-    return {"tags": len(rows), "skipped": skip, "device": dv["Name"], "scaled": scaled}
+    return {"tags": len(rows) - mbn, "skipped": skip, "device": dv["Name"], "scaled": scaled, "modbus": mbn, "modbus_on": bool(mb and mb["on"])}
