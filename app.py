@@ -345,7 +345,7 @@ class Api:
         plan, fio, d = r["plan"], r["found"]["factoryio"], r["diff"]
         srv = fio.get("server")
         step("Factory IO 찾기", fio.get("running") or srv,
-             (f"Modbus 서버 {srv['host']}:{srv['port']}" if srv else "켜져 있지만 Modbus 서버가 응답하지 않습니다" if fio.get("running") else "Factory IO가 꺼져 있습니다")
+             (f"Modbus 서버 {srv['host']}:{srv['port']}" if srv and mode != "opc" else "켜져 있습니다" if fio.get("running") and mode == "opc" else "켜져 있지만 Modbus 서버가 응답하지 않습니다" if fio.get("running") else "Factory IO가 꺼져 있습니다")
              + (f" · 장면 {fio['scene']}" + (" (추정)" if fio.get("guess") else "") if fio.get("scene") else ""))
         want_mb = mode in ("modbus", "both")
         had_scene = bool(self._rt.mapping.get("scene"))

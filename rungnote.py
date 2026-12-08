@@ -358,7 +358,7 @@ Reply with JSON only: {"devs": {"M400": {"name": "..."}, "D400": {"name": "...",
   vals = for every constant listed for it, what that number means, at most 14 Korean characters each, e.g. {"0": "쉬는 중", "70": "양품 보내는 중"}. Omit vals when the numbers are only amounts.
 - T timer: name = what it waits for or watches, at most 24 Korean characters, e.g. "부품이 자리 잡기를 기다림", "푸셔가 너무 오래 걸리는지 감시", "컨베이어를 조금 더 돌림". The app shows the seconds itself - do not write them.
 - C counter: what it counts.
-- No device numbers, no English abbreviations, no 왼쪽/오른쪽 (use the line or place names given). Use only what is given; if unknown, say what it is used for."""
+- No device numbers, no English abbreviations (but keep SCADA and HMI: "SCADA 화면", "HMI 화면"), no 왼쪽/오른쪽 (use the line or place names given). Use only what is given; if unknown, say what it is used for."""
 
 
 def prompt_devs(ins, devs, names, parts, saved) -> str:
@@ -423,7 +423,7 @@ Reply with JSON only: {"notes": {"<rung number>": {"unit": "...", "func": "..."}
 - func (at most 40 Korean characters): when or why it happens, in everyday words. Examples: "비전이 색을 읽으면 다음으로 넘어간다", "2초 동안 보낸 뒤 클램프로 붙잡는다".
 - Do not use 왼쪽/오른쪽: the reader cannot picture which side. Name the place by the material it handles (파랑·초록 라인, 금속 라인) or by its place in the process
   (원료 입구, 가공기 앞, 조립 자리, 저울, 불량 빼는 곳, 팔레트 싣는 자리, 창고 앞, 출고 쪽). For a direction say toward what (선반 쪽, 물건 받는 쪽, 다음 컨베이어 쪽).
-- Never write device numbers (M400, D30), register names, "STEP = 10", "신호 ON", "켜서 유지", arrows or English abbreviations: turn them into what a person would see (CONV = 컨베이어, LID = 뚜껑, BASE = 베이스, STK = 창고 크레인).
+- Never write device numbers (M400, D30), register names, "STEP = 10", "신호 ON", "켜서 유지", arrows or English abbreviations (but keep SCADA and HMI: "SCADA 화면", "HMI 화면"): turn them into what a person would see (CONV = 컨베이어, LID = 뚜껑, BASE = 베이스, STK = 창고 크레인).
 - Neighbouring rungs of the same machine must read like one story in order.
 - Use only what is given. If the purpose really cannot be told, say plainly what changes; never invent a machine."""
 

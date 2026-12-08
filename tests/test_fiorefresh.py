@@ -228,3 +228,16 @@ def test_api_starts_one_refresh_at_a_time(tmp_path, monkeypatch):
         assert api.fio_refresh_stop()["ok"]
     finally:
         api.shutdown()
+
+
+def test_opc_project_never_says_modbus(tmp_path):
+    import types
+    p = _scene(tmp_path)
+    before = p.read_bytes()
+    api = FakeApi(tmp_path)
+    api._rt.mapping = {"opc_tags": [{"name": "A", "dev": "X0"}], "scene": str(p)}
+    api._opc = types.SimpleNamespace(status=lambda: {"running": True, "clients": 1, "aliases": 1})
+    r = fiorefresh.Refresh(api, {"path": str(p)}, FakeOps())
+    _run(r)
+    assert r.state == "done" and [s["title"] for s in r.steps if s["key"] == "driver"] == ["OPC UA 연결"]
+    assert "Modbus" not in str(r.view()) and p.read_bytes() == before

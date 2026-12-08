@@ -29,7 +29,7 @@ from pathlib import Path
 
 from gxw_ladder import factoryio
 
-STEPS = [("scene", "장면 파일"), ("close", "Factory IO 닫기"), ("open", "장면 다시 열기"), ("driver", "Modbus 서버 연결"),
+STEPS = [("scene", "장면 파일"), ("close", "Factory IO 닫기"), ("open", "장면 다시 열기"), ("driver", "드라이버 연결"),
          ("link", "앱 연결"), ("run", "실행 (▶)"), ("check", "연동 확인")]
 
 
@@ -337,6 +337,8 @@ class Refresh(threading.Thread):
         note = Path(path).name
         # OPC로 붙는 프로젝트(매핑에 opc_tags — 장면이 OPC Client DA/UA 드라이버로 저장돼 있다): 드라이버를 Modbus로 바꾸면 그 장면의 OPC 항목 연결이 쓸모없어진다 → 장면은 건드리지 않는다
         opc = bool(rt and rt.mapping.get("opc_tags") and same_file(rt.mapping.get("scene") or "", path))
+        if opc:
+            next(s for s in self.steps if s["key"] == "driver")["title"] = "OPC UA 연결"
         if self.reopen and opc:
             note += " — OPC UA로 붙는 장면이라 드라이버를 바꾸지 않습니다"
             try:
@@ -411,6 +413,7 @@ class Refresh(threading.Thread):
             return
 
         # 4. Modbus 서버
+        next(s for s in self.steps if s["key"] == "driver")["title"] = "Modbus 서버 연결"
         self._set("driver", "run", "Factory IO의 Modbus 서버를 기다리는 중…")
         t_drv = time.time()
 

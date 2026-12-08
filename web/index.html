@@ -99,7 +99,7 @@
       <h1>공장 연결</h1>
       <p>Factory IO를 찾아 입출력을 자동으로 잇고, 연결해서 돌리는 것까지 한 번에 합니다. Factory IO에서 장면을 열어 두세요.</p>
       <div class="lk-modes" id="lkModes" role="radiogroup" aria-label="연결 방식">
-        <label><input type="radio" name="lkMode" value="modbus" checked> <b>Modbus</b> <small>앱이 Factory IO의 Modbus 서버에 붙습니다 (보통 이것)</small></label>
+        <label><input type="radio" name="lkMode" value="modbus" checked> <b>Modbus</b> <small>앱이 Factory IO의 Modbus 서버에 붙습니다</small></label>
         <label><input type="radio" name="lkMode" value="opc"> <b>OPC UA</b> <small>앱이 서버가 되고 Factory IO가 붙습니다</small></label>
         <label><input type="radio" name="lkMode" value="both"> <b>둘 다</b></label>
       </div>
@@ -403,7 +403,7 @@
     <button id="fvPause" data-ctl="pause" title="일시정지 / 계속 (FACTORY I/O (Pause) 태그)">⏸ 일시정지</button>
     <button id="fvReset" class="fv-x" data-ctl="reset" title="리셋 (FACTORY I/O (Reset) 태그를 잠깐 켠다)">⟲ 리셋</button>
     <label id="fvCamBox" class="fv-x" title="Factory IO에 저장해 둔 카메라 번호로 전환 (FACTORY I/O (Camera Position) 태그)">카메라 <input type="number" id="fvCam" min="0" max="99" value="0"></label>
-    <button class="fio-refresh" data-fiorefresh title="Factory IO를 닫고 이 프로젝트의 장면을 다시 연 뒤, Modbus 서버가 뜨면 앱 연결 → 실행(▶) → 연동 확인까지 한 번에 한다">⟳ 새로 고침</button>
+    <button class="fio-refresh" data-fiorefresh title="Factory IO를 닫고 이 프로젝트의 장면을 다시 연 뒤, 앱 연결(Modbus 또는 OPC UA) → 실행(▶) → 연동 확인까지 한 번에 한다">⟳ 새로 고침</button>
     <label class="fv-speed" title="Factory IO 재생 배속 — 고르면 저장하고 지금 Factory IO에 맞춥니다(Factory IO 창에 B 키를 눌러 배속 적용을 켜고 끕니다)">배속 <select id="fvSpeed"><option value="1">1×</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option></select></label>
     <button id="fvSpeedTgl" title="배속 적용 켜기/끄기 — Factory IO 창에 B 키를 한 번 누릅니다(잠깐 Factory IO 창이 앞으로 옵니다)">배속 켜기/끄기</button>
     <span class="fv-state" id="fvState"></span><span class="grow"></span>
@@ -682,7 +682,7 @@
     <div class="sc-view"><img id="scImg" alt="Factory IO 화면" hidden draggable="false"><p id="scImgMsg">Factory IO 화면을 찾는 중…</p></div>
     <div class="sc-mapbox" id="scMapBox" hidden>
       <div class="sc-mapbar"><b>배치도</b><span class="sp-hint">위에서 본 그림 · 휠 = 확대, 끌기 = 이동, 설비를 누르면 그 입출력만, 우클릭 = 그 자리에 카메라 추가</span><span class="grow"></span>
-        <button class="sp-mini fio-refresh" data-fiorefresh title="Factory IO를 닫고 이 장면을 다시 연 뒤, Modbus 서버가 뜨면 앱 연결 → 실행(▶) → 연동 확인까지 한 번에 한다 — 장면 파일을 고친 뒤(제어 태그·카메라) 누르세요">⟳ Factory IO 새로 고침</button>
+        <button class="sp-mini fio-refresh" data-fiorefresh title="Factory IO를 닫고 이 장면을 다시 연 뒤, 앱 연결(Modbus 또는 OPC UA) → 실행(▶) → 연동 확인까지 한 번에 한다 — 장면 파일을 고친 뒤(제어 태그·카메라) 누르세요">⟳ Factory IO 새로 고침</button>
         <button class="sp-mini map-tog" data-mfscene title="Emitter가 내는 재료마다 길을 배치도에 그립니다 — 집게(결합·싣기)·분류·창고(적재)를 고르고, [✏ 선 긋기]로 설비에서 설비로 끌어 길을 잇습니다">재료 흐름</button><button class="sp-mini" data-mapcams title="배치도의 카메라 표시: 흐리게(기본 — 흐름·설비를 가리지 않게) → 또렷이 → 숨김">카메라 흐리게</button><button class="sp-mini" id="scMapRot" title="배치도를 90° 돌린다 (Factory IO에서 보는 방향과 맞추기)">돌리기</button><button class="sp-mini" id="scMapFlip" title="좌우를 뒤집는다">뒤집기</button><button class="sp-mini" id="scMapFit" title="전체 보기">전체</button></div>
       <svg id="scMap" class="sc-map" xmlns="http://www.w3.org/2000/svg"></svg>
       <div class="sc-cambar" id="scCamBar"></div>

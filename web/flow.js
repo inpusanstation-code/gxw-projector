@@ -134,8 +134,7 @@ $(".start-cards").addEventListener("click", async (e) => {
 /* ---------------- ③ 공장 연결: 단추 하나 ---------------- */
 const LINK = { steps: null, busy: false };
 function linkPaint() {
-  const m = S.settings.open_autoconnect;
-  const r = $(`#lkModes input[value="${["modbus", "opc", "both"].includes(m) ? m : "modbus"}"]`);
+  const r = $(`#lkModes input[value="${connMode()}"]`);
   if (r && !LINK.touched) r.checked = true;
   const ul = $("#lkSteps"), on = flowLinked();
   if (LINK.steps) {

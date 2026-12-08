@@ -381,7 +381,7 @@ $(".nav-acc").addEventListener("click", (e) => {
   $$(".nav-acc button").forEach((x) => x.classList.toggle("on", x === b));
   ({ project: () => show(P.proj ? "ladder" : "home"), recent: () => show("home"), conn: () => show("io") })[b.dataset.acc]();
 });
-function connMode() { const m = S.settings.open_autoconnect; return m && m !== "none" ? m : "modbus"; }
+function connMode() { const m = S.settings.open_autoconnect; return m && m !== "none" ? m : P.proj?.mapping?.opc_tags?.length ? "opc" : "modbus"; }
 function connPaint() {
   const st = P.state, link = st?.link, opc = st?.opc?.running;
   const on = !!(link?.connected || opc), trying = !!(link && !link.connected);
@@ -1467,7 +1467,7 @@ async function fioRefreshWatch() {
 async function fioRefresh(reopen = true, ask = true, scenePath = "") {
   const path = scenePath || ($("#sceneDlg").open ? SC.path : (FV.layout?.path || P.proj?.scene || ""));
   if (reopen && ask && lsGet("gx_fr_ok") !== "1") {
-    if (!confirm("Factory IO를 닫고 장면을 다시 엽니다.\n\n· Factory IO에서 저장하지 않은 변경은 사라집니다(장면 파일에 넣은 제어 태그·카메라는 파일에 있으므로 그대로 반영됩니다).\n· 그다음 Modbus 서버가 뜨면 앱 연결 → 실행(▶) → 연동 확인까지 자동으로 합니다.\n· 드라이버가 저절로 연결되지 않으면 DRIVERS의 CONNECT만 한 번 눌러 주면 이어집니다.\n\n계속할까요? (다음부터는 묻지 않습니다)")) return;
+    if (!confirm("Factory IO를 닫고 장면을 다시 엽니다.\n\n· Factory IO에서 저장하지 않은 변경은 사라집니다(장면 파일에 넣은 제어 태그·카메라는 파일에 있으므로 그대로 반영됩니다).\n· 그다음 Factory IO와 앱 연결(Modbus 또는 OPC UA) → 실행(▶) → 연동 확인까지 자동으로 합니다.\n· 드라이버가 저절로 연결되지 않으면 DRIVERS의 CONNECT만 한 번 눌러 주면 이어집니다.\n\n계속할까요? (다음부터는 묻지 않습니다)")) return;
     lsSet("gx_fr_ok", "1");
   }
   const r = await api("fio_refresh_start", { path, reopen });
