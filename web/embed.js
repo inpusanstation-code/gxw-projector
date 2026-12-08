@@ -30,7 +30,6 @@ function embRect() {
   if (r.width < 260 || r.height < 160) { EMB.why = "화면 칸이 너무 작거나 앱 창 밖에 있음"; return null; }
   const cp = $("#codePane");                                  // QA 중 떠 있는 코드 창(codefloat.js)이 화면에 조금이라도 걸치면 진짜 창을 뒤로(안 그러면 진짜 창이 코드 창을 덮는다) — 그동안은 영상
   if (t.where === "fv" && cp && !cp.hidden && document.body.classList.contains("qa-dock")) { const c = cp.getBoundingClientRect(); if (c.right > r.left && c.left < r.right && c.bottom > r.top && c.top < r.bottom) { EMB.why = "코드 창이 화면에 걸침"; return null; } }
-  if (t.where === "fv" && $$(".over-fio").some((x) => { const c = x.getBoundingClientRect(); return c.width && c.right > r.left + 1 && c.left < r.right - 1 && c.bottom > r.top + 1 && c.top < r.bottom - 1; })) { EMB.why = "화면 창이 다른 칸 뒤에 있음"; return null; }   // 진짜 창은 앱보다 위라 앞으로 온 칸까지 덮는다 → 앱 뒤로 보내고 영상으로
   const pts = [[0.5, 0.5], [0.08, 0.1], [0.92, 0.1], [0.08, 0.9], [0.92, 0.9]];
   if (pts.some(([u, v]) => { const t = document.elementFromPoint(r.left + r.width * u, r.top + r.height * v); return !t || !body.contains(t); })) { EMB.why = "다른 것이 화면 칸을 덮음"; return null; }   // 다른 것이 덮었다
   const k = window.devicePixelRatio || 1;

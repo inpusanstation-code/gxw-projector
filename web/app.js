@@ -2790,22 +2790,16 @@ function fvResizers(el) {
   }
 }
 function fvMouseOn() { return false; }                      // 마우스 조작(실험)은 뺐다 — 이 창은 보기·카메라·실행/일시정지·새로 고침만(사용자: "디테일한 설비 설정, 이동을 하지는 않을 거니까")
-/* 떠 있는 Factory IO 화면 창과 뒤의 칸(래더 등 화면 · 해설 패널 …)은 **마지막에 누른 쪽이 위로**(사용자: "뒤에 부분을 누르면 뒤 레이아웃으로 가게") —
-   칸을 누르면 그 칸이 창 위로(.over-fio), 창의 보이는 곳이나 도구 모음의 [Factory IO 화면]을 누르면 창이 다시 맨 위로. QA에 붙어 있을 때(qa-dock)는 하지 않는다. */
-const FV_PANES = "main > section, #tutorPane, #navPane, #devPanel";
-function fvHits(x) { const a = x.getBoundingClientRect(), b = $("#fioView").getBoundingClientRect(); return a.width > 0 && a.right > b.left + 1 && a.left < b.right - 1 && a.bottom > b.top + 1 && a.top < b.bottom - 1; }
-function fvCovered() { return !$("#fioView").hidden && $$(".over-fio").some(fvHits); }
-function fvFront() { $$(".over-fio").forEach((x) => x.classList.remove("over-fio")); }
+/* 떠 있는 Factory IO 화면 창 밖(래더 등 화면 · 해설 패널 · 단계 막대 …)을 누르면 창을 접는다(사용자: "factory io화면 밖을 누르면 그냥 … 접는걸로") — 다시 열기는 도구 모음의 [Factory IO 화면].
+   도구 모음·메뉴(RUN 등)와 떠 있는 다른 창·대화 창을 누르는 것은 빼고, QA에 붙어 있을 때(qa-dock)도 하지 않는다. */
+const FV_OUT = "main, #tutorPane, #navPane, #devPanel, #flowBar, #flowHint, #tabs";
 document.addEventListener("pointerdown", (e) => {
   const el = $("#fioView");
   if (!el || el.hidden || document.body.classList.contains("qa-dock")) return;
-  if (el.contains(e.target)) { fvFront(); return; }
-  const pane = e.target.closest?.(FV_PANES);
-  if (pane && fvHits(pane)) pane.classList.add("over-fio");
+  if (!e.target.closest?.("#fioView, #mapFloat, #partWin, #flowEd, dialog, .ctx-menu") && e.target.closest?.(FV_OUT)) fvToggle(false);
 }, true);
 function fvToggle(on) {
-  const el = $("#fioView"), show_ = on ?? (el.hidden || fvCovered());      // 단추: 창이 뒤에 가려 있으면 닫지 않고 앞으로
-  if (show_) fvFront();
+  const el = $("#fioView"), show_ = on ?? el.hidden;
   el.hidden = !show_; $("#fioBtn").classList.toggle("on", show_);
   if (show_ && !el.style.left) el.style.right = ($("#tutorPane").hidden ? 18 : $("#tutorPane").offsetWidth + 26) + "px";   // 옮긴 적이 없으면 해설 패널을 가리지 않는 자리에
   if (show_) { fvTick(); fvLoadCtl().then(fvCtlState); if (lsGet("gx_fio_map") === "1") fvMapToggle(true); } else { clearTimeout(FV.timer); clearTimeout(FV.stTimer); clearTimeout(FV.mapTimer); fioStreamStop($("#fvImg")); }

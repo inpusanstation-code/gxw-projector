@@ -2644,6 +2644,9 @@ body.tp-up main { margin-right: calc(var(--tp-w) + 4px); }
 .rn-d > p { margin: 0; flex: 1; min-width: 0; }
 .rn-d em { font-style: normal; font-weight: 600; color: var(--accent); }
 .rn-d small { display: block; color: var(--muted); font-size: 0.94em; }
+.rn-hmi { display: block; width: fit-content; color: var(--accent); font-size: 0.94em; text-decoration: none; cursor: pointer; }
+.rn-hmi:hover { text-decoration: underline; }
+.hw.hw-flash { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 .rn-d.on > i { color: var(--accent); font-weight: 700; }
 /* 래더: 잘린 주석 전체(learn.js) */
 .ld-tip { position: fixed; z-index: 9998; max-width: 420px; padding: 5px 9px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 5px; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18); font-size: 0.88rem; line-height: 1.45; pointer-events: none; overflow-wrap: anywhere; }
@@ -2679,9 +2682,6 @@ body.tp-up main { margin-right: calc(var(--tp-w) + 4px); }
 .tutor-nowq b { flex: none; color: var(--accent); font-size: 0.86em; }
 .tutor-nowq span { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tutor-nowq:not(.busy) .spin { display: none; }
-/* 누른 칸이 떠 있는 Factory IO 화면 창(z 40) 위로 — app.js FV_PANES */
-body:not(.qa-dock) main > section.over-fio, body:not(.qa-dock) #navPane.over-fio, body:not(.qa-dock) #devPanel.over-fio { position: relative; z-index: 41; background: var(--surface); }
-body:not(.qa-dock) #tutorPane.over-fio { z-index: 41; }
 
 /* ⑤ 발표 브리핑 (briefing.js) */
 .br-seg { display: inline-flex; margin-top: 20px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }

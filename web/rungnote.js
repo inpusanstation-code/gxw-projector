@@ -12,7 +12,9 @@ function rnToggle(on) {
 async function rnLoad() {
   if (RN.busy) return;
   RN.busy = true; RN.proj = P.proj;
-  const r = await api("rung_notes"); RN.busy = false;
+  const r = await api("rung_notes");
+  let h = HMI.def; if (!h) try { h = (await window.pywebview.api.hmi_get())?.def; } catch (e) { /* HMI 화면이 없으면 메뉴 이름 없이 */ }
+  RN.hmi = hmiPlaces(h); RN.busy = false;
   if (r?.ok) { RN.notes = r.notes; RN.devs = r.devs || {}; RN.batch = r.batch; }
   if (RN.proj === P.proj) rnPaint();
 }
@@ -43,9 +45,14 @@ document.addEventListener("pointerdown", (e) => { if (RN.open != null && !e.targ
 function rnDevs(n) {
   const rows = (n.devs || []).filter(([d]) => RN.devs[d]).map(([d, ks]) => {
     const v = RN.devs[d], vals = ks.filter((k) => v.vals[k]).map((k) => `${k} = ${v.vals[k]}`).join(" · ");
-    return `<div class="rn-d" data-rd="${esc(d)}"><i>${esc(d)}</i><p>${esc(v.name)}${v.sec ? ` (${v.sec}초)` : ""}<em></em>${vals ? `<small>${esc(vals)}</small>` : ""}</p></div>`;
+    return `<div class="rn-d" data-rd="${esc(d)}"><i>${esc(d)}</i><p>${esc(v.name)}${v.sec ? ` (${v.sec}초)` : ""}<em></em>${vals ? `<small>${esc(vals)}</small>` : ""}${rnHmi(d)}</p></div>`;
   });
   return rows.length ? `<div class="rn-devs">${rows.join("")}</div>` : "";
+}
+/* 그 장치가 HMI · SCADA 화면의 어느 메뉴에 있는지(화면마다 하나, 누르면 그 메뉴로) */
+function rnHmi(d) {
+  const all = RN.hmi?.get(d) || [];
+  return ["hmi", "scada"].map((k) => all.findIndex((p) => p.kind === k)).filter((i) => i >= 0).map((i) => `<a class="rn-hmi" data-rnhmi="${i}" title="누르면 HMI · SCADA 화면의 그 메뉴를 엽니다">${esc(all[i].text)}</a>`).join("");
 }
 function rnLive() {
   const st = P.state, box = $("#rungNotes"); if (!st || box.hidden || document.hidden) return;
@@ -100,4 +107,4 @@ $("#rnBar").addEventListener("click", (e) => {
   else if (e.target.closest("[data-rnoff]")) rnToggle(false);
   else if (e.target.closest("[data-rnstop]")) api("rung_notes_poll", true).then((r) => { if (r?.ok && RN.proj === P.proj) Object.assign(RN.notes, r.fresh); });
 });
-$("#rungNotes").addEventListener("click", (e) => { const n = e.target.closest("[data-rn]"); if (n) { rnOpen(+n.dataset.first); setCur(+n.dataset.rn, 0, 0, false); $$("#rungNotes .rn").forEach((x) => x.classList.toggle("sel", x === n)); } });      // 설명을 누르면 그 회로를 고른다
+$("#rungNotes").addEventListener("click", (e) => { const h = e.target.closest("[data-rnhmi]"); if (h) { hmiGo(RN.hmi.get(h.closest("[data-rd]").dataset.rd)[+h.dataset.rnhmi]); return; } const n = e.target.closest("[data-rn]"); if (n) { rnOpen(+n.dataset.first); setCur(+n.dataset.rn, 0, 0, false); $$("#rungNotes .rn").forEach((x) => x.classList.toggle("sel", x === n)); } });      // 설명을 누르면 그 회로를 고른다

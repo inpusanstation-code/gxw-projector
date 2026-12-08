@@ -82,12 +82,11 @@ function learnPaint() {
 })();
 async function learnGo(dev) {
   const fresh = !fvSaved().w;                                 // 창을 맞춘 적이 없다(아래 fvToggle이 처음 자리를 저장하기 전에 본다)
-  if (QA.on && typeof QADOCK !== "undefined" && !QADOCK.on) { qaDock(true); if (typeof flowPaint === "function") flowPaint(); }
-  if ($("#fioView").hidden) fvToggle(true); else fvFront();
+  if ($("#fioView").hidden) fvToggle(true);
   if ($("#fioView").classList.contains("novid")) fvVideo(true);
   if ($("#fvMapBox").hidden) fvMapToggle(true);
   if (typeof HMIMAP !== "undefined" && HMIMAP.on) hmiInMap(false);      // 배치도 자리에 HMI 패널이 떠 있으면 배치도로
-  if (!QA.on) learnPlace(fresh);
+  if (!document.body.classList.contains("qa-dock")) learnPlace(fresh);      // QA 중이라도 래더를 보고 있었으면 떠 있는 창으로
   await fvMapLoad();                                          // 창을 열며 따로 읽던 배치도가 나중에 와 고른 설비를 지우지 않게 끝까지 기다린다
   const i = learnPart(dev), p = FVMAP.L?.parts?.[i];
   if (!p) { toast(`${learnName(dev)} — 이어진 Factory IO 설비를 찾지 못했습니다`, true, 5000); return; }

@@ -120,6 +120,30 @@ async function hmiOpen(force) {
   hmiRender();
 }
 
+/* 장치가 HMI · SCADA 화면의 어느 메뉴(쪽)의 무엇인지 — 회로 설명(rungnote.js)이 보여 준다(사용자: "hmi의 어떤 메뉴값인지도 설명이 되게"). def → Map(장치 → [{kind, page, wid, text}]) */
+const HMI_WHAT = { lamp: "램프", number: "표시값", step: "단계 표시", button: "버튼", switch: "스위치", input: "입력칸", rack: "창고 칸" };
+function hmiPlaces(def) {
+  const out = new Map(), seen = new Set(), cut = (t) => t.split(/ — | \(/)[0].trim();
+  const add = (dev, p, w, label) => {
+    const k = `${dev}|${p.id}|${label}`; if (!dev || seen.has(k)) return;
+    seen.add(k); if (!out.has(dev)) out.set(dev, []);
+    out.get(dev).push({ kind: p.kind, page: p.id, wid: w.id, text: `${p.kind === "scada" ? "SCADA" : "HMI"} › ${p.title} › ${label} ${HMI_WHAT[w.type]}` });
+  };
+  for (const p of def?.pages || []) for (const w of p.widgets || []) {
+    if (!w.dev || !HMI_WHAT[w.type]) continue;
+    const base = w.label || w.dev, d = p.widgets.some((o) => o !== w && o.label === w.label) && (w.note || "").includes(" — ") ? cut(w.note.slice(w.note.indexOf(" — ") + 3)) : "";   // 같은 쪽에 같은 이름이 여럿이면 무엇인지까지
+    if (w.type === "rack") { for (let i = 0; i < (w.rack?.cols || 9) * (w.rack?.rows || 6); i++) add(hmiWordOf(w.dev, i), p, w, `${base} ${i + 1}번`); continue; }
+    add(w.dev, p, w, d ? `${base} (${d})` : base);
+  }
+  return out;
+}
+async function hmiGo(pl) {                                     // 그 메뉴를 열고 그 칸을 깜빡인다
+  show("hmi");
+  if (!HMI.def) await hmiOpen();
+  HMI.kind = pl.kind; HMI.page = pl.page; HMI.sel = null; hmiRender();
+  const el = $(`#hmiCanvas [data-wid="${CSS.escape(pl.wid)}"]`); if (!el) return;
+  el.scrollIntoView({ block: "center" }); el.classList.add("hw-flash"); setTimeout(() => el.classList.remove("hw-flash"), 3200);
+}
 function hmiPages() { return (HMI.def?.pages || []).filter((p) => p.kind === HMI.kind); }
 function hmiCur() { return (HMI.def?.pages || []).find((p) => p.id === HMI.page) || null; }
 function hmiPickPage() {

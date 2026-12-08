@@ -1621,6 +1621,8 @@
 :root[data-theme="dark"][data-dark="warm"] .rn-d > i { color: var(--muted); }
 :root[data-theme="dark"][data-dark="warm"] .rn-d em { color: var(--accent); }
 :root[data-theme="dark"][data-dark="warm"] .rn-d small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .rn-hmi { color: var(--accent); }
+:root[data-theme="dark"][data-dark="warm"] .hw.hw-flash { outline: 3px solid var(--accent); }
 :root[data-theme="dark"][data-dark="warm"] .rn-d.on > i { color: var(--accent); }
 :root[data-theme="dark"][data-dark="warm"] .ld-tip { background: var(--surface); color: var(--ink); border: 1px solid var(--line); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18); }
 :root[data-theme="dark"][data-dark="warm"] .ld-tip b { color: var(--accent); }
@@ -1636,7 +1638,6 @@
 :root[data-theme="dark"][data-dark="warm"] .tutor-a .ta-try { border-left: 3px solid var(--accent); background: var(--surface-2); }
 :root[data-theme="dark"][data-dark="warm"] .tutor-nowq { border-top: 1px solid var(--line); background: var(--accent-soft); color: var(--ink); }
 :root[data-theme="dark"][data-dark="warm"] .tutor-nowq b { color: var(--accent); }
-:root[data-theme="dark"][data-dark="warm"] body:not(.qa-dock) main > section.over-fio, :root[data-theme="dark"][data-dark="warm"] body:not(.qa-dock) #navPane.over-fio, :root[data-theme="dark"][data-dark="warm"] body:not(.qa-dock) #devPanel.over-fio { background: var(--surface); }
 :root[data-theme="dark"][data-dark="warm"] .br-seg { border: 1px solid var(--line); }
 :root[data-theme="dark"][data-dark="warm"] .br-seg button { border: 0; background: var(--surface); color: var(--ink); }
 :root[data-theme="dark"][data-dark="warm"] .br-seg button.on { background: var(--accent); color: var(--surface); }
@@ -3273,6 +3274,8 @@
 :root[data-theme="dark"][data-dark="gray"] .rn-d > i { color: var(--muted); }
 :root[data-theme="dark"][data-dark="gray"] .rn-d em { color: var(--accent); }
 :root[data-theme="dark"][data-dark="gray"] .rn-d small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .rn-hmi { color: var(--accent); }
+:root[data-theme="dark"][data-dark="gray"] .hw.hw-flash { outline: 3px solid var(--accent); }
 :root[data-theme="dark"][data-dark="gray"] .rn-d.on > i { color: var(--accent); }
 :root[data-theme="dark"][data-dark="gray"] .ld-tip { background: var(--surface); color: var(--ink); border: 1px solid var(--line); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18); }
 :root[data-theme="dark"][data-dark="gray"] .ld-tip b { color: var(--accent); }
@@ -3288,7 +3291,6 @@
 :root[data-theme="dark"][data-dark="gray"] .tutor-a .ta-try { border-left: 3px solid var(--accent); background: var(--surface-2); }
 :root[data-theme="dark"][data-dark="gray"] .tutor-nowq { border-top: 1px solid var(--line); background: var(--accent-soft); color: var(--ink); }
 :root[data-theme="dark"][data-dark="gray"] .tutor-nowq b { color: var(--accent); }
-:root[data-theme="dark"][data-dark="gray"] body:not(.qa-dock) main > section.over-fio, :root[data-theme="dark"][data-dark="gray"] body:not(.qa-dock) #navPane.over-fio, :root[data-theme="dark"][data-dark="gray"] body:not(.qa-dock) #devPanel.over-fio { background: var(--surface); }
 :root[data-theme="dark"][data-dark="gray"] .br-seg { border: 1px solid var(--line); }
 :root[data-theme="dark"][data-dark="gray"] .br-seg button { border: 0; background: var(--surface); color: var(--ink); }
 :root[data-theme="dark"][data-dark="gray"] .br-seg button.on { background: var(--accent); color: var(--surface); }
@@ -4925,6 +4927,8 @@
 :root[data-theme="dark"][data-dark="navy"] .rn-d > i { color: var(--muted); }
 :root[data-theme="dark"][data-dark="navy"] .rn-d em { color: var(--accent); }
 :root[data-theme="dark"][data-dark="navy"] .rn-d small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .rn-hmi { color: var(--accent); }
+:root[data-theme="dark"][data-dark="navy"] .hw.hw-flash { outline: 3px solid var(--accent); }
 :root[data-theme="dark"][data-dark="navy"] .rn-d.on > i { color: var(--accent); }
 :root[data-theme="dark"][data-dark="navy"] .ld-tip { background: var(--surface); color: var(--ink); border: 1px solid var(--line); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18); }
 :root[data-theme="dark"][data-dark="navy"] .ld-tip b { color: var(--accent); }
@@ -4940,7 +4944,6 @@
 :root[data-theme="dark"][data-dark="navy"] .tutor-a .ta-try { border-left: 3px solid var(--accent); background: var(--surface-2); }
 :root[data-theme="dark"][data-dark="navy"] .tutor-nowq { border-top: 1px solid var(--line); background: var(--accent-soft); color: var(--ink); }
 :root[data-theme="dark"][data-dark="navy"] .tutor-nowq b { color: var(--accent); }
-:root[data-theme="dark"][data-dark="navy"] body:not(.qa-dock) main > section.over-fio, :root[data-theme="dark"][data-dark="navy"] body:not(.qa-dock) #navPane.over-fio, :root[data-theme="dark"][data-dark="navy"] body:not(.qa-dock) #devPanel.over-fio { background: var(--surface); }
 :root[data-theme="dark"][data-dark="navy"] .br-seg { border: 1px solid var(--line); }
 :root[data-theme="dark"][data-dark="navy"] .br-seg button { border: 0; background: var(--surface); color: var(--ink); }
 :root[data-theme="dark"][data-dark="navy"] .br-seg button.on { background: var(--accent); color: var(--surface); }
@@ -6577,6 +6580,8 @@
 :root[data-theme="dark"][data-dark="forest"] .rn-d > i { color: var(--muted); }
 :root[data-theme="dark"][data-dark="forest"] .rn-d em { color: var(--accent); }
 :root[data-theme="dark"][data-dark="forest"] .rn-d small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .rn-hmi { color: var(--accent); }
+:root[data-theme="dark"][data-dark="forest"] .hw.hw-flash { outline: 3px solid var(--accent); }
 :root[data-theme="dark"][data-dark="forest"] .rn-d.on > i { color: var(--accent); }
 :root[data-theme="dark"][data-dark="forest"] .ld-tip { background: var(--surface); color: var(--ink); border: 1px solid var(--line); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18); }
 :root[data-theme="dark"][data-dark="forest"] .ld-tip b { color: var(--accent); }
@@ -6592,7 +6597,6 @@
 :root[data-theme="dark"][data-dark="forest"] .tutor-a .ta-try { border-left: 3px solid var(--accent); background: var(--surface-2); }
 :root[data-theme="dark"][data-dark="forest"] .tutor-nowq { border-top: 1px solid var(--line); background: var(--accent-soft); color: var(--ink); }
 :root[data-theme="dark"][data-dark="forest"] .tutor-nowq b { color: var(--accent); }
-:root[data-theme="dark"][data-dark="forest"] body:not(.qa-dock) main > section.over-fio, :root[data-theme="dark"][data-dark="forest"] body:not(.qa-dock) #navPane.over-fio, :root[data-theme="dark"][data-dark="forest"] body:not(.qa-dock) #devPanel.over-fio { background: var(--surface); }
 :root[data-theme="dark"][data-dark="forest"] .br-seg { border: 1px solid var(--line); }
 :root[data-theme="dark"][data-dark="forest"] .br-seg button { border: 0; background: var(--surface); color: var(--ink); }
 :root[data-theme="dark"][data-dark="forest"] .br-seg button.on { background: var(--accent); color: var(--surface); }
@@ -8229,6 +8233,8 @@
 :root[data-theme="dark"][data-dark="contrast"] .rn-d > i { color: var(--muted); }
 :root[data-theme="dark"][data-dark="contrast"] .rn-d em { color: var(--accent); }
 :root[data-theme="dark"][data-dark="contrast"] .rn-d small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .rn-hmi { color: var(--accent); }
+:root[data-theme="dark"][data-dark="contrast"] .hw.hw-flash { outline: 3px solid var(--accent); }
 :root[data-theme="dark"][data-dark="contrast"] .rn-d.on > i { color: var(--accent); }
 :root[data-theme="dark"][data-dark="contrast"] .ld-tip { background: var(--surface); color: var(--ink); border: 1px solid var(--line); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18); }
 :root[data-theme="dark"][data-dark="contrast"] .ld-tip b { color: var(--accent); }
@@ -8244,7 +8250,6 @@
 :root[data-theme="dark"][data-dark="contrast"] .tutor-a .ta-try { border-left: 3px solid var(--accent); background: var(--surface-2); }
 :root[data-theme="dark"][data-dark="contrast"] .tutor-nowq { border-top: 1px solid var(--line); background: var(--accent-soft); color: var(--ink); }
 :root[data-theme="dark"][data-dark="contrast"] .tutor-nowq b { color: var(--accent); }
-:root[data-theme="dark"][data-dark="contrast"] body:not(.qa-dock) main > section.over-fio, :root[data-theme="dark"][data-dark="contrast"] body:not(.qa-dock) #navPane.over-fio, :root[data-theme="dark"][data-dark="contrast"] body:not(.qa-dock) #devPanel.over-fio { background: var(--surface); }
 :root[data-theme="dark"][data-dark="contrast"] .br-seg { border: 1px solid var(--line); }
 :root[data-theme="dark"][data-dark="contrast"] .br-seg button { border: 0; background: var(--surface); color: var(--ink); }
 :root[data-theme="dark"][data-dark="contrast"] .br-seg button.on { background: var(--accent); color: var(--surface); }
