@@ -2654,7 +2654,9 @@ async function fvLoadCtl() {
   $("#fvState").textContent = "제어 태그 조사 중…";
   const r = await api("fio_controls");
   FV.controls = r?.ok ? r.controls : [];
-  const why = r?.ok ? r.why : r?.error || "";
+  let why = r?.ok ? r.why : r?.error || "";
+  for (const id of ["fvRun", "fvPause"]) { const b = $("#" + id); b.dataset.tip ||= b.title; b.title = r?.opc ? "OPC로 연결하는 장면이라 앱에서는 누를 수 없습니다 — Factory IO 화면의 단추를 누르세요" : b.dataset.tip; }
+  if (r?.opc) why = /붙어 있습니다/.test(why) ? "" : why.split(". ")[0];      // OPC로 잘 붙어 있으면 안내를 박아 두지 않는다(사용자: "계속 여기에 박아놓을 필요는 없는거 같은데") — 안 붙었을 때만 한 마디
   $("#fvWhy").hidden = !why;
   $("#fvWhy").classList.toggle("opc", !!r?.opc);                  // OPC로 붙은 장면: 고장이 아니라 안내(파란색)
   $("#fvWhy").innerHTML = why ? (r?.opc ? `ℹ ${esc(why)}` : `단추를 쓸 수 없는 이유: ${esc(why)}`) + (r?.scene_path && /이어져 있지 않습니다/.test(why) ? ` <button class="sp-mini" data-wire>앱이 대신 이어 주기</button>` : "") : "";
@@ -2662,7 +2664,7 @@ async function fvLoadCtl() {
   fvPaintCtl(r?.state || {});
 }
 // '서버가 응답하지 않습니다'는 그 순간의 조사 결과 — 창이 열려 있으면 10초마다 다시 본다(Factory IO가 다시 열리는 중이었을 수 있다)
-setInterval(() => { const w = $("#fvWhy"); if (w && !w.hidden && /응답하지 않습니다/.test(w.textContent) && !$("#fioView")?.hidden) fvLoadCtl(); }, 10000);
+setInterval(() => { const w = $("#fvWhy"); if (w && !w.hidden && /응답하지 않습니다|아직 붙지|꺼져 있습니다/.test(w.textContent) && !$("#fioView")?.hidden) fvLoadCtl(); }, 10000);
 async function fvCtl(action, value) {
   const r = await api("fio_control", action, value);
   if (!r?.ok) { toast(r?.error || "Factory IO에 쓰지 못했습니다", true); return; }
