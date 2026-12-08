@@ -2345,13 +2345,26 @@ function tutorCard(title, sub, who) {
    새로 물으면 지난 답은 접혀 질문 줄만 남는다 — 질문 줄을 누르면 펴고 접는다. → 답이 들어갈 칸 */
 function tutorTurn(card, text, follow) {
   $$("#tutorList .tq").forEach((x) => x.classList.add("shut"));
+  tutorPick(null);
   const sec = document.createElement("section"); sec.className = "tq";
-  sec.innerHTML = `<div class="tutor-q" title="누르면 답을 접거나 폅니다"><b>질문 ${Tutor.n = (Tutor.n || 0) + 1}</b><span>${follow ? `<small>이어서</small>` : ""}${esc(text)}</span><i class="tq-fold"></i></div><div class="tq-a"></div>`;
+  sec.innerHTML = `<div class="tutor-q" title="누르면 답을 접거나 폅니다"><b>질문 ${Tutor.n = (Tutor.n || 0) + 1}</b><span>${follow ? `<small>${esc(follow)}</small>` : ""}${esc(text)}</span>${tutorHomeBtn(card.home)}<button class="tq-pick" title="이 질문과 답에 이어서 묻습니다 — 입력칸에 적고 Enter">이어 묻기</button><i class="tq-fold"></i></div><div class="tq-a"></div>`;
   card.el.classList.add("chat"); card.el.append(sec);
-  card.box = $(".tq-a", sec);
+  card.box = $(".tq-a", sec); card.sec = sec; sec._tq = { no: Tutor.n, text, home: card.home };
   tutorNowQ(text, sec);
 }
-$("#tutorList").addEventListener("click", (e) => { const q = e.target.closest(".tq > .tutor-q"); if (q && !String(getSelection())) q.parentElement.classList.toggle("shut"); });
+/* 지난 질문을 골라 이어 묻기(사용자: "지난 질문을 골라서 이어 물을 수 있게"): 질문 줄의 [이어 묻기] → 입력칸 위 띠에 고른 질문이 보이고, 다음에 보내는 글이 그 질문까지의 대화에 이어진다(✕ = 그만두기) */
+function tutorPick(sec) {
+  if (sec && sec === Tutor.pick) sec = null;                  // 다시 누르면 풀린다
+  Tutor.pick = sec;
+  $$("#tutorList .tq").forEach((x) => x.classList.toggle("picked", x === sec));
+  $("#tutorNowQ").classList.toggle("pick", !!sec);
+  if (!sec) { tutorNowPaint(); return; }
+  sec.classList.remove("shut");
+  $("#tutorNowQ").hidden = false;
+  $("#tutorNowQ").innerHTML = `<b>질문 ${sec._tq.no}에 이어 묻기</b><span>${esc(sec._tq.text)}</span>${tutorHomeBtn(sec._tq.home)}<button class="tq-unpick" title="이어 묻지 않기">✕</button>`;
+  $("#tutorInput").focus();
+}
+$("#tutorList").addEventListener("click", (e) => { if (e.target.closest(".tq-home")) { tutorGoHome(e.target.closest(".tq")._tq.home); return; } const k = e.target.closest(".tq-pick"); if (k) { tutorPick(k.closest(".tq")); return; } const q = e.target.closest(".tq > .tutor-q"); if (q && !String(getSelection())) q.parentElement.classList.toggle("shut"); });
 /* 답을 읽기 좋게: "…:"로 끝나는 줄 = 제목, "- " = 점, "해 보기:" = 상자(링크를 단 뒤의 노드를 줄마다 묶는다) */
 function tutorFormat(a) {
   const lines = [[]];
@@ -2448,12 +2461,26 @@ function tutorGoStep(step) {
   if (b < 0) return;
   show("ladder"); setCur(b, 0, 0);
 }
+/* 물었을 때 래더에서 고르고 있던 회로 — 답 속 링크를 여기저기 누른 뒤 돌아온다(사용자: "최초에 고른 회로로 되돌아갈수 있는 링크"). 이어 물은 질문도 처음 회로를 물려받는다 */
+const ASK_HOME = ["rung", "device", "question"];
+function tutorHere() {
+  const b = P.sel == null || !L.doc ? -1 : L.doc.blocks.findIndex((k) => !k.dirty && k.first === P.sel);
+  if (b < 0 || L.doc.blocks[b].step == null) return null;
+  return { step: L.doc.blocks[b].step, y: L.cur?.b === b ? L.cur.y : 0, x: L.cur?.b === b ? L.cur.x : 0 };
+}
+function tutorGoHome(h) {
+  const b = L.doc ? L.doc.blocks.findIndex((k) => !k.dirty && k.step === h.step) : -1;
+  if (b < 0) { tutorGoStep(h.step); return; }                 // 그사이 래더가 바뀌었다 — 그 스텝에 가장 가까운 회로로
+  if (QA.on && typeof QADOCK !== "undefined" && QADOCK.on) { qaDock(false); flowPaint(); }
+  show("ladder"); setCur(b, h.y, h.x);
+}
+const tutorHomeBtn = (h) => (h ? `<button class="tq-home" title="질문할 때 고른 회로로 돌아갑니다">↩ 스텝 ${h.step} 회로</button>` : "");
 async function tutorAsk(topic, question = "", to = null, shown = "") {      // to = 고른 범위의 마지막 회로(래더에서 여러 회로를 골라 우클릭) · shown = 화면에 보일 질문(없으면 question)
   if (Tutor.busy) return;
   const t = Tutor.topics?.find((x) => x.id === topic); if (!t) return;
   const dev = tutorDevice(), blk = L.doc ? curBlock() : null;
   const sub = t.needs === "rung" ? (blk?.step != null ? `스텝 ${blk.step}` : "") : t.needs === "device" ? dev : "";
-  const card = { el: tutorCard(t.title, sub), topic, turns: [], first: null, ctxStep: t.needs === "rung" ? blk?.step ?? null : null };
+  const card = { el: tutorCard(t.title, sub), topic, turns: [], first: null, ctxStep: t.needs === "rung" ? blk?.step ?? null : null, home: ASK_HOME.includes(t.needs) ? tutorHere() : null };
   Tutor.cards.unshift(card);
   tutorTurn(card, shown || question || t.title + (sub ? ` — ${sub}` : ""));
   const rec = { q: "", a: "" }; card.turns.push(rec);
@@ -2462,19 +2489,23 @@ async function tutorAsk(topic, question = "", to = null, shown = "") {      // t
 /* 방금 한 질문을 입력칸 바로 위에(사용자: "질문을 하면 질문한 내용이 바로 질문 박스 위에 보이도록") — 긴 답을 읽는 동안에도 남아 있고, 누르면 그 질문 자리로. 보내는 순간 목록도 그 질문으로 내려간다 */
 const NOWQ = { el: null };
 function tutorNowQ(text, el) {
-  const b = $("#tutorNowQ"); NOWQ.el = el;
-  b.hidden = false; b.innerHTML = `<b>내 질문</b><span>${esc(text)}</span><i class="spin"></i>`;
+  NOWQ.el = el; NOWQ.text = text; tutorNowPaint();
   requestAnimationFrame(tutorGoQ);
 }
+function tutorNowPaint() {
+  const b = $("#tutorNowQ"); b.hidden = !NOWQ.el;
+  b.innerHTML = NOWQ.el ? `<b>내 질문</b><span>${esc(NOWQ.text)}</span>${tutorHomeBtn(NOWQ.el._tq?.home)}<i class="spin"></i>` : "";
+}
 function tutorGoQ() {                                         // 질문을 목록의 맨 위로(답이 그 아래에 보이게)
-  const list = $("#tutorList"), el = NOWQ.el; if (!el?.isConnected) return;
+  const list = $("#tutorList"), el = Tutor.pick || NOWQ.el; if (!el?.isConnected) return;
   el.classList.remove("shut");
   list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top - 8;
 }
-$("#tutorNowQ").addEventListener("click", tutorGoQ);
+$("#tutorNowQ").addEventListener("click", (e) => { if (e.target.closest(".tq-home")) tutorGoHome((Tutor.pick || NOWQ.el)._tq.home); else if (e.target.closest(".tq-unpick")) tutorPick(null); else tutorGoQ(); });
 async function tutorRunFirst(card, req, rec) {
   const a = document.createElement("div"); a.className = "tutor-a"; a.innerHTML = `<span class="spin"></span> 해설을 만드는 중…`;
   (card.box || card.el).append(a);
+  const sec = card.sec; if (sec) Object.assign(sec._tq, { card, rec });
   let first = true;
   Tutor.busy = "pending"; tutorButtons();
   AI_PENDING++;
@@ -2490,12 +2521,12 @@ async function tutorRunFirst(card, req, rec) {
   if (r.first) rec.q = r.first;
   Tutor.busy = r.id; tutorButtons();
   STREAMS[r.id] = {
-    onText: (piece) => { const was = first; if (first) { a.textContent = ""; first = false; } rec.a += piece; if (was) { a.textContent += piece; tutorGoQ(); } else appendKeepingScroll($("#tutorList"), () => (a.textContent += piece)); },
+    onText: (piece) => { const was = first; if (first) { a.textContent = ""; first = false; } rec.a += piece; if (was) { a.textContent += piece; if (!Tutor.pick) tutorGoQ(); } else appendKeepingScroll($("#tutorList"), () => (a.textContent += piece)); },
     onDone: (res) => {
       Tutor.busy = null; tutorButtons();
       if (!res.ok) { a.classList.add("err"); a.textContent = (res.error || "실패했습니다") + "\n→ 상태 막대의 AI 칩(또는 설정)에서 AI 연결을 확인하세요."; card.turns.pop(); }
       else if (first) a.textContent = "(빈 답변)";
-      else { a.textContent = a.textContent.replace(/\*\*/g, ""); card.ctxStep = tutorLinkify(a, card.ctxStep); tutorFormat(a); }       // 이 답이 말한 스텝을 다음 답의 문맥으로
+      else { a.textContent = a.textContent.replace(/\*\*/g, ""); card.ctxStep = rec.step = tutorLinkify(a, card.ctxStep); tutorFormat(a); sec?.classList.add("done"); }       // 이 답이 말한 스텝을 다음 답의 문맥으로
       if (res.ok && res.vision?.sent && !(res.vision.error && NOWQ.vis)) a.insertAdjacentHTML("afterend", visionNote(res.vision));
       if (res.vision?.error) NOWQ.vis = true;                 // 그림을 못 보낸다는 안내는 한 번만(답마다 붙으면 어지럽다)
     },
@@ -2507,14 +2538,22 @@ async function tutorFollow(fresh = false) {
   const input = $("#tutorInput"), q = input.value.trim();
   if (!q || Tutor.busy) return;
   if (!P.proj) { toast("먼저 프로젝트를 여세요", true); return; }
-  const card = Tutor.cards[0];
+  let card = Tutor.cards[0], from = "이어서";
+  const pick = !fresh && Tutor.pick?._tq, at = pick ? pick.card.turns.indexOf(pick.rec) : -1;
+  if (at >= 0) {
+    from = `질문 ${pick.no}에 이어서`;
+    if (pick.card !== card || at < card.turns.length - 1) {     // 지난 질문에서 갈라진다 — 그 질문까지의 대화만 들고 맨 아래에 새로(그 뒤에 물은 것은 섞지 않는다)
+      card = { el: tutorCard("이어 묻기", ""), topic: pick.card.topic, turns: pick.card.turns.slice(0, at + 1), first: null, ctxStep: pick.rec.step ?? null, home: pick.card.home };
+      Tutor.cards.unshift(card);
+    }
+  }
   if (fresh || !card || !card.turns.length || card.fix || card.note) {
     input.value = ""; syncClear(input);
     await tutorAsk("ask", q);
     return;
   }
   const history = card.turns.flatMap((t) => [{ role: "user", content: t.q }, { role: "assistant", content: t.a }]);
-  tutorTurn(card, q, true);
+  tutorTurn(card, q, from);
   input.value = ""; syncClear(input);
   const rec = { q, a: "" }; card.turns.push(rec);
   await tutorRunFirst(card, { topic: card.topic, question: q, history }, rec);

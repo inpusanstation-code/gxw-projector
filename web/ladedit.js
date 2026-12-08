@@ -121,7 +121,7 @@ function fbAll(open) {
 function drawLadder() {
   const svg = $("#ladder"), pr = P.proj;
   $("#ladderEmpty").hidden = !!pr; svg.toggleAttribute("hidden", !pr);
-  svg.innerHTML = "";
+  svg.innerHTML = ""; FIND.els = null;
   if (!pr) { L.doc = null; L.of = null; paintLMode(); return; }
   if (L.of !== pr) buildDoc(pr);
   const doc = L.doc, cols = doc.cols;
@@ -385,29 +385,70 @@ async function toggleAtCursor(quiet = false) {
 /* ---------------- 찾기 (Ctrl+F) ----------------
    장치(이름이 정확히 같은 것), 명령(INCP 앞부분), 디바이스 코멘트 이름(글 일부). 찾기 칸에서 Enter = 다음, Shift+Enter = 이전(끝에서 처음으로).
    F3은 GX Works2처럼 모니터 모드라 쓰지 않는다. 찾은 곳 = 빨간 글, 지금 곳 = 커서, 칸 오른쪽에 n/m */
-const FIND = { q: "", hits: [], k: -1 };
+const FIND = { q: "", hits: [], k: -1, els: null, done: null, cur: null, timer: 0 };
+/* 명령 번호 → 그려진 요소들. 다시 그릴 때까지 기억한다 — 예전엔 글자를 칠 때마다 명령 수천 개를 하나씩 래더 전체에서 찾아(querySelector) 버벅거렸다 */
+function findEls() {
+  if (FIND.els) return FIND.els;
+  FIND.els = new Map();
+  for (const el of $$("#ladder .el[data-i]")) { const i = el.dataset.i; if (i === "") continue; if (FIND.els.has(+i)) FIND.els.get(+i).push(el); else FIND.els.set(+i, [el]); }
+  return FIND.els;
+}
 /* 장치는 이름이 정확히 같을 때만(X1은 X10·X1A를 찾지 않음). 앞의 0은 무시: X01 = X1 */
 const devKey = (a) => a.toUpperCase().replace(/^([A-Z]+)0*([0-9A-F]+)$/, "$1$2");
 /* 래더·명령 목록 찾기가 같이 쓰는 맞춤 규칙 (q는 대문자, dq = devKey(q)) */
 const insMatch = (ins, q, dq) => ins.args.some((a) => devKey(a) === dq || devName(a).toUpperCase().includes(q)) || ins.op.toUpperCase().startsWith(q);
 function findHits(q) {
   if (!q || !P.proj) return [];
-  const hits = [], dq = devKey(q);
+  const hits = [], dq = devKey(q), els = findEls();
   P.proj.instructions.forEach((ins, i) => {
-    if (ins.kind === "note" || !$(`#ladder .el[data-i="${i}"]`)) return;
+    if (ins.kind === "note" || !els.has(i)) return;
     if (insMatch(ins, q, dq)) hits.push(i);
   });
   return hits;
 }
 function paintFind() {
-  $$("#ladder .el.found").forEach((el) => el.classList.remove("found"));
-  for (const i of FIND.hits) $$(`#ladder .el[data-i="${i}"]`).forEach((el) => el.classList.add("found"));
+  if (FIND.done !== FIND.hits) findMarks();
+  const now = FIND.k >= 0 ? findEls().get(FIND.hits[FIND.k]) || [] : [];
+  for (const el of FIND.cur || []) el.classList.remove("found-cur");
+  for (const el of now) el.classList.add("found-cur");
+  FIND.cur = now;
   const c = $("#ldFindCount");
   c.hidden = !FIND.q;
   c.textContent = !FIND.hits.length ? "0/0" : FIND.k < 0 ? `${FIND.hits.length}개` : `${FIND.k + 1}/${FIND.hits.length}`;
   c.classList.toggle("none", !!FIND.q && !FIND.hits.length);
 }
+/* 찾은 말에 노란 바탕(지금 곳은 주황): 래더의 장치·명령·주석 글 바로 뒤에 네모를 깐다(주석은 그 낱말만, 잘려서 안 보이면 주석 전체) · 오른쪽 회로 설명의 같은 낱말도 */
+function findMarks() {
+  FIND.done = FIND.hits;
+  $$("#ladder .find-bg").forEach((r) => r.remove());
+  $$("#ladder .el.found").forEach((el) => el.classList.remove("found"));
+  const q = FIND.q, dq = devKey(q), els = findEls(), put = [];
+  for (const i of FIND.hits) for (const el of els.get(i) || []) {
+    el.classList.add("found");
+    const texts = [...el.querySelectorAll("text.dev, text.op, text.mn, text.cmt")], args = P.proj.instructions[i].args, named = args.some((a) => devName(a).toUpperCase().includes(q));
+    for (const t of texts) {
+      const s = t.textContent.toUpperCase(), c = t.classList;
+      if (c.contains("cmt")) { if (named) put.push([t, s.indexOf(q)]); } else if (c.contains("mn")) { if (s.startsWith(q)) put.push([t, -1]); } else if (devKey(s) === dq || devName(t.textContent).toUpperCase().includes(q)) put.push([t, -1]);
+    }
+  }
+  const box = put.map(([t, at]) => {                          // 자리를 모두 잰 뒤에 한꺼번에 넣는다(재고 넣고를 되풀이하면 느리다)
+    const b = t.getBBox(); if (at < 0) return b;
+    const x1 = t.getStartPositionOfChar(at).x, x2 = t.getEndPositionOfChar(at + q.length - 1).x;
+    return { x: x1, y: b.y, width: x2 - x1, height: b.height };
+  });
+  put.forEach(([t], k) => { const b = box[k]; if (b.width) t.before(svgEl("rect", { class: "find-bg", x: b.x - 2, y: b.y, width: b.width + 4, height: b.height, rx: 2 })); });
+  findNotes();
+}
+function findNotes() {
+  if (!window.CSS?.highlights) return;
+  CSS.highlights.delete("ld-find");
+  const q = FIND.q, box = $("#rungNotes"); if (!q || !box || box.hidden || $("#ldFindBox").hidden) return;
+  const ranges = [], w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  for (let n; (n = w.nextNode());) { const s = n.data.toUpperCase(); for (let k = s.indexOf(q); k >= 0; k = s.indexOf(q, k + q.length)) { const r = new Range(); r.setStart(n, k); r.setEnd(n, k + q.length); ranges.push(r); } }
+  if (ranges.length) CSS.highlights.set("ld-find", new Highlight(...ranges));
+}
 function findGo(dir) {          // dir: 0 = 커서 자리부터 첫 곳, 1 = 다음, -1 = 이전
+  clearTimeout(FIND.timer);
   const q = $("#ldFind").value.trim().toUpperCase();
   if (q !== FIND.q) { FIND.q = q; FIND.hits = findHits(q); FIND.k = -1; }
   if (!FIND.hits.length) { paintFind(); return; }
@@ -419,7 +460,7 @@ function findGo(dir) {          // dir: 0 = 커서 자리부터 첫 곳, 1 = 다
   } else FIND.k = (FIND.k + (dir || 1) + n) % n;
   curToInstr(FIND.hits[FIND.k]);
   paintFind();
-  $(`#ladder .el[data-i="${FIND.hits[FIND.k]}"]`)?.scrollIntoView({ block: "center", inline: "nearest" });
+  findEls().get(FIND.hits[FIND.k])?.[0].scrollIntoView({ block: "center", inline: "nearest" });
 }
 /* 찾기 상자: Ctrl+F(또는 도구 모음의 돋보기)로 래더 화면 오른쪽 위에 뜬다. Esc·✕로 닫으면 찾은 표시도 지운다(글은 남겨 두어 다시 열면 그대로) */
 function findFocus() {
@@ -435,7 +476,7 @@ function findFocus() {
 function closeFind() {
   const box = $("#ldFindBox");
   if (box.hidden) return false;
-  box.hidden = true;
+  box.hidden = true; clearTimeout(FIND.timer);
   FIND.q = ""; FIND.hits = []; FIND.k = -1; paintFind();
   if (box.contains(document.activeElement)) document.activeElement.blur();
   return true;
@@ -450,9 +491,9 @@ function refreshFind() {        // 다시 그린 뒤: 찾은 표시를 다시 �
   FIND.hits = findHits(FIND.q); FIND.k = L.doc ? FIND.hits.indexOf(elemAtCursor()?.i) : -1; paintFind();
 }
 $("#ldFind").addEventListener("input", (e) => {
-  FIND.q = ""; FIND.k = -1;
-  if (!e.target.value.trim()) { FIND.hits = []; paintFind(); return; }
-  findGo(0);
+  clearTimeout(FIND.timer);
+  if (!e.target.value.trim()) { FIND.q = ""; FIND.k = -1; FIND.hits = []; paintFind(); return; }
+  FIND.timer = setTimeout(() => { FIND.q = ""; FIND.k = -1; findGo(0); }, 160);      // 한글은 자모마다 불린다 — 치는 동안은 기다렸다 한 번만
 });
 $("#ldFind").addEventListener("keydown", (e) => {
   if (e.isComposing) return;

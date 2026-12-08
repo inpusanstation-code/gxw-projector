@@ -174,7 +174,9 @@
 :root[data-theme="dark"][data-dark="warm"] .ladder .fb-end { fill: var(--accent); }
 :root[data-theme="dark"][data-dark="warm"] .ladder .el.unknown .brk, :root[data-theme="dark"][data-dark="warm"] .ladder .el.unknown .mn, :root[data-theme="dark"][data-dark="warm"] .ladder .el.unknown .op { stroke: var(--bad); fill: var(--bad); }
 :root[data-theme="dark"][data-dark="warm"] .ladder .el.unknown .brk { fill: none; }
-:root[data-theme="dark"][data-dark="warm"] .ladder .el.found .dev, :root[data-theme="dark"][data-dark="warm"] .ladder .el.found .op { fill: #C36A64; }
+:root[data-theme="dark"][data-dark="warm"] .ladder .find-bg { fill: #D6BF50; }
+:root[data-theme="dark"][data-dark="warm"] .ladder .el.found-cur .find-bg { fill: #D69850; }
+:root[data-theme="dark"][data-dark="warm"] ::highlight(ld-find) { background-color: rgba(214, 188, 80, 0.45); }
 :root[data-theme="dark"][data-dark="warm"] .ladder .bad-txt { fill: var(--bad); }
 :root[data-theme="dark"][data-dark="warm"] .empty-big { color: var(--muted); }
 :root[data-theme="dark"][data-dark="warm"] .sp-box h1 { color: #D1BAA3; }
@@ -1631,6 +1633,11 @@
 :root[data-theme="dark"][data-dark="warm"] .tq > .tutor-q { border: 0; background: var(--accent-soft); }
 :root[data-theme="dark"][data-dark="warm"] .tq > .tutor-q > b { color: var(--accent); }
 :root[data-theme="dark"][data-dark="warm"] .tq > .tutor-q small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="warm"] .tq-pick, :root[data-theme="dark"][data-dark="warm"] .tq-home { border: 1px solid var(--line); background: var(--surface); color: var(--accent); }
+:root[data-theme="dark"][data-dark="warm"] .tq-pick:hover, :root[data-theme="dark"][data-dark="warm"] .tq-home:hover { border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="warm"] .tq.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+:root[data-theme="dark"][data-dark="warm"] .tq.picked .tq-pick { background: var(--accent); border-color: var(--accent); color: #26211D; }
+:root[data-theme="dark"][data-dark="warm"] .tq-unpick { border: 0; background: none; color: var(--muted); }
 :root[data-theme="dark"][data-dark="warm"] .tq-fold::after { color: var(--muted); }
 :root[data-theme="dark"][data-dark="warm"] .tq.shut > .tutor-q { background: var(--surface-2); }
 :root[data-theme="dark"][data-dark="warm"] .tq-a::before { border: 1px solid var(--line); color: var(--muted); }
@@ -1827,7 +1834,9 @@
 :root[data-theme="dark"][data-dark="gray"] .ladder .fb-end { fill: var(--accent); }
 :root[data-theme="dark"][data-dark="gray"] .ladder .el.unknown .brk, :root[data-theme="dark"][data-dark="gray"] .ladder .el.unknown .mn, :root[data-theme="dark"][data-dark="gray"] .ladder .el.unknown .op { stroke: var(--bad); fill: var(--bad); }
 :root[data-theme="dark"][data-dark="gray"] .ladder .el.unknown .brk { fill: none; }
-:root[data-theme="dark"][data-dark="gray"] .ladder .el.found .dev, :root[data-theme="dark"][data-dark="gray"] .ladder .el.found .op { fill: #B86F6A; }
+:root[data-theme="dark"][data-dark="gray"] .ladder .find-bg { fill: #C8B55A; }
+:root[data-theme="dark"][data-dark="gray"] .ladder .el.found-cur .find-bg { fill: #C8955A; }
+:root[data-theme="dark"][data-dark="gray"] ::highlight(ld-find) { background-color: rgba(200, 178, 90, 0.45); }
 :root[data-theme="dark"][data-dark="gray"] .ladder .bad-txt { fill: var(--bad); }
 :root[data-theme="dark"][data-dark="gray"] .empty-big { color: var(--muted); }
 :root[data-theme="dark"][data-dark="gray"] .sp-box h1 { color: #9FAFC8; }
@@ -3284,6 +3293,11 @@
 :root[data-theme="dark"][data-dark="gray"] .tq > .tutor-q { border: 0; background: var(--accent-soft); }
 :root[data-theme="dark"][data-dark="gray"] .tq > .tutor-q > b { color: var(--accent); }
 :root[data-theme="dark"][data-dark="gray"] .tq > .tutor-q small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="gray"] .tq-pick, :root[data-theme="dark"][data-dark="gray"] .tq-home { border: 1px solid var(--line); background: var(--surface); color: var(--accent); }
+:root[data-theme="dark"][data-dark="gray"] .tq-pick:hover, :root[data-theme="dark"][data-dark="gray"] .tq-home:hover { border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="gray"] .tq.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+:root[data-theme="dark"][data-dark="gray"] .tq.picked .tq-pick { background: var(--accent); border-color: var(--accent); color: #2B2B2B; }
+:root[data-theme="dark"][data-dark="gray"] .tq-unpick { border: 0; background: none; color: var(--muted); }
 :root[data-theme="dark"][data-dark="gray"] .tq-fold::after { color: var(--muted); }
 :root[data-theme="dark"][data-dark="gray"] .tq.shut > .tutor-q { background: var(--surface-2); }
 :root[data-theme="dark"][data-dark="gray"] .tq-a::before { border: 1px solid var(--line); color: var(--muted); }
@@ -3480,7 +3494,9 @@
 :root[data-theme="dark"][data-dark="navy"] .ladder .fb-end { fill: var(--accent); }
 :root[data-theme="dark"][data-dark="navy"] .ladder .el.unknown .brk, :root[data-theme="dark"][data-dark="navy"] .ladder .el.unknown .mn, :root[data-theme="dark"][data-dark="navy"] .ladder .el.unknown .op { stroke: var(--bad); fill: var(--bad); }
 :root[data-theme="dark"][data-dark="navy"] .ladder .el.unknown .brk { fill: none; }
-:root[data-theme="dark"][data-dark="navy"] .ladder .el.found .dev, :root[data-theme="dark"][data-dark="navy"] .ladder .el.found .op { fill: #CA6761; }
+:root[data-theme="dark"][data-dark="navy"] .ladder .find-bg { fill: #DFC64B; }
+:root[data-theme="dark"][data-dark="navy"] .ladder .el.found-cur .find-bg { fill: #DF9B4B; }
+:root[data-theme="dark"][data-dark="navy"] ::highlight(ld-find) { background-color: rgba(223, 194, 75, 0.45); }
 :root[data-theme="dark"][data-dark="navy"] .ladder .bad-txt { fill: var(--bad); }
 :root[data-theme="dark"][data-dark="navy"] .empty-big { color: var(--muted); }
 :root[data-theme="dark"][data-dark="navy"] .sp-box h1 { color: #A5B8D6; }
@@ -4937,6 +4953,11 @@
 :root[data-theme="dark"][data-dark="navy"] .tq > .tutor-q { border: 0; background: var(--accent-soft); }
 :root[data-theme="dark"][data-dark="navy"] .tq > .tutor-q > b { color: var(--accent); }
 :root[data-theme="dark"][data-dark="navy"] .tq > .tutor-q small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="navy"] .tq-pick, :root[data-theme="dark"][data-dark="navy"] .tq-home { border: 1px solid var(--line); background: var(--surface); color: var(--accent); }
+:root[data-theme="dark"][data-dark="navy"] .tq-pick:hover, :root[data-theme="dark"][data-dark="navy"] .tq-home:hover { border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="navy"] .tq.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+:root[data-theme="dark"][data-dark="navy"] .tq.picked .tq-pick { background: var(--accent); border-color: var(--accent); color: #151C28; }
+:root[data-theme="dark"][data-dark="navy"] .tq-unpick { border: 0; background: none; color: var(--muted); }
 :root[data-theme="dark"][data-dark="navy"] .tq-fold::after { color: var(--muted); }
 :root[data-theme="dark"][data-dark="navy"] .tq.shut > .tutor-q { background: var(--surface-2); }
 :root[data-theme="dark"][data-dark="navy"] .tq-a::before { border: 1px solid var(--line); color: var(--muted); }
@@ -5133,7 +5154,9 @@
 :root[data-theme="dark"][data-dark="forest"] .ladder .fb-end { fill: var(--accent); }
 :root[data-theme="dark"][data-dark="forest"] .ladder .el.unknown .brk, :root[data-theme="dark"][data-dark="forest"] .ladder .el.unknown .mn, :root[data-theme="dark"][data-dark="forest"] .ladder .el.unknown .op { stroke: var(--bad); fill: var(--bad); }
 :root[data-theme="dark"][data-dark="forest"] .ladder .el.unknown .brk { fill: none; }
-:root[data-theme="dark"][data-dark="forest"] .ladder .el.found .dev, :root[data-theme="dark"][data-dark="forest"] .ladder .el.found .op { fill: #BF6A65; }
+:root[data-theme="dark"][data-dark="forest"] .ladder .find-bg { fill: #D1BB52; }
+:root[data-theme="dark"][data-dark="forest"] .ladder .el.found-cur .find-bg { fill: #D19752; }
+:root[data-theme="dark"][data-dark="forest"] ::highlight(ld-find) { background-color: rgba(209, 184, 82, 0.45); }
 :root[data-theme="dark"][data-dark="forest"] .ladder .bad-txt { fill: var(--bad); }
 :root[data-theme="dark"][data-dark="forest"] .empty-big { color: var(--muted); }
 :root[data-theme="dark"][data-dark="forest"] .sp-box h1 { color: #A1CEB8; }
@@ -6590,6 +6613,11 @@
 :root[data-theme="dark"][data-dark="forest"] .tq > .tutor-q { border: 0; background: var(--accent-soft); }
 :root[data-theme="dark"][data-dark="forest"] .tq > .tutor-q > b { color: var(--accent); }
 :root[data-theme="dark"][data-dark="forest"] .tq > .tutor-q small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="forest"] .tq-pick, :root[data-theme="dark"][data-dark="forest"] .tq-home { border: 1px solid var(--line); background: var(--surface); color: var(--accent); }
+:root[data-theme="dark"][data-dark="forest"] .tq-pick:hover, :root[data-theme="dark"][data-dark="forest"] .tq-home:hover { border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="forest"] .tq.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+:root[data-theme="dark"][data-dark="forest"] .tq.picked .tq-pick { background: var(--accent); border-color: var(--accent); color: #1D2620; }
+:root[data-theme="dark"][data-dark="forest"] .tq-unpick { border: 0; background: none; color: var(--muted); }
 :root[data-theme="dark"][data-dark="forest"] .tq-fold::after { color: var(--muted); }
 :root[data-theme="dark"][data-dark="forest"] .tq.shut > .tutor-q { background: var(--surface-2); }
 :root[data-theme="dark"][data-dark="forest"] .tq-a::before { border: 1px solid var(--line); color: var(--muted); }
@@ -6786,7 +6814,9 @@
 :root[data-theme="dark"][data-dark="contrast"] .ladder .fb-end { fill: var(--accent); }
 :root[data-theme="dark"][data-dark="contrast"] .ladder .el.unknown .brk, :root[data-theme="dark"][data-dark="contrast"] .ladder .el.unknown .mn, :root[data-theme="dark"][data-dark="contrast"] .ladder .el.unknown .op { stroke: var(--bad); fill: var(--bad); }
 :root[data-theme="dark"][data-dark="contrast"] .ladder .el.unknown .brk { fill: none; }
-:root[data-theme="dark"][data-dark="contrast"] .ladder .el.found .dev, :root[data-theme="dark"][data-dark="contrast"] .ladder .el.found .op { fill: #DE5C54; }
+:root[data-theme="dark"][data-dark="contrast"] .ladder .find-bg { fill: #FAD937; }
+:root[data-theme="dark"][data-dark="contrast"] .ladder .el.found-cur .find-bg { fill: #FAA037; }
+:root[data-theme="dark"][data-dark="contrast"] ::highlight(ld-find) { background-color: rgba(250, 212, 55, 0.45); }
 :root[data-theme="dark"][data-dark="contrast"] .ladder .bad-txt { fill: var(--bad); }
 :root[data-theme="dark"][data-dark="contrast"] .empty-big { color: var(--muted); }
 :root[data-theme="dark"][data-dark="contrast"] .sp-box h1 { color: #ACC2E4; }
@@ -8243,6 +8273,11 @@
 :root[data-theme="dark"][data-dark="contrast"] .tq > .tutor-q { border: 0; background: var(--accent-soft); }
 :root[data-theme="dark"][data-dark="contrast"] .tq > .tutor-q > b { color: var(--accent); }
 :root[data-theme="dark"][data-dark="contrast"] .tq > .tutor-q small { color: var(--muted); }
+:root[data-theme="dark"][data-dark="contrast"] .tq-pick, :root[data-theme="dark"][data-dark="contrast"] .tq-home { border: 1px solid var(--line); background: var(--surface); color: var(--accent); }
+:root[data-theme="dark"][data-dark="contrast"] .tq-pick:hover, :root[data-theme="dark"][data-dark="contrast"] .tq-home:hover { border-color: var(--accent); }
+:root[data-theme="dark"][data-dark="contrast"] .tq.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+:root[data-theme="dark"][data-dark="contrast"] .tq.picked .tq-pick { background: var(--accent); border-color: var(--accent); color: #0D0D0D; }
+:root[data-theme="dark"][data-dark="contrast"] .tq-unpick { border: 0; background: none; color: var(--muted); }
 :root[data-theme="dark"][data-dark="contrast"] .tq-fold::after { color: var(--muted); }
 :root[data-theme="dark"][data-dark="contrast"] .tq.shut > .tutor-q { background: var(--surface-2); }
 :root[data-theme="dark"][data-dark="contrast"] .tq-a::before { border: 1px solid var(--line); color: var(--muted); }

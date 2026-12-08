@@ -33,6 +33,7 @@ function rnPaint() {
   rnLive();
   const cut = $$(".rn", box).map((e) => [e, e.scrollHeight > e.clientHeight + 2]);      // 다 안 보이는 칸에는 "더 보기"
   for (const [e, c] of cut) e.classList.toggle("more", c);
+  findNotes();                                                // 찾기 중이면 설명 속 같은 낱말에도 노란 바탕
 }
 /* 설명을 누르면 펼쳐진 채로 있고, 설명 밖을 누르면 접힌다(사용자: "누르면 설명이 열린채로 있다가 설명 외부 부분을 누르면 collapse") — 다시 그려도 그대로 */
 function rnOpen(first) {
